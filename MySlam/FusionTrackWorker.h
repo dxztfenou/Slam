@@ -1,5 +1,6 @@
 #pragma once
 #include "ScanData.h"
+#include "Cloud.h"
 #include <mutex>
 class FusionAlgoManagerTeeth;
 
@@ -29,6 +30,7 @@ public:
 	bool get_scan_cloud(Cloud& scanCloud);
 	//从场中获得网格，显示
 	//bool get_scan_mesh(scanMesh, std::vector<float>& pointsWeight, bool isDelIsland);
+	bool get_scan_mesh(void*, std::vector<float>& pointsWeight, bool isDelIsland);
 
 	//设置将增量网格信息清理后从无开始
 	void enable_reSynchDeltaInfo();
@@ -99,34 +101,4 @@ private:
 
 	//<连续拼接失败的次数
 	int _countConsecutiveTrackFail;
-};
-
-//fusion结束后数据，添加到优化池中
-class AddFrameWorker
-{
-public:
-	AddFrameWorker(void* parentPrt);
-	~AddFrameWorker();
-
-	void addFrame_operator();
-
-	//设置AddFrameWorker 线程是否停止
-	void set_stop(bool toStop);
-	//接收当前帧fusion 是否成功的标志位
-	void set_successFlag(bool flag) { _isSuccess = flag; }
-	//判断上一帧是否Add完成
-	bool is_lastFrame_AddOk() { return _isLastAddOK; }
-	//启动下一次AddFrame
-	void addNextFrame(ptrScanData buildFusionData);
-	//针对map当前帧失败，为了不导致卡住，强制修改这一帧标志位
-	void set_lastframe_AddOK() { _isLastAddOK = true; }
-private:
-	FusionAlgoManagerTeeth* _parentPtr;  //一个管理算法的指针，数据，句柄等都在里面找
-
-	SlamBuffer<ScanData>* _buildFusionForAddFrameBuffer;
-
-	bool _toStop;
-	bool _isStoped;
-	bool _isSuccess;
-	bool _isLastAddOK; //标记上一帧Add是否完成
 };

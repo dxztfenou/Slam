@@ -1,9 +1,9 @@
 #include "AddFrameWorker.h"
-
+#include "FusionAlgoManagerTeeth.h"
 AddFrameWorker::AddFrameWorker(void* parentPrt)
 {
 	_parentPtr = (FusionAlgoManagerTeeth*)parentPrt;
-	_buildFusionForAddFrameBuffer = new AdSlam::SlamBuffer<ScanData>();
+	_buildFusionForAddFrameBuffer = new SlamBuffer<ScanData>();
 
 	_toStop = false;
 	_isStoped = true;
@@ -41,7 +41,7 @@ void AddFrameWorker::set_stop(bool toStop)
 {
 	if (toStop)
 	{
-		std::shared_ptr<ScanData> emptyPtr = EmptyPtr;
+		std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
 		_toStop = true;
 		if (_buildFusionForAddFrameBuffer)
 		{

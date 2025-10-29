@@ -1,5 +1,6 @@
 #pragma once
 #include "ScanData.h"
+#include "SlamBuffer.h"
 
 class FusionAlgoManagerTeeth;
 class AddFrameWorker

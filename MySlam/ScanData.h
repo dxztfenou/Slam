@@ -1,9 +1,9 @@
 #pragma once
+#include "RebuildData.h"
+#include "ReturnDataRebuild.h"
+#include "FusionData.h"
+#include "ReturnDataFusion.h"
 #include <memory>
-class RebuildData;
-class ReturnDataRebuild;
-class FusionData;
-class ReturnDataFusion;
 
 class ScanData
 {
@@ -114,4 +114,3 @@ private:
 };
 
 typedef std::shared_ptr<ScanData> ptrScanData;
-

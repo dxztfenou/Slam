@@ -84,7 +84,7 @@ bool SlamBuffer<T>::tryget()
 template<class T>
 inline std::shared_ptr<T> SlamBuffer<T>::get(bool waitempty, int timeout)
 {
-	scopeLock lock(_mutex);
+	ScopeLock lock(_mutex);
 	if (_data.empty()) {
 		if (!waitempty) {
 			return nullptr;

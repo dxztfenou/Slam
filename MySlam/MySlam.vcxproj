@@ -129,6 +129,7 @@
     <ClCompile Include="Cloud.cpp" />
     <ClCompile Include="CommonParameter.cpp" />
     <ClCompile Include="FusionAlgoManagerTeeth.cpp" />
+    <ClCompile Include="FusionDataTeeth.cpp" />
     <ClCompile Include="FusionParameter.cpp" />
     <ClCompile Include="FusionParIScan.cpp">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</ExcludedFromBuild>
@@ -139,18 +140,23 @@
     <ClCompile Include="main.cpp" />
     <ClCompile Include="PoseFusionWorker.cpp" />
     <ClCompile Include="RangeImageHalf.cpp" />
+    <ClCompile Include="ReturnDataRebuildTeeth.cpp" />
     <ClCompile Include="RigidMatrix.cpp" />
     <ClCompile Include="TrackParameter.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="AddFrameData.h" />
     <ClInclude Include="AddFrameWorker.h" />
     <ClInclude Include="CameraInParam.h" />
     <ClInclude Include="Cloud.h" />
+    <ClInclude Include="CloudWithWeight.hpp" />
     <ClInclude Include="CommonParameter.h" />
     <ClInclude Include="ContinuousRegistrationOption.h" />
     <ClInclude Include="Convert.h" />
     <ClInclude Include="DeleteIslandPar.h" />
     <ClInclude Include="FusionAlgoManagerTeeth.h" />
+    <ClInclude Include="FusionData.h" />
+    <ClInclude Include="FusionDataTeeth.h" />
     <ClInclude Include="FusionParameter.h" />
     <ClInclude Include="FusionParIScan.h">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</ExcludedFromBuild>
@@ -162,10 +168,17 @@
     <ClInclude Include="PoseFusionWorker.h" />
     <ClInclude Include="RangeImageHalf.h" />
     <ClInclude Include="RealtimeRegistPar.h" />
+    <ClInclude Include="RealtimeRegistWorker.h" />
+    <ClInclude Include="RebuildData.h" />
+    <ClInclude Include="ReturnDataFusion.h" />
+    <ClInclude Include="ReturnDataFusionTeeth.h" />
+    <ClInclude Include="ReturnDataRebuild.h" />
+    <ClInclude Include="ReturnDataRebuildTeeth.h" />
     <ClInclude Include="RigidMatrix.h" />
     <ClInclude Include="ScanData.h" />
     <ClInclude Include="ScanResultData.h" />
     <ClInclude Include="ScanResultDataTeeth.h" />
+    <ClInclude Include="Semaphore.hpp" />
     <ClInclude Include="SlamBuffer.h" />
     <ClInclude Include="TrackParameter.h" />
   </ItemGroup>

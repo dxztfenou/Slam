@@ -112,8 +112,6 @@ public:
 	void squeeze_vector(std::vector<T>& vec) const;
 
 	////////////////////////////////////////////////////////////////////operator
-	///获取模型包围盒
-	virtual void get_boundBox(Eigen::Vector3f& boxMin, Eigen::Vector3f& boxMax) const;
 	///模型经过一个刚体变换
 	virtual void rigid_transformation(const RigidMatrix& mat);
 

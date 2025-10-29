@@ -34,6 +34,9 @@
     <Filter Include="头文件\Data">
       <UniqueIdentifier>{b6f4f11d-90ae-45f9-89af-1608ddaa086a}</UniqueIdentifier>
     </Filter>
+    <Filter Include="源文件\Data">
+      <UniqueIdentifier>{cb987ad4-583a-4da0-90cb-6bd4b390b73e}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp">
@@ -68,6 +71,24 @@
     </ClCompile>
     <ClCompile Include="FusionTrackWorker.cpp">
       <Filter>源文件\Worker</Filter>
+    </ClCompile>
+    <ClCompile Include="FusionTrackInterface.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="RangeImageHalf.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="PoseFusionWorker.cpp">
+      <Filter>源文件\Worker</Filter>
+    </ClCompile>
+    <ClCompile Include="AddFrameWorker.cpp">
+      <Filter>源文件\Worker</Filter>
+    </ClCompile>
+    <ClCompile Include="ReturnDataRebuildTeeth.cpp">
+      <Filter>源文件\Data</Filter>
+    </ClCompile>
+    <ClCompile Include="FusionDataTeeth.cpp">
+      <Filter>源文件\Data</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
@@ -115,6 +136,63 @@
     </ClInclude>
     <ClInclude Include="ScanData.h">
       <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="Convert.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionTrackInterface.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="RangeImageHalf.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ScanResultData.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ScanResultDataTeeth.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="SlamBuffer.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="PoseFusionWorker.h">
+      <Filter>头文件\Worker</Filter>
+    </ClInclude>
+    <ClInclude Include="AddFrameWorker.h">
+      <Filter>头文件\Worker</Filter>
+    </ClInclude>
+    <ClInclude Include="RebuildData.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="ReturnDataRebuildTeeth.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="ReturnDataRebuild.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="CloudWithWeight.hpp">
+      <Filter>头文件\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionData.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="ReturnDataFusion.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="AddFrameData.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionDataTeeth.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="ReturnDataFusionTeeth.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="RealtimeRegistWorker.h">
+      <Filter>头文件\Worker</Filter>
+    </ClInclude>
+    <ClInclude Include="Semaphore.hpp">
+      <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

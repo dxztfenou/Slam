@@ -5,13 +5,15 @@
 #include "ContinuousRegistrationOption.h"
 #include "RealtimeRegistPar.h"
 #include "DeleteIslandPar.h"
+#include "PointImage.hpp"
+#include "RigidMatrix.h"
 
 #include <vector>
 #include <memory>
 
 class FusionAlgoManagerTeeth;
 
-typedef std::function<void(void)> MAP_FUSION_RESULT_CALLBACK;  // Todo
+typedef std::function<void(void*, PointImage*, RigidMatrix)> MAP_FUSION_RESULT_CALLBACK;  // Todo
 typedef std::function<void(std::vector<int>&)> SCAN_DELETE_FRAMES_RESOURCE_CALLBACK;
 
 class FusionParIScan

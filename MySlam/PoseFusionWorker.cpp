@@ -1,16 +1,24 @@
 #include "PoseFusionWorker.h"
+#include "FusionAlgoManagerTeeth.h"
+#include "FusionTrackInterface.h"
+#include "ReturnDataFusionTeeth.h"
+#include "ReturnDataRebuildTeeth.h"
+#include "RangeImageHalf.h"
+#include "RigidMatrix.h"
+#include <utility>
 
-PoseFusionWorker::PoseFusionWorker(void* parentPtr) :_switchSemaphore(0)
+
+PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 {
 	_parentPtr = (FusionAlgoManagerTeeth*)parentPtr;
 	_groupId = _parentPtr->get_groupId();
 
-	_enableBlackFieldFusion = true;
+	_enableBackFieldFusion = true;
 	_needSwitch = false;
-	_pRealReg = nullptr;
+
 	//初始化_pRealReg
-	if (_parentPtr->get_realTimeRegParam().bEnable /*&& ()*/)
-		_pRealReg = new RealtimeRegistWork(parentPtr);
+	if (_parentPtr->get_realTimeRegParam().bEnable)
+		_pRealReg = new RealtimeRegistWorker(parentPtr);
 }
 
 PoseFusionWorker::~PoseFusionWorker()
@@ -21,27 +29,26 @@ PoseFusionWorker::~PoseFusionWorker()
 
 void PoseFusionWorker::enable_back_field_fusion(bool enable)
 {
-	_enableBlackFieldFusion = enable;
+	_enableBackFieldFusion = enable;
 }
 
 bool PoseFusionWorker::load_frames_From_Group(LoadDataTeeth* pLoadData)
 {
-	const vector<Algorithm::PointImage*>* allPointImages = pLoadData->_loadFrames;
-	const vector<Algorithm::RigidMatrix>* allRTs = pLoadData->_frameRt;
+	const std::vector<PointImage*>* allPointImages = pLoadData->_loadFrames;
+	const std::vector<RigidMatrix>* allRTs = pLoadData->_frameRt;
 
-	if (_pRealReg)
-	{
+	if (_pRealReg) {
 		_pRealReg->addFrames(*allPointImages, *allRTs, pLoadData->needDeltFrameId);
 	}
 
 	fusion_without_track_with_middleNode_teeth_parallel(_parentPtr->get_fusiontrack_handle(), *allPointImages, *allRTs);
 
-	vector<int> vMeshFaceIds;
-	vector<int> vMeshVertexIds;
+	std::vector<int> vMeshFaceIds;
+	std::vector<int> vMeshVertexIds;
 	int validVertexNum = 0;
 	int validFaceNum = 0;
 	int timeCost = 0;
-	vector<float>* pointsWeight = nullptr;
+	std::vector<float>* pointsWeight = nullptr;
 
 	get_show_data_teeth_mesh_with_middleNode(_parentPtr->get_fusiontrack_handle(), pointsWeight, validVertexNum, validFaceNum,
 		false, 1000, vMeshFaceIds, vMeshVertexIds, timeCost);
@@ -84,11 +91,11 @@ void PoseFusionWorker::clear()
 	}
 }
 
-const vector<RigidMatrix>& PoseFusionWorker::get_deltaRts_of_regist()
+const std::vector<RigidMatrix>& PoseFusionWorker::get_deltaRts_of_regist()
 {
 	if (_pRealReg)
 		return _pRealReg->get_last_deltaRts(true);//需要等reg的callback返回
-	return vector<RigidMatrix>();
+	return std::vector<RigidMatrix>();
 }
 
 
@@ -97,7 +104,7 @@ const vector<RigidMatrix>& PoseFusionWorker::get_deltaRts_of_regist()
 //抢到了就一次性把缓存里所有帧倒入优化池；
 //抢不到就继续攒着，等下次再抢——绝不阻塞融合线程。
 
-void PoseFusionWorker::add_frame_to_group(AdSlam::ptrScanData buildFusionData, bool isFusionSuccess)
+void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFusionSuccess)
 {
 	add_frame_to_buffer(buildFusionData, isFusionSuccess);  //先把当前帧（含成败标志）塞进 _newAddFrameBuffer。
 
@@ -118,7 +125,7 @@ void PoseFusionWorker::add_frame_to_group(AdSlam::ptrScanData buildFusionData, b
 
 bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 {
-	_enableBlackFieldFusion = false;
+	_enableBackFieldFusion = false;
 	_mtxForUpdata.lock(); //后场融合完毕，该锁释放，m_bNeedSwith = true
 	if (_needSwitch && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
@@ -128,11 +135,11 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 		//获取切换完场后的网格
 		int validFaceNum = 0;
 		int validVertexNum = 0;
-		vector<float>* pointWeight = nullptr;
-		Algorithm::AdtMesh* scanMesh = nullptr;
-		vector<int>* vertexAIFlag;
+		std::vector<float>* pointWeight = nullptr;
+		//Algorithm::AdtMesh* scanMesh = nullptr;
+		std::vector<int>* vertexAIFlag = nullptr;
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+			/*scanMesh,*/ pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
 		_mtxForGetMesh.unlock();
 		_switchSemaphore.post();
 	}
@@ -153,7 +160,7 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 	return true;
 }
 
-bool PoseFusionWorke::switch_fields()
+bool PoseFusionWorker::switch_fields()
 {
 	//新拼接逻辑下，switchFields与addFrameToGroup在不同线程调用，可能导致此时frameNumInBuffer不等于实际switch时需要传入的帧数，
 	//在switchScanBackField中根据实际的Fast的帧数进行Switch;
@@ -168,7 +175,7 @@ bool PoseFusionWorke::switch_fields()
 
 int PoseFusionWorker::add_frames_from_buffer()
 {
-	lock_guard<mutex> lockFuard(_mtxForFrameBuffer);
+	std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
 	int addFramesCount = 0;
 	for (auto& frameData : _newAddFrameBuffer)
 	{
@@ -218,55 +225,53 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 	_mtxForFrameBuffer.unlock();
 }
 
-bool PoseFusionWorke::switch_scan_back_field(int newFrameNum)
+bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 {
 	fastReg_and_deleteNoise(newFrameNum, -1);
-	vector<RangeImageHalf*> newRangeImages;
-	vector<RigidMatrix> deltaRTs;
+	std::vector<RangeImageHalf*> newRangeImages;
+	std::vector<RigidMatrix> deltaRTs;
 	get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs);
 
 	int validFaceNum = 0;
 	int validVertexNum = 0;
-	vector<float>* pointWeight = nullptr;
-	BaseTriMesh* scanMesh = nullptr;
+	std::vector<float>* pointWeight = nullptr;
 	int timeCost = 0;
-	auto ret = switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(),
+	int ret = switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(),
 		newRangeImages, deltaRTs, 8);
 	/*if (RetVal_OK != switch_front_behind_volume_parallel_teeth(_parentPtr->get_fusiontrack_handle(),
 		newPointImages, newRTs, 8, scanMesh, pointWeight, validVertexNum, validFaceNum, timeCost))*/
-	if (ret != RetVal_OK)
+	if (ret != 0)
 	{
 		return false;
 	}
 
 	_parentPtr->get_fusionTrackWorker_handle()->enable_reSynchDeltaInfo();
 
-
 	_needSwitch = false;
 	return true;
 }
 
-bool PoseFusionWorke::fusion_scan_backField_waitSwitch()
+bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 {
 	_mtxForUpdata.lock();
-	if (_enableBlackFieldFusion && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
+	if (_enableBackFieldFusion && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
 		//防止在后场融合期间前场删除杂数据，导致前后场切换后数据不一致
 		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(false);
 
 		//降低前场融合的并行核数
 		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
-		int parallelNum = omp_get_max_threads() > 10 ? 4 : 3;
+		//int parallelNum = omp_get_max_threads() > 10 ? 4 : 3;
+		int parallelNum = 3;
 		int frameNum = -1;
 		fastReg_and_deleteNoise(frameNum, parallelNum);
 
-		vector<RangeImageHalf*> allPointImages;
-		vector<RigidMatrix> DeltaRTs;
+		std::vector<RangeImageHalf*> allPointImages;
+		std::vector<RigidMatrix> DeltaRTs;
 		get_frame_and_rt(-1, allPointImages, DeltaRTs);
 
 		int time = 0;
-		if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(),
-			allPointImages, DeltaRTs, parallelNum))
+		if (0 != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages, DeltaRTs, parallelNum))
 		{
 			_mtxForUpdata.unlock();
 			return false;
@@ -278,12 +283,11 @@ bool PoseFusionWorke::fusion_scan_backField_waitSwitch()
 			fastReg_and_deleteNoise(newAddedNum, parallelNum);
 
 			//获取新扫的数据
-			vector<RangeImageHalf*> newRangeImages;
-			vector<RigidMatrix> newDeltaRTs;
+			std::vector<RangeImageHalf*> newRangeImages;
+			std::vector<RigidMatrix> newDeltaRTs;
 			get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
 
-			if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(),
-				newRangeImages, newDeltaRTs, parallelNum))
+			if (0 != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), newRangeImages, newDeltaRTs, parallelNum))
 			{
 				_mtxForUpdata.unlock();
 				return false;
@@ -300,11 +304,11 @@ bool PoseFusionWorke::fusion_scan_backField_waitSwitch()
 		//获取切换完场后的网格
 		int validFaceNum = 0;
 		int validVertexNum = 0;
-		vector<float>* pointWeight = nullptr;
-		Algorithm::AdtMesh* scanMesh = nullptr;
-		vector<int>* vertexAIFlag;
+		std::vector<float>* pointWeight = nullptr;
+		//Algorithm::AdtMesh* scanMesh = nullptr;
+		std::vector<int>* vertexAIFlag = nullptr;
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+			/*scanMesh,*/ pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
 
 
 		//goto 更新fusion线程中的整体点云
@@ -321,40 +325,40 @@ bool PoseFusionWorke::fusion_scan_backField_waitSwitch()
 	}
 }
 
-void PoseFusionWorke::fastReg_and_deleteNoise(int& deleteFrameNum, int parallelNum)
+void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallelNum)
 {
 	{
-		vector<RangeImageHalf*> resourceRangeImages;
+		std::vector<RangeImageHalf*> resourceRangeImages;
 		_parentPtr->get_record_track_result(resourceRangeImages);
 		//_parentPtr->get_pointImagesFromResource_callback()(resourcePointImages);
 		int sizeOldRegFrame = _pRealReg->get_current_deltaRts().size();
-		const vector<RigidMatrix>& deltaRT_new = _pRealReg->get_fast_regNewDeltaRts(resourceRangeImages);
+		const std::vector<RigidMatrix>& deltaRT_new = _pRealReg->get_fast_regNewDeltaRts(resourceRangeImages);
 
 		int faseRegSize = deltaRT_new.size() - sizeOldRegFrame;
 		if (deleteFrameNum >= 0 && faseRegSize >= 0)
 		{
 			deleteFrameNum = faseRegSize;
-			cout << "deleteFrameNum= " << deleteFrameNum << "is modified to fastedSize= " << faseRegSize << endl;
+			//cout << "deleteFrameNum= " << deleteFrameNum << "is modified to fastedSize= " << faseRegSize << endl;
 		}
 	}
 	delete_frame_noisy_points(deleteFrameNum, parallelNum);
 }
 
-bool PoseFusionWorke::delete_frame_noisy_points(int updataFrameNum, int parallelNum)
+bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int parallelNum)
 {
-	vector<RangeImageHalf*> rangeImages;
+	std::vector<RangeImageHalf*> rangeImages;
 	//_parentPtr->get_pointImagesFromResource_callback()(pointImages); //Resource 里的pointImages已经转换到世界坐标系下
 	_parentPtr->get_record_track_result(rangeImages);
 
-	const vector<RigidMatrix>& lastDeltaRTs = _pRealReg->get_last_deltaRts();
+	const std::vector<RigidMatrix>& lastDeltaRTs = _pRealReg->get_last_deltaRts();
 	int startIdx = 0;
 	if (updataFrameNum < 0)
 		startIdx = 0;
 	else
 		startIdx = updataFrameNum > rangeImages.size() ? 0 : (rangeImages.size() - updataFrameNum);
 
-	vector<RangeImageHalf*> RangeImages2DelPoints(rangeImages.begin() + startIdx, rangeImages.end());
-	vector<RigidMatrix> deltaRts;
+	std::vector<RangeImageHalf*> RangeImages2DelPoints(rangeImages.begin() + startIdx, rangeImages.end());
+	std::vector<RigidMatrix> deltaRts;
 	int pointImageSize = rangeImages.size() - startIdx;
 	//RigidMatrix identityRT; identityRT.set_identity();
 	deltaRts.reserve(pointImageSize);
@@ -386,13 +390,14 @@ bool PoseFusionWorke::delete_frame_noisy_points(int updataFrameNum, int parallel
 	return true;
 }
 
-bool PoseFusionWorke::delete_frames_parallel(std::vector<RangeImageHalf*>& oriDataSet, const std::vector<RigidMatrix>& deltaRts,
+bool PoseFusionWorker::delete_frames_parallel(std::vector<RangeImageHalf*>& oriDataSet, const std::vector<RigidMatrix>& deltaRts,
 	int parallelNum, const float disToIso)
 {
 	if (oriDataSet.size() != deltaRts.size())
 	{
 		return false;
 	}
+#if 0
 	auto func = [&](const tbb::blocked_range<size_t>& br)
 		{
 			for (size_t idx = br.begin(); idx < br.end(); ++idx)
@@ -409,18 +414,27 @@ bool PoseFusionWorke::delete_frames_parallel(std::vector<RangeImageHalf*>& oriDa
 		{
 			tbb::parallel_for(tbb::blocked_range<size_t>(0, oriDataSet.size()), func, tbb::auto_partitioner());
 		});
+#else
+	for (int idx = 0; idx < oriDataSet.size(); idx++) {
+		if (oriDataSet[idx]->get_vn() > 0) {
+			if (delete_single_frame_point_teeth(_parentPtr->get_fusiontrack_handle(), *oriDataSet[idx], deltaRts[idx], disToIso) == 0) {
+				oriDataSet[idx]->squeeze(false);
+			}
+		}
+	}
+#endif
 
 	return true;
 }
 
-void PoseFusionWorke::get_frame_and_rt(int framesNum, vector<RangeImageHalf*>& rangeImages, vector<RigidMatrix>& deltaRts)
+void PoseFusionWorker::get_frame_and_rt(int framesNum, std::vector<RangeImageHalf*>& rangeImages, std::vector<RigidMatrix>& deltaRts)
 {
-	vector<RangeImageHalf*> allRangeImages;
+	std::vector<RangeImageHalf*> allRangeImages;
 	//_parentPtr->get_pointImagesFromResource_callback()(allPointImages);
 	_parentPtr->get_record_track_result(allRangeImages);
 
 	int pImagSize = allRangeImages.size();
-	const vector<RigidMatrix>& deltaRTs = _pRealReg->get_current_deltaRts();
+	const std::vector<RigidMatrix>& deltaRTs = _pRealReg->get_current_deltaRts();
 	int startIdx = 0;
 	if (framesNum < 0)
 		startIdx = 0;
@@ -438,13 +452,13 @@ void PoseFusionWorke::get_frame_and_rt(int framesNum, vector<RangeImageHalf*>& r
 	for (; currIdx < pImagSize; ++currIdx)
 	{
 		RigidMatrix rt; rt.set_identity();
-		deltaRts.push_back(move(rt));
+		deltaRts.push_back(std::move(rt));
 	}
 
 }
 
-int PoseFusionWorke::get_frame_number_in_buffer()
+int PoseFusionWorker::get_frame_number_in_buffer()
 {
-	lock_guard<mutex> lockFuard(_mtxForFrameBuffer);
+	std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
 	return _newAddFrameBuffer.size();
 }

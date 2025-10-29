@@ -1,4 +1,5 @@
 #include "RigidMatrix.h"
+#include <Eigen/LU>
 
 void rodrigures(const Eigen::Matrix3d& rot, Eigen::Vector3d& rVec) {
 	const double epsilon = 1e-12;

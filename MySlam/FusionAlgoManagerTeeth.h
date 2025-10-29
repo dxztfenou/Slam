@@ -12,6 +12,8 @@
 #include <vector>
 #include <mutex>
 typedef void* pfusiontrack;
+typedef std::function<void(ptrScanData InputData)> SCAN_SUCCESS_CALLBACK;
+typedef std::function<void(ptrScanData InputData)> SCAN_FAIL_CALLBACK;
 
 class FusionAlgoManagerTeeth
 {
@@ -41,6 +43,13 @@ public:
 	const FusionParameter get_fusionParam() { return _fusionParam; }
 	bool get_scan_result(ScanResultDataTeeth* resultData);
 
+	void set_success_call_back(SCAN_SUCCESS_CALLBACK successCallBack) { _successCallBack = successCallBack; };
+	SCAN_SUCCESS_CALLBACK get_success_callback() { return _successCallBack; }
+	void set_fail_call_back(SCAN_FAIL_CALLBACK failCallBack) { _failCallBack = failCallBack; };
+	SCAN_FAIL_CALLBACK get_fail_callback() { return _failCallBack; }
+
+	SlamBuffer<ScanData>* get_fusion_buffer() { return _fusionBuffer; };
+
 	//从扫描场里更新数据
 	void update_scanMesh(bool isDelIsland);
 	void update_scanCloud();
@@ -63,7 +72,7 @@ private:
 	void pause_scan_i();
 	void restart_scan_i();
 	void stop_scan_i();
-	void updata_scanMesh_i(bool isDelIsland = false);
+	void update_scanMesh_i(bool isDelIsland = false);
 	void update_scanCloud_i();
 
 	bool reset_scan_i();
@@ -89,6 +98,10 @@ private:
 	RealtimeRegistPar _realTimeRegPar;
 	//删除杂数据，孤岛参数
 	DeleteIslandPar _deleteIsLandPar;
+
+	SlamBuffer<ScanData>* _fusionBuffer;
+	SCAN_SUCCESS_CALLBACK _successCallBack = nullptr;
+	SCAN_FAIL_CALLBACK _failCallBack = nullptr;
 
 	///扫描、暂停网格,已经resize
 	std::vector<float> _pointsWeight; //_scanMesh对应的顶点权重，大小与_scanMesh 的大小一致

@@ -1,5 +1,10 @@
 #include "FusionTrackWorker.h"
 #include "FusionAlgoManagerTeeth.h"
+#include "ReturnDataRebuildTeeth.h"
+#include "ReturnDataFusionTeeth.h"
+
+#include "FusionDataTeeth.h"
+#include "FusionTrackInterface.h"
 
 FusionTrackWorker::FusionTrackWorker(void* parentPtr)
 {
@@ -109,9 +114,11 @@ bool FusionTrackWorker::fusion_operator()
 		{
 			//检查拼接是否稳定，这期间的数据不会融入场中
 			RigidMatrix rt;
-			RetVal scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
-			if (scanStable == RetVal_OK)
+			int scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
+			if (scanStable == 0) {
 				_scanStable = true;
+			}
+
 			//数据移交给业务端用于文件映射
 			FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
 			fusionData->set_isNeed(false);
@@ -124,7 +131,7 @@ bool FusionTrackWorker::fusion_operator()
 		//把“后台 TSDF 场”瞬间切换成“前台正在显示/继续融合的场”，消除漂移
 		//检查是否进行前后场切换工作
 		// ———————————————————应用全局位姿优化结果—————————————————————————//
-		if (_parentPtr->get_poseFusionWorker_handle()->check_need_switch() && _parentPtr->get_realTimeRegParam().isRealtimeReg)
+		if (_parentPtr->get_poseFusionWorker_handle()->check_need_switch() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 		{
 			//切换后场
 			bool ret = set_fusionAlgo_pause(true);  //暂停一下融合过程
@@ -152,7 +159,7 @@ bool FusionTrackWorker::fusion_operator()
 			FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
 			//设置好 fusion参数
 			//这里需要打开 fusionData->set_fusion_param();
-			RetVal ret = fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
+			fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
 
 			_nextIsNeed = !_nextIsNeed;
 			_mtxFusion.unlock();
@@ -183,9 +190,9 @@ bool FusionTrackWorker::check_fusionAlgo_Pause()
 bool FusionTrackWorker::set_fusionAlgo_pause(bool isPause)
 {
 	if (isPause) //暂停
-		return (fusion_paralle_pause_teeth(_parentPtr->get_fusiontrack_handle()) == RetVal_OK);   //别处需要封装一个fusion_paralle_pause_teeth
+		return (fusion_paralle_pause_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //别处需要封装一个fusion_paralle_pause_teeth
 	else //开始
-		return (fusion_paralle_start_teeth(_parentPtr->get_fusiontrack_handle()) == RetVal_OK);   //fusion_paralle_start_teeth，它们是和fusion_paralle_start_teeth配合的
+		return (fusion_paralle_start_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //fusion_paralle_start_teeth，它们是和fusion_paralle_start_teeth配合的
 }
 
 bool FusionTrackWorker::release()
@@ -198,7 +205,7 @@ bool FusionTrackWorker::release()
 //临时暂停，填充一个空数据
 void FusionTrackWorker::pause_fusion()
 {
-	std::shared_ptr<ScanData> emptyPtr = EmptyPtr;
+	std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
 	_parentPtr->get_fusion_buffer()->put(emptyPtr);
 }
 
@@ -207,7 +214,7 @@ void FusionTrackWorker::pause_fusion()
 void FusionTrackWorker::end_fusion(bool isWait)
 {
 	if (_isStopped) return;
-	std::shared_ptr<ScanData> emptyPtr = EmptyPtr;
+	std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
 	_toStop = true;
 	_parentPtr->get_fusion_buffer()->put(emptyPtr, false);
 	while (isWait && !_isStopped)
@@ -219,20 +226,18 @@ void FusionTrackWorker::end_fusion(bool isWait)
 	_parentPtr->get_fusion_buffer()->clear();
 }
 
-void FusionTrackWorker::success_fusion_callBack(AdSlam::ptrScanData buildFusionData)
+void FusionTrackWorker::success_fusion_callBack(ptrScanData buildFusionData)
 {
-	if (!buildFusionData)
-	{
+	if (!buildFusionData) {
 		return;
 	}
-	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
 
+	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
 	++_fusionSuccessNum;
 	bool thisIsNeed = fusionData->_isNeed;
 
 	//等待上一帧添加完成
-	while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk())
-	{
+	while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 
@@ -246,11 +251,9 @@ void FusionTrackWorker::success_fusion_callBack(AdSlam::ptrScanData buildFusionD
 	_countConsecutiveTrackFail = 0;
 }
 
-void FusionTrackWorker::fail_fusion_callBack(AdSlam::ptrScanData buildFusionData)
+void FusionTrackWorker::fail_fusion_callBack(ptrScanData buildFusionData)
 {
-	if (!buildFusionData)
-	{
-		cout << "none buildFusionData !!" << endl;
+	if (!buildFusionData) {
 		return;
 	}
 
@@ -259,12 +262,12 @@ void FusionTrackWorker::fail_fusion_callBack(AdSlam::ptrScanData buildFusionData
 	//
 	if ((++_countConsecutiveTrackFail) > 1)
 	{
-		std::queue<AdSlam::ptrScanData> swapQueue;
+		std::queue<ptrScanData> swapQueue;
 		_parentPtr->get_fusion_buffer()->clear(swapQueue);
 
 		while (swapQueue.size())
 		{
-			AdSlam::ptrScanData fusionData = swapQueue.front();
+			ptrScanData fusionData = swapQueue.front();
 			_parentPtr->get_fail_callback()(fusionData);
 			swapQueue.pop();
 		}
@@ -303,7 +306,7 @@ bool FusionTrackWorker::check_lockArea_exist()
 
 // “融合线程把刚算完的一帧交给后场” 的总调度函数：
 //决定要不要进优化池、要不要更新 UI 增量、怎么回调业务端，并处理特征拼接/锁定区域/跳帧等全部边角情况。
-void FusionTrackWorker::add_frame_after_fusion(AdSlam::ptrScanData buildFusionData,
+void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 	bool isSucccess)
 {
 	if (buildFusionData)
@@ -342,11 +345,10 @@ void FusionTrackWorker::add_frame_after_fusion(AdSlam::ptrScanData buildFusionDa
 			if (_isLastFrameFeatureAlignSuccess && fusionSuccess)
 				fusionSuccess = false;
 
-			_parentPtr->get_mapSuccessResultData_callback()(_fusionDeltaMeshInfo, returnDataRebuild->get_PointImage_ptr(), returnDataFusion->_currentFramRT);
+			_parentPtr->get_mapSuccessResultData_callback()(nullptr, returnDataRebuild->get_PointImage_ptr(), returnDataFusion->_currentFramRT);
 
 			if (currentFrameFusionSuccess && isValidFrameWhenLockData)
 			{
-				time.reset();
 				_parentPtr->get_poseFusionWorker_handle()->add_frame_to_group(buildFusionData, fusionSuccess);
 				//数据移交给业务端用于文件映射
 				_parentPtr->get_success_callback()(buildFusionData);
@@ -357,7 +359,7 @@ void FusionTrackWorker::add_frame_after_fusion(AdSlam::ptrScanData buildFusionDa
 			if (isSucccess)
 			{
 				//mapFusionResult(SUCCESS);
-				_parentPtr->get_mapSuccessResultData_callback()(_fusionDeltaMeshInfo, returnDataRebuild->get_PointImage_ptr(), returnDataFusion->_currentFramRT);
+				_parentPtr->get_mapSuccessResultData_callback()(nullptr, returnDataRebuild->get_PointImage_ptr(), returnDataFusion->_currentFramRT);
 				//数据移交给业务端用于文件映射
 				_parentPtr->get_success_callback()(buildFusionData);
 			}
@@ -387,11 +389,16 @@ void FusionTrackWorker::add_frame_after_fusion(AdSlam::ptrScanData buildFusionDa
 	 {
 		 return false;
 	 }
-	 int wholeCloudValidPtNum;
+	 int wholeCloudValidPtNum = 0;
 	 //scanCloud = get_show_cloud_mesh(pFusionTrackHandle, wholeCloudValidPtNum);
 	 scanCloud.resize_vn(wholeCloudValidPtNum);
 	 return true;
  }
+
+bool FusionTrackWorker::get_scan_mesh(void*, std::vector<float>& pointsWeight, bool isDelIsland)
+{
+	return true;
+}
 
 // 即时获取当前融合好的网格模型
 // bool FusionTrackWorker::get_scan_mesh(BaseTriMesh& scanMesh, vector<float>& pointsWeight, bool isDelIsland)
@@ -410,13 +417,12 @@ void FusionTrackWorker::add_frame_after_fusion(AdSlam::ptrScanData buildFusionDa
 //把 _bReSynchDeltaInfo 置为 true，告诉系统 “下一次成功融合后，请把全部顶点/面片当成新增发出去”。
 void FusionTrackWorker::enable_reSynchDeltaInfo()
 {
-	lock_guard<mutex>lockGuard(_mtxFusion);
+	std::lock_guard<std::mutex> lockGuard(_mtxFusion);
 	_bReSynchDeltaInfo = true;
 }
 
 bool FusionTrackWorker::reset_ReFusion()
 {
-	_fusionDeltaMeshInfo.clear();
 	_bReSynchDeltaInfo = true;
 	_fusionSuccessNum = 0;
 	_fusionFailedNum = 0;
@@ -429,16 +435,17 @@ bool FusionTrackWorker::reset_ReFusion()
 //设置去除孤岛，先留着，以后定义功能，这里只是设置参数
 void FusionTrackWorker::set_whether_delete_island(bool isDelIsland)
 {
-	lock_guard<mutex> lockGuard(_mtxFusion);
+	std::lock_guard<std::mutex > lockGuard(_mtxFusion);
 	_isDelIsland = isDelIsland;
 
-	if (isDelIsland)
+	if (isDelIsland) {
 		set_frequency_of_delete_island_teeth(
 			_parentPtr->get_fusiontrack_handle(), _parentPtr->get_deleteIsLandParam().showDataDeleteIslandFreq);
-	else
+	}
+	else {
 		set_frequency_of_delete_island_teeth(_parentPtr->get_fusiontrack_handle(), 0);
+	}
 }
-
 
 //**“把当前 TSDF 全场网格抽出来给业务端显示/保存”的底层接口**——一次性拿到顶点、面片、顶点权重，并可选择是否删除孤岛。
 // bool FusionTrackWorker::get_scan_mesh_from_field(scanMesh, vector<float>& pointsWeight, bool isDelIsland)

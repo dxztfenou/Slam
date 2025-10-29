@@ -291,8 +291,9 @@ void FusionAlgoManagerTeeth::stop_scan_i()
 	}
 }
 
-void FusionAlgoManagerTeeth::updata_scanMesh_i(bool isDelIsland)
+void FusionAlgoManagerTeeth::update_scanMesh_i(bool isDelIsland)
 {
+	_fusionTrackWorker->get_scan_mesh(nullptr, _pointsWeight, isDelIsland);
 }
 
 void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt)
@@ -375,7 +376,6 @@ void FusionAlgoManagerTeeth::update_scanCloud_i()
 
 bool FusionAlgoManagerTeeth::reset_scan_i()
 {
-	//清理中间结果
 	_scanCloud.clear();
 
 	for (auto p : _rangeImgs) {
@@ -397,12 +397,9 @@ std::vector<Eigen::Vector3f> FusionAlgoManagerTeeth::refine_ScanMesh_i(bool dele
 {
 
 	if (deleteBuccalLingual) {
-		//先空着
 	}
 
-	if (deleteIsland)
-	{
-		//先空着
+	if (deleteIsland) {
 	}
 
 	return std::vector<Eigen::Vector3f>();

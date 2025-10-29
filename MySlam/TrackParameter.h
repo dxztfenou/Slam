@@ -26,9 +26,9 @@ public:
 	int particleTrackPtAfterSample = 1500;	//粒子滤波目标点数
 	Eigen::Vector3i particleCubeDistribution;	//粒子滤波分布
 	bool			particleEllipsoid;		// 粒子播撒范围是否为椭球形。false为立方体
-	float			particleTrackCorrDelRate = 0.8;
-	float			planeRateForTrack = 0.3;
-	float			planeRateForFeatureAlign = 0.6;
+	float			particleTrackCorrDelRate = 0.8f;
+	float			planeRateForTrack = 0.3f;
+	float			planeRateForFeatureAlign = 0.6f;
 	bool            use_cuda = false;       // 跟踪融合是否使用GPU
 	bool            raycast_sample = false; // 开启跳帧策略时，raycast要不要也参与
 };
