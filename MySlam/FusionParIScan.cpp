@@ -1,4 +1,4 @@
-#include "FusionParIScan.h"
+﻿#include "FusionParIScan.h"
 
 #include "FusionAlgoManagerTeeth.h"
 

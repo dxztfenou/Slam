@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "RigidMatrix.h"
 #include "Cloud.h"
 #include "ScanResultData.h"
@@ -19,9 +19,9 @@ public:
 
 protected:
     std::vector<ScanResultData::resultType> _mGetResultList;
-    const std::vector<float>* _pointsWeight;            //_scanMesh¶ÔÓ¦µÄ¶¥µãÈ¨ÖØ£¬´óĞ¡Óë_scanMesh µÄ´óĞ¡Ò»ÖÂ
-    const Cloud* _scanCloud;                            //É¨ÃèÔİÍ£»ò½áÊøºóµÄµãÔÆ
-    const std::vector<RigidMatrix>* _deltaRtOfRealReg;    //É¨Ãè½øĞĞÊ±ÊµÊ±ÓÅ»¯ºóµÄdeltaRt
-    int validNumPoints;                                    //Íø¸ñÓĞĞ§µãÊı
-    int validNumFaces;                                    //Íø¸ñÓĞĞ§ÃæÆ¬Êı
+    const std::vector<float>* _pointsWeight;            //_scanMeshå¯¹åº”çš„é¡¶ç‚¹æƒé‡ï¼Œå¤§å°ä¸_scanMesh çš„å¤§å°ä¸€è‡´
+    const Cloud* _scanCloud;                            //æ‰«ææš‚åœæˆ–ç»“æŸåçš„ç‚¹äº‘
+    const std::vector<RigidMatrix>* _deltaRtOfRealReg;    //æ‰«æè¿›è¡Œæ—¶å®æ—¶ä¼˜åŒ–åçš„deltaRt
+    int validNumPoints;                                    //ç½‘æ ¼æœ‰æ•ˆç‚¹æ•°
+    int validNumFaces;                                    //ç½‘æ ¼æœ‰æ•ˆé¢ç‰‡æ•°
 };

@@ -1,4 +1,4 @@
-#include "FusionParameter.h"
+﻿#include "FusionParameter.h"
 #include <thread>
 
 FusionParameter::FusionParameter()

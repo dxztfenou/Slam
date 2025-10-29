@@ -1,4 +1,4 @@
-#include "RangeImageHalf.h"
+﻿#include "RangeImageHalf.h"
 
 void RangeImageHalf::set_rigidMatrix(RigidMatrix rt)
 {

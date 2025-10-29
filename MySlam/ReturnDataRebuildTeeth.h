@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "ReturnDataRebuild.h"
 #include "PointImage.hpp"
 #include "CloudWithWeight.hpp"
@@ -40,12 +40,12 @@ public:
     void set_ai_mask(const std::vector<unsigned char>& aiMask) { _aiMask = aiMask; }
 
 private:
-    PointImage* _p3dFusion;///<µ±Ç°Ö¡¾ùÔÈ²åÖµÊý¾Ý£¬ÓÃÓÚ¸ú×Ù
-    CloudWithWeight* _p3d;///<µ±Ç°Ö¡ÏßÊý¾Ý£¬ÓÃÓÚ×îÖÕÈÚºÏ
-    int _timeCost;    ///<µ±Ç°Ö¡ÖØ½¨ºÄÊ±    
-    Eigen::Vector4i _imageRange; ///<Í¼Ïñ²Ã¼ô±ß¿òºÍÍ¼Ïñ×ø±êÏµÍ³Ò»Ö®ºóÇó½»Ö®ºóµÄÓÐÐ§ÇøÓò
-    int _picId;///<Í¼Æ¬ID        
-    int _lastErrMsg;    ///<ÖØ½¨´íÎóÀàÐÍ
-    unsigned char* _texImage;///<°´ÕÕÈýÍ¨µÀ£¨bgr£©×éºÏ³ÉÒ»ÕÅÍ¼
-    std::vector<unsigned char> _aiMask;///<AIÊ¶±ðµÄÓÐÐ§ÇøÓò
+    PointImage* _p3dFusion;///<å½“å‰å¸§å‡åŒ€æ’å€¼æ•°æ®ï¼Œç”¨äºŽè·Ÿè¸ª
+    CloudWithWeight* _p3d;///<å½“å‰å¸§çº¿æ•°æ®ï¼Œç”¨äºŽæœ€ç»ˆèžåˆ
+    int _timeCost;    ///<å½“å‰å¸§é‡å»ºè€—æ—¶    
+    Eigen::Vector4i _imageRange; ///<å›¾åƒè£å‰ªè¾¹æ¡†å’Œå›¾åƒåæ ‡ç³»ç»Ÿä¸€ä¹‹åŽæ±‚äº¤ä¹‹åŽçš„æœ‰æ•ˆåŒºåŸŸ
+    int _picId;///<å›¾ç‰‡ID        
+    int _lastErrMsg;    ///<é‡å»ºé”™è¯¯ç±»åž‹
+    unsigned char* _texImage;///<æŒ‰ç…§ä¸‰é€šé“ï¼ˆbgrï¼‰ç»„åˆæˆä¸€å¼ å›¾
+    std::vector<unsigned char> _aiMask;///<AIè¯†åˆ«çš„æœ‰æ•ˆåŒºåŸŸ
 };

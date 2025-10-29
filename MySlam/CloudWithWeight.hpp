@@ -1,9 +1,9 @@
-#pragma once
+ï»¿#pragma once
 #include "Cloud.h"
 class CloudWithWeight : public Cloud
 {
 public:
-    ///////////////////////////////////////////////////////¹¹Ôìº¯ÊıºÍÎö¹¹º¯Êı 
+    ///////////////////////////////////////////////////////æ„é€ å‡½æ•°å’Œææ„å‡½æ•° 
     inline CloudWithWeight();
     inline explicit CloudWithWeight(const std::vector<Eigen::Vector3f>& vCoords);
     inline virtual ~CloudWithWeight() = default;
@@ -19,12 +19,12 @@ public:
     inline virtual void reserve_vn(size_t num);
     inline virtual void resize_vn(size_t num);
 
-    ///µ÷ÓÃ¸Ãº¯Êı£¬¶¥µãµÄ±¸Ñ¡×´Ì¬»áÈ«²¿¹Ø±Õ
+    ///è°ƒç”¨è¯¥å‡½æ•°ï¼Œé¡¶ç‚¹çš„å¤‡é€‰çŠ¶æ€ä¼šå…¨éƒ¨å…³é—­
     inline virtual void set_vCoords(const std::vector<Eigen::Vector3f>& vCoords);
     inline virtual void set_vCoords(std::vector<Eigen::Vector3f>&& vCoords);
     inline virtual size_t add_vCoord(const Eigen::Vector3f& vCoord);
 
-    //////////////////////////////////////////////////////////¿ÉÑ¡×é¼ş
+    //////////////////////////////////////////////////////////å¯é€‰ç»„ä»¶
     inline void enable_vWeight();
     inline void disable_vWeight();
     inline bool is_enable_vWeight() const;
@@ -36,18 +36,18 @@ public:
     inline void set_vWeights(const std::vector<float>& vWeights);
 
 
-    ///////////////////////////////////////////////////////////////////ÄÚ´æ¹ÜÀí
-    ///Çå¿ÕÄÚ´æ
+    ///////////////////////////////////////////////////////////////////å†…å­˜ç®¡ç†
+    ///æ¸…ç©ºå†…å­˜
     inline virtual void clear() { assert(false); };
-    ///°ÑÉ¾³ıµÄÊı¾İ¿Õ¼äÊÍ·Å³öÀ´
+    ///æŠŠåˆ é™¤çš„æ•°æ®ç©ºé—´é‡Šæ”¾å‡ºæ¥
     inline virtual void squeeze(bool disable_flag = true) { assert(false); };
 
 
 
 protected:
-    //¿ÉÑ¡×é¼ş
+    //å¯é€‰ç»„ä»¶
     bool _hasVWeight;
-    std::vector<float> _vWeights;   //¶¥µãµÄÈ¨ÖØ
+    std::vector<float> _vWeights;   //é¡¶ç‚¹çš„æƒé‡
 };
 
 inline CloudWithWeight::CloudWithWeight()

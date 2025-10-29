@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include <vector>
 #include "PointImage.hpp"
 class LoadDataTeeth
@@ -8,8 +8,8 @@ public:
     ~LoadDataTeeth();
 
 public:
-    bool isClearField;//¼ÓÔØÊı¾İÊÇ·ñÇåÀíÔ­Ê¼³¡
+    bool isClearField;//åŠ è½½æ•°æ®æ˜¯å¦æ¸…ç†åŸå§‹åœº
     const std::vector<PointImage*>* _loadFrames;
     const std::vector<RigidMatrix>* _frameRt;
-    std::vector<int> needDeltFrameId;//¼ÓÔØºóĞèÒªÉ¾³ıµÄµ¥Ö¡id
+    std::vector<int> needDeltFrameId;//åŠ è½½åéœ€è¦åˆ é™¤çš„å•å¸§id
 };

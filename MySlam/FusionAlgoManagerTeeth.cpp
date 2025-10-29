@@ -1,4 +1,4 @@
-#include "FusionAlgoManagerTeeth.h"
+ï»¿#include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
 #include "RangeImageHalf.h"
 #include <functional>
@@ -50,10 +50,10 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
     _fusionParam = pFusionParam->get_fusion_param();
     _trackParam = pFusionParam->get_track_param();
 
-    //´´½¨Ëã·¨¿â¾ä±ú
+    //åˆ›å»ºç®—æ³•åº“å¥æŸ„
     _pFusionTrack = fusion_and_track_ini_teeth(_commonParam, _trackParam, _fusionParam);
 
-    //ÉèÖÃËã·¨»Øµ÷
+    //è®¾ç½®ç®—æ³•å›è°ƒ
     set_fusion_success_call_back_teeth(_pFusionTrack,
         bind(&FusionTrackWorker::success_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
 
@@ -124,7 +124,7 @@ void FusionAlgoManagerTeeth::fusion_start()
 
     std::lock_guard<std::mutex> lockGuard(_mtxForReq);
 
-    //¼ì²é×´Ì¬
+    //æ£€æŸ¥çŠ¶æ€
     if (!is_algorithim_initialized()) {
         return;
     }
@@ -134,7 +134,7 @@ void FusionAlgoManagerTeeth::fusion_start()
 
     _fusionBuffer->ini(5);
 
-    //¿ªÊ¼Ê±£¬ĞèÒªÅĞ¶ÏÊÇ·ñÓĞËø¶¨ÇøÓò£¬Èç¹ûÓĞ£¬É¨ÃèÆÚ¼ä½ûÖ¹Ç°ºó³¡ÇĞ»»
+    //å¼€å§‹æ—¶ï¼Œéœ€è¦åˆ¤æ–­æ˜¯å¦æœ‰é”å®šåŒºåŸŸï¼Œå¦‚æœæœ‰ï¼Œæ‰«ææœŸé—´ç¦æ­¢å‰ååœºåˆ‡æ¢
     _poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
     _addFrameWorker->set_stop(false);
 

@@ -1,4 +1,4 @@
-#include "CameraInParam.h"
+ï»¿#include "CameraInParam.h"
 
 CameraInParam::CameraInParam()
 {
@@ -59,7 +59,7 @@ inline void CameraInParam::depth_to_point(const float depth, const Eigen::Vector
 
 inline void CameraInParam::depth_to_point(const double depth, const Eigen::Vector2d& pixId, Eigen::Vector3d& point) const
 {
-    point(0) = (depth * (pixId(0) - double(_cx)) / double(_fx));  // ĞŞ¸ÄÃüÃû¿Õ¼ä
+    point(0) = (depth * (pixId(0) - double(_cx)) / double(_fx));  // ä¿®æ”¹å‘½åç©ºé—´
     point(1) = (depth * (pixId(1) - double(_cy)) / double(_fy));
     point(2) = (depth);
 }

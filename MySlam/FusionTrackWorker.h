@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "ScanData.h"
 #include "Cloud.h"
 #include <mutex>
@@ -28,14 +28,14 @@ public:
     void add_frame_after_fusion(ptrScanData buildFusionData, bool isSucccess);
 
     bool get_scan_cloud(Cloud& scanCloud);
-    //´Ó³¡ÖĞ»ñµÃÍø¸ñ£¬ÏÔÊ¾
+    //ä»åœºä¸­è·å¾—ç½‘æ ¼ï¼Œæ˜¾ç¤º
     //bool get_scan_mesh(scanMesh, std::vector<float>& pointsWeight, bool isDelIsland);
     bool get_scan_mesh(void*, std::vector<float>& pointsWeight, bool isDelIsland);
 
-    //ÉèÖÃ½«ÔöÁ¿Íø¸ñĞÅÏ¢ÇåÀíºó´ÓÎŞ¿ªÊ¼
+    //è®¾ç½®å°†å¢é‡ç½‘æ ¼ä¿¡æ¯æ¸…ç†åä»æ— å¼€å§‹
     void enable_reSynchDeltaInfo();
 
-    //ÖØĞÂ³õÊ¼»¯³¡£¬²»Ö§³ÖÉ¨Ãè×´Ì¬ÏÂÇå³¡
+    //é‡æ–°åˆå§‹åŒ–åœºï¼Œä¸æ”¯æŒæ‰«æçŠ¶æ€ä¸‹æ¸…åœº
     bool reset_ReFusion();
 
     void set_whether_delete_island(bool isDelIsland);
@@ -47,58 +47,58 @@ public:
     bool check_lockArea_exist();
 
 private:
-    //³õÊ¼»¯É¨Ãè×´Ì¬
+    //åˆå§‹åŒ–æ‰«æçŠ¶æ€
     void initialize();
-    //¼ì²é²¢ĞĞÆ´½ÓËã·¨ÊÇ·ñÎªÔİÍ£×´Ì¬
+    //æ£€æŸ¥å¹¶è¡Œæ‹¼æ¥ç®—æ³•æ˜¯å¦ä¸ºæš‚åœçŠ¶æ€
     bool check_fusionAlgo_Pause();
-    //ÉèÖÃÆ´½ÓËã·¨ÔİÍ£»ò¿ªÊ¼
+    //è®¾ç½®æ‹¼æ¥ç®—æ³•æš‚åœæˆ–å¼€å§‹
     bool set_fusionAlgo_pause(bool isPause);
-    //squeeze = ¡°Ñ¹ËõÖØ½¨¡±È«³¡Íø¸ñ²¢ÖØĞÂ±àºÅ£¬×öÍêºóÔöÁ¿ĞÅÏ¢È«·Ï£¬±ØĞëÁ¢ flag ¸æËßËã·¨£ºÏÂ´Î°ÑÕû·İÍø¸ñµ±ĞÂÔö·¢³öÈ¥¡£
-    //´ÓÈÚºÏ³¡ÖĞ»ñµÃÍø¸ñ£¬Íø¸ñÃ»ÓĞSqueeze
+    //squeeze = â€œå‹ç¼©é‡å»ºâ€å…¨åœºç½‘æ ¼å¹¶é‡æ–°ç¼–å·ï¼Œåšå®Œåå¢é‡ä¿¡æ¯å…¨åºŸï¼Œå¿…é¡»ç«‹ flag å‘Šè¯‰ç®—æ³•ï¼šä¸‹æ¬¡æŠŠæ•´ä»½ç½‘æ ¼å½“æ–°å¢å‘å‡ºå»ã€‚
+    //ä»èåˆåœºä¸­è·å¾—ç½‘æ ¼ï¼Œç½‘æ ¼æ²¡æœ‰Squeeze
     //bool get_scan_mesh_from_field(scanMesh, std::vector<float>& pointsWeight, bool isDelIsland);
 private:
     bool _isIni;
 
-    FusionAlgoManagerTeeth* _parentPtr;  //Ò»¸ö¹ÜÀíËã·¨µÄÖ¸Õë£¬Êı¾İ£¬¾ä±úµÈ¶¼ÔÚÀïÃæÕÒ
+    FusionAlgoManagerTeeth* _parentPtr;  //ä¸€ä¸ªç®¡ç†ç®—æ³•çš„æŒ‡é’ˆï¼Œæ•°æ®ï¼Œå¥æŸ„ç­‰éƒ½åœ¨é‡Œé¢æ‰¾
 
 
-    //fusion ³É¹¦µÄÊıÄ¿
+    //fusion æˆåŠŸçš„æ•°ç›®
     int _fusionSuccessNum;
-    //fusion Ê§°ÜµÄÊıÄ¿
+    //fusion å¤±è´¥çš„æ•°ç›®
     int _fusionFailedNum;
-    //addFrame ³É¹¦µÄÊıÄ¿
+    //addFrame æˆåŠŸçš„æ•°ç›®
     int _addFrameNum;
 
-    //squeeze = ¡°Ñ¹ËõÖØ½¨¡±È«³¡Íø¸ñ²¢ÖØĞÂ±àºÅ£¬×öÍêºóÔöÁ¿ĞÅÏ¢È«·Ï£¬±ØĞëÁ¢ flag ¸æËßËã·¨£ºÏÂ´Î°ÑÕû·İÍø¸ñµ±ĞÂÔö·¢³öÈ¥¡£
-    //ÔöÁ¿Íø¸ñÊÇ·ñÖØĞÂ¿ªÊ¼µÄ±êÖ¾Î»¡£squeezeºó¸Ã±êÖ¾Î»±ØĞëÖÃÎªtrue£¬ÒòÎªsqueezeºóÍø¸ñµÄÓë³¡ÀïµÄÍø¸ñ²»Ò»ÖÂÁË
+    //squeeze = â€œå‹ç¼©é‡å»ºâ€å…¨åœºç½‘æ ¼å¹¶é‡æ–°ç¼–å·ï¼Œåšå®Œåå¢é‡ä¿¡æ¯å…¨åºŸï¼Œå¿…é¡»ç«‹ flag å‘Šè¯‰ç®—æ³•ï¼šä¸‹æ¬¡æŠŠæ•´ä»½ç½‘æ ¼å½“æ–°å¢å‘å‡ºå»ã€‚
+    //å¢é‡ç½‘æ ¼æ˜¯å¦é‡æ–°å¼€å§‹çš„æ ‡å¿—ä½ã€‚squeezeåè¯¥æ ‡å¿—ä½å¿…é¡»ç½®ä¸ºtrueï¼Œå› ä¸ºsqueezeåç½‘æ ¼çš„ä¸åœºé‡Œçš„ç½‘æ ¼ä¸ä¸€è‡´äº†
     bool _bReSynchDeltaInfo;
 
-    //struct AdSlam::FusionDeltaMeshInfo _fusionDeltaMeshInfo;   //ĞèÒª¶¨ÒåÒ»ÏÂ£¬ÔöÁ¿Íø¸ñĞÅÏ¢£¬ÔİÊ±×¢ÊÍ
+    //struct AdSlam::FusionDeltaMeshInfo _fusionDeltaMeshInfo;   //éœ€è¦å®šä¹‰ä¸€ä¸‹ï¼Œå¢é‡ç½‘æ ¼ä¿¡æ¯ï¼Œæš‚æ—¶æ³¨é‡Š
 
-    //¿ØÖÆÊÇ·ñÔÚ³éÍø¸ñÊ±É¾¹Âµº
+    //æ§åˆ¶æ˜¯å¦åœ¨æŠ½ç½‘æ ¼æ—¶åˆ å­¤å²›
     bool _isDelIsland;
 
-    //fusion Ïß³ÌÒªÍ£Ö¹µÄ±êÖ¾Î»
+    //fusion çº¿ç¨‹è¦åœæ­¢çš„æ ‡å¿—ä½
     bool _toStop;
-    //fusion Ïß³ÌÊÇ·ñÍ£Ö¹µÄ±êÖ¾Î»
+    //fusion çº¿ç¨‹æ˜¯å¦åœæ­¢çš„æ ‡å¿—ä½
     bool _isStopped;
-    //fusion Ïß³ÌÊÇ·ñÔİÍ£µÄ±êÖ¾Î»
+    //fusion çº¿ç¨‹æ˜¯å¦æš‚åœçš„æ ‡å¿—ä½
     bool _isPaused;
-    //ÊÇ·ñÓĞËø¶¨ÇøÓò
+    //æ˜¯å¦æœ‰é”å®šåŒºåŸŸ
     bool _isExistLock;
 
-    //±ê¼ÇÉ¨ÃèÊÇ·ñÎÈ¶¨£¬¿ÉÒÔ¿ªÊ¼ÕıÊ½É¨Ãè
+    //æ ‡è®°æ‰«ææ˜¯å¦ç¨³å®šï¼Œå¯ä»¥å¼€å§‹æ­£å¼æ‰«æ
     bool _scanStable;
 
-    //±ê¼ÇÈÚºÏµÄÏÂÒ»Ö¡ÊÇ·ñ²ÎÓëÈÚºÏ
+    //æ ‡è®°èåˆçš„ä¸‹ä¸€å¸§æ˜¯å¦å‚ä¸èåˆ
     bool _nextIsNeed;
 
-    //±ê¼ÇÉÏÒ»Ö¡ÊÇ·ñÎªÌØÕ÷Æ´½Ó³É¹¦
+    //æ ‡è®°ä¸Šä¸€å¸§æ˜¯å¦ä¸ºç‰¹å¾æ‹¼æ¥æˆåŠŸ
     bool _isLastFrameFeatureAlignSuccess;
 
     ////locker for the process to get mesh from the field
     std::mutex _mtxFusion;
 
-    //<Á¬ĞøÆ´½ÓÊ§°ÜµÄ´ÎÊı
+    //<è¿ç»­æ‹¼æ¥å¤±è´¥çš„æ¬¡æ•°
     int _countConsecutiveTrackFail;
 };

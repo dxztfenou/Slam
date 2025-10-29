@@ -1,16 +1,16 @@
-#pragma once
+ï»¿#pragma once
 struct ContinuousRegistrationOption
 {
-    double combineDistance = 0.02;      //< ·Ö×é¼ä¾à£¬½¨ÒéÊ¹ÓÃÄ¬ÈÏÖµ¡£´ýÊµ¼Ê²âÊÔºóÐÞ¸ÄÄ¬ÈÏÖµ
-    bool threadSafe = false;            //< ÊÇ·ñÌá¹©¶àÏß³Ì·ÃÎÊ±£»¤¡£true»áÓ°ÏìÐÔÄÜ
-    int simpleRate = 4;                 //< ¼ò»¯±ÈÀý
-    double updateDis = 0.3;             //< ¶¨Î»Îó²îÌáÊ¾¸üÐÂãÐÖµ£¬¸Ä²ÎÊýÔ½Ð¡£¬Ô½ÈÝÒ×ÌáÊ¾¸üÐÂ¡£
-    unsigned int leastUpdateThre = 100;     //< ¶àÉÙ´ÎÒÔÄÚ²»ÔÙÖØ¸´ÌáÊ¾¸üÐÂ£¬µ÷ÓÃdone_update()»áÖØÖÃ
-    unsigned int maxUpdateThre = 500;       //< Ã¿³¬¹ýÕâ¸ö´ÎÊýÒ»¶¨»áÌáÊ¾¸üÐÂ£¬µ÷ÓÃdone_update()»áÖØÖÃ
-    bool isIntraoral = false;               //< ÊÇ·ñ¿ÚÄÚ»·¾³¡£¿ÚÄÚÔëÉù¶à£¬ºóÌ¨»á¾¡¿ÉÄÜ×÷ÓÅ»¯
-    bool reduceShift = true;                //< ÊÇ·ñ½µµÍÈ«¾Ö¶¶¶¯¡£¿ªÆôºó£¬µÚ0Ö¡½«²»ÊÇµ¥Î»¾ØÕó
-    bool useGInfo = false;                      //< ÊÇ·ñ¶Ô¹Ø¼ü½øÐÐ·Ö×é¡£¾É°æ±¾Ã»ÓÐ
-    bool selectFirstIfFramesTooMuch = true;     //< Ö¡Êý¹ý¶àÊ±£¬ÓÅ»¯Á÷³Ì£¬ÏÈÑ¡¹Ø¼üÖ¡¡£
+    double combineDistance = 0.02;      //< åˆ†ç»„é—´è·ï¼Œå»ºè®®ä½¿ç”¨é»˜è®¤å€¼ã€‚å¾…å®žé™…æµ‹è¯•åŽä¿®æ”¹é»˜è®¤å€¼
+    bool threadSafe = false;            //< æ˜¯å¦æä¾›å¤šçº¿ç¨‹è®¿é—®ä¿æŠ¤ã€‚trueä¼šå½±å“æ€§èƒ½
+    int simpleRate = 4;                 //< ç®€åŒ–æ¯”ä¾‹
+    double updateDis = 0.3;             //< å®šä½è¯¯å·®æç¤ºæ›´æ–°é˜ˆå€¼ï¼Œæ”¹å‚æ•°è¶Šå°ï¼Œè¶Šå®¹æ˜“æç¤ºæ›´æ–°ã€‚
+    unsigned int leastUpdateThre = 100;     //< å¤šå°‘æ¬¡ä»¥å†…ä¸å†é‡å¤æç¤ºæ›´æ–°ï¼Œè°ƒç”¨done_update()ä¼šé‡ç½®
+    unsigned int maxUpdateThre = 500;       //< æ¯è¶…è¿‡è¿™ä¸ªæ¬¡æ•°ä¸€å®šä¼šæç¤ºæ›´æ–°ï¼Œè°ƒç”¨done_update()ä¼šé‡ç½®
+    bool isIntraoral = false;               //< æ˜¯å¦å£å†…çŽ¯å¢ƒã€‚å£å†…å™ªå£°å¤šï¼ŒåŽå°ä¼šå°½å¯èƒ½ä½œä¼˜åŒ–
+    bool reduceShift = true;                //< æ˜¯å¦é™ä½Žå…¨å±€æŠ–åŠ¨ã€‚å¼€å¯åŽï¼Œç¬¬0å¸§å°†ä¸æ˜¯å•ä½çŸ©é˜µ
+    bool useGInfo = false;                      //< æ˜¯å¦å¯¹å…³é”®è¿›è¡Œåˆ†ç»„ã€‚æ—§ç‰ˆæœ¬æ²¡æœ‰
+    bool selectFirstIfFramesTooMuch = true;     //< å¸§æ•°è¿‡å¤šæ—¶ï¼Œä¼˜åŒ–æµç¨‹ï¼Œå…ˆé€‰å…³é”®å¸§ã€‚
 
     static ContinuousRegistrationOption Default() { return ContinuousRegistrationOption(); }
 };

@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "RigidMatrix.h"
 #include <Eigen/Core>
 #include <vector>
@@ -56,12 +56,12 @@ public:
     virtual void resize_vn(size_t num);
     //virtual void shrink_to_fit_vn();
 
-    ///µ÷ÓÃ¸Ãº¯Êı£¬¶¥µãµÄ±¸Ñ¡×´Ì¬»áÈ«²¿¹Ø±Õ
+    ///è°ƒç”¨è¯¥å‡½æ•°ï¼Œé¡¶ç‚¹çš„å¤‡é€‰çŠ¶æ€ä¼šå…¨éƒ¨å…³é—­
     virtual void set_vCoords(const std::vector<Eigen::Vector3f>& vCoords);
     virtual void set_vCoords(std::vector<Eigen::Vector3f>&& vCoords);
     virtual size_t add_vCoord(const Eigen::Vector3f& vCoord);
 
-    //////////////////////////////////////////////////////////¿ÉÑ¡×é¼ş
+    //////////////////////////////////////////////////////////å¯é€‰ç»„ä»¶
     void enable_vColor();
     void disable_vColor();
     bool is_enable_vColor() const;
@@ -96,36 +96,36 @@ public:
     int set_vFlags(const std::vector<VertexFlag>& vFlags);
     int set_vFlags(std::vector<VertexFlag>&& vFlags);
 
-    ///enable_vFlagºóvDeleted²ÅÓĞĞ§. Èç¹ûdisable_vFlag,Ôò·µ»Øfalse
+    ///enable_vFlagåvDeletedæ‰æœ‰æ•ˆ. å¦‚æœdisable_vFlag,åˆ™è¿”å›false
     bool get_vDeleted(size_t id) const;
-    ///enable_vFlagºóvDeleted²ÅÓĞĞ§
+    ///enable_vFlagåvDeletedæ‰æœ‰æ•ˆ
     void set_vDeleted(size_t id, bool flag);
 
-    ///////////////////////////////////////////////////////////////////ÄÚ´æ¹ÜÀí
-    ///Çå¿ÕÄÚ´æ
+    ///////////////////////////////////////////////////////////////////å†…å­˜ç®¡ç†
+    ///æ¸…ç©ºå†…å­˜
     virtual void clear();
-    ///°ÑÉ¾³ıµÄÊı¾İ¿Õ¼äÊÍ·Å³öÀ´
-    virtual void squeeze(bool disable_flag = true);      //´ı¶¨Òå
-    // ¸ù¾İµ±Ç°µãÉ¾³ı×´Ì¬½ôËõ *µã*ID¶ÔÓ¦vector£¬ĞèÒªÔÚsqueezeÇ°µ÷ÓÃ
-    // Èç¹ûcloudÃ»ÓĞvFlag£¬Ôò²»»á¶Ôvector×öÈÎºÎ²Ù×÷
+    ///æŠŠåˆ é™¤çš„æ•°æ®ç©ºé—´é‡Šæ”¾å‡ºæ¥
+    virtual void squeeze(bool disable_flag = true);      //å¾…å®šä¹‰
+    // æ ¹æ®å½“å‰ç‚¹åˆ é™¤çŠ¶æ€ç´§ç¼© *ç‚¹*IDå¯¹åº”vectorï¼Œéœ€è¦åœ¨squeezeå‰è°ƒç”¨
+    // å¦‚æœcloudæ²¡æœ‰vFlagï¼Œåˆ™ä¸ä¼šå¯¹vectoråšä»»ä½•æ“ä½œ
     template<typename T>
     void squeeze_vector(std::vector<T>& vec) const;
 
     ////////////////////////////////////////////////////////////////////operator
-    ///Ä£ĞÍ¾­¹ıÒ»¸ö¸ÕÌå±ä»»
+    ///æ¨¡å‹ç»è¿‡ä¸€ä¸ªåˆšä½“å˜æ¢
     virtual void rigid_transformation(const RigidMatrix& mat);
 
     //virtual std::string print_self(char line_end = '\n') const;
 
 protected:
-    std::vector<Eigen::Vector3f> _vCoords; ///< ¶¥µãµÄ×ø±ê
-    //¿ÉÑ¡×é¼ş
+    std::vector<Eigen::Vector3f> _vCoords; ///< é¡¶ç‚¹çš„åæ ‡
+    //å¯é€‰ç»„ä»¶
     bool _hasVNrv;
-    std::vector<Eigen::Vector3f> _vNrvs;   ///< ¶¥µãµÄ·¨ÏòÁ¿
+    std::vector<Eigen::Vector3f> _vNrvs;   ///< é¡¶ç‚¹çš„æ³•å‘é‡
     bool _hasVColor;
-    std::vector<Eigen::Vector3f> _vColors;  ///< ¶¥µãµÄÑÕÉ«, È¡Öµ·¶Î§£º0--1.0
+    std::vector<Eigen::Vector3f> _vColors;  ///< é¡¶ç‚¹çš„é¢œè‰², å–å€¼èŒƒå›´ï¼š0--1.0
     bool _hasVFlag;
-    std::vector<VertexFlag> _vFlags;        ///< ¶¥µã±êÖ¾Î»
+    std::vector<VertexFlag> _vFlags;        ///< é¡¶ç‚¹æ ‡å¿—ä½
 
     //std::map<std::string, BaseTypeAttribute> _attribs;
     //std::map<std::string, Property> _props;

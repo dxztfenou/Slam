@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "ScanData.h"
 #include "CommonParameter.h"
 #include "TrackParameter.h"

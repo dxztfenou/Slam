@@ -1,4 +1,4 @@
-#include "AddFrameWorker.h"
+﻿#include "AddFrameWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 AddFrameWorker::AddFrameWorker(void* parentPrt)
 {

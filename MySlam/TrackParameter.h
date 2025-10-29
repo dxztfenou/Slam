@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include <Eigen/Core>
 #include <iostream>
 
@@ -10,25 +10,25 @@ public:
     std::ostream& Print(std::ostream& o) const;
 
 public:
-    int                 icpIterNum;                 //<icp×î´óµü´ú´ÎÊý
-    int                 icpInterNumFixed;           //<icp×îÐ¡µü´ú´ÎÊý
-    Eigen::Vector2f     icpDis;                     //<icp²éÕÒ×î½üµã¾àÀë×¼ÔòicpDis(0)Îª×îÐ¡¾àÀë£¬ icpDis(1)Îª×î´ó¾àÀë
-    Eigen::Vector2f     icpDisFeature;              //<ÔÚÌØÕ÷Æ´½ÓÑéÖ¤ÊÇ·ñÆ´½ÓÕýÈ·Ê±ÕÒ¶ÔÓ¦µã¾àÀëÊÕÁ²
-    float               icpDisAvgThread;            //<icpÊÕÁ²ÊÇ·ñÕýÈ·ÅÐ¶¨×¼Ôò£¬ËùÓÐµãµÄÆ½¾ùÎó²î¡£
-    float               icpDisAvgThreadMax;         //<¶ÔÓÚµ¥Ö¡ÔëÉù´ó£¬ÎÞ·¨´ïµ½_disAvgThreadµÄÊÕÁ²Ìõ¼þÊ±£¬Èç¹ûÆ½¾ù²Ð²îÐ¡ÓÚ_disAvgThreadMax£¬ÇÒ´ïµ½¶ÔÓ¦µãµÄÖØµþÂÊ´ïµ½_rataRayMax£¬ÔòÈÏÎªÊÕÁ²¡£Ä¿Ç°Ö»ÔÚ³Ý¿ÆICPÖÐÓ¦ÓÃ¡£
-    float               icpDisAvgFeatureThread;     //<ÌØÕ÷Æ´½ÓÊ±£¬icpÊÕÁ²ÊÇ·ñÕýÈ·ÅÐ¶¨×¼Ôò£¬ËùÓÐµãµÄÆ½¾ùÎó²îÌØÕ÷Æ´½ÓµÄÊ±ºòµÄãÐÖµ¡£
-    Eigen::Vector2f     icpRataRay;                 //<icpÊÕÁ²ÊÇ·ñÕýÈ·µÄÅÐ¶¨×¼ÔòicpRataRay(0)Îª¶ÔÓ¦µã¸öÊýÕ¼²»¶¯µã±ÈÀý£¨1£©¶ÔÓ¦µã¸öÊýÕ¼¸¡¶¯µã±ÈÀý
-    float               icpRataRayMax;              //<Æ½¾ù²Ð²î´óÓÚ_disAvgThread£¬Ð¡ÓÚ_disAvgThreadMaxÒªÇóµÄµ±Ç°Ö¡¶ÔÓ¦µãµÄÖØµþÂÊ£¬Ä¿Ç°Ö»ÔÚ³Ý¿ÆICPÖÐÓ¦ÓÃ¡£
-    Eigen::Vector2f     icpRataRayFeature;          //<ÔÚÌØÕ÷Æ´½ÓÊ±£¬icpÊÕÁ²ÊÇ·ñÕýÈ·µÄÅÐ¶¨×¼ÔòicpRataRay(0)Îª¶ÔÓ¦µã¸öÊýÕ¼²»¶¯µã±ÈÀý£¨1£©¶ÔÓ¦µã¸öÊýÕ¼¸¡¶¯µã±ÈÀý¡£
-    float               icpParticleSize;            //<¸ú×ÙÊ±£¬¸ú×ÙÁ£×ÓÖ®¼äµÄ¾àÀë
-    float               icpPoorDisRate;             // ICPÅÐ¶¨ÎªPOORÊ±Îó²îãÐÖµµÄÀ©´ó±¶ÂÊ¡£<=1±íÊ¾²»ÆôÓÃ¸Ã¹¦ÄÜ
-    float               disUniform;                 //<Éî¶ÈÒ»ÖÂÐÔãÐÖµ£¬ÔÚ¸ú×ÙµÄÊ±ºòÈç¹û·¢ÏÖÁ¬ÐøÖ¡Ö®¼äÉî¶È²»Ò»ÖÂ´ïµ½Õâ¸öãÐÖµ½«ÅÐ¶ÏÕâÐ©µãÎªÔÓµã
-    int                 particleTrackPtAfterSample = 1500;      // Á£×ÓÂË²¨Ä¿±êµãÊý
-    Eigen::Vector3i     particleCubeDistribution;               // Á£×ÓÂË²¨·Ö²¼
-    bool                particleEllipsoid;                      // Á£×Ó²¥Èö·¶Î§ÊÇ·ñÎªÍÖÇòÐÎ¡£falseÎªÁ¢·½Ìå
+    int                 icpIterNum;                 //<icpæœ€å¤§è¿­ä»£æ¬¡æ•°
+    int                 icpInterNumFixed;           //<icpæœ€å°è¿­ä»£æ¬¡æ•°
+    Eigen::Vector2f     icpDis;                     //<icpæŸ¥æ‰¾æœ€è¿‘ç‚¹è·ç¦»å‡†åˆ™icpDis(0)ä¸ºæœ€å°è·ç¦»ï¼Œ icpDis(1)ä¸ºæœ€å¤§è·ç¦»
+    Eigen::Vector2f     icpDisFeature;              //<åœ¨ç‰¹å¾æ‹¼æŽ¥éªŒè¯æ˜¯å¦æ‹¼æŽ¥æ­£ç¡®æ—¶æ‰¾å¯¹åº”ç‚¹è·ç¦»æ”¶æ•›
+    float               icpDisAvgThread;            //<icpæ”¶æ•›æ˜¯å¦æ­£ç¡®åˆ¤å®šå‡†åˆ™ï¼Œæ‰€æœ‰ç‚¹çš„å¹³å‡è¯¯å·®ã€‚
+    float               icpDisAvgThreadMax;         //<å¯¹äºŽå•å¸§å™ªå£°å¤§ï¼Œæ— æ³•è¾¾åˆ°_disAvgThreadçš„æ”¶æ•›æ¡ä»¶æ—¶ï¼Œå¦‚æžœå¹³å‡æ®‹å·®å°äºŽ_disAvgThreadMaxï¼Œä¸”è¾¾åˆ°å¯¹åº”ç‚¹çš„é‡å çŽ‡è¾¾åˆ°_rataRayMaxï¼Œåˆ™è®¤ä¸ºæ”¶æ•›ã€‚ç›®å‰åªåœ¨é½¿ç§‘ICPä¸­åº”ç”¨ã€‚
+    float               icpDisAvgFeatureThread;     //<ç‰¹å¾æ‹¼æŽ¥æ—¶ï¼Œicpæ”¶æ•›æ˜¯å¦æ­£ç¡®åˆ¤å®šå‡†åˆ™ï¼Œæ‰€æœ‰ç‚¹çš„å¹³å‡è¯¯å·®ç‰¹å¾æ‹¼æŽ¥çš„æ—¶å€™çš„é˜ˆå€¼ã€‚
+    Eigen::Vector2f     icpRataRay;                 //<icpæ”¶æ•›æ˜¯å¦æ­£ç¡®çš„åˆ¤å®šå‡†åˆ™icpRataRay(0)ä¸ºå¯¹åº”ç‚¹ä¸ªæ•°å ä¸åŠ¨ç‚¹æ¯”ä¾‹ï¼ˆ1ï¼‰å¯¹åº”ç‚¹ä¸ªæ•°å æµ®åŠ¨ç‚¹æ¯”ä¾‹
+    float               icpRataRayMax;              //<å¹³å‡æ®‹å·®å¤§äºŽ_disAvgThreadï¼Œå°äºŽ_disAvgThreadMaxè¦æ±‚çš„å½“å‰å¸§å¯¹åº”ç‚¹çš„é‡å çŽ‡ï¼Œç›®å‰åªåœ¨é½¿ç§‘ICPä¸­åº”ç”¨ã€‚
+    Eigen::Vector2f     icpRataRayFeature;          //<åœ¨ç‰¹å¾æ‹¼æŽ¥æ—¶ï¼Œicpæ”¶æ•›æ˜¯å¦æ­£ç¡®çš„åˆ¤å®šå‡†åˆ™icpRataRay(0)ä¸ºå¯¹åº”ç‚¹ä¸ªæ•°å ä¸åŠ¨ç‚¹æ¯”ä¾‹ï¼ˆ1ï¼‰å¯¹åº”ç‚¹ä¸ªæ•°å æµ®åŠ¨ç‚¹æ¯”ä¾‹ã€‚
+    float               icpParticleSize;            //<è·Ÿè¸ªæ—¶ï¼Œè·Ÿè¸ªç²’å­ä¹‹é—´çš„è·ç¦»
+    float               icpPoorDisRate;             // ICPåˆ¤å®šä¸ºPOORæ—¶è¯¯å·®é˜ˆå€¼çš„æ‰©å¤§å€çŽ‡ã€‚<=1è¡¨ç¤ºä¸å¯ç”¨è¯¥åŠŸèƒ½
+    float               disUniform;                 //<æ·±åº¦ä¸€è‡´æ€§é˜ˆå€¼ï¼Œåœ¨è·Ÿè¸ªçš„æ—¶å€™å¦‚æžœå‘çŽ°è¿žç»­å¸§ä¹‹é—´æ·±åº¦ä¸ä¸€è‡´è¾¾åˆ°è¿™ä¸ªé˜ˆå€¼å°†åˆ¤æ–­è¿™äº›ç‚¹ä¸ºæ‚ç‚¹
+    int                 particleTrackPtAfterSample = 1500;      // ç²’å­æ»¤æ³¢ç›®æ ‡ç‚¹æ•°
+    Eigen::Vector3i     particleCubeDistribution;               // ç²’å­æ»¤æ³¢åˆ†å¸ƒ
+    bool                particleEllipsoid;                      // ç²’å­æ’­æ’’èŒƒå›´æ˜¯å¦ä¸ºæ¤­çƒå½¢ã€‚falseä¸ºç«‹æ–¹ä½“
     float               particleTrackCorrDelRate = 0.8f;
     float               planeRateForTrack = 0.3f;
     float               planeRateForFeatureAlign = 0.6f;
-    bool                use_cuda = false;                       // ¸ú×ÙÈÚºÏÊÇ·ñÊ¹ÓÃGPU
-    bool                raycast_sample = false;                 // ¿ªÆôÌøÖ¡²ßÂÔÊ±£¬raycastÒª²»ÒªÒ²²ÎÓë
+    bool                use_cuda = false;                       // è·Ÿè¸ªèžåˆæ˜¯å¦ä½¿ç”¨GPU
+    bool                raycast_sample = false;                 // å¼€å¯è·³å¸§ç­–ç•¥æ—¶ï¼Œraycastè¦ä¸è¦ä¹Ÿå‚ä¸Ž
 };

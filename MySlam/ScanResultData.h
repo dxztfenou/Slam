@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 class ScanResultData
 {
 public:
@@ -19,10 +19,10 @@ public:
         mandibularAutoReco = 11,
 
         //TeethScan
-        deltaRtOfRealReg = 12,    //»ñÈ¡ÊµÊ±ÓÅ»¯ºóµÄdeltaRt
-        infoOfResultMesh = 13,    //»ñÈ¡meshµÄÓĞĞ§µãÊıºÍÃæÆ¬Êı
-        meshOfField = 14,        //´Ó³¡Àï¸üĞÂÍø¸ñºó·µ»Ø
-        cloudOfField = 15,        //´Ó³¡Àï¸üĞÂcloudºó·µ»Ø
+        deltaRtOfRealReg = 12,    //è·å–å®æ—¶ä¼˜åŒ–åçš„deltaRt
+        infoOfResultMesh = 13,    //è·å–meshçš„æœ‰æ•ˆç‚¹æ•°å’Œé¢ç‰‡æ•°
+        meshOfField = 14,        //ä»åœºé‡Œæ›´æ–°ç½‘æ ¼åè¿”å›
+        cloudOfField = 15,        //ä»åœºé‡Œæ›´æ–°cloudåè¿”å›
         markerSkipPar = 16,
     };
 

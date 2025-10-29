@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 
 #include "Cloud.h"
 #include "CameraInParam.h"
@@ -18,7 +18,7 @@ public:
         _cameraInParam.set_param(0, 0, 0, 0);
     }
 
-    // È¨ÖØÊôĞÔ¹ÜÀí
+    // æƒé‡å±æ€§ç®¡ç†
     inline bool is_enable_vWeight() const { return _hasWeight; }
 
     void enable_vWeight() {
@@ -120,8 +120,8 @@ public:
         //for (auto& coord : _vCoords) {
         //    _rtGlobal.inverse().transform(coord);
         //}
-        RigidMatrix invRt = _rtGlobal.inverse(); // ÇóÄæ±ä»»
-        rigid_transformation(invRt);             // Ó¦ÓÃÄæ±ä»»
+        RigidMatrix invRt = _rtGlobal.inverse(); // æ±‚é€†å˜æ¢
+        rigid_transformation(invRt);             // åº”ç”¨é€†å˜æ¢
     }
 
     void reset_resolution_only(const int width, const int height) {
@@ -130,14 +130,14 @@ public:
     }
 
     void update_VNrv(const int range, const int validThread, const float depthDiff) {
-        // ÊµÏÖ·¨ÏòÁ¿¸üĞÂÂß¼­
+        // å®ç°æ³•å‘é‡æ›´æ–°é€»è¾‘
         for (int y = 0; y < _imageHeight; ++y) {
             for (int x = 0; x < _imageWidth; ++x) {
                 int id = y * _imageWidth + x;
                 Eigen::Vector3f& coord = _vCoords[id];
-                if (coord.norm() < 1e-5) continue; // Ìø¹ıÎŞĞ§µã
+                if (coord.norm() < 1e-5) continue; // è·³è¿‡æ— æ•ˆç‚¹
 
-                // ÊÕ¼¯ÁÚÓòµã
+                // æ”¶é›†é‚»åŸŸç‚¹
                 std::vector<Eigen::Vector3f> neighbors;
                 for (int dy = -range; dy <= range; ++dy) {
                     for (int dx = -range; dx <= range; ++dx) {
@@ -151,7 +151,7 @@ public:
                     }
                 }
 
-                // ¼ÆËã·¨ÏòÁ¿
+                // è®¡ç®—æ³•å‘é‡
                 if (neighbors.size() < validThread) {
                     _vNrvs[id].setZero();
                     continue;
@@ -184,7 +184,7 @@ public:
     inline const RigidMatrix& get_rt() const { return _rtGlobal; }
 
     void find_egde_point(const int range, const float disThread, const int pointNumThread) {
-        // ÊµÏÖ±ßÔµµã²éÕÒÂß¼­ Õâ¸ö±ØĞëÊµÏÖ
+        // å®ç°è¾¹ç¼˜ç‚¹æŸ¥æ‰¾é€»è¾‘ è¿™ä¸ªå¿…é¡»å®ç°
     }
 
     inline const int get_image_width() const { return _imageWidth; }
@@ -251,7 +251,7 @@ public:
     inline void set_vWeights(const std::vector<float>& sourceData) {
         enable_vWeight();
         if (sourceData.size() != static_cast<size_t>(_imageWidth * _imageHeight)) {
-            std::cout << "ÊäÈëÊı¾İ´óĞ¡ÓëÍ¼Ïñ³ß´ç²»Æ¥Åä" << std::endl;
+            std::cout << "è¾“å…¥æ•°æ®å¤§å°ä¸å›¾åƒå°ºå¯¸ä¸åŒ¹é…" << std::endl;
             return;
         }
         _weight = sourceData;
@@ -289,7 +289,7 @@ public:
     inline int get_sampleY() const { return _sampleY; }
 
     void delete_island(const int findRange, const float disThread, const int numThread) {
-        // ÊµÏÖ¹ÂµºÉ¾³ıÂß¼­
+        // å®ç°å­¤å²›åˆ é™¤é€»è¾‘
         /*std::vector<bool> visited(_imageWidth * _imageHeight, false);
         std::vector<std::vector<int>> islands;
 
@@ -327,29 +327,29 @@ public:
     }
 
     void delete_island_through_depth(const int findRange, const float disThread, const int numThread, Eigen::Vector3f deleteResult = Eigen::Vector3f(0, 0, 0)) {
-        // ÊµÏÖ»ùÓÚÉî¶ÈµÄ¹ÂµºÉ¾³ıÂß¼­
+        // å®ç°åŸºäºæ·±åº¦çš„å­¤å²›åˆ é™¤é€»è¾‘
     }
 
     void delete_point_flaged(const Eigen::Vector3f deleteResult = Eigen::Vector3f(0, 0, 0)) {
-        // ÊµÏÖ±ê¼ÇµãÉ¾³ıÂß¼­
+        // å®ç°æ ‡è®°ç‚¹åˆ é™¤é€»è¾‘
     }
 
     inline float get_viewRadialX() const { return float((0.5 + _leftUpCoor(0)) / _sampleX); }
     inline float get_viewRadialY() const { return float((0.5 + _leftUpCoor(1)) / _sampleY); }
 
     void count_point_normal(const int imageX, const int imageY, const int range, const int validThread, const float depthDiff) {
-        // ÊµÏÖµ¥µã·¨ÏòÁ¿¼ÆËãÂß¼­
+        // å®ç°å•ç‚¹æ³•å‘é‡è®¡ç®—é€»è¾‘
     }
 
     inline void set_sampleX(const int sampleX) { _sampleX = sampleX; }
     inline void set_sampleY(const int sampleY) { _sampleY = sampleY; }
 
     void draw_pointImage_on_pic(const float* sourceImage, const std::string& outputpath) {
-        // ÊµÏÖµãÍ¼Ïñ»æÖÆÂß¼­
+        // å®ç°ç‚¹å›¾åƒç»˜åˆ¶é€»è¾‘
     }
 
     void plane_detect(float& planeRata, const float planeThreshold, const int sampleRataInput = 16) const {
-        // ÊµÏÖÆ½Ãæ¼ì²âÂß¼­
+        // å®ç°å¹³é¢æ£€æµ‹é€»è¾‘
         //const int maxIter = 100;
         //int bestInliers = 0;
         //Eigen::Vector4d bestPlane;
@@ -361,7 +361,7 @@ public:
         //if (validPoints.empty()) return;
 
         //for (int iter = 0; iter < maxIter; ++iter) {
-        //    // Ëæ»ú²ÉÑùÈı¸öµã
+        //    // éšæœºé‡‡æ ·ä¸‰ä¸ªç‚¹
         //    int i1 = rand() % validPoints.size();
         //    int i2 = rand() % validPoints.size();
         //    int i3 = rand() % validPoints.size();
@@ -369,13 +369,13 @@ public:
         //    const Eigen::Vector3f& p2 = _vCoords[validPoints[i2]];
         //    const Eigen::Vector3f& p3 = _vCoords[validPoints[i3]];
 
-        //    // ¼ÆËãÆ½Ãæ·½³Ì
+        //    // è®¡ç®—å¹³é¢æ–¹ç¨‹
         //    Eigen::Vector3f v1 = p2 - p1, v2 = p3 - p1;
         //    Eigen::Vector3f normal = v1.cross(v2).normalized();
         //    if (normal.norm() < 1e-5) continue;
         //    double d = -normal.dot(p1);
 
-        //    // Í³¼ÆÄÚµã
+        //    // ç»Ÿè®¡å†…ç‚¹
         //    int inliers = 0;
         //    for (int id : validPoints) {
         //        double dist = fabs(normal.dot(_vCoords[id]) + d);
@@ -392,14 +392,14 @@ public:
     }
 
     void plane_detect(int sampleNum, float planeDisThreshold, float nrvAngleThreshold, const int inlinersNum, std::vector<int>& pointIdOfPlane, int codeNum = 1) {
-        // ÊµÏÖÆ½Ãæ¼ì²âÂß¼­
+        // å®ç°å¹³é¢æ£€æµ‹é€»è¾‘
     }
 
     const Eigen::Vector2f& get_leftupcoor() const { return _leftUpCoor; }
 
 
     void gaussian_smooth(const int smoothWinSize, const float depthThreadHole, const float coreValue) {
-        // ÊµÏÖ¸ßË¹Æ½»¬Âß¼­
+        // å®ç°é«˜æ–¯å¹³æ»‘é€»è¾‘
         //std::vector<float> smoothedDepth(_vCoords.size(), 0);
         //int radius = smoothWinSize / 2;
 
@@ -425,7 +425,7 @@ public:
         //    }
         //}
 
-        //// ¸üĞÂÉî¶ÈÖµ
+        //// æ›´æ–°æ·±åº¦å€¼
         //for (int id = 0; id < _vCoords.size(); ++id) {
         //    if (_vCoords[id].norm() > 1e-5) _vCoords[id][2] = smoothedDepth[id];
         //}
@@ -435,20 +435,20 @@ public:
     PointImage(const PointImage& other) = default;
 
     //void read_archive(ReadAble& is) {
-    //    // ÊµÏÖ¶ÁµµÂß¼­
+    //    // å®ç°è¯»æ¡£é€»è¾‘
     //}
 
     // void write_archive(WriteAble& os) const {
-        //ÊµÏÖĞ´µµÂß¼­
+        //å®ç°å†™æ¡£é€»è¾‘
     // }
 
     // bool read_packed_data(void* pdata, uint32_t sz) {
-        //ÊµÏÖ¶ÁÈ¡´ò°üÊı¾İÂß¼­
+        //å®ç°è¯»å–æ‰“åŒ…æ•°æ®é€»è¾‘
         // return true;
     // }
 
     bool write_packed_data(void** ppdata, uint32_t& sz) {
-        // ÊµÏÖĞ´Èë´ò°üÊı¾İÂß¼­
+        // å®ç°å†™å…¥æ‰“åŒ…æ•°æ®é€»è¾‘
         return true;
     }
 
@@ -497,35 +497,35 @@ public:
 
 private:
     void delete_core_function(const int findRange, const float disThread, const int numThread, const bool isDepth, const Eigen::Vector3f& deleteresult) {
-        // ÊµÏÖÉ¾³ıºËĞÄ¹¦ÄÜÂß¼­
+        // å®ç°åˆ é™¤æ ¸å¿ƒåŠŸèƒ½é€»è¾‘
     }
 
     void get_point_around(std::vector<int>& pointIdSet, const int imageId, const int windowRange, const float disThread, const bool isDepth) {
-        // ÊµÏÖ»ñÈ¡ÖÜÎ§µãÂß¼­
+        // å®ç°è·å–å‘¨å›´ç‚¹é€»è¾‘
     }
 
     void save_max_island(const std::vector<std::vector<int>>& islandRecord) {
-        // ÊµÏÖ±£´æ×î´óµºÂß¼­
+        // å®ç°ä¿å­˜æœ€å¤§å²›é€»è¾‘
     }
 
     bool is_edge(const Eigen::Vector3f& pointCenter, const int idX, const int idY, const float disThread) {
-        // ÊµÏÖ±ßÔµÅĞ¶ÏÂß¼­
+        // å®ç°è¾¹ç¼˜åˆ¤æ–­é€»è¾‘
         return true;
     }
 
     void get_edge_around(std::vector<int>& idRecord, const int pointId) {
-        // ÊµÏÖ»ñÈ¡ÖÜÎ§±ßÔµµãÂß¼­
+        // å®ç°è·å–å‘¨å›´è¾¹ç¼˜ç‚¹é€»è¾‘
     }
 
 
 
-    int _imageWidth; ///< Í¼Ïñ¿í¶È
-    int _imageHeight; ///< Í¼Ïñ¸ß¶È
-    RigidMatrix _rtGlobal; ///< µ±Ç°µãÔÆµ½ĞÂµÄ×ø±êÏµµÄRT
-    CameraInParam _cameraInParam; ///< Ïà»úÄÚ²Î
-    int _sampleX; ///< X·½Ïò²ÉÑùÂÊ
-    int _sampleY; ///< Y·½Ïò²ÉÑùÂÊ
-    bool _hasWeight; ///< ÊÇ·ñÆôÓÃÈ¨ÖØÊôĞÔ
-    std::vector<float> _weight; ///< È¨ÖØÖµ
-    Eigen::Vector2f _leftUpCoor; ///< ×óÉÏ½Ç×ø±ê
+    int _imageWidth; ///< å›¾åƒå®½åº¦
+    int _imageHeight; ///< å›¾åƒé«˜åº¦
+    RigidMatrix _rtGlobal; ///< å½“å‰ç‚¹äº‘åˆ°æ–°çš„åæ ‡ç³»çš„RT
+    CameraInParam _cameraInParam; ///< ç›¸æœºå†…å‚
+    int _sampleX; ///< Xæ–¹å‘é‡‡æ ·ç‡
+    int _sampleY; ///< Yæ–¹å‘é‡‡æ ·ç‡
+    bool _hasWeight; ///< æ˜¯å¦å¯ç”¨æƒé‡å±æ€§
+    std::vector<float> _weight; ///< æƒé‡å€¼
+    Eigen::Vector2f _leftUpCoor; ///< å·¦ä¸Šè§’åæ ‡
 };

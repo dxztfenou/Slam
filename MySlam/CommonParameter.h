@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "CameraInParam.h"
 #include "RigidMatrix.h"
 #include <Eigen/Core>
@@ -12,17 +12,17 @@ public:
     std::ostream& Print(std::ostream& o) const;
 
 public:
-    Eigen::Vector2i        imageSize;            //<Í¼Æ¬µÄ·Ö±æÂÊ,imageSize(0)ÎªÍ¼Æ¬¿í¶È£¬ imageSize(1)ÎªÍ¼Æ¬¸ß¶È
-    Eigen::Vector2i        colorImageSize;        //<²ÊÉ«Ïà»úµÄ·Ö±æÂÊ
-    int                    sampleRata;            //<Í¼Æ¬²ÉÑùÂÊ
-    float                rawPointDis;        //<Ô­Ê¼Ä£ÐÍµÄµã¾à
-    std::string            outputPath;            //<É¨ÃèÖÐ¼äÊý¾ÝÊä³öÂ·¾¶
-    float                edgePointWeight;    //<±ßÔµµãµÄÈ¨ÖØÉèÖÃ
-    RigidMatrix            cam2texRT;            //<Éî¶ÈÏà»úµ½ÎÆÀíÏà»ú¸ÕÌå¾ØÕó
-    int                    texSampleRata;        //<ÎÆÀíÍ¼²ÉÑùÂÊ
+    Eigen::Vector2i        imageSize;            //<å›¾ç‰‡çš„åˆ†è¾¨çŽ‡,imageSize(0)ä¸ºå›¾ç‰‡å®½åº¦ï¼Œ imageSize(1)ä¸ºå›¾ç‰‡é«˜åº¦
+    Eigen::Vector2i        colorImageSize;        //<å½©è‰²ç›¸æœºçš„åˆ†è¾¨çŽ‡
+    int                    sampleRata;            //<å›¾ç‰‡é‡‡æ ·çŽ‡
+    float                rawPointDis;        //<åŽŸå§‹æ¨¡åž‹çš„ç‚¹è·
+    std::string            outputPath;            //<æ‰«æä¸­é—´æ•°æ®è¾“å‡ºè·¯å¾„
+    float                edgePointWeight;    //<è¾¹ç¼˜ç‚¹çš„æƒé‡è®¾ç½®
+    RigidMatrix            cam2texRT;            //<æ·±åº¦ç›¸æœºåˆ°çº¹ç†ç›¸æœºåˆšä½“çŸ©é˜µ
+    int                    texSampleRata;        //<çº¹ç†å›¾é‡‡æ ·çŽ‡
 private:
-    CameraInParam        camPar;                //<ÖØ½¨Ïà»úµÄÏà»ú²ÎÊý
-    CameraInParam        texCamPar;            //<ÎÆÀíÏà»úµÄÏà»ú²ÎÊý
+    CameraInParam        camPar;                //<é‡å»ºç›¸æœºçš„ç›¸æœºå‚æ•°
+    CameraInParam        texCamPar;            //<çº¹ç†ç›¸æœºçš„ç›¸æœºå‚æ•°
 
 public:
     void set_cameraInparam(const CameraInParam& camInParInput) { camPar = camInParInput; }

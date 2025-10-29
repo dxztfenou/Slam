@@ -1,4 +1,4 @@
-#include "CommonParameter.h"
+﻿#include "CommonParameter.h"
 
 CommonParameter::CommonParameter()
 {

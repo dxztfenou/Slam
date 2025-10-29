@@ -1,4 +1,4 @@
-#include "FusionDataTeeth.h"
+ï»¿#include "FusionDataTeeth.h"
 
 FusionDataTeeth::FusionDataTeeth()
 {
@@ -7,7 +7,7 @@ FusionDataTeeth::FusionDataTeeth()
     _isNeed = false;
     _spaceConNum = 300;
     _isLandThreshold = 30;
-    _reduceWeightRatio = 1.0;  //´ıÑéÖ¤
+    _reduceWeightRatio = 1.0;  //å¾…éªŒè¯
 }
 
 void FusionDataTeeth::set_fusion_param(bool isRayCastDelete, bool isNeed, const int spaceConNum, const int isLandThreshold, const float reduceWeightRatio)

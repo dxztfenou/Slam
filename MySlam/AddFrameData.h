@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #include "PointImage.hpp"
 #include "RigidMatrix.h"
 

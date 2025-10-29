@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "ScanData.h"
 #include "SlamBuffer.h"
 
@@ -11,23 +11,23 @@ public:
 
     void addFrame_operator();
 
-    //ÉèÖÃAddFrameWorker Ïß³ÌÊÇ·ñÍ£Ö¹
+    //è®¾ç½®AddFrameWorker çº¿ç¨‹æ˜¯å¦åœæ­¢
     void set_stop(bool toStop);
-    //½ÓÊÕµ±Ç°Ö¡fusion ÊÇ·ñ³É¹¦µÄ±êÖ¾Î»
+    //æ¥æ”¶å½“å‰å¸§fusion æ˜¯å¦æˆåŠŸçš„æ ‡å¿—ä½
     void set_successFlag(bool flag) { _isSuccess = flag; }
-    //ÅĞ¶ÏÉÏÒ»Ö¡ÊÇ·ñAddÍê³É
+    //åˆ¤æ–­ä¸Šä¸€å¸§æ˜¯å¦Addå®Œæˆ
     bool is_lastFrame_AddOk() { return _isLastAddOK; }
-    //Æô¶¯ÏÂÒ»´ÎAddFrame
+    //å¯åŠ¨ä¸‹ä¸€æ¬¡AddFrame
     void addNextFrame(ptrScanData buildFusionData);
-    //Õë¶Ômapµ±Ç°Ö¡Ê§°Ü£¬ÎªÁË²»µ¼ÖÂ¿¨×¡£¬Ç¿ÖÆĞŞ¸ÄÕâÒ»Ö¡±êÖ¾Î»
+    //é’ˆå¯¹mapå½“å‰å¸§å¤±è´¥ï¼Œä¸ºäº†ä¸å¯¼è‡´å¡ä½ï¼Œå¼ºåˆ¶ä¿®æ”¹è¿™ä¸€å¸§æ ‡å¿—ä½
     void set_lastframe_AddOK() { _isLastAddOK = true; }
 private:
-    FusionAlgoManagerTeeth* _parentPtr;  //Ò»¸ö¹ÜÀíËã·¨µÄÖ¸Õë£¬Êı¾İ£¬¾ä±úµÈ¶¼ÔÚÀïÃæÕÒ
+    FusionAlgoManagerTeeth* _parentPtr;  //ä¸€ä¸ªç®¡ç†ç®—æ³•çš„æŒ‡é’ˆï¼Œæ•°æ®ï¼Œå¥æŸ„ç­‰éƒ½åœ¨é‡Œé¢æ‰¾
 
     SlamBuffer<ScanData>* _buildFusionForAddFrameBuffer;
 
     bool _toStop;
     bool _isStoped;
     bool _isSuccess;
-    bool _isLastAddOK; //±ê¼ÇÉÏÒ»Ö¡AddÊÇ·ñÍê³É
+    bool _isLastAddOK; //æ ‡è®°ä¸Šä¸€å¸§Addæ˜¯å¦å®Œæˆ
 };

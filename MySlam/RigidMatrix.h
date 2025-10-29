@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include <Eigen/Core>
 
 void rodrigures(const Eigen::Matrix3d& rot, Eigen::Vector3d& rVec);
@@ -11,7 +11,7 @@ public:
     RigidMatrix(const Eigen::Matrix3d& rot, const Eigen::Vector3d& vec);
     RigidMatrix(const RigidMatrix& from) = default;
 
-    // ·ÃÎÊÓëÐÞ¸Ä
+    // è®¿é—®ä¸Žä¿®æ”¹
     const Eigen::Matrix3d& get_rotation() const { return _rot; }
     const Eigen::Vector3d& get_translation() const { return _trans; }
     Eigen::Matrix3d& get_rotation() { return _rot; }
@@ -44,6 +44,6 @@ public:
     bool is_identity() const;
 
 protected:
-    Eigen::Matrix3d _rot;  ///< Ðý×ª¾ØÕó
-    Eigen::Vector3d _trans; ///< Æ½ÒÆÏòÁ¿
+    Eigen::Matrix3d _rot;  ///< æ—‹è½¬çŸ©é˜µ
+    Eigen::Vector3d _trans; ///< å¹³ç§»å‘é‡
 };

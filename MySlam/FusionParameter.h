@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "RigidMatrix.h"
 #include <Eigen/Core>
 #include <iostream>
@@ -11,24 +11,24 @@ public:
     std::ostream& Print(std::ostream&)const;
 
 public:
-    int                 treeDepth;                  //<¹¹½¨ÈÚºÏÊ÷µÄÉî¶È
-    float               pointDis;                   //<Õ¤¸ñ´óÐ¡£¬Ä£ÐÍÈÚºÏµã¾à
-    Eigen::Vector2i     fusionDataSize;             //<ÓÃÓÚÈÚºÏµÄÊý¾ÝµÄ·Ö±æÂÊ
-    float               currPointOffsetShow;        //<µ±Ç°µãÏÔÊ¾Ê±ÔÚ·¨Ïß·½ÏòµÄÆ«ÒÆÁ¿
-    Eigen::Vector2f     viewBox;                    //<É¨Ãè¾°Éî
-    int                 fusionLimitNum;             //<ÓÃÓÚÅÐ¶Ïµ±Ç°µãÊÇ·ñÄÜ¹»²ÎÓëfusionµÄµãµÄ×îÐ¡¸öÊý
-    int                 fusionLimitNumFeature;      //<ÌØÕ÷Æ´½ÓÊ±£¬ÓÃÓÚÅÐ¶Ï¹âÏßÍ¶Éä³öÀ´µÄµãµÄ×îÐ¡¸öÊýãÐÖµ£¬Èç¹ûµãÊýÐ¡ÓÚÕâ¸öãÐÖµ£¬ÄÇÃ´ÈÏÎªÌØÕ÷Æ´½ÓÊ§°Ü¡£
-    Eigen::Vector3f     colorInvaildPoint;          //<ÎÞ·¨×ÅÉÏÉ«µÄµãµÄÑÕÉ«
-    int                 codeNumSet;                 //<tbb²¢ÐÐÏß³ÌÊý
-    Eigen::Vector4i     colorImageRange = Eigen::Vector4i(0, 0, 0, 0);      //<ÎÆÀíÍ¼Æ¬×ÅÉ«µÄÊ±ºòÍ¼ÏñÓÐÐ§ÇøÓò(0)(1)·Ö±ðÎªXÖáµÄÆðÊ¼ºÍÍ£Ö¹ £¨2£©£¨3£©Î»YÖáµÄÆðÊ¼ºÍÍ£Ö¹
-    Eigen::Matrix3d     colorImagePar;              //<ÎÆÀíÏà»úÄÚ²Î¡£
-    RigidMatrix         tranLeftToColor;            //<´Ó×öÏà»ú×ø±êÏµ±ä»»µ½ÎÆÀíÏà»ú×ø±êÏµµÄ±ä»»
-    Eigen::Vector2i     colorImageSize;             //<ÎÆÀíÍ¼Æ¬µÄ·Ö±æÂÊ
-    float               velocityThre;               //ËÙ¶ÈãÐÖµ
-    float               repeatFrameRate;            //ÖØÖ¡ÂÊ
-    int                 fusionSampleRata;           //<fusionÊý¾Ý²ÉÑùÂÊ£¬ÎªÁË¼ÓËÙ, Ò»°ãÉ¨Ãè½¨ÒéÉèÖÃÎª2£¬E7Ê±ÐòÌõÎÆÉèÖÃÎª1
-    int                 frequencyOfDeleteIsland;    //<É¨Ãè½øÐÐÊ±Ê±£¬É¾³ý¹ÂµºµÄÆµÂÊ
-    int                 fusionRange = 3;            //ºó´¦ÀíÈÚºÏÊ±µÄÈÚºÏ°ë¾¶
-    int                 fusionGroupSizeLimit = -1;  //ÈÚºÏ×é´óÐ¡ÉÏÏÞÄ¬ÈÏÎÞÏÞÖÆ
+    int                 treeDepth;                  //<æž„å»ºèžåˆæ ‘çš„æ·±åº¦
+    float               pointDis;                   //<æ …æ ¼å¤§å°ï¼Œæ¨¡åž‹èžåˆç‚¹è·
+    Eigen::Vector2i     fusionDataSize;             //<ç”¨äºŽèžåˆçš„æ•°æ®çš„åˆ†è¾¨çŽ‡
+    float               currPointOffsetShow;        //<å½“å‰ç‚¹æ˜¾ç¤ºæ—¶åœ¨æ³•çº¿æ–¹å‘çš„åç§»é‡
+    Eigen::Vector2f     viewBox;                    //<æ‰«ææ™¯æ·±
+    int                 fusionLimitNum;             //<ç”¨äºŽåˆ¤æ–­å½“å‰ç‚¹æ˜¯å¦èƒ½å¤Ÿå‚ä¸Žfusionçš„ç‚¹çš„æœ€å°ä¸ªæ•°
+    int                 fusionLimitNumFeature;      //<ç‰¹å¾æ‹¼æŽ¥æ—¶ï¼Œç”¨äºŽåˆ¤æ–­å…‰çº¿æŠ•å°„å‡ºæ¥çš„ç‚¹çš„æœ€å°ä¸ªæ•°é˜ˆå€¼ï¼Œå¦‚æžœç‚¹æ•°å°äºŽè¿™ä¸ªé˜ˆå€¼ï¼Œé‚£ä¹ˆè®¤ä¸ºç‰¹å¾æ‹¼æŽ¥å¤±è´¥ã€‚
+    Eigen::Vector3f     colorInvaildPoint;          //<æ— æ³•ç€ä¸Šè‰²çš„ç‚¹çš„é¢œè‰²
+    int                 codeNumSet;                 //<tbbå¹¶è¡Œçº¿ç¨‹æ•°
+    Eigen::Vector4i     colorImageRange = Eigen::Vector4i(0, 0, 0, 0);      //<çº¹ç†å›¾ç‰‡ç€è‰²çš„æ—¶å€™å›¾åƒæœ‰æ•ˆåŒºåŸŸ(0)(1)åˆ†åˆ«ä¸ºXè½´çš„èµ·å§‹å’Œåœæ­¢ ï¼ˆ2ï¼‰ï¼ˆ3ï¼‰ä½Yè½´çš„èµ·å§‹å’Œåœæ­¢
+    Eigen::Matrix3d     colorImagePar;              //<çº¹ç†ç›¸æœºå†…å‚ã€‚
+    RigidMatrix         tranLeftToColor;            //<ä»Žåšç›¸æœºåæ ‡ç³»å˜æ¢åˆ°çº¹ç†ç›¸æœºåæ ‡ç³»çš„å˜æ¢
+    Eigen::Vector2i     colorImageSize;             //<çº¹ç†å›¾ç‰‡çš„åˆ†è¾¨çŽ‡
+    float               velocityThre;               //é€Ÿåº¦é˜ˆå€¼
+    float               repeatFrameRate;            //é‡å¸§çŽ‡
+    int                 fusionSampleRata;           //<fusionæ•°æ®é‡‡æ ·çŽ‡ï¼Œä¸ºäº†åŠ é€Ÿ, ä¸€èˆ¬æ‰«æå»ºè®®è®¾ç½®ä¸º2ï¼ŒE7æ—¶åºæ¡çº¹è®¾ç½®ä¸º1
+    int                 frequencyOfDeleteIsland;    //<æ‰«æè¿›è¡Œæ—¶æ—¶ï¼Œåˆ é™¤å­¤å²›çš„é¢‘çŽ‡
+    int                 fusionRange = 3;            //åŽå¤„ç†èžåˆæ—¶çš„èžåˆåŠå¾„
+    int                 fusionGroupSizeLimit = -1;  //èžåˆç»„å¤§å°ä¸Šé™é»˜è®¤æ— é™åˆ¶
     bool                FusionWithTexture = false;
 };

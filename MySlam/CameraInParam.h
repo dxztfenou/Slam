@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include <Eigen/Core>
 
 class CameraInParam
@@ -13,15 +13,15 @@ public:
     double get_cx() const { return _cx; }
     double get_cy() const { return _cy; }
 
-    //¿Õ¼ä×ø±ê->Í¼Ïñ×ø±ê
+    //ç©ºé—´åæ ‡->å›¾åƒåæ ‡
     inline void point_to_image(const Eigen::Vector3f& coord, Eigen::Vector2f& imageCoord) const;
     inline void point_to_image(const Eigen::Vector3d& coord, Eigen::Vector2d& imageCoord) const;
 
-    ///Í¼Ïñ×ø±ê->¿Õ¼ä×ø±ê
+    ///å›¾åƒåæ ‡->ç©ºé—´åæ ‡
     inline void image_to_point(const Eigen::Vector2f& imageCoord, float z, Eigen::Vector3f& coord) const;
     inline void image_to_point(const Eigen::Vector2d& imageCoord, double z, Eigen::Vector3d& coord) const;
 
-    ///Í¼ÏñÉî¶È->¿Õ¼äÈýÎ¬µã
+    ///å›¾åƒæ·±åº¦->ç©ºé—´ä¸‰ç»´ç‚¹
     inline void depth_to_point(const float depth, const Eigen::Vector2f& pixId, Eigen::Vector3f& point) const;
     inline void depth_to_point(const double depth, const Eigen::Vector2d& pixId, Eigen::Vector3d& point) const;
 

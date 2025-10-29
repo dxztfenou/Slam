@@ -1,4 +1,4 @@
-#include "FusionTrackWorker.h"
+ï»¿#include "FusionTrackWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "ReturnDataRebuildTeeth.h"
 #include "ReturnDataFusionTeeth.h"
@@ -57,7 +57,7 @@ bool FusionTrackWorker::fusion_operator()
         }
         if (_toStop)
         {
-            //ÇëÇóÍ£Ö¹
+            //è¯·æ±‚åœæ­¢
 
 
             while (!check_fusionAlgo_Pause())
@@ -72,16 +72,16 @@ bool FusionTrackWorker::fusion_operator()
 
         if (!buildFusionData)
         {
-            //¿ÕÊı¾İ
-            //È¥ÔİÍ£
+            //ç©ºæ•°æ®
+            //å»æš‚åœ
             bool ret = set_fusionAlgo_pause(true);
             if (!ret)
             {
-                //ÈÕÖ¾ "Pause fail" << endl;
+                //æ—¥å¿— "Pause fail" << endl;
                 while (!ret)
                 {
                     ret = set_fusionAlgo_pause(true);
-                    // ÈÕÖ¾ "Pause again" << endl;
+                    // æ—¥å¿— "Pause again" << endl;
                 }
             }
             else
@@ -99,10 +99,10 @@ bool FusionTrackWorker::fusion_operator()
         if (_isPaused)
         {
 
-            /*//Èç¹ûËÍÍ¼½øÀ´£¬Ä¬ÈÏ¿ªÊ¼É¨Ãè
+            /*//å¦‚æœé€å›¾è¿›æ¥ï¼Œé»˜è®¤å¼€å§‹æ‰«æ
             _isPaused = false;
             set_fusionAlgo_pause(false);*/
-            //²»´ò¿ª×¢ÊÍ£¬ÔòÒ»Ö±ÔİÍ££¬Ö¸µ¼ÊÖ¶¯¿ªÊ¼¡£
+            //ä¸æ‰“å¼€æ³¨é‡Šï¼Œåˆ™ä¸€ç›´æš‚åœï¼ŒæŒ‡å¯¼æ‰‹åŠ¨å¼€å§‹ã€‚
             _parentPtr->get_fail_callback()(buildFusionData);
             continue;
         }
@@ -112,14 +112,14 @@ bool FusionTrackWorker::fusion_operator()
 
         if (!_scanStable)
         {
-            //¼ì²éÆ´½ÓÊÇ·ñÎÈ¶¨£¬ÕâÆÚ¼äµÄÊı¾İ²»»áÈÚÈë³¡ÖĞ
+            //æ£€æŸ¥æ‹¼æ¥æ˜¯å¦ç¨³å®šï¼Œè¿™æœŸé—´çš„æ•°æ®ä¸ä¼šèå…¥åœºä¸­
             RigidMatrix rt;
             int scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
             if (scanStable == 0) {
                 _scanStable = true;
             }
 
-            //Êı¾İÒÆ½»¸øÒµÎñ¶ËÓÃÓÚÎÄ¼şÓ³Éä
+            //æ•°æ®ç§»äº¤ç»™ä¸šåŠ¡ç«¯ç”¨äºæ–‡ä»¶æ˜ å°„
             FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
             fusionData->set_isNeed(false);
             _parentPtr->get_success_callback()(buildFusionData);
@@ -127,14 +127,14 @@ bool FusionTrackWorker::fusion_operator()
         }
 
 
-        //µ±ºóÌ¨ÊµÊ±ÓÅ»¯ÒÑ¾­Ëã³öÒ»×é¸ü×¼µÄÈ«¾ÖÎ»×Ëºó£¬
-        //°Ñ¡°ºóÌ¨ TSDF ³¡¡±Ë²¼äÇĞ»»³É¡°Ç°Ì¨ÕıÔÚÏÔÊ¾/¼ÌĞøÈÚºÏµÄ³¡¡±£¬Ïû³ıÆ¯ÒÆ
-        //¼ì²éÊÇ·ñ½øĞĞÇ°ºó³¡ÇĞ»»¹¤×÷
-        // ¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ªÓ¦ÓÃÈ«¾ÖÎ»×ËÓÅ»¯½á¹û¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª//
+        //å½“åå°å®æ—¶ä¼˜åŒ–å·²ç»ç®—å‡ºä¸€ç»„æ›´å‡†çš„å…¨å±€ä½å§¿åï¼Œ
+        //æŠŠâ€œåå° TSDF åœºâ€ç¬é—´åˆ‡æ¢æˆâ€œå‰å°æ­£åœ¨æ˜¾ç¤º/ç»§ç»­èåˆçš„åœºâ€ï¼Œæ¶ˆé™¤æ¼‚ç§»
+        //æ£€æŸ¥æ˜¯å¦è¿›è¡Œå‰ååœºåˆ‡æ¢å·¥ä½œ
+        // â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”åº”ç”¨å…¨å±€ä½å§¿ä¼˜åŒ–ç»“æœâ€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”//
         if (_parentPtr->get_poseFusionWorker_handle()->check_need_switch() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
         {
-            //ÇĞ»»ºó³¡
-            bool ret = set_fusionAlgo_pause(true);  //ÔİÍ£Ò»ÏÂÈÚºÏ¹ı³Ì
+            //åˆ‡æ¢ååœº
+            bool ret = set_fusionAlgo_pause(true);  //æš‚åœä¸€ä¸‹èåˆè¿‡ç¨‹
             if (ret)
             {
                 while (!check_fusionAlgo_Pause())
@@ -144,7 +144,7 @@ bool FusionTrackWorker::fusion_operator()
                 set_fusionAlgo_pause(false);
             }
         }
-        // ¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ªÓ¦ÓÃÈ«¾ÖÎ»×ËÓÅ»¯½á¹û¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª¡ª//
+        // â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”åº”ç”¨å…¨å±€ä½å§¿ä¼˜åŒ–ç»“æœâ€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”â€”//
 
         bool isRayCastDeleteNoise = false;
         const int rayCastDeleteNoiseFreq = _parentPtr->get_deleteIsLandParam().rayCastDeleteNoiseFreq;
@@ -152,13 +152,13 @@ bool FusionTrackWorker::fusion_operator()
             isRayCastDeleteNoise = true;
 
         {
-            //ÕâÀïÕıÊ½¿ªÊ¼fusion_and_track_parallel
+            //è¿™é‡Œæ­£å¼å¼€å§‹fusion_and_track_parallel
             _mtxFusion.lock();
             if (_parentPtr->get_isScanPlant()) _nextIsNeed = true;
 
             FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
-            //ÉèÖÃºÃ fusion²ÎÊı
-            //ÕâÀïĞèÒª´ò¿ª fusionData->set_fusion_param();
+            //è®¾ç½®å¥½ fusionå‚æ•°
+            //è¿™é‡Œéœ€è¦æ‰“å¼€ fusionData->set_fusion_param();
             fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
 
             _nextIsNeed = !_nextIsNeed;
@@ -166,7 +166,7 @@ bool FusionTrackWorker::fusion_operator()
         }
     }
 
-    //Ç°Ì¨Ïß³Ì½áÊøÁË£¬Í¨ÖªºóÌ¨Ïß³ÌÒ²½áÊø°É
+    //å‰å°çº¿ç¨‹ç»“æŸäº†ï¼Œé€šçŸ¥åå°çº¿ç¨‹ä¹Ÿç»“æŸå§
     _isStopped = true;
     _parentPtr->get_addFrameWorker_handle()->set_stop(true);
     return true;
@@ -182,7 +182,7 @@ bool FusionTrackWorker::check_fusionAlgo_Pause()
     if (_isPaused)
         return true;
     bool isPaused = false;
-    get_fusion_scan_state_teeth(_parentPtr->get_fusiontrack_handle(), isPaused);   //¶¨ÒåÒ»ÏÂ£¬»òÕßÏÈ¸³ÖµÒ²ĞĞ
+    get_fusion_scan_state_teeth(_parentPtr->get_fusiontrack_handle(), isPaused);   //å®šä¹‰ä¸€ä¸‹ï¼Œæˆ–è€…å…ˆèµ‹å€¼ä¹Ÿè¡Œ
     if (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk() || !isPaused)
         return false;
     return true;
@@ -190,20 +190,20 @@ bool FusionTrackWorker::check_fusionAlgo_Pause()
 
 bool FusionTrackWorker::set_fusionAlgo_pause(bool isPause)
 {
-    if (isPause) //ÔİÍ£
-        return (fusion_paralle_pause_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //±ğ´¦ĞèÒª·â×°Ò»¸öfusion_paralle_pause_teeth
-    else //¿ªÊ¼
-        return (fusion_paralle_start_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //fusion_paralle_start_teeth£¬ËüÃÇÊÇºÍfusion_paralle_start_teethÅäºÏµÄ
+    if (isPause) //æš‚åœ
+        return (fusion_paralle_pause_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //åˆ«å¤„éœ€è¦å°è£…ä¸€ä¸ªfusion_paralle_pause_teeth
+    else //å¼€å§‹
+        return (fusion_paralle_start_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //fusion_paralle_start_teethï¼Œå®ƒä»¬æ˜¯å’Œfusion_paralle_start_teethé…åˆçš„
 }
 
 bool FusionTrackWorker::release()
 {
-    //ÊÍ·Å
+    //é‡Šæ”¾
     return true;
 }
 
 
-//ÁÙÊ±ÔİÍ££¬Ìî³äÒ»¸ö¿ÕÊı¾İ
+//ä¸´æ—¶æš‚åœï¼Œå¡«å……ä¸€ä¸ªç©ºæ•°æ®
 void FusionTrackWorker::pause_fusion()
 {
     std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
@@ -211,7 +211,7 @@ void FusionTrackWorker::pause_fusion()
 }
 
 
-//ÓÀ¾ÃÍ£Ö¹
+//æ°¸ä¹…åœæ­¢
 void FusionTrackWorker::end_fusion(bool isWait)
 {
     if (_isStopped) return;
@@ -223,7 +223,7 @@ void FusionTrackWorker::end_fusion(bool isWait)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
         _parentPtr->get_fusion_buffer()->put(emptyPtr, false);
     }
-    //ÇåÀíbufferÖĞµÄÊı¾İ£¬·ÀÖ¹ÔÙ´ÎÆô¶¯Ê±bufferÖĞ²ĞÁônull
+    //æ¸…ç†bufferä¸­çš„æ•°æ®ï¼Œé˜²æ­¢å†æ¬¡å¯åŠ¨æ—¶bufferä¸­æ®‹ç•™null
     _parentPtr->get_fusion_buffer()->clear();
 }
 
@@ -237,14 +237,14 @@ void FusionTrackWorker::success_fusion_callBack(ptrScanData buildFusionData)
     ++_fusionSuccessNum;
     bool thisIsNeed = fusionData->_isNeed;
 
-    //µÈ´ıÉÏÒ»Ö¡Ìí¼ÓÍê³É
+    //ç­‰å¾…ä¸Šä¸€å¸§æ·»åŠ å®Œæˆ
     while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     ReturnDataFusionTeeth* returnDataFusion = dynamic_cast<ReturnDataFusionTeeth*>(buildFusionData->get_fusion_return_data());
 
-    //ÔöÁ¿Íø¸ñĞÅÏ¢Ò²ÔÚÕâÀïÌí¼Ó£¬Ò»´ó¶Î
+    //å¢é‡ç½‘æ ¼ä¿¡æ¯ä¹Ÿåœ¨è¿™é‡Œæ·»åŠ ï¼Œä¸€å¤§æ®µ
 
     _parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
     _parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
@@ -258,8 +258,8 @@ void FusionTrackWorker::fail_fusion_callBack(ptrScanData buildFusionData)
         return;
     }
 
-    //<Á¬ĞøÆ´½ÓÊ§°ÜÇå¿Õbuffer£¬ÓÃĞÂµÄÊı¾İ½øĞĞÆ´½Ó
-    //ÕâÀïÕâÑùÄÜ·ñ»º½âÖØ¶¨Î»¿¨¶Ù£¿
+    //<è¿ç»­æ‹¼æ¥å¤±è´¥æ¸…ç©ºbufferï¼Œç”¨æ–°çš„æ•°æ®è¿›è¡Œæ‹¼æ¥
+    //è¿™é‡Œè¿™æ ·èƒ½å¦ç¼“è§£é‡å®šä½å¡é¡¿ï¼Ÿ
     //
     if ((++_countConsecutiveTrackFail) > 1)
     {
@@ -291,7 +291,7 @@ bool FusionTrackWorker::check_lockArea_exist()
     return false;
 }
 
-//ÕâÀïÊÇÊÇ·ñÓĞÊÖ¶¯Ëø¶¨µÄÇøÓò£¬ÏÈ·Å×ÅºÃÁË
+//è¿™é‡Œæ˜¯æ˜¯å¦æœ‰æ‰‹åŠ¨é”å®šçš„åŒºåŸŸï¼Œå…ˆæ”¾ç€å¥½äº†
 //bool FusionTrackWorker::check_lockArea_exist()
 // {
     // pfusiontrack pFusionTrackHandle = _parentPtr->get_fusiontrack_handle();
@@ -305,8 +305,8 @@ bool FusionTrackWorker::check_lockArea_exist()
 
 
 
-// ¡°ÈÚºÏÏß³Ì°Ñ¸ÕËãÍêµÄÒ»Ö¡½»¸øºó³¡¡± µÄ×Üµ÷¶Èº¯Êı£º
-//¾ö¶¨Òª²»Òª½øÓÅ»¯³Ø¡¢Òª²»Òª¸üĞÂ UI ÔöÁ¿¡¢ÔõÃ´»Øµ÷ÒµÎñ¶Ë£¬²¢´¦ÀíÌØÕ÷Æ´½Ó/Ëø¶¨ÇøÓò/ÌøÖ¡µÈÈ«²¿±ß½ÇÇé¿ö¡£
+// â€œèåˆçº¿ç¨‹æŠŠåˆšç®—å®Œçš„ä¸€å¸§äº¤ç»™ååœºâ€ çš„æ€»è°ƒåº¦å‡½æ•°ï¼š
+//å†³å®šè¦ä¸è¦è¿›ä¼˜åŒ–æ± ã€è¦ä¸è¦æ›´æ–° UI å¢é‡ã€æ€ä¹ˆå›è°ƒä¸šåŠ¡ç«¯ï¼Œå¹¶å¤„ç†ç‰¹å¾æ‹¼æ¥/é”å®šåŒºåŸŸ/è·³å¸§ç­‰å…¨éƒ¨è¾¹è§’æƒ…å†µã€‚
 void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
     bool isSucccess)
 {
@@ -323,14 +323,14 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
         if (isSucccess && isThisNeed)
         {
 
-            // ´¦ÀíËø¶¨ÇøÓò
+            // å¤„ç†é”å®šåŒºåŸŸ
             // if (_isExistLock)
             // {
                 // vector<int> delPtIds;
                 // get_lock_volume_pointId(_parentPtr->get_fusiontrack_handle(), delPtIds);
                 // if (delPtIds.size() > 0)
                 // {
-                    //ÅĞ¶ÏËø¶¨Ä£Ê½ÏÂ£¬µ±Ç°Ö¡ÊÇ·ñÓĞĞ§
+                    //åˆ¤æ–­é”å®šæ¨¡å¼ä¸‹ï¼Œå½“å‰å¸§æ˜¯å¦æœ‰æ•ˆ
                 // }
             // }
         }
@@ -338,11 +338,11 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
         bool currentFrameFusionSuccess = isSucccess && !isFeatureAlign;
         bool fusionSuccess = currentFrameFusionSuccess;
         if (isFeatureAlign)
-            isThisNeed = false; //ÌØÕ÷Æ´½Ó³É¹¦µÄÖ¡¶ªÆú£¬²»Ìí¼Óµ½ºó³¡
+            isThisNeed = false; //ç‰¹å¾æ‹¼æ¥æˆåŠŸçš„å¸§ä¸¢å¼ƒï¼Œä¸æ·»åŠ åˆ°ååœº
         if (isThisNeed)
         {
-            //Ç°Ò»Ö¡ÎªÌØÕ÷Æ´½Ó³É¹¦£¬ÇÒÏÂÒ»Ö¡Æ´½Ó³É¹¦Ê±£¬½«µ±Ç°Ö¡fusionSuccessÖÃÎª false¡£
-            //Ä¿µÄÊÇÓÅ»¯¼ÓÈëÓÅ»¯³ØÊ±£¬¸ÃÖ¡±»×÷ÎªÌØÕ÷Æ´½ÓºóµÄµÚÒ»Ö¡¡£
+            //å‰ä¸€å¸§ä¸ºç‰¹å¾æ‹¼æ¥æˆåŠŸï¼Œä¸”ä¸‹ä¸€å¸§æ‹¼æ¥æˆåŠŸæ—¶ï¼Œå°†å½“å‰å¸§fusionSuccessç½®ä¸º falseã€‚
+            //ç›®çš„æ˜¯ä¼˜åŒ–åŠ å…¥ä¼˜åŒ–æ± æ—¶ï¼Œè¯¥å¸§è¢«ä½œä¸ºç‰¹å¾æ‹¼æ¥åçš„ç¬¬ä¸€å¸§ã€‚
             if (_isLastFrameFeatureAlignSuccess && fusionSuccess)
                 fusionSuccess = false;
 
@@ -351,7 +351,7 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
             if (currentFrameFusionSuccess && isValidFrameWhenLockData)
             {
                 _parentPtr->get_poseFusionWorker_handle()->add_frame_to_group(buildFusionData, fusionSuccess);
-                //Êı¾İÒÆ½»¸øÒµÎñ¶ËÓÃÓÚÎÄ¼şÓ³Éä
+                //æ•°æ®ç§»äº¤ç»™ä¸šåŠ¡ç«¯ç”¨äºæ–‡ä»¶æ˜ å°„
                 _parentPtr->get_success_callback()(buildFusionData);
             }
         }
@@ -361,7 +361,7 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
             {
                 //mapFusionResult(SUCCESS);
                 _parentPtr->get_mapSuccessResultData_callback()(nullptr, returnDataRebuild->get_PointImage_ptr(), returnDataFusion->_currentFramRT);
-                //Êı¾İÒÆ½»¸øÒµÎñ¶ËÓÃÓÚÎÄ¼şÓ³Éä
+                //æ•°æ®ç§»äº¤ç»™ä¸šåŠ¡ç«¯ç”¨äºæ–‡ä»¶æ˜ å°„
                 _parentPtr->get_success_callback()(buildFusionData);
             }
             else
@@ -381,7 +381,7 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
     }
 }
 
-//¼´Ê±»ñÈ¡µ±Ç°ÈÚºÏºÃµÄµãÔÆ
+//å³æ—¶è·å–å½“å‰èåˆå¥½çš„ç‚¹äº‘
  bool FusionTrackWorker::get_scan_cloud(Cloud& scanCloud)
  {
      std::lock_guard<std::mutex> lockGuard(_mtxFusion);
@@ -401,21 +401,21 @@ bool FusionTrackWorker::get_scan_mesh(void*, std::vector<float>& pointsWeight, b
     return true;
 }
 
-// ¼´Ê±»ñÈ¡µ±Ç°ÈÚºÏºÃµÄÍø¸ñÄ£ĞÍ
+// å³æ—¶è·å–å½“å‰èåˆå¥½çš„ç½‘æ ¼æ¨¡å‹
 // bool FusionTrackWorker::get_scan_mesh(BaseTriMesh& scanMesh, vector<float>& pointsWeight, bool isDelIsland)
 // {
     // lock_guard<mutex> lockGuard(_mtxFusion);
     // bool ret = get_scan_mesh_from_field(scanMesh, pointsWeight, isDelIsland);
     // if (scanMesh.get_vn() == 0 && scanMesh.get_fn() == 0)
     // {
-        //Ã»ÓĞÍø¸ñ
+        //æ²¡æœ‰ç½‘æ ¼
     // }
     // return ret;
 // }
 
 
-//Íâ²¿£¨UI£©ÔÚ squeeze¡¢Çå¿Õ³¡¡¢ÇĞ»»³¡¡¢¼ÓÔØĞÂÉ¨Ãè µÈ¡°Íø¸ñ±àºÅ»á´ó±ä¡±µÄ¶¯×÷Ö®ºó£¬µ÷ÓÃÒ»´Î¼´¿É¡£
-//°Ñ _bReSynchDeltaInfo ÖÃÎª true£¬¸æËßÏµÍ³ ¡°ÏÂÒ»´Î³É¹¦ÈÚºÏºó£¬Çë°ÑÈ«²¿¶¥µã/ÃæÆ¬µ±³ÉĞÂÔö·¢³öÈ¥¡±¡£
+//å¤–éƒ¨ï¼ˆUIï¼‰åœ¨ squeezeã€æ¸…ç©ºåœºã€åˆ‡æ¢åœºã€åŠ è½½æ–°æ‰«æ ç­‰â€œç½‘æ ¼ç¼–å·ä¼šå¤§å˜â€çš„åŠ¨ä½œä¹‹åï¼Œè°ƒç”¨ä¸€æ¬¡å³å¯ã€‚
+//æŠŠ _bReSynchDeltaInfo ç½®ä¸º trueï¼Œå‘Šè¯‰ç³»ç»Ÿ â€œä¸‹ä¸€æ¬¡æˆåŠŸèåˆåï¼Œè¯·æŠŠå…¨éƒ¨é¡¶ç‚¹/é¢ç‰‡å½“æˆæ–°å¢å‘å‡ºå»â€ã€‚
 void FusionTrackWorker::enable_reSynchDeltaInfo()
 {
     std::lock_guard<std::mutex> lockGuard(_mtxFusion);
@@ -433,7 +433,7 @@ bool FusionTrackWorker::reset_ReFusion()
     return true;
 }
 
-//ÉèÖÃÈ¥³ı¹Âµº£¬ÏÈÁô×Å£¬ÒÔºó¶¨Òå¹¦ÄÜ£¬ÕâÀïÖ»ÊÇÉèÖÃ²ÎÊı
+//è®¾ç½®å»é™¤å­¤å²›ï¼Œå…ˆç•™ç€ï¼Œä»¥åå®šä¹‰åŠŸèƒ½ï¼Œè¿™é‡Œåªæ˜¯è®¾ç½®å‚æ•°
 void FusionTrackWorker::set_whether_delete_island(bool isDelIsland)
 {
     std::lock_guard<std::mutex > lockGuard(_mtxFusion);
@@ -448,7 +448,7 @@ void FusionTrackWorker::set_whether_delete_island(bool isDelIsland)
     }
 }
 
-//**¡°°Ñµ±Ç° TSDF È«³¡Íø¸ñ³é³öÀ´¸øÒµÎñ¶ËÏÔÊ¾/±£´æ¡±µÄµ×²ã½Ó¿Ú**¡ª¡ªÒ»´ÎĞÔÄÃµ½¶¥µã¡¢ÃæÆ¬¡¢¶¥µãÈ¨ÖØ£¬²¢¿ÉÑ¡ÔñÊÇ·ñÉ¾³ı¹Âµº¡£
+//**â€œæŠŠå½“å‰ TSDF å…¨åœºç½‘æ ¼æŠ½å‡ºæ¥ç»™ä¸šåŠ¡ç«¯æ˜¾ç¤º/ä¿å­˜â€çš„åº•å±‚æ¥å£**â€”â€”ä¸€æ¬¡æ€§æ‹¿åˆ°é¡¶ç‚¹ã€é¢ç‰‡ã€é¡¶ç‚¹æƒé‡ï¼Œå¹¶å¯é€‰æ‹©æ˜¯å¦åˆ é™¤å­¤å²›ã€‚
 // bool FusionTrackWorker::get_scan_mesh_from_field(scanMesh, vector<float>& pointsWeight, bool isDelIsland)
 // {
     // pfusiontrack pFusionTrackHandle = _parentPtr->get_fusiontrack_handle();

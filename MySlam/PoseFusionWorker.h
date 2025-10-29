@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "AddFrameData.h"
 #include "LoadDataTeeth.h"
 #include "ScanData.h"
@@ -14,62 +14,62 @@ public:
     PoseFusionWorker(void* parentPrt);
     ~PoseFusionWorker();
 
-    //ÊÇ·ñ¿ªÆôºó³¡ÈÚºÏ
+    //æ˜¯å¦å¼€å¯ååœºèåˆ
     void enable_back_field_fusion(bool enable = true);
-    //¸ù¾İgroupID´ÓÄÚ´æÓ³ÉäÖĞ»ñµÃµ¥Ö¡Êı¾İ
+    //æ ¹æ®groupIDä»å†…å­˜æ˜ å°„ä¸­è·å¾—å•å¸§æ•°æ®
     bool load_frames_From_Group(LoadDataTeeth* pLoadData);
-    //Çå³ıÀïÃæÊı¾İ£¬²¢£¨Èç¹ûĞèÒª£©ÖØĞÂ´´½¨±ßÉ¨±ßÓÅ»¯¶ÔÏñ;
+    //æ¸…é™¤é‡Œé¢æ•°æ®ï¼Œå¹¶ï¼ˆå¦‚æœéœ€è¦ï¼‰é‡æ–°åˆ›å»ºè¾¹æ‰«è¾¹ä¼˜åŒ–å¯¹åƒ;
     void reset();
-    //Çå³ı»º´æÊı¾İ¼°ÊÍ·Å±ßÉ¨±ßÓÅ»¯¶ÔÏñ£»
+    //æ¸…é™¤ç¼“å­˜æ•°æ®åŠé‡Šæ”¾è¾¹æ‰«è¾¹ä¼˜åŒ–å¯¹åƒï¼›
     void clear();
     void add_frame_to_group(ptrScanData buildFusionData, bool isFusionSuccess);
-    //ÔİÍ£»ò£¨Î´ÏÈÔİÍ££¬Ö±½ÓÍ£Ö¹Ê±£©µ÷ÓÃ¸Ã½Ó¿Ú£¬Èç¹ûÔÚÔİÍ£»òÍ£Ö¹µÄÊ±ºòĞèÒª½»»»³¡£¬ĞèÒªµ÷ÓÃÕâ¸ö½Ó¿Ú£¬ ÄÚ²¿»á×Ô¶¯m_bEnableSwitch=false
+    //æš‚åœæˆ–ï¼ˆæœªå…ˆæš‚åœï¼Œç›´æ¥åœæ­¢æ—¶ï¼‰è°ƒç”¨è¯¥æ¥å£ï¼Œå¦‚æœåœ¨æš‚åœæˆ–åœæ­¢çš„æ—¶å€™éœ€è¦äº¤æ¢åœºï¼Œéœ€è¦è°ƒç”¨è¿™ä¸ªæ¥å£ï¼Œ å†…éƒ¨ä¼šè‡ªåŠ¨m_bEnableSwitch=false
     bool switch_scan_fields_ifNeeded();
-    //ĞÂÆ´½ÓÔÚfusionµÄrunÖĞ½øĞĞÇ°ºó³¡ÇĞ»»
+    //æ–°æ‹¼æ¥åœ¨fusionçš„runä¸­è¿›è¡Œå‰ååœºåˆ‡æ¢
     bool switch_fields();
-    //Í£Ö¹É¨ÃèÊ±¶ÔpointImage½øĞĞÏ´µ¥Æ¬
+    //åœæ­¢æ‰«ææ—¶å¯¹pointImageè¿›è¡Œæ´—å•ç‰‡
     bool refine_frame_data();
-    //¼ì²éÊÇ·ñĞèÒª½øĞĞÇ°ºó³¡ÇĞ»»
+    //æ£€æŸ¥æ˜¯å¦éœ€è¦è¿›è¡Œå‰ååœºåˆ‡æ¢
     bool check_need_switch() { return _needSwitch; }
-    //ºó³¡ÈÚºÏ
+    //ååœºèåˆ
     bool fusion_scan_backField_waitSwitch();
-    //»ñÈ¡ÊµÊ±ÓÅ»¯µÄdelta rt
+    //è·å–å®æ—¶ä¼˜åŒ–çš„delta rt
     const std::vector<RigidMatrix>& get_deltaRts_of_regist();
 private:
-    //Ç°Ì¨³¡Íê³Éfusionºó£¬µ±Ç°Ö¡»á±»¼ÓÈëµ½bufferÖĞ£¬È»ºóºóĞø¿ÉÒÔÒ»Ö±´ÓbufferÖĞ»ñÈ¡
+    //å‰å°åœºå®Œæˆfusionåï¼Œå½“å‰å¸§ä¼šè¢«åŠ å…¥åˆ°bufferä¸­ï¼Œç„¶ååç»­å¯ä»¥ä¸€ç›´ä»bufferä¸­è·å–
     void add_frame_to_buffer(ptrScanData buildFusionData, bool isFusionSuccess);
-    //»ñµÃÖ¡Êı¾İ£¬¼ÓÈëµ½Ëã·¨Êı¾İºÍÓÅ»¯³ØÖĞ
+    //è·å¾—å¸§æ•°æ®ï¼ŒåŠ å…¥åˆ°ç®—æ³•æ•°æ®å’Œä¼˜åŒ–æ± ä¸­
     int add_frames_from_buffer();
-    //¿ìËÙÅä×¼ ÇåÏ´µ¥Ö¡,Èç¹û´«½øÀ´µÄdeleteFrameNum>=0£¬Ôò»á¸ù¾İÊµ¼ÊFastRegÆ¬ÊıĞŞ¸ÄdeleteFrameNum²¢·µ»Ø
+    //å¿«é€Ÿé…å‡† æ¸…æ´—å•å¸§,å¦‚æœä¼ è¿›æ¥çš„deleteFrameNum>=0ï¼Œåˆ™ä¼šæ ¹æ®å®é™…FastRegç‰‡æ•°ä¿®æ”¹deleteFrameNumå¹¶è¿”å›
     void fastReg_and_deleteNoise(int& deleteFrameNum, int parallelNum);
-    //Ï´µ¥Ö¡£¬É¾³ıÔÓÊı¾İ
+    //æ´—å•å¸§ï¼Œåˆ é™¤æ‚æ•°æ®
     bool delete_frame_noisy_points(int updataFrameNum, int parallelNum);
-    //Ç°ºó³¡ÇĞ»»,²¢½«_needSwith = false
+    //å‰ååœºåˆ‡æ¢,å¹¶å°†_needSwith = false
     bool switch_scan_back_field(int newFrameNum);
 
-    //¸ù¾İÈÚºÏ³¡Ï´µ¥Æ¬,rtSet³ËÒÔoriDataSetµÄtoGlobalÎªµ÷ÕûºóµÄ×ªÈ«¾Ö×ø±êÏµµÄrt
+    //æ ¹æ®èåˆåœºæ´—å•ç‰‡,rtSetä¹˜ä»¥oriDataSetçš„toGlobalä¸ºè°ƒæ•´åçš„è½¬å…¨å±€åæ ‡ç³»çš„rt
     bool delete_frames_parallel(std::vector<RangeImageHalf*>& oriDataSet, const std::vector<RigidMatrix>& deltaRts,
         int parallelNum = -1, const float disToIso = 0.15);
 
-    //´ÓresourceÖĞµÃµ½Êı¾İ£¬ÓÃÓÚºó³¡ÈÚºÏ
+    //ä»resourceä¸­å¾—åˆ°æ•°æ®ï¼Œç”¨äºååœºèåˆ
     void get_frame_and_rt(int framesNum, std::vector<RangeImageHalf*>& rangeImages, std::vector<RigidMatrix>& deltaRts);
 
-    //»ñÈ¡ÔÚbufferÖĞµÄµ¥Ö¡Êı
+    //è·å–åœ¨bufferä¸­çš„å•å¸§æ•°
     int get_frame_number_in_buffer();
 
 private:
-    FusionAlgoManagerTeeth* _parentPtr;   //@@@@@@@@@@@@@@@FusionAlgoManagerTeethÕâ¸öÀàĞÍĞèÒª¶¨ÒåÒ»ÏÂ£¬ÊÇscanslamÀïËã·¨¹ÜÀíÖ¸ÕëµÄ¼Ì³Ğ
+    FusionAlgoManagerTeeth* _parentPtr;   //@@@@@@@@@@@@@@@FusionAlgoManagerTeethè¿™ä¸ªç±»å‹éœ€è¦å®šä¹‰ä¸€ä¸‹ï¼Œæ˜¯scanslamé‡Œç®—æ³•ç®¡ç†æŒ‡é’ˆçš„ç»§æ‰¿
 
     unsigned int _groupId;
     RealtimeRegistWorker* _pRealReg;
-    //ÓÃÓÚ´æ´¢fusionºóµÄÊı¾İÈİÆ÷
+    //ç”¨äºå­˜å‚¨fusionåçš„æ•°æ®å®¹å™¨
     std::vector<AddFrameData> _newAddFrameBuffer;
     std::mutex _mtxForFrameBuffer;//locker for _newAddFrameBuffer
 
-    std::mutex _mtxForUpdata;//  ÔöÁ¿Íø¸ñµÄ¶ÁĞ´Ëø
+    std::mutex _mtxForUpdata;//  å¢é‡ç½‘æ ¼çš„è¯»å†™é”
 
     volatile bool _enableBackFieldFusion;
     volatile bool _needSwitch;
     Semaphore _switchSemaphore;
-    std::mutex _mtxForGetMesh;//ÔİÍ£Ê±£¬Èç¹ûĞèÒªswitchĞèÒªµÈ´ı»ñÈ¡ÍêÍø¸ñ
+    std::mutex _mtxForGetMesh;//æš‚åœæ—¶ï¼Œå¦‚æœéœ€è¦switchéœ€è¦ç­‰å¾…è·å–å®Œç½‘æ ¼
 };

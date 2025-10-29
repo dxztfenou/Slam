@@ -1,30 +1,30 @@
-#include <mutex>
+ï»¿#include <mutex>
 #include <condition_variable>
 
 class Semaphore {
 private:
     std::mutex mtx;
     std::condition_variable cv;
-    int count;  // ĞÅºÅÁ¿¼ÆÊı
+    int count;  // ä¿¡å·é‡è®¡æ•°
 
 public:
     Semaphore(int initial_count = 0) : count(initial_count) {}
 
-    // ¶ÔÓ¦ post()£º¼ÆÊı +1£¬»½ĞÑµÈ´ıÏß³Ì
+    // å¯¹åº” post()ï¼šè®¡æ•° +1ï¼Œå”¤é†’ç­‰å¾…çº¿ç¨‹
     void post() {
         std::lock_guard<std::mutex> lock(mtx);
         count++;
         cv.notify_one();
     }
 
-    // ¶ÔÓ¦ wait()£º¼ÆÊı -1£¬ÈôÎª 0 Ôò×èÈû
+    // å¯¹åº” wait()ï¼šè®¡æ•° -1ï¼Œè‹¥ä¸º 0 åˆ™é˜»å¡
     void wait() {
         std::unique_lock<std::mutex> lock(mtx);
-        cv.wait(lock, [this] { return count > 0; });  // µÈ´ı¼ÆÊı >0
+        cv.wait(lock, [this] { return count > 0; });  // ç­‰å¾…è®¡æ•° >0
         count--;
     }
 
-    // ¶ÔÓ¦ try_wait()£º³¢ÊÔ»ñÈ¡£¬²»×èÈû
+    // å¯¹åº” try_wait()ï¼šå°è¯•è·å–ï¼Œä¸é˜»å¡
     bool try_wait() {
         std::lock_guard<std::mutex> lock(mtx);
         if (count > 0) {

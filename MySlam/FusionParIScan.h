@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "FusionParameter.h"
 #include "TrackParameter.h"
 #include "CommonParameter.h"
@@ -54,7 +54,7 @@ public:
     virtual std::shared_ptr<FusionAlgoManagerTeeth> get_fusionAlgoManager();
 private:
 
-    MAP_FUSION_RESULT_CALLBACK _map_success_result_data_callBack;//Êı¾İÓ³Éäµ½Êı¾İ¹ÜÀí¶Ë
+    MAP_FUSION_RESULT_CALLBACK _map_success_result_data_callBack;//æ•°æ®æ˜ å°„åˆ°æ•°æ®ç®¡ç†ç«¯
     SCAN_DELETE_FRAMES_RESOURCE_CALLBACK _delete_frame_for_resource_callback;
 
     //param

@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "FusionParIScan.h"
 #include "LoadDataTeeth.h"
 #include "ScanResultDataTeeth.h"
@@ -50,14 +50,14 @@ public:
 
     SlamBuffer<ScanData>* get_fusion_buffer() { return _fusionBuffer; };
 
-    //´ÓÉ¨Ãè³¡Àï¸üĞÂÊı¾İ
+    //ä»æ‰«æåœºé‡Œæ›´æ–°æ•°æ®
     void update_scanMesh(bool isDelIsland);
     void update_scanCloud();
 
-    //»ñÈ¡É¨Ãè¹ı³ÌÊµÊ±ÓÅ»¯ºóµÄdelta rts
+    //è·å–æ‰«æè¿‡ç¨‹å®æ—¶ä¼˜åŒ–åçš„delta rts
     const std::vector<RigidMatrix>& get_deltaRts_of_regist();
 
-    //¼ÇÂ¼¸ú×ÙÈÚºÏ³É¹¦µÄµ¥Ö¡¼°ÆäRT
+    //è®°å½•è·Ÿè¸ªèåˆæˆåŠŸçš„å•å¸§åŠå…¶RT
     void record_track_result(PointImage* pImg, RigidMatrix rt);
     void get_record_track_result(std::vector<RangeImageHalf*>& rImgs);   //@@@@@@@@@@@
     void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
@@ -91,29 +91,29 @@ private:
     FusionParameter _fusionParam;
     TrackParameter _trackParam;
 
-    MAP_FUSION_RESULT_CALLBACK _map_success_result_data_callBack;//Êı¾İÓ³Éäµ½Êı¾İ¹ÜÀí¶Ë
-    SCAN_DELETE_FRAMES_RESOURCE_CALLBACK _delete_frame_for_resource_callback;//É¾³ıÊı¾İ¹ÜÀíÖĞ£¨¼´Ó³Éäµ½ÎÄ¼şÖĞµÄÊı¾İ£©µÄĞèÒªÉ¾³ıµÄµ¥Ö¡£¬ÒòÎªÕâĞ©µ¥Ö¡Ï´µ¥Æ¬ºó±»É¾³ı¡£
+    MAP_FUSION_RESULT_CALLBACK _map_success_result_data_callBack;//æ•°æ®æ˜ å°„åˆ°æ•°æ®ç®¡ç†ç«¯
+    SCAN_DELETE_FRAMES_RESOURCE_CALLBACK _delete_frame_for_resource_callback;//åˆ é™¤æ•°æ®ç®¡ç†ä¸­ï¼ˆå³æ˜ å°„åˆ°æ–‡ä»¶ä¸­çš„æ•°æ®ï¼‰çš„éœ€è¦åˆ é™¤çš„å•å¸§ï¼Œå› ä¸ºè¿™äº›å•å¸§æ´—å•ç‰‡åè¢«åˆ é™¤ã€‚
 
-    //ÊµÊ±ÓÅ»¯µÄ²ÎÊı
+    //å®æ—¶ä¼˜åŒ–çš„å‚æ•°
     RealtimeRegistPar _realTimeRegPar;
-    //É¾³ıÔÓÊı¾İ£¬¹Âµº²ÎÊı
+    //åˆ é™¤æ‚æ•°æ®ï¼Œå­¤å²›å‚æ•°
     DeleteIslandPar _deleteIsLandPar;
 
     SlamBuffer<ScanData>* _fusionBuffer;
     SCAN_SUCCESS_CALLBACK _successCallBack = nullptr;
     SCAN_FAIL_CALLBACK _failCallBack = nullptr;
 
-    ///É¨Ãè¡¢ÔİÍ£Íø¸ñ,ÒÑ¾­resize
-    std::vector<float> _pointsWeight; //_scanMesh¶ÔÓ¦µÄ¶¥µãÈ¨ÖØ£¬´óĞ¡Óë_scanMesh µÄ´óĞ¡Ò»ÖÂ
+    ///æ‰«æã€æš‚åœç½‘æ ¼,å·²ç»resize
+    std::vector<float> _pointsWeight; //_scanMeshå¯¹åº”çš„é¡¶ç‚¹æƒé‡ï¼Œå¤§å°ä¸_scanMesh çš„å¤§å°ä¸€è‡´
     Cloud _scanCloud;
 
-    //// ²ÎÓëÈÚºÏµÄPointImage×ªRangeImage±£´æ£¬ÓÃÓÚ¸üĞÂÓÅ»¯³ØºÍºó³¡ÈÚºÏ.Ä¿Ç°ÏÈÓÃpointimage
+    //// å‚ä¸èåˆçš„PointImageè½¬RangeImageä¿å­˜ï¼Œç”¨äºæ›´æ–°ä¼˜åŒ–æ± å’Œååœºèåˆ.ç›®å‰å…ˆç”¨pointimage
     std::vector<RangeImageHalf*> _rangeImgs;
-    bool _isScanPlant; //ÊÇ·ñÉ¨ÃèÖÖÖ²¸Ë
-    //µ±Ç°É¨Ãè¶ÔÓ¦µÄgroupId
+    bool _isScanPlant; //æ˜¯å¦æ‰«æç§æ¤æ†
+    //å½“å‰æ‰«æå¯¹åº”çš„groupId
     unsigned int _groupId;
 
     bool _isIni;
-    pfusiontrack _pFusionTrack;//É¨Ãè¸ú×ÙÈÚºÏ¾ä±ú    
-    std::mutex _mtxForReq;//Íâ²¿ÇëÇó¸Ä±ä×´Ì¬µÄ½Ó¿ÚËø
+    pfusiontrack _pFusionTrack;//æ‰«æè·Ÿè¸ªèåˆå¥æŸ„    
+    std::mutex _mtxForReq;//å¤–éƒ¨è¯·æ±‚æ”¹å˜çŠ¶æ€çš„æ¥å£é”
 };

@@ -1,4 +1,4 @@
-#include "Cloud.h"
+ï»¿#include "Cloud.h"
 
 Cloud::Cloud()
 {
@@ -38,7 +38,7 @@ void Cloud::rigid_transformation(const RigidMatrix& mat)
 
     _vCoords.swap(transformedCoords);
 
-    // Èç¹ûÆôÓÃÁË·¨ÏòÁ¿£¬Ôò¶Ô·¨ÏòÁ¿½øĞĞ±ä»»
+    // å¦‚æœå¯ç”¨äº†æ³•å‘é‡ï¼Œåˆ™å¯¹æ³•å‘é‡è¿›è¡Œå˜æ¢
     if (is_enable_vNormal()) {
         std::vector<Eigen::Vector3f> transformedNrvs(_vNrvs.size());
         for (size_t i = 0; i < _vNrvs.size(); ++i) {

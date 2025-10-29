@@ -1,10 +1,10 @@
-#pragma once
+ï»¿#pragma once
 #include "ContinuousRegistrationOption.h"
 struct RealtimeRegistPar
 {
-    bool bEnable; //ÊÇ·ñ¿ªÆôÊµÊ±ÓÅ»¯
+    bool bEnable; //æ˜¯å¦å¼€å¯å®æ—¶ä¼˜åŒ–
     ContinuousRegistrationOption opt;
-    //ÊÇ·ñÓ¦ÓÃÊµÊ±ÓÅ»¯½á¹û£¬Èç¹ûÎªfalse,ÈÔ½øĞĞºó³¡ÈÚºÏ£¬²»½øĞĞºó³¡ÇĞ»»
+    //æ˜¯å¦åº”ç”¨å®æ—¶ä¼˜åŒ–ç»“æœï¼Œå¦‚æœä¸ºfalse,ä»è¿›è¡Œååœºèåˆï¼Œä¸è¿›è¡Œååœºåˆ‡æ¢
     bool isApplayRealtimeReg;
     bool setFlag = false;
 };

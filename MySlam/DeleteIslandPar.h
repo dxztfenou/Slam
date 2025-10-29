@@ -1,11 +1,11 @@
-#pragma once
+ï»¿#pragma once
 struct DeleteIslandPar
 {
-    //fusion ¹âÏßÍ¶ÉäÉ¾³ıÔÓÊı¾İµÄÆµÂÊ
+    //fusion å…‰çº¿æŠ•å°„åˆ é™¤æ‚æ•°æ®çš„é¢‘ç‡
     int rayCastDeleteNoiseFreq;
-    //±ßÉ¨±ßÈ¥¹Âµº É¾³ıÆµÂÊ
+    //è¾¹æ‰«è¾¹å»å­¤å²› åˆ é™¤é¢‘ç‡
     int showDataDeleteIslandFreq;
-    //É¾³ı¹ÂµºÊ±£¬ÅĞ¶¨¹ÂµºµÄãĞÖµ
+    //åˆ é™¤å­¤å²›æ—¶ï¼Œåˆ¤å®šå­¤å²›çš„é˜ˆå€¼
     int showDataDeleteIslandNumTH;
 
     bool setFlag = false;

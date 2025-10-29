@@ -1,4 +1,4 @@
-#include "RigidMatrix.h"
+ï»¿#include "RigidMatrix.h"
 #include <Eigen/LU>
 
 void rodrigures(const Eigen::Matrix3d& rot, Eigen::Vector3d& rVec) {
@@ -6,19 +6,19 @@ void rodrigures(const Eigen::Matrix3d& rot, Eigen::Vector3d& rVec) {
     double trace = rot.trace();
     double theta = std::acos(std::max(-1.0, std::min(1.0, (trace - 1.0) / 2.0)));
 
-    if (theta < epsilon) { // ´¦ÀíÐ¡½Ç¶ÈÇé¿ö
+    if (theta < epsilon) { // å¤„ç†å°è§’åº¦æƒ…å†µ
         rVec.setZero();
         return;
     }
 
     Eigen::Matrix3d skew = (rot - rot.transpose()) / (2 * std::sin(theta));
-    rVec << skew(2, 1), skew(0, 2), skew(1, 0); // ÌáÈ¡·´¶Ô³Æ¾ØÕóÔªËØ
+    rVec << skew(2, 1), skew(0, 2), skew(1, 0); // æå–åå¯¹ç§°çŸ©é˜µå…ƒç´ 
     rVec *= theta;
 }
 
 void rodrigures(const Eigen::Vector3d& rVec, Eigen::Matrix3d& rot) {
     double theta = rVec.norm();
-    if (theta < 1e-12) { // ÁãÐý×ªÏòÁ¿
+    if (theta < 1e-12) { // é›¶æ—‹è½¬å‘é‡
         rot.setIdentity();
         return;
     }
@@ -29,7 +29,7 @@ void rodrigures(const Eigen::Vector3d& rVec, Eigen::Matrix3d& rot) {
         axis.z(), 0, -axis.x(),
         -axis.y(), axis.x(), 0;
 
-    // ÂÞµÂÀï¸ñË¹¹«Ê½
+    // ç½—å¾·é‡Œæ ¼æ–¯å…¬å¼
     rot = Eigen::Matrix3d::Identity()
         + std::sin(theta) * K
         + (1 - std::cos(theta)) * K * K;

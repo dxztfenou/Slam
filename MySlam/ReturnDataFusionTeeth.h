@@ -1,4 +1,4 @@
-#pragma once
+ï»¿#pragma once
 #include "ReturnDataFusion.h"
 #include "RigidMatrix.h"
 #include <vector>
@@ -15,19 +15,19 @@ public:
     inline std::vector<int>* get_outOfScanRangeId() { return &_outOfScanRangeId; }
 
 public:
-    bool _isFeatureAlign;//ÊÇ·ñÎªÌØÕ÷Æ´½Ó
-    RigidMatrix _currentFramRT;//fusion ½áÊøºó¸ø³ö¸ú×ÙµÄrt
-    std::vector<int> _outOfScanRangeId;    //<Ëø¶¨¡¢·¶Î§¡¢ÇøÓòÉ¨ÃèÄ£Ê½ÏÂ£¬µ±Ç°µ¥Ö¡³¬³öÉ¨Ãè·¶Î§µãµÄid
+    bool _isFeatureAlign;//æ˜¯å¦ä¸ºç‰¹å¾æ‹¼æ¥
+    RigidMatrix _currentFramRT;//fusion ç»“æŸåç»™å‡ºè·Ÿè¸ªçš„rt
+    std::vector<int> _outOfScanRangeId;    //<é”å®šã€èŒƒå›´ã€åŒºåŸŸæ‰«ææ¨¡å¼ä¸‹ï¼Œå½“å‰å•å¸§è¶…å‡ºæ‰«æèŒƒå›´ç‚¹çš„id
 
-    //BaseTriMesh* _showMesh;//fusionºóÓÃÓÚÏÔÊ¾µÄÍø¸ñ
-    std::vector<float>* _vertexsWeight;//Íø¸ñ¶¥µãÈ¨ÖØ
+    //BaseTriMesh* _showMesh;//fusionåç”¨äºæ˜¾ç¤ºçš„ç½‘æ ¼
+    std::vector<float>* _vertexsWeight;//ç½‘æ ¼é¡¶ç‚¹æƒé‡
 
-    int _validVertexsNum;//Íø¸ñÓĞĞ§¶¥µãÊıÁ¿
-    int _validFacesNum; //Íø¸ñÓĞĞ§ÃæÆ¬ÊıÁ¿
+    int _validVertexsNum;//ç½‘æ ¼æœ‰æ•ˆé¡¶ç‚¹æ•°é‡
+    int _validFacesNum; //ç½‘æ ¼æœ‰æ•ˆé¢ç‰‡æ•°é‡
 
-    std::vector<int>* _changeVertexId; //¸Ä±äµÄ¶¥µãId
-    std::vector<int>* _changeFaceId; //¸Ä±äµÄÃæÆ¬Id
-    std::vector<int>* _AIFlag; //Íø¸ñAIĞÅÏ¢
+    std::vector<int>* _changeVertexId; //æ”¹å˜çš„é¡¶ç‚¹Id
+    std::vector<int>* _changeFaceId; //æ”¹å˜çš„é¢ç‰‡Id
+    std::vector<int>* _AIFlag; //ç½‘æ ¼AIä¿¡æ¯
 
-    int    _currRegionIndex;    //<Á·Ï°Ä£Ê½ÏÂ£¬µ±Ç°É¨ÃèÇøÓòÊÇ·ñÉ¨ÃèÍê³É
+    int    _currRegionIndex;    //<ç»ƒä¹ æ¨¡å¼ä¸‹ï¼Œå½“å‰æ‰«æåŒºåŸŸæ˜¯å¦æ‰«æå®Œæˆ
 };

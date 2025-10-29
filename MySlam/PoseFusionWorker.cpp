@@ -1,4 +1,4 @@
-#include "PoseFusionWorker.h"
+ï»¿#include "PoseFusionWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
 #include "ReturnDataFusionTeeth.h"
@@ -16,7 +16,7 @@ PoseFusionWorker::PoseFusionWorker(void* parentPtr)
     _enableBackFieldFusion = true;
     _needSwitch = false;
 
-    //³õÊ¼»¯_pRealReg
+    //åˆå§‹åŒ–_pRealReg
     if (_parentPtr->get_realTimeRegParam().bEnable)
         _pRealReg = new RealtimeRegistWorker(parentPtr);
 }
@@ -55,14 +55,14 @@ bool PoseFusionWorker::load_frames_From_Group(LoadDataTeeth* pLoadData)
 
     if (validVertexNum > 0)
     {
-        //ÈÚºÏ³¡ÄÚÓĞÊı¾İ
+        //èåˆåœºå†…æœ‰æ•°æ®
     }
     else
     {
-        //ÈÚºÏ³¡ÄÚÎŞÊı¾İ
+        //èåˆåœºå†…æ— æ•°æ®
     }
 
-    ////¼ÇÂ¼loadµÄµ¥Æ¬¼´¶ÔÓ¦µÄRT
+    ////è®°å½•loadçš„å•ç‰‡å³å¯¹åº”çš„RT
     for (int i = 0; i < allPointImages->size(); ++i)
     {
         _parentPtr->record_track_result((*allPointImages)[i], (*allRTs)[i]);
@@ -78,7 +78,7 @@ void PoseFusionWorker::clear()
     {
         if (data.currentFrame)
         {
-            //É¾³ıdata
+            //åˆ é™¤data
         }
     }
     _newAddFrameBuffer.clear();
@@ -94,30 +94,30 @@ void PoseFusionWorker::clear()
 const std::vector<RigidMatrix>& PoseFusionWorker::get_deltaRts_of_regist()
 {
     if (_pRealReg)
-        return _pRealReg->get_last_deltaRts(true);//ĞèÒªµÈregµÄcallback·µ»Ø
+        return _pRealReg->get_last_deltaRts(true);//éœ€è¦ç­‰regçš„callbackè¿”å›
     return std::vector<RigidMatrix>();
 }
 
 
-//¡°°ÑÒ»Ö¡ËÍ½øºóÌ¨ÓÅ»¯³Ø¡± µÄ·Ç×èÈûÈë¿Ú£º
-//ÏÈ»º´æ£¬ÔÙÇÀËø£»
-//ÇÀµ½ÁË¾ÍÒ»´ÎĞÔ°Ñ»º´æÀïËùÓĞÖ¡µ¹ÈëÓÅ»¯³Ø£»
-//ÇÀ²»µ½¾Í¼ÌĞøÔÜ×Å£¬µÈÏÂ´ÎÔÙÇÀ¡ª¡ª¾ø²»×èÈûÈÚºÏÏß³Ì¡£
+//â€œæŠŠä¸€å¸§é€è¿›åå°ä¼˜åŒ–æ± â€ çš„éé˜»å¡å…¥å£ï¼š
+//å…ˆç¼“å­˜ï¼Œå†æŠ¢é”ï¼›
+//æŠ¢åˆ°äº†å°±ä¸€æ¬¡æ€§æŠŠç¼“å­˜é‡Œæ‰€æœ‰å¸§å€’å…¥ä¼˜åŒ–æ± ï¼›
+//æŠ¢ä¸åˆ°å°±ç»§ç»­æ”’ç€ï¼Œç­‰ä¸‹æ¬¡å†æŠ¢â€”â€”ç»ä¸é˜»å¡èåˆçº¿ç¨‹ã€‚
 
 void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFusionSuccess)
 {
-    add_frame_to_buffer(buildFusionData, isFusionSuccess);  //ÏÈ°Ñµ±Ç°Ö¡£¨º¬³É°Ü±êÖ¾£©Èû½ø _newAddFrameBuffer¡£
+    add_frame_to_buffer(buildFusionData, isFusionSuccess);  //å…ˆæŠŠå½“å‰å¸§ï¼ˆå«æˆè´¥æ ‡å¿—ï¼‰å¡è¿› _newAddFrameBufferã€‚
 
-    //·Ç×èÈûÇÀËø£º
-    //³É¹¦ ¡ú updating=true ¡ú ±íÊ¾µ±Ç°Ã»ÓĞÈËÔÚ×ö¡°ÇĞ»»³¡¡±»ò¡°squeeze¡±£»
-    //Ê§°Ü ¡ú updating=false ¡ú Ö±½Ó·µ»Ø£¬Ö¡Ö»ÁôÔÚ»º´æÀï¡£
-    bool updating = _mtxForUpdata.try_lock();//Èç¹û»ñÈ¡Ê§°Ü£¬±íÊ¾±»ÆäËûÕ¼ÓÃ;Èç¹û»ñÈ¡³É¹¦£¬bUpdating == true;
+    //éé˜»å¡æŠ¢é”ï¼š
+    //æˆåŠŸ â†’ updating=true â†’ è¡¨ç¤ºå½“å‰æ²¡æœ‰äººåœ¨åšâ€œåˆ‡æ¢åœºâ€æˆ–â€œsqueezeâ€ï¼›
+    //å¤±è´¥ â†’ updating=false â†’ ç›´æ¥è¿”å›ï¼Œå¸§åªç•™åœ¨ç¼“å­˜é‡Œã€‚
+    bool updating = _mtxForUpdata.try_lock();//å¦‚æœè·å–å¤±è´¥ï¼Œè¡¨ç¤ºè¢«å…¶ä»–å ç”¨;å¦‚æœè·å–æˆåŠŸï¼ŒbUpdating == true;
     int frameNumInBuffer = 0; //get new frame number in buffer
-    //»ñÈ¡³É¹¦±íÊ¾Ïß³ÌÃ»ÓĞÕıÔÚºóÌ¨³¡¸üĞÂ£¬Ö±½Ó´ÓbufferÖĞ°ÑÊı¾İ¼ÓÈëÓÅ»¯³Ø¼°DataManager;
-    //Èç¹ûÔÚ¸üĞÂ£¬Êı¾İÔİÊ±»ıÀÛÔÚbufferÖĞ
+    //è·å–æˆåŠŸè¡¨ç¤ºçº¿ç¨‹æ²¡æœ‰æ­£åœ¨åå°åœºæ›´æ–°ï¼Œç›´æ¥ä»bufferä¸­æŠŠæ•°æ®åŠ å…¥ä¼˜åŒ–æ± åŠDataManager;
+    //å¦‚æœåœ¨æ›´æ–°ï¼Œæ•°æ®æš‚æ—¶ç§¯ç´¯åœ¨bufferä¸­
     if (updating)
     {
-        //_newAddFrameBuffer ÖĞµÄÊı¾İ¼ÓÈëµ½ÓÅ»¯³Ø
+        //_newAddFrameBuffer ä¸­çš„æ•°æ®åŠ å…¥åˆ°ä¼˜åŒ–æ± 
         frameNumInBuffer = add_frames_from_buffer();
         _mtxForUpdata.unlock();
     }
@@ -126,13 +126,13 @@ void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFu
 bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 {
     _enableBackFieldFusion = false;
-    _mtxForUpdata.lock(); //ºó³¡ÈÚºÏÍê±Ï£¬¸ÃËøÊÍ·Å£¬m_bNeedSwith = true
+    _mtxForUpdata.lock(); //ååœºèåˆå®Œæ¯•ï¼Œè¯¥é”é‡Šæ”¾ï¼Œm_bNeedSwith = true
     if (_needSwitch && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
     {
         int frameNumInBuffer = add_frames_from_buffer();
         switch_scan_back_field(frameNumInBuffer);
         _mtxForGetMesh.lock();
-        //»ñÈ¡ÇĞ»»Íê³¡ºóµÄÍø¸ñ
+        //è·å–åˆ‡æ¢å®Œåœºåçš„ç½‘æ ¼
         int validFaceNum = 0;
         int validVertexNum = 0;
         std::vector<float>* pointWeight = nullptr;
@@ -145,10 +145,10 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
     }
     _mtxForUpdata.unlock();
 
-    //µÈ´ıÍø¸ñ»ñÈ¡Íê³É
-    //ÕâÀïµ÷ÓÃget_mesh_after_switch_volumeºó£¬fusion_scan_backField_waitSwitch ÔÚµ÷ÓÃget_mesh_after_switch_volumeµ¼ÖÂ±ÀÀ£
+    //ç­‰å¾…ç½‘æ ¼è·å–å®Œæˆ
+    //è¿™é‡Œè°ƒç”¨get_mesh_after_switch_volumeåï¼Œfusion_scan_backField_waitSwitch åœ¨è°ƒç”¨get_mesh_after_switch_volumeå¯¼è‡´å´©æºƒ
     /*_mtxForGetMesh.lock();
-    //»ñÈ¡ÇĞ»»Íê³¡ºóµÄÍø¸ñ
+    //è·å–åˆ‡æ¢å®Œåœºåçš„ç½‘æ ¼
     int validFaceNum = 0;
     int validVertexNum = 0;
     vector<float>*pointWeight = nullptr;
@@ -162,13 +162,13 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 
 bool PoseFusionWorker::switch_fields()
 {
-    //ĞÂÆ´½ÓÂß¼­ÏÂ£¬switchFieldsÓëaddFrameToGroupÔÚ²»Í¬Ïß³Ìµ÷ÓÃ£¬¿ÉÄÜµ¼ÖÂ´ËÊ±frameNumInBuffer²»µÈÓÚÊµ¼ÊswitchÊ±ĞèÒª´«ÈëµÄÖ¡Êı£¬
-    //ÔÚswitchScanBackFieldÖĞ¸ù¾İÊµ¼ÊµÄFastµÄÖ¡Êı½øĞĞSwitch;
+    //æ–°æ‹¼æ¥é€»è¾‘ä¸‹ï¼ŒswitchFieldsä¸addFrameToGroupåœ¨ä¸åŒçº¿ç¨‹è°ƒç”¨ï¼Œå¯èƒ½å¯¼è‡´æ­¤æ—¶frameNumInBufferä¸ç­‰äºå®é™…switchæ—¶éœ€è¦ä¼ å…¥çš„å¸§æ•°ï¼Œ
+    //åœ¨switchScanBackFieldä¸­æ ¹æ®å®é™…çš„Fastçš„å¸§æ•°è¿›è¡ŒSwitch;
     int frameNumInBuffer = add_frames_from_buffer();
 
     switch_scan_back_field(frameNumInBuffer);
 
-    //Í¨ÖªÓÅ»¯Ïß³ÌÍê³ÉÇ°ºó³¡ÇĞ»»
+    //é€šçŸ¥ä¼˜åŒ–çº¿ç¨‹å®Œæˆå‰ååœºåˆ‡æ¢
     _switchSemaphore.post();
     return true;
 }
@@ -184,13 +184,13 @@ int PoseFusionWorker::add_frames_from_buffer()
 
         if (_pRealReg)
         {
-            //Ìí¼ÓÊı¾İµ½ÓÅ»¯³Ø£»ÕâÀïÏÈ½«Êı¾İÌí¼Óµ½ÓÅ»¯³Ø£¬ÔÙ¸ù¾İÌí¼ÓµÄ½á¹û¾ö¶¨ÊÇ·ñ½«Êı¾İÒÆ½»¸øÒµÎñµ¥È¥Ó³ÉäÎÄ¼ş
-            //note£ºÈç¹ûºóĞøÎÄ¼şÓ³ÉäÊ§°Ü£¬Ìí¼Óµ½ÓÅ»¯³ØÀïµÄÊı¾İÍÂ²»³öÀ´¡£ĞèÒªÈ·¶¨ÊÇ·ñ´æÔÚÀàËÆÇé¿ö
+            //æ·»åŠ æ•°æ®åˆ°ä¼˜åŒ–æ± ï¼›è¿™é‡Œå…ˆå°†æ•°æ®æ·»åŠ åˆ°ä¼˜åŒ–æ± ï¼Œå†æ ¹æ®æ·»åŠ çš„ç»“æœå†³å®šæ˜¯å¦å°†æ•°æ®ç§»äº¤ç»™ä¸šåŠ¡å•å»æ˜ å°„æ–‡ä»¶
+            //noteï¼šå¦‚æœåç»­æ–‡ä»¶æ˜ å°„å¤±è´¥ï¼Œæ·»åŠ åˆ°ä¼˜åŒ–æ± é‡Œçš„æ•°æ®åä¸å‡ºæ¥ã€‚éœ€è¦ç¡®å®šæ˜¯å¦å­˜åœ¨ç±»ä¼¼æƒ…å†µ
             if (_pRealReg->add_frame(
                 frameData.currentFrame, frameData.currentPose, frameData.fusionSuccess))
             {
                 ++addFramesCount;
-                //¼ÇÂ¼¸ú×ÙºóµÄµ¥Æ¬¼´¶ÔÓ¦µÄRT
+                //è®°å½•è·Ÿè¸ªåçš„å•ç‰‡å³å¯¹åº”çš„RT
                 _parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose);
             }
             else
@@ -201,7 +201,7 @@ int PoseFusionWorker::add_frames_from_buffer()
         else
         {
             ++addFramesCount;
-            //¼ÇÂ¼¸ú×ÙºóµÄµ¥Æ¬¼´¶ÔÓ¦µÄRT
+            //è®°å½•è·Ÿè¸ªåçš„å•ç‰‡å³å¯¹åº”çš„RT
             _parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose);
         }
     }
@@ -210,14 +210,14 @@ int PoseFusionWorker::add_frames_from_buffer()
 }
 
 
-//¼ÓÔØÒ»Ö¡Êı¾İ
+//åŠ è½½ä¸€å¸§æ•°æ®
 void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isFusionSuccess)
 {
     ReturnDataFusionTeeth* returnDataFusion = dynamic_cast<ReturnDataFusionTeeth*>(buildFusionData->get_fusion_return_data());
     ReturnDataRebuildTeeth* returnDataBuild = dynamic_cast<ReturnDataRebuildTeeth*>(buildFusionData->get_rebuild_return_data());
 
     _mtxForFrameBuffer.lock();
-    AddFrameData frameData;   //¼ÓÈëµ½ºó³¡µÄÊı¾İ½á¹¹ °üº¬pointimageºÍrt
+    AddFrameData frameData;   //åŠ å…¥åˆ°ååœºçš„æ•°æ®ç»“æ„ åŒ…å«pointimageå’Œrt
     frameData.currentFrame = returnDataBuild->get_PointImage_ptr();
     frameData.currentPose = returnDataFusion->_currentFramRT;
     frameData.fusionSuccess = isFusionSuccess;
@@ -256,10 +256,10 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
     _mtxForUpdata.lock();
     if (_enableBackFieldFusion && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
     {
-        //·ÀÖ¹ÔÚºó³¡ÈÚºÏÆÚ¼äÇ°³¡É¾³ıÔÓÊı¾İ£¬µ¼ÖÂÇ°ºó³¡ÇĞ»»ºóÊı¾İ²»Ò»ÖÂ
+        //é˜²æ­¢åœ¨ååœºèåˆæœŸé—´å‰åœºåˆ é™¤æ‚æ•°æ®ï¼Œå¯¼è‡´å‰ååœºåˆ‡æ¢åæ•°æ®ä¸ä¸€è‡´
         _parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(false);
 
-        //½µµÍÇ°³¡ÈÚºÏµÄ²¢ĞĞºËÊı
+        //é™ä½å‰åœºèåˆçš„å¹¶è¡Œæ ¸æ•°
         reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
         //int parallelNum = omp_get_max_threads() > 10 ? 4 : 3;
         int parallelNum = 3;
@@ -277,12 +277,12 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
             return false;
         }
         int frameNumInBuffer = get_frame_number_in_buffer();
-        while (frameNumInBuffer > 10) //Èç¹ûµ±Ç°ºËÊı´óÓÚ10Ö¡£¬Ö»½øĞĞºó³¡ÈÚºÏ¡£Ğ¡ÓÚ10Ö¡Ê±²Å½øĞĞÇĞ»»
+        while (frameNumInBuffer > 10) //å¦‚æœå½“å‰æ ¸æ•°å¤§äº10å¸§ï¼Œåªè¿›è¡Œååœºèåˆã€‚å°äº10å¸§æ—¶æ‰è¿›è¡Œåˆ‡æ¢
         {
             int newAddedNum = add_frames_from_buffer();
             fastReg_and_deleteNoise(newAddedNum, parallelNum);
 
-            //»ñÈ¡ĞÂÉ¨µÄÊı¾İ
+            //è·å–æ–°æ‰«çš„æ•°æ®
             std::vector<RangeImageHalf*> newRangeImages;
             std::vector<RigidMatrix> newDeltaRTs;
             get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
@@ -298,10 +298,10 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
         _mtxForUpdata.unlock();
 
 
-        _switchSemaphore.wait();//µÈ´ıÍê³ÉÇ°ºó³¡ÇĞ»»
+        _switchSemaphore.wait();//ç­‰å¾…å®Œæˆå‰ååœºåˆ‡æ¢
 
         _mtxForGetMesh.lock();
-        //»ñÈ¡ÇĞ»»Íê³¡ºóµÄÍø¸ñ
+        //è·å–åˆ‡æ¢å®Œåœºåçš„ç½‘æ ¼
         int validFaceNum = 0;
         int validVertexNum = 0;
         std::vector<float>* pointWeight = nullptr;
@@ -311,9 +311,9 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
             /*scanMesh,*/ pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
 
 
-        //goto ¸üĞÂfusionÏß³ÌÖĞµÄÕûÌåµãÔÆ
+        //goto æ›´æ–°fusionçº¿ç¨‹ä¸­çš„æ•´ä½“ç‚¹äº‘
 
-        _parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich ½áÊøºó¿ªÆôÔÓÊı¾İÉ¾³ı
+        _parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich ç»“æŸåå¼€å¯æ‚æ•°æ®åˆ é™¤
         reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
         _mtxForGetMesh.unlock();
         return true;
@@ -347,7 +347,7 @@ void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallel
 bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int parallelNum)
 {
     std::vector<RangeImageHalf*> rangeImages;
-    //_parentPtr->get_pointImagesFromResource_callback()(pointImages); //Resource ÀïµÄpointImagesÒÑ¾­×ª»»µ½ÊÀ½ç×ø±êÏµÏÂ
+    //_parentPtr->get_pointImagesFromResource_callback()(pointImages); //Resource é‡Œçš„pointImageså·²ç»è½¬æ¢åˆ°ä¸–ç•Œåæ ‡ç³»ä¸‹
     _parentPtr->get_record_track_result(rangeImages);
 
     const std::vector<RigidMatrix>& lastDeltaRTs = _pRealReg->get_last_deltaRts();
