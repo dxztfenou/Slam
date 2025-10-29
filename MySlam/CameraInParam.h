@@ -5,6 +5,7 @@ class CameraInParam
 {
 public:
     CameraInParam();
+    CameraInParam(double fx, double fy, double cx, double cy);
     void set_param(double fx, double fy, double cx, double cy);
 
     double get_fx() const { return _fx; }

@@ -8,6 +8,14 @@ CameraInParam::CameraInParam()
     _cy = 0.0;
 };
 
+CameraInParam::CameraInParam(double fx, double fy, double cx, double cy)
+{
+    _fx = fx;
+    _fy = fy;
+    _cx = cx;
+    _cy = cy;
+};
+
 void CameraInParam::set_param(double fx, double fy, double cx, double cy)
 {
     _fx = fx;

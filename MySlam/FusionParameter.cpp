@@ -20,9 +20,9 @@ FusionParameter::FusionParameter()
     frequencyOfDeleteIsland = 30;
 }
 
-void FusionParameter::set_default_parameter()
+void FusionParameter::set_default_parameter(bool b)
 {
-    if (true)
+    if (b)
     {
         treeDepth = 13;
         pointDis = 0.5;

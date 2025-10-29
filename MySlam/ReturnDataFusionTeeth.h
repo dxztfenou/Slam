@@ -8,9 +8,9 @@ class ReturnDataFusionTeeth : public ReturnDataFusion
 public:
     ~ReturnDataFusionTeeth() {}
 
-    bool is_leagal() const;
-    void release();
-    void clean_before_restock();
+    bool is_leagal() const { return true; };
+    void release() {};
+    void clean_before_restock() {};
 
     inline std::vector<int>* get_outOfScanRangeId() { return &_outOfScanRangeId; }
 

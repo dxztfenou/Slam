@@ -21,6 +21,10 @@ FusionParIScan::FusionParIScan(
     _fusionAlgoManager = std::unique_ptr<FusionAlgoManagerTeeth>(new FusionAlgoManagerTeeth());
 }
 
+FusionParIScan::~FusionParIScan()
+{
+}
+
 std::shared_ptr<FusionAlgoManagerTeeth> FusionParIScan::get_fusionAlgoManager()
 {
     return std::move(_fusionAlgoManager);

@@ -18,6 +18,7 @@ ReturnDataRebuildTeeth::~ReturnDataRebuildTeeth()
     }
 
     if (_p3d) {
+        delete _p3d;
         _p3d = nullptr;
     }
 

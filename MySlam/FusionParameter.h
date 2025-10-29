@@ -7,7 +7,7 @@ class FusionParameter
 {
 public:
     FusionParameter();
-    void set_default_parameter();
+    void set_default_parameter(bool b = true);
     std::ostream& Print(std::ostream&)const;
 
 public:

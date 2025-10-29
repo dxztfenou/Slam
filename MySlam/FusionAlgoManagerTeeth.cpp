@@ -132,6 +132,8 @@ void FusionAlgoManagerTeeth::fusion_start()
     if (_poseFusionWorker == nullptr)
         _poseFusionWorker = new PoseFusionWorker(this);
 
+    _fusionBuffer->ini(5);
+
     //开始时，需要判断是否有锁定区域，如果有，扫描期间禁止前后场切换
     _poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
     _addFrameWorker->set_stop(false);
