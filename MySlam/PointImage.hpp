@@ -159,14 +159,14 @@ public:
 
 				Eigen::Vector3f mean = Eigen::Vector3f::Zero();
 				for (const auto& p : neighbors) mean += p;
-				mean /= neighbors.size();
+				mean /= (float)neighbors.size();
 
 				Eigen::Matrix3f cov = Eigen::Matrix3f::Zero();
 				for (const auto& p : neighbors) {
 					Eigen::Vector3f d = p - mean;
 					cov += d * d.transpose();
 				}
-				cov /= neighbors.size();
+				cov /= (float)neighbors.size();
 
 				Eigen::SelfAdjointEigenSolver<Eigen::Matrix3f> solver(cov);
 				Eigen::Vector3f normal = solver.eigenvectors().col(0).normalized();
@@ -267,8 +267,8 @@ public:
 		float _viewRadialX = get_viewRadialX();
 		float _viewRadialY = get_viewRadialY();
 		return Eigen::Vector3f(
-			(x + _viewRadialX - _cameraInParam.get_cx()) / _cameraInParam.get_fx(),
-			(y + _viewRadialY - _cameraInParam.get_cy()) / _cameraInParam.get_fy(),
+			(x + _viewRadialX - (float)_cameraInParam.get_cx()) / (float)_cameraInParam.get_fx(),
+			(y + _viewRadialY - (float)_cameraInParam.get_cy()) / (float)_cameraInParam.get_fy(),
 			1.0f
 		);
 	}
@@ -279,8 +279,8 @@ public:
 		float _viewRadialX = get_viewRadialX();
 		float _viewRadialY = get_viewRadialY();
 		return Eigen::Vector3f(
-			(x + _viewRadialX - _cameraInParam.get_cx()) / _cameraInParam.get_fx(),
-			(y + _viewRadialY - _cameraInParam.get_cy()) / _cameraInParam.get_fy(),
+			(x + _viewRadialX - (float)_cameraInParam.get_cx()) / (float)_cameraInParam.get_fx(),
+			(y + _viewRadialY - (float)_cameraInParam.get_cy()) / (float)_cameraInParam.get_fy(),
 			1.0f
 		);
 	}

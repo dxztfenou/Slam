@@ -331,10 +331,10 @@ void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallel
 		std::vector<RangeImageHalf*> resourceRangeImages;
 		_parentPtr->get_record_track_result(resourceRangeImages);
 		//_parentPtr->get_pointImagesFromResource_callback()(resourcePointImages);
-		int sizeOldRegFrame = _pRealReg->get_current_deltaRts().size();
+		int sizeOldRegFrame = (int)_pRealReg->get_current_deltaRts().size();
 		const std::vector<RigidMatrix>& deltaRT_new = _pRealReg->get_fast_regNewDeltaRts(resourceRangeImages);
 
-		int faseRegSize = deltaRT_new.size() - sizeOldRegFrame;
+		int faseRegSize = (int)deltaRT_new.size() - sizeOldRegFrame;
 		if (deleteFrameNum >= 0 && faseRegSize >= 0)
 		{
 			deleteFrameNum = faseRegSize;
@@ -355,11 +355,11 @@ bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int paralle
 	if (updataFrameNum < 0)
 		startIdx = 0;
 	else
-		startIdx = updataFrameNum > rangeImages.size() ? 0 : (rangeImages.size() - updataFrameNum);
+		startIdx = updataFrameNum > (int)rangeImages.size() ? 0 : ((int)rangeImages.size() - updataFrameNum);
 
 	std::vector<RangeImageHalf*> RangeImages2DelPoints(rangeImages.begin() + startIdx, rangeImages.end());
 	std::vector<RigidMatrix> deltaRts;
-	int pointImageSize = rangeImages.size() - startIdx;
+	int pointImageSize = (int)rangeImages.size() - startIdx;
 	//RigidMatrix identityRT; identityRT.set_identity();
 	deltaRts.reserve(pointImageSize);
 	int currIdx = startIdx;
@@ -433,7 +433,7 @@ void PoseFusionWorker::get_frame_and_rt(int framesNum, std::vector<RangeImageHal
 	//_parentPtr->get_pointImagesFromResource_callback()(allPointImages);
 	_parentPtr->get_record_track_result(allRangeImages);
 
-	int pImagSize = allRangeImages.size();
+	int pImagSize = (int)allRangeImages.size();
 	const std::vector<RigidMatrix>& deltaRTs = _pRealReg->get_current_deltaRts();
 	int startIdx = 0;
 	if (framesNum < 0)
@@ -460,5 +460,5 @@ void PoseFusionWorker::get_frame_and_rt(int framesNum, std::vector<RangeImageHal
 int PoseFusionWorker::get_frame_number_in_buffer()
 {
 	std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
-	return _newAddFrameBuffer.size();
+	return (int)_newAddFrameBuffer.size();
 }

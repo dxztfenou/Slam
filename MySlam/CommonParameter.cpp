@@ -5,10 +5,10 @@ CommonParameter::CommonParameter()
 	imageSize = Eigen::Vector2i(0, 0);
 	colorImageSize = Eigen::Vector2i(0, 0);
 	sampleRata = 1;
-	rawPointDis = 0.1;
+	rawPointDis = 0.1f;
 	outputPath = " ";
 	camPar.set_param(0, 0, 0, 0);
-	edgePointWeight = 0.1;
+	edgePointWeight = 0.1f;
 	texSampleRata = 3;
 }
 
@@ -19,9 +19,9 @@ void CommonParameter::set_default_parameter()
 		imageSize = Eigen::Vector2i(1280, 1024);
 		colorImageSize = Eigen::Vector2i(1280, 1024);
 		sampleRata = 4;
-		rawPointDis = 0.6;
+		rawPointDis = 0.6f;
 		outputPath = " ";
-		edgePointWeight = 0.1;
+		edgePointWeight = 0.1f;
 	}
 }
 

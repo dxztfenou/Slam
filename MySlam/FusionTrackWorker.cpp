@@ -169,6 +169,7 @@ bool FusionTrackWorker::fusion_operator()
 	//前台线程结束了，通知后台线程也结束吧
 	_isStopped = true;
 	_parentPtr->get_addFrameWorker_handle()->set_stop(true);
+	return true;
 }
 
 bool FusionTrackWorker::is_algorithim_initialized()

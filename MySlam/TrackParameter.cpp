@@ -6,17 +6,17 @@ TrackParameter::TrackParameter()
 	icpInterNumFixed = 1;
 	icpDis = Eigen::Vector2f(3, 10);
 	icpDisFeature = Eigen::Vector2f(0.4, 0.4);;
-	icpDisAvgThread = 0.05;
-	icpDisAvgThreadMax = 0.06;
-	icpDisAvgFeatureThread = 0.07;
+	icpDisAvgThread = 0.05f;
+	icpDisAvgThreadMax = 0.06f;
+	icpDisAvgFeatureThread = 0.07f;
 	icpRataRay = Eigen::Vector2f(0.2, 0.4);
 	icpRataRayMax = 0.5;
 	icpRataRayFeature = Eigen::Vector2f(0.3, 0.4);
-	icpParticleSize = 0.7;
-	disUniform = 0.3;
+	icpParticleSize = 0.7f;
+	disUniform = 0.3f;
 	particleCubeDistribution = Eigen::Vector3i(13, 13, 1);
 	particleEllipsoid = false;
-	icpPoorDisRate = 0;
+	icpPoorDisRate = 0.0f;
 	use_cuda = false;
 	raycast_sample = false;
 }
@@ -27,12 +27,12 @@ void TrackParameter::set_default_parameter()
 	icpInterNumFixed = 1;
 	icpDis = Eigen::Vector2f(5, 200);
 	icpDisFeature = icpDis;
-	icpDisAvgThread = 0.6;
+	icpDisAvgThread = 0.6f;
 	icpDisAvgFeatureThread = icpDisAvgThread;
 	icpRataRay = Eigen::Vector2f(0.2, 0.4);
 	icpRataRayFeature = Eigen::Vector2f(0.5, 0.5);
 	icpParticleSize = 10;
-	disUniform = 0.3;
+	disUniform = 0.3f;
 }
 
 std::ostream& TrackParameter::Print(std::ostream& o) const {
