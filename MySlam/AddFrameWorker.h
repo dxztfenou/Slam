@@ -6,28 +6,28 @@ class FusionAlgoManagerTeeth;
 class AddFrameWorker
 {
 public:
-	AddFrameWorker(void* parentPrt);
-	~AddFrameWorker();
+    AddFrameWorker(void* parentPrt);
+    ~AddFrameWorker();
 
-	void addFrame_operator();
+    void addFrame_operator();
 
-	//设置AddFrameWorker 线程是否停止
-	void set_stop(bool toStop);
-	//接收当前帧fusion 是否成功的标志位
-	void set_successFlag(bool flag) { _isSuccess = flag; }
-	//判断上一帧是否Add完成
-	bool is_lastFrame_AddOk() { return _isLastAddOK; }
-	//启动下一次AddFrame
-	void addNextFrame(ptrScanData buildFusionData);
-	//针对map当前帧失败，为了不导致卡住，强制修改这一帧标志位
-	void set_lastframe_AddOK() { _isLastAddOK = true; }
+    //设置AddFrameWorker 线程是否停止
+    void set_stop(bool toStop);
+    //接收当前帧fusion 是否成功的标志位
+    void set_successFlag(bool flag) { _isSuccess = flag; }
+    //判断上一帧是否Add完成
+    bool is_lastFrame_AddOk() { return _isLastAddOK; }
+    //启动下一次AddFrame
+    void addNextFrame(ptrScanData buildFusionData);
+    //针对map当前帧失败，为了不导致卡住，强制修改这一帧标志位
+    void set_lastframe_AddOK() { _isLastAddOK = true; }
 private:
-	FusionAlgoManagerTeeth* _parentPtr;  //一个管理算法的指针，数据，句柄等都在里面找
+    FusionAlgoManagerTeeth* _parentPtr;  //一个管理算法的指针，数据，句柄等都在里面找
 
-	SlamBuffer<ScanData>* _buildFusionForAddFrameBuffer;
+    SlamBuffer<ScanData>* _buildFusionForAddFrameBuffer;
 
-	bool _toStop;
-	bool _isStoped;
-	bool _isSuccess;
-	bool _isLastAddOK; //标记上一帧Add是否完成
+    bool _toStop;
+    bool _isStoped;
+    bool _isSuccess;
+    bool _isLastAddOK; //标记上一帧Add是否完成
 };

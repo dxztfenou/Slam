@@ -137,9 +137,6 @@
     <ClInclude Include="ScanData.h">
       <Filter>头文件\Data</Filter>
     </ClInclude>
-    <ClInclude Include="Convert.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
     <ClInclude Include="FusionTrackInterface.h">
       <Filter>头文件</Filter>
     </ClInclude>

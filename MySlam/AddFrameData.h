@@ -4,7 +4,7 @@
 
 struct  AddFrameData
 {
-	PointImage* currentFrame;
-	RigidMatrix currentPose;
-	bool fusionSuccess = false;
+    PointImage* currentFrame;
+    RigidMatrix currentPose;
+    bool fusionSuccess = false;
 };

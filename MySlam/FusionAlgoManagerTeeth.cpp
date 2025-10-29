@@ -1,6 +1,5 @@
 #include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
-#include "Convert.h"
 #include "RangeImageHalf.h"
 #include <functional>
 #include <vector>
@@ -8,400 +7,400 @@
 
 FusionAlgoManagerTeeth::FusionAlgoManagerTeeth()
 {
-	_isIni = false;
+    _isIni = false;
 
-	_fusionTrackWorker = nullptr;
-	_addFrameWorker = nullptr;
-	_poseFusionWorker = nullptr;
+    _fusionTrackWorker = nullptr;
+    _addFrameWorker = nullptr;
+    _poseFusionWorker = nullptr;
 
-	_fusionTrackThread = nullptr;
-	_addFrameThread = nullptr;
+    _fusionTrackThread = nullptr;
+    _addFrameThread = nullptr;
 
-	_pFusionTrack = nullptr;
-	_isScanPlant = false;
-	_groupId = UINT32_MAX;
+    _pFusionTrack = nullptr;
+    _isScanPlant = false;
+    _groupId = UINT32_MAX;
 }
 
 FusionAlgoManagerTeeth::~FusionAlgoManagerTeeth()
 {
-	release();
+    release();
 }
 
 bool FusionAlgoManagerTeeth::is_algorithim_initialized() const
 {
-	return (_isIni && _realTimeRegPar.setFlag && _deleteIsLandPar.setFlag);
+    return (_isIni && _realTimeRegPar.setFlag && _deleteIsLandPar.setFlag);
 }
 
 bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 {
-	FusionParIScan* pFusionParam = fusionPar;
+    FusionParIScan* pFusionParam = fusionPar;
 
-	_deleteIsLandPar = pFusionParam->get_deleteIsLandPara();
-	_realTimeRegPar = pFusionParam->get_realTimeRegPar();
+    _deleteIsLandPar = pFusionParam->get_deleteIsLandPara();
+    _realTimeRegPar = pFusionParam->get_realTimeRegPar();
 
-	_fusionTrackWorker = new FusionTrackWorker(this);
-	_addFrameWorker = new AddFrameWorker(this);
-	_poseFusionWorker = new PoseFusionWorker(this);
+    _fusionTrackWorker = new FusionTrackWorker(this);
+    _addFrameWorker = new AddFrameWorker(this);
+    _poseFusionWorker = new PoseFusionWorker(this);
 
-	if (!pFusionParam->is_leagal()) {
-		return false;
-	}
+    if (!pFusionParam->is_leagal()) {
+        return false;
+    }
 
-	_commonParam = pFusionParam->get_common_param();
-	_fusionParam = pFusionParam->get_fusion_param();
-	_trackParam = pFusionParam->get_track_param();
+    _commonParam = pFusionParam->get_common_param();
+    _fusionParam = pFusionParam->get_fusion_param();
+    _trackParam = pFusionParam->get_track_param();
 
-	//创建算法库句柄
-	_pFusionTrack = fusion_and_track_ini_teeth(_commonParam, _trackParam, _fusionParam);
+    //创建算法库句柄
+    _pFusionTrack = fusion_and_track_ini_teeth(_commonParam, _trackParam, _fusionParam);
 
-	//设置算法回调
-	set_fusion_success_call_back_teeth(_pFusionTrack,
-		bind(&FusionTrackWorker::success_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
+    //设置算法回调
+    set_fusion_success_call_back_teeth(_pFusionTrack,
+        bind(&FusionTrackWorker::success_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
 
-	set_fusion_fail_call_back_teeth(_pFusionTrack,
-		bind(&FusionTrackWorker::fail_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
-	_map_success_result_data_callBack = pFusionParam->get_mapSuccessResultData_callback();
-	_delete_frame_for_resource_callback = pFusionParam->get_deleteFramesForResource_callback();
-	_isIni = true;
-	return true;
+    set_fusion_fail_call_back_teeth(_pFusionTrack,
+        bind(&FusionTrackWorker::fail_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
+    _map_success_result_data_callBack = pFusionParam->get_mapSuccessResultData_callback();
+    _delete_frame_for_resource_callback = pFusionParam->get_deleteFramesForResource_callback();
+    _isIni = true;
+    return true;
 }
 
 bool FusionAlgoManagerTeeth::release()
 {
-	_isIni = false;
-	if (_pFusionTrack) {
-		if (fusion_reset_parallel_teeth(_pFusionTrack) != 0) {
-			return false;
-		}
+    _isIni = false;
+    if (_pFusionTrack) {
+        if (fusion_reset_parallel_teeth(_pFusionTrack) != 0) {
+            return false;
+        }
 
-		if (fusiontrack_release_teeth(_pFusionTrack) != 0) {
-			return false;
-		}
+        if (fusiontrack_release_teeth(_pFusionTrack) != 0) {
+            return false;
+        }
 
-		_pFusionTrack = NULL;
-	}
+        _pFusionTrack = NULL;
+    }
 
-	if (_fusionTrackWorker) {
-		delete _fusionTrackWorker;
-		_fusionTrackWorker = nullptr;
-	}
+    if (_fusionTrackWorker) {
+        delete _fusionTrackWorker;
+        _fusionTrackWorker = nullptr;
+    }
 
-	if (_addFrameWorker) {
-		delete _addFrameWorker;
-		_addFrameWorker = nullptr;
-	}
+    if (_addFrameWorker) {
+        delete _addFrameWorker;
+        _addFrameWorker = nullptr;
+    }
 
-	if (_poseFusionWorker) {
-		delete _poseFusionWorker;
-		_poseFusionWorker = nullptr;
-	}
+    if (_poseFusionWorker) {
+        delete _poseFusionWorker;
+        _poseFusionWorker = nullptr;
+    }
 
-	if (_fusionTrackThread) {
-		_fusionTrackThread->join();
-		delete _fusionTrackThread;
-		_fusionTrackThread = nullptr;
-	}
+    if (_fusionTrackThread) {
+        _fusionTrackThread->join();
+        delete _fusionTrackThread;
+        _fusionTrackThread = nullptr;
+    }
 
-	if (_addFrameThread) {
-		_addFrameThread->join();
-		delete _addFrameThread;
-		_addFrameThread = nullptr;
-	}
+    if (_addFrameThread) {
+        _addFrameThread->join();
+        delete _addFrameThread;
+        _addFrameThread = nullptr;
+    }
 
-	for (auto p : _rangeImgs) {
-		if (p) {
-			delete p;
-			p = nullptr;
-		}
-	}
+    for (auto p : _rangeImgs) {
+        if (p) {
+            delete p;
+            p = nullptr;
+        }
+    }
 
-	_rangeImgs.clear();
+    _rangeImgs.clear();
 
-	return true;
+    return true;
 }
 
 void FusionAlgoManagerTeeth::fusion_start()
 {
 
-	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+    std::lock_guard<std::mutex> lockGuard(_mtxForReq);
 
-	//检查状态
-	if (!is_algorithim_initialized()) {
-		return;
-	}
+    //检查状态
+    if (!is_algorithim_initialized()) {
+        return;
+    }
 
-	if (_poseFusionWorker == nullptr)
-		_poseFusionWorker = new PoseFusionWorker(this);
+    if (_poseFusionWorker == nullptr)
+        _poseFusionWorker = new PoseFusionWorker(this);
 
-	//开始时，需要判断是否有锁定区域，如果有，扫描期间禁止前后场切换
-	_poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
-	_addFrameWorker->set_stop(false);
+    //开始时，需要判断是否有锁定区域，如果有，扫描期间禁止前后场切换
+    _poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
+    _addFrameWorker->set_stop(false);
 
-	if (!_fusionTrackThread) {
-		_fusionTrackThread = new std::thread([this]() { _fusionTrackWorker->fusion_operator(); });
-	}
+    if (!_fusionTrackThread) {
+        _fusionTrackThread = new std::thread([this]() { _fusionTrackWorker->fusion_operator(); });
+    }
 
-	if (!_addFrameThread) {
-		_addFrameThread = new std::thread([this]() { _addFrameWorker->addFrame_operator(); });
-	}
+    if (!_addFrameThread) {
+        _addFrameThread = new std::thread([this]() { _addFrameWorker->addFrame_operator(); });
+    }
 
-	fusion_parallel_start_teeth(_pFusionTrack);
+    fusion_parallel_start_teeth(_pFusionTrack);
 }
 
 void FusionAlgoManagerTeeth::fusion_pause()
 {
-	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+    std::lock_guard<std::mutex> lockGuard(_mtxForReq);
 
-	pause_scan_i();
+    pause_scan_i();
 
-	update_scanMesh_i();
+    update_scanMesh_i();
 }
 
 void FusionAlgoManagerTeeth::fusion_end()
 {
-	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
-	if (!is_algorithim_initialized()) {
-		return;
-	}
+    std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+    if (!is_algorithim_initialized()) {
+        return;
+    }
 
-	stop_scan_i();
+    stop_scan_i();
 }
 
 void FusionAlgoManagerTeeth::reset_scan()
 {
-	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+    std::lock_guard<std::mutex> lockGuard(_mtxForReq);
 
-	if (_poseFusionWorker != nullptr) {
-		delete _poseFusionWorker;
-		_poseFusionWorker = nullptr;
-	}
+    if (_poseFusionWorker != nullptr) {
+        delete _poseFusionWorker;
+        _poseFusionWorker = nullptr;
+    }
 
-	reset_scan_i();
+    reset_scan_i();
 
-	if (_fusionTrackWorker) {
-		_fusionTrackWorker->reset_ReFusion();
-	}
+    if (_fusionTrackWorker) {
+        _fusionTrackWorker->reset_ReFusion();
+    }
 
-	stop_scan_i();
+    stop_scan_i();
 
-	return;
+    return;
 }
 
 bool FusionAlgoManagerTeeth::load_data(LoadDataTeeth* pLoadData)
 {
-	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
-	LoadDataTeeth* loadData = pLoadData;
+    std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+    LoadDataTeeth* loadData = pLoadData;
 
-	if (loadData->isClearField) {
-		if (!reset_scan_i()) {
-			return false;
-		}
-	}
+    if (loadData->isClearField) {
+        if (!reset_scan_i()) {
+            return false;
+        }
+    }
 
-	if (_poseFusionWorker != nullptr) {
-		delete _poseFusionWorker;
-		_poseFusionWorker = nullptr;
-	}
-	_poseFusionWorker = new PoseFusionWorker(this);
-	_poseFusionWorker->enable_back_field_fusion(false);
-	_poseFusionWorker->load_frames_From_Group(loadData);
+    if (_poseFusionWorker != nullptr) {
+        delete _poseFusionWorker;
+        _poseFusionWorker = nullptr;
+    }
+    _poseFusionWorker = new PoseFusionWorker(this);
+    _poseFusionWorker->enable_back_field_fusion(false);
+    _poseFusionWorker->load_frames_From_Group(loadData);
 
-	update_scanMesh_i(true);
-	update_scanCloud_i();
+    update_scanMesh_i(true);
+    update_scanCloud_i();
 
-	if (_fusionTrackWorker == nullptr) {
-		_fusionTrackWorker = new FusionTrackWorker(this);
-	}
+    if (_fusionTrackWorker == nullptr) {
+        _fusionTrackWorker = new FusionTrackWorker(this);
+    }
 
-	return true;
+    return true;
 }
 
 void FusionAlgoManagerTeeth::update_scanMesh(bool isDelIsland)
 {
-	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
-	update_scanMesh_i(isDelIsland);
+    std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+    update_scanMesh_i(isDelIsland);
 }
 
 void FusionAlgoManagerTeeth::update_scanCloud()
 {
-	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
-	update_scanCloud_i();
+    std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+    update_scanCloud_i();
 }
 
 void FusionAlgoManagerTeeth::pause_scan_i()
 {
-	_poseFusionWorker->enable_back_field_fusion(false);
+    _poseFusionWorker->enable_back_field_fusion(false);
 
-	_fusionTrackWorker->pause_fusion();
-	while (!_fusionTrackWorker->is_pause_fusion())
-	{
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
-	}
-	_poseFusionWorker->switch_scan_fields_ifNeeded();
+    _fusionTrackWorker->pause_fusion();
+    while (!_fusionTrackWorker->is_pause_fusion())
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    _poseFusionWorker->switch_scan_fields_ifNeeded();
 }
 
 void FusionAlgoManagerTeeth::restart_scan_i()
 {
-	_fusionTrackWorker->enable_reSynchDeltaInfo();
-	_fusionTrackWorker->start_fusion();
+    _fusionTrackWorker->enable_reSynchDeltaInfo();
+    _fusionTrackWorker->start_fusion();
 }
 
 void FusionAlgoManagerTeeth::stop_scan_i()
 {
-	if (true) {
-		pause_scan_i();
-		update_scanMesh_i();
-		update_scanCloud_i();
+    if (true) {
+        pause_scan_i();
+        update_scanMesh_i();
+        update_scanCloud_i();
 
-		_fusionTrackWorker->end_fusion(true);
-		_addFrameWorker->set_stop(true);
-	}
-	else if (false)
-	{
-		_fusionTrackWorker->end_fusion(true);
-		_addFrameWorker->set_stop(true);
-	}
-	else if (false)
-	{
-		if (_poseFusionWorker != nullptr) {
-			_poseFusionWorker->enable_back_field_fusion(false);
-		}
-		update_scanMesh_i();
-		update_scanCloud_i();
-	}
+        _fusionTrackWorker->end_fusion(true);
+        _addFrameWorker->set_stop(true);
+    }
+    else if (false)
+    {
+        _fusionTrackWorker->end_fusion(true);
+        _addFrameWorker->set_stop(true);
+    }
+    else if (false)
+    {
+        if (_poseFusionWorker != nullptr) {
+            _poseFusionWorker->enable_back_field_fusion(false);
+        }
+        update_scanMesh_i();
+        update_scanCloud_i();
+    }
 
-	if (_poseFusionWorker != nullptr)
-	{
-		delete _poseFusionWorker;
-		_poseFusionWorker = nullptr;
-	}
+    if (_poseFusionWorker != nullptr)
+    {
+        delete _poseFusionWorker;
+        _poseFusionWorker = nullptr;
+    }
 
-	if (_fusionTrackThread)
-	{
-		_fusionTrackThread->join();
-		delete _fusionTrackThread;
-		_fusionTrackThread = nullptr;
-	}
+    if (_fusionTrackThread)
+    {
+        _fusionTrackThread->join();
+        delete _fusionTrackThread;
+        _fusionTrackThread = nullptr;
+    }
 
-	if (_addFrameThread)
-	{
-		_addFrameThread->join();
-		delete _addFrameThread;
-		_addFrameThread = nullptr;
-	}
+    if (_addFrameThread)
+    {
+        _addFrameThread->join();
+        delete _addFrameThread;
+        _addFrameThread = nullptr;
+    }
 }
 
 void FusionAlgoManagerTeeth::update_scanMesh_i(bool isDelIsland)
 {
-	_fusionTrackWorker->get_scan_mesh(nullptr, _pointsWeight, isDelIsland);
+    _fusionTrackWorker->get_scan_mesh(nullptr, _pointsWeight, isDelIsland);
 }
 
 void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt)
 {
-	RangeImageHalf* rangeImg = new RangeImageHalf;
-	PointImage_convert_to_RangeImageHalf(*pImg, *rangeImg);
-	rangeImg->set_rigidMatrix(rt);
-	_rangeImgs.push_back(rangeImg);
+    RangeImageHalf* rangeImg = new RangeImageHalf;
+    PointImage_convert_to_RangeImageHalf(*pImg, *rangeImg);
+    rangeImg->set_rigidMatrix(rt);
+    _rangeImgs.push_back(rangeImg);
 }
 
 bool FusionAlgoManagerTeeth::get_scan_result(ScanResultDataTeeth* resultData)
 {
-	if (!resultData) {
-		return false;
-	}
+    if (!resultData) {
+        return false;
+    }
 
-	ScanResultDataTeeth* resultDataTeeth = resultData;
-	const auto& needReslutList = resultDataTeeth->get_result_list();
-	for (const auto& iter : needReslutList) {
-		switch (iter) {
-		case  ScanResultData::resultType::showCloud:
-			resultDataTeeth->get_scanCloud() = &get_scanCloud();
-			break;
-		case ScanResultData::resultType::deltaRtOfRealReg:
-			resultDataTeeth->get_deltaRtOfRealReg() = &get_deltaRts_of_regist();
-			break;
-		case ScanResultData::resultType::cloudOfField:
-			update_scanCloud();
-			resultDataTeeth->get_scanCloud() = &get_scanCloud();
-			break;
-		default:
-			break;
-		}
-	}
+    ScanResultDataTeeth* resultDataTeeth = resultData;
+    const auto& needReslutList = resultDataTeeth->get_result_list();
+    for (const auto& iter : needReslutList) {
+        switch (iter) {
+        case  ScanResultData::resultType::showCloud:
+            resultDataTeeth->get_scanCloud() = &get_scanCloud();
+            break;
+        case ScanResultData::resultType::deltaRtOfRealReg:
+            resultDataTeeth->get_deltaRtOfRealReg() = &get_deltaRts_of_regist();
+            break;
+        case ScanResultData::resultType::cloudOfField:
+            update_scanCloud();
+            resultDataTeeth->get_scanCloud() = &get_scanCloud();
+            break;
+        default:
+            break;
+        }
+    }
 
-	return true;
+    return true;
 }
 
 const std::vector<RigidMatrix>& FusionAlgoManagerTeeth::get_deltaRts_of_regist()
 {
-	if (_poseFusionWorker) {
-		return _poseFusionWorker->get_deltaRts_of_regist();
-	}
+    if (_poseFusionWorker) {
+        return _poseFusionWorker->get_deltaRts_of_regist();
+    }
 
-	return std::vector<RigidMatrix>();
+    return std::vector<RigidMatrix>();
 }
 
 void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImageHalf*>& rgImgs)
 {
-	rgImgs = _rangeImgs;
+    rgImgs = _rangeImgs;
 }
 
 void FusionAlgoManagerTeeth::delete_Frames_form_record(std::vector<int>& deleteIndex)
 {
-	if (deleteIndex.empty()) {
-		for (int i = 0; i < _rangeImgs.size(); ++i) {
-			deleteIndex.push_back(i);
-		}
-	}
+    if (deleteIndex.empty()) {
+        for (int i = 0; i < _rangeImgs.size(); ++i) {
+            deleteIndex.push_back(i);
+        }
+    }
 
-	std::set<int> setIdx(deleteIndex.begin(), deleteIndex.end());
+    std::set<int> setIdx(deleteIndex.begin(), deleteIndex.end());
 
-	std::vector<RangeImageHalf*>::iterator iterPImg = _rangeImgs.begin();
+    std::vector<RangeImageHalf*>::iterator iterPImg = _rangeImgs.begin();
 
-	for (auto idx : setIdx) {
-		RangeImageHalf* p = _rangeImgs[idx];
-		if (p) {
-			delete p;
-			p = nullptr;
-		}
-		_rangeImgs.erase(_rangeImgs.begin() + idx);
-	}
+    for (auto idx : setIdx) {
+        RangeImageHalf* p = _rangeImgs[idx];
+        if (p) {
+            delete p;
+            p = nullptr;
+        }
+        _rangeImgs.erase(_rangeImgs.begin() + idx);
+    }
 
 }
 
 void FusionAlgoManagerTeeth::update_scanCloud_i()
 {
-	_fusionTrackWorker->get_scan_cloud(_scanCloud);
+    _fusionTrackWorker->get_scan_cloud(_scanCloud);
 }
 
 bool FusionAlgoManagerTeeth::reset_scan_i()
 {
-	_scanCloud.clear();
+    _scanCloud.clear();
 
-	for (auto p : _rangeImgs) {
-		if (p) {
-			delete p;
-			p = nullptr;
-		}
-	}
+    for (auto p : _rangeImgs) {
+        if (p) {
+            delete p;
+            p = nullptr;
+        }
+    }
 
-	_rangeImgs.clear();
-	_isScanPlant = false;
+    _rangeImgs.clear();
+    _isScanPlant = false;
 
-	fusion_reset_parallel_teeth(get_fusiontrack_handle());
-	return true;
+    fusion_reset_parallel_teeth(get_fusiontrack_handle());
+    return true;
 }
 
 
 std::vector<Eigen::Vector3f> FusionAlgoManagerTeeth::refine_ScanMesh_i(bool deleteIsland, bool deleteBuccalLingual)
 {
 
-	if (deleteBuccalLingual) {
-	}
+    if (deleteBuccalLingual) {
+    }
 
-	if (deleteIsland) {
-	}
+    if (deleteIsland) {
+    }
 
-	return std::vector<Eigen::Vector3f>();
+    return std::vector<Eigen::Vector3f>();
 }
 
