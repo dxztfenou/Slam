@@ -1,0 +1,120 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="源文件">
+      <UniqueIdentifier>{4FC737F1-C7A5-4376-A066-2A32D752A2FF}</UniqueIdentifier>
+      <Extensions>cpp;c;cc;cxx;c++;cppm;ixx;def;odl;idl;hpj;bat;asm;asmx</Extensions>
+    </Filter>
+    <Filter Include="头文件">
+      <UniqueIdentifier>{93995380-89BD-4b04-88EB-625FBE52EBFB}</UniqueIdentifier>
+      <Extensions>h;hh;hpp;hxx;h++;hm;inl;inc;ipp;xsd</Extensions>
+    </Filter>
+    <Filter Include="资源文件">
+      <UniqueIdentifier>{67DA6AB6-F800-4c08-8B7A-83BB121AAD01}</UniqueIdentifier>
+      <Extensions>rc;ico;cur;bmp;dlg;rc2;rct;bin;rgs;gif;jpg;jpeg;jpe;resx;tiff;tif;png;wav;mfcribbon-ms</Extensions>
+    </Filter>
+    <Filter Include="头文件\Param">
+      <UniqueIdentifier>{65e77c3c-b9af-4089-a5ce-2cff9afbd7e6}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="头文件\Utils">
+      <UniqueIdentifier>{76b1e806-d3f8-49ea-8984-87ed2207f6b4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="源文件\Param">
+      <UniqueIdentifier>{b9b86a65-c537-47d2-9858-fc0248cb756e}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="源文件\Utils">
+      <UniqueIdentifier>{b73cf841-c880-49cb-b8b9-6f38602919b4}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="头文件\Worker">
+      <UniqueIdentifier>{d1ebf81d-165d-441e-82eb-8ecf7f9c817f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="源文件\Worker">
+      <UniqueIdentifier>{4bdb3bd1-0ba4-4c25-9dab-a64f8838384a}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="头文件\Data">
+      <UniqueIdentifier>{b6f4f11d-90ae-45f9-89af-1608ddaa086a}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="main.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FusionAlgoManagerTeeth.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="FusionParIScan.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="LoadDataTeeth.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="Cloud.cpp">
+      <Filter>源文件\Utils</Filter>
+    </ClCompile>
+    <ClCompile Include="RigidMatrix.cpp">
+      <Filter>源文件\Utils</Filter>
+    </ClCompile>
+    <ClCompile Include="CameraInParam.cpp">
+      <Filter>源文件\Param</Filter>
+    </ClCompile>
+    <ClCompile Include="CommonParameter.cpp">
+      <Filter>源文件\Param</Filter>
+    </ClCompile>
+    <ClCompile Include="FusionParameter.cpp">
+      <Filter>源文件\Param</Filter>
+    </ClCompile>
+    <ClCompile Include="TrackParameter.cpp">
+      <Filter>源文件\Param</Filter>
+    </ClCompile>
+    <ClCompile Include="FusionTrackWorker.cpp">
+      <Filter>源文件\Worker</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="FusionAlgoManagerTeeth.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionParIScan.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ContinuousRegistrationOption.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="LoadDataTeeth.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionParameter.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="CameraInParam.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="CommonParameter.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="DeleteIslandPar.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="RealtimeRegistPar.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="Cloud.h">
+      <Filter>头文件\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="RigidMatrix.h">
+      <Filter>头文件\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="PointImage.hpp">
+      <Filter>头文件\Utils</Filter>
+    </ClInclude>
+    <ClInclude Include="TrackParameter.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionTrackWorker.h">
+      <Filter>头文件\Worker</Filter>
+    </ClInclude>
+    <ClInclude Include="ScanData.h">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>
