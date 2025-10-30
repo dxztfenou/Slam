@@ -44,64 +44,43 @@ void FusionTrackWorker::initialize()
 
 bool FusionTrackWorker::fusion_operator()
 {
-    if (!_isIni)
-    {
+    if (!_isIni) {
         return false;
     }
+
     initialize();
-    while (true)
-    {
-        ptrScanData buildFusionData;
-        {
-            buildFusionData = _parentPtr->get_fusion_buffer()->get();
-        }
-        if (_toStop)
-        {
-            //请求停止
-
-
-            while (!check_fusionAlgo_Pause())
-            {
+    while (true) {
+        ptrScanData buildFusionData = _parentPtr->get_fusion_buffer()->get();
+        if (_toStop) {
+            while (!check_fusionAlgo_Pause()) {
                 set_fusionAlgo_pause(true);
-
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
             }
             _parentPtr->get_fail_callback()(buildFusionData);
             break;
         }
 
-        if (!buildFusionData)
-        {
-            //空数据
-            //去暂停
+        if (!buildFusionData) {
             bool ret = set_fusionAlgo_pause(true);
-            if (!ret)
-            {
-                //日志 "Pause fail" << endl;
-                while (!ret)
-                {
+            if (!ret) {
+                while (!ret) {
                     ret = set_fusionAlgo_pause(true);
-                    // 日志 "Pause again" << endl;
                 }
             }
-            else
-            {
-                while (!check_fusionAlgo_Pause())
-                {
-
+            else {
+                while (!check_fusionAlgo_Pause()) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 }
             }
+
             _isPaused = true;
             continue;
         }
 
-        if (_isPaused)
-        {
-
-            /*//如果送图进来，默认开始扫描
-            _isPaused = false;
-            set_fusionAlgo_pause(false);*/
+        if (_isPaused) {
+            //如果送图进来，默认开始扫描
+            //_isPaused = false;
+            //set_fusionAlgo_pause(false);
             //不打开注释，则一直暂停，指导手动开始。
             _parentPtr->get_fail_callback()(buildFusionData);
             continue;
@@ -110,8 +89,7 @@ bool FusionTrackWorker::fusion_operator()
         ReturnDataRebuildTeeth* buildReturnData = dynamic_cast<ReturnDataRebuildTeeth*>(buildFusionData->get_rebuild_return_data());
         PointImage* currentFrame = buildReturnData->get_PointImage_ptr();
 
-        if (!_scanStable)
-        {
+        if (!_scanStable) {
             //检查拼接是否稳定，这期间的数据不会融入场中
             RigidMatrix rt;
             int scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
@@ -131,7 +109,8 @@ bool FusionTrackWorker::fusion_operator()
         //把“后台 TSDF 场”瞬间切换成“前台正在显示/继续融合的场”，消除漂移
         //检查是否进行前后场切换工作
         // ———————————————————应用全局位姿优化结果—————————————————————————//
-        if (_parentPtr->get_poseFusionWorker_handle()->check_need_switch() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
+        if (_parentPtr->get_poseFusionWorker_handle()->check_need_switch() &&
+            _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
         {
             //切换后场
             bool ret = set_fusionAlgo_pause(true);  //暂停一下融合过程
@@ -148,22 +127,26 @@ bool FusionTrackWorker::fusion_operator()
 
         bool isRayCastDeleteNoise = false;
         const int rayCastDeleteNoiseFreq = _parentPtr->get_deleteIsLandParam().rayCastDeleteNoiseFreq;
-        if (_fusionSuccessNum > rayCastDeleteNoiseFreq && (_fusionSuccessNum % rayCastDeleteNoiseFreq == 0) && _isDelIsland)
+        if (_fusionSuccessNum > rayCastDeleteNoiseFreq &&
+            (_fusionSuccessNum % rayCastDeleteNoiseFreq == 0) &&
+            _isDelIsland) {
             isRayCastDeleteNoise = true;
-
-        {
-            //这里正式开始fusion_and_track_parallel
-            _mtxFusion.lock();
-            if (_parentPtr->get_isScanPlant()) _nextIsNeed = true;
-
-            FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
-            //设置好 fusion参数
-            //这里需要打开 fusionData->set_fusion_param();
-            fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
-
-            _nextIsNeed = !_nextIsNeed;
-            _mtxFusion.unlock();
         }
+
+        //这里正式开始fusion_and_track_parallel
+        _mtxFusion.lock();
+        if (_parentPtr->get_isScanPlant()) {
+            _nextIsNeed = true;
+        }
+
+        FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
+
+        //设置好 fusion参数
+        //这里需要打开 fusionData->set_fusion_param();
+        fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
+
+        _nextIsNeed = !_nextIsNeed;
+        _mtxFusion.unlock();
     }
 
     //前台线程结束了，通知后台线程也结束吧

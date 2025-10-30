@@ -39,23 +39,20 @@ void AddFrameWorker::addFrame_operator()
 
 void AddFrameWorker::set_stop(bool toStop)
 {
-    if (toStop)
-    {
+    if (toStop) {
         std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
         _toStop = true;
-        if (_buildFusionForAddFrameBuffer)
-        {
+        if (_buildFusionForAddFrameBuffer) {
             _buildFusionForAddFrameBuffer->put(emptyPtr, false);
-            while (!_isStoped)
-            {
+            while (!_isStoped) {
                 std::this_thread::sleep_for(std::chrono::milliseconds(5));
                 _buildFusionForAddFrameBuffer->put(emptyPtr, false);
             }
         }
-
     }
-    else
+    else {
         _toStop = false;
+    }
 }
 
 void AddFrameWorker::addNextFrame(ptrScanData buildFusionData)
