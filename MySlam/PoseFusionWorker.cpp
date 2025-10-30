@@ -332,7 +332,8 @@ void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallel
         _parentPtr->get_record_track_result(resourceRangeImages);
         //_parentPtr->get_pointImagesFromResource_callback()(resourcePointImages);
         int sizeOldRegFrame = (int)_pRealReg->get_current_deltaRts().size();
-        const std::vector<RigidMatrix>& deltaRT_new = _pRealReg->get_fast_regNewDeltaRts(resourceRangeImages);
+        //const std::vector<RigidMatrix>& deltaRT_new = _pRealReg->get_fast_regNewDeltaRts(resourceRangeImages);
+        const std::vector<RigidMatrix>& deltaRT_new = _pRealReg->get_fast_regNewDeltaRts(std::vector<PointImage*>());
 
         int faseRegSize = (int)deltaRT_new.size() - sizeOldRegFrame;
         if (deleteFrameNum >= 0 && faseRegSize >= 0)

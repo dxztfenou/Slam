@@ -62,7 +62,7 @@ SCAN_DELETE_FRAMES_RESOURCE_CALLBACK FusionParIScan::get_deleteFramesForResource
     return _delete_frame_for_resource_callback;
 }
 
-void FusionParIScan::set_realTimeRegPar(bool isEable, ContinuousRegistrationOption& opt, bool isApplayRealTimeReg)
+void FusionParIScan::set_realTimeRegPar(bool isEable, ContinuousRegistration::Option& opt, bool isApplayRealTimeReg)
 {
     _realTimeRegPar.bEnable = isEable;
     _realTimeRegPar.opt = opt;

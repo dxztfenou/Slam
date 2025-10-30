@@ -2,12 +2,11 @@
 #include "FusionParameter.h"
 #include "TrackParameter.h"
 #include "CommonParameter.h"
-#include "ContinuousRegistrationOption.h"
 #include "RealtimeRegistPar.h"
 #include "DeleteIslandPar.h"
 #include "PointImage.hpp"
 #include "RigidMatrix.h"
-
+#include "ContinuousRegistration.h"
 #include <vector>
 #include <memory>
 
@@ -45,7 +44,7 @@ public:
     void set_deleteFramesForResource_callback(SCAN_DELETE_FRAMES_RESOURCE_CALLBACK delete_frames_for_resource_callback);
     SCAN_DELETE_FRAMES_RESOURCE_CALLBACK get_deleteFramesForResource_callback();
 
-    void set_realTimeRegPar(bool isEable, ContinuousRegistrationOption& opt, bool isApplayRealTimeReg);
+    void set_realTimeRegPar(bool isEable, ContinuousRegistration::Option& opt, bool isApplayRealTimeReg);
     const RealtimeRegistPar& get_realTimeRegPar() { return _realTimeRegPar; }
 
     void set_deleteIsLandPara(int rayCastDeleteNoiseFreq, int showDataDeleteIslandFreq, int showDataDeleteIslandNumTH);

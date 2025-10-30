@@ -37,6 +37,9 @@
     <Filter Include="源文件\Data">
       <UniqueIdentifier>{cb987ad4-583a-4da0-90cb-6bd4b390b73e}</UniqueIdentifier>
     </Filter>
+    <Filter Include="头文件\Utils\Base">
+      <UniqueIdentifier>{addd9c19-d438-4d3f-8c96-20abec6baf23}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp">
@@ -90,15 +93,18 @@
     <ClCompile Include="FusionDataTeeth.cpp">
       <Filter>源文件\Data</Filter>
     </ClCompile>
+    <ClCompile Include="RealtimeRegistWorker.cpp">
+      <Filter>源文件\Worker</Filter>
+    </ClCompile>
+    <ClCompile Include="ContinuousRegistration.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="FusionParIScan.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="ContinuousRegistrationOption.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="LoadDataTeeth.h">
@@ -190,6 +196,12 @@
     </ClInclude>
     <ClInclude Include="Semaphore.hpp">
       <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ContinuousRegistration.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="RetVal.h">
+      <Filter>头文件\Utils\Base</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

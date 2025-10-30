@@ -2,7 +2,7 @@
 #include "PointImage.hpp"
 #include "RigidMatrix.h"
 
-struct  AddFrameData
+struct AddFrameData
 {
     PointImage* currentFrame;
     RigidMatrix currentPose;
