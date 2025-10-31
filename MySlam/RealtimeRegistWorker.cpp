@@ -1,4 +1,4 @@
-#include "RealtimeRegistWorker.h"
+ï»¿#include "RealtimeRegistWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "Eigen/Core"
 
@@ -46,7 +46,7 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 		{
 			_deltaRTs_new = deltaRts;
 			create_fast_regist_object();
-			//cout << "¿ªÊ¼ºó³¡ÇĞ»»º¯Êı" << endl;
+			//cout << "å¼€å§‹ååœºåˆ‡æ¢å‡½æ•°" << endl;
 			bool updated = _parentPtr->get_poseFusionWorker_handle()->fusion_scan_backField_waitSwitch();
 			if (updated)
 			{
@@ -63,28 +63,28 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
 {
 	RangeImage pRangeImage;
-	PointImage_convert_to_RangeImage(*fusionFrame, pRangeImage);   //ÒÔºóĞèÒªÊı¾İÀàĞÍ×ª»»£¬ÏÖÔÚÔİÊ±²»ÓÃ£¬Í³Ò»ÓÃPointimage
+	PointImage_convert_to_RangeImage(*fusionFrame, pRangeImage);   //ä»¥åéœ€è¦æ•°æ®ç±»å‹è½¬æ¢ï¼Œç°åœ¨æš‚æ—¶ä¸ç”¨ï¼Œç»Ÿä¸€ç”¨Pointimage
 	//pRangeImage = *fusionFrame;
 	pRangeImage.set_rigidMatrix(toGlobalRt);
 
 	const Eigen::Vector3f& gGravity = toGlobalRt * get_genter_of_gravity(pRangeImage.get_vCoords());
-	_vFrameCogs.push_back(gGravity);                //°ÑÖØĞÄ´æÆğÀ´£¬ÅĞ¶ÏÖ¡¼ä¹ØÏµÓÃ cogÊ¶±ğ±êÖ¾
+	_vFrameCogs.push_back(gGravity);                //æŠŠé‡å¿ƒå­˜èµ·æ¥ï¼Œåˆ¤æ–­å¸§é—´å…³ç³»ç”¨ cogè¯†åˆ«æ ‡å¿—
 	const int index = _vFrameCogs.size() - 1;
-	int corrFrameId = index - 1;                   //Ä¬ÈÏ°ÑËü¸ú ÉÏÒ»Ö¡ ½¨Á¢Í¼ÓÅ»¯±ß¡£
+	int corrFrameId = index - 1;                   //é»˜è®¤æŠŠå®ƒè·Ÿ ä¸Šä¸€å¸§ å»ºç«‹å›¾ä¼˜åŒ–è¾¹ã€‚
 	if (corrFrameId >= 0)
 	{
 		const Eigen::Vector3f cogLast =
 			(_deltaRTs.size() > corrFrameId) ? _deltaRTs[corrFrameId] * _vFrameCogs[corrFrameId] : _vFrameCogs[corrFrameId];
 		const double dis = (gGravity - cogLast).norm();
-		if (dis > 7)                              //ÖØĞÄ²î¾à´óÓÚ7mm£¬ÔòÈÏÎªÃ»ÓĞ±ßÁ¬½Ó
+		if (dis > 7)                              //é‡å¿ƒå·®è·å¤§äº7mmï¼Œåˆ™è®¤ä¸ºæ²¡æœ‰è¾¹è¿æ¥
 			bFusionSuccess = false;
 	}
 	_vFusionSuccess.push_back(bFusionSuccess);
 	if (!bFusionSuccess)
-		corrFrameId = get_corresponding_frameId(index);     //±ß¶Ï¿ª£¬ÕÒ×î½üµÄÈÚºÏ³É¹¦Ö¡£¬Á¬½Ó±ß£¬²»ÒªÈÃÍ¼¶Ï¿ª¡£
+		corrFrameId = get_corresponding_frameId(index);     //è¾¹æ–­å¼€ï¼Œæ‰¾æœ€è¿‘çš„èåˆæˆåŠŸå¸§ï¼Œè¿æ¥è¾¹ï¼Œä¸è¦è®©å›¾æ–­å¼€ã€‚
 	corrFrameId = corrFrameId < 0 ? 0 : corrFrameId;
-	RetVal ret = _realTimeReg->add_frame(&pRangeImage, corrFrameId);     //realtimeRegistÔÚregistrationÄ£¿éÀïÊµÏÖ¡£ÕæÕı°Ñµ±Ç°Ö¡Ìí¼Óµ½ÓÅ»¯Í¼ÖĞ
-	if (ret != RetVal_OK)                             //»Ø¹ö¸Õ²ÅÑ¹½øÈ¥µÄÖØĞÄÓë±êÖ¾£¬µ±×÷ÕâÖ¡Ã»À´¹ı¡£
+	RetVal ret = _realTimeReg->add_frame(&pRangeImage, corrFrameId);     //realtimeRegiståœ¨registrationæ¨¡å—é‡Œå®ç°ã€‚çœŸæ­£æŠŠå½“å‰å¸§æ·»åŠ åˆ°ä¼˜åŒ–å›¾ä¸­
+	if (ret != RetVal_OK)                             //å›æ»šåˆšæ‰å‹è¿›å»çš„é‡å¿ƒä¸æ ‡å¿—ï¼Œå½“ä½œè¿™å¸§æ²¡æ¥è¿‡ã€‚
 	{
 		_vFrameCogs.pop_back();
 		_vFusionSuccess.pop_back();
@@ -94,10 +94,10 @@ bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidM
 }
 
 
-//ÅúÁ¿ĞøÉ¨Ê±£¬Ò»´ÎĞÔ¸øËùÓĞÀúÊ·Ö¡×öÖØĞÄÌø±ä¼ì²é¡¢ÕÒ±ß¡¢±ê³É°Ü£¬È»ºóÕû°üÈû½øÍ¼ÓÅ»¯Æ÷£¬Ê§°ÜÖ¡ ID ¼ÇÏÂÀ´Áô¸øÍâ²ãÉ¾³ı¡£
+//æ‰¹é‡ç»­æ‰«æ—¶ï¼Œä¸€æ¬¡æ€§ç»™æ‰€æœ‰å†å²å¸§åšé‡å¿ƒè·³å˜æ£€æŸ¥ã€æ‰¾è¾¹ã€æ ‡æˆè´¥ï¼Œç„¶åæ•´åŒ…å¡è¿›å›¾ä¼˜åŒ–å™¨ï¼Œå¤±è´¥å¸§ ID è®°ä¸‹æ¥ç•™ç»™å¤–å±‚åˆ é™¤ã€‚
 void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrames, const std::vector<RigidMatrix>& rtSet, std::vector<int>& needDeltFramesId)
 {
-	needDeltFramesId.clear();    //×¼±¸¼ÇÂ¼ ¡°ÄÄĞ©Ö¡Ã»ÄÜ¼ÓÈëÓÅ»¯³Ø¡± µÄÇåµ¥
+	needDeltFramesId.clear();    //å‡†å¤‡è®°å½• â€œå“ªäº›å¸§æ²¡èƒ½åŠ å…¥ä¼˜åŒ–æ± â€ çš„æ¸…å•
 	int ptImgSize = fusionFrames.size();
 	if (!ptImgSize) return;
 	std::vector<int> vCorrIds;
@@ -105,18 +105,18 @@ void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrame
 	std::vector<RangeImage> pRangeImgObjs;
 	pRangeImgObjs.resize(ptImgSize);
 
-	for (int i = 0; i < ptImgSize; ++i)                              //´ËÑ­»·¶ÔÃ¿Ò»Ö¡×öÖØĞÄÌø±ä¼ì²â£º
+	for (int i = 0; i < ptImgSize; ++i)                              //æ­¤å¾ªç¯å¯¹æ¯ä¸€å¸§åšé‡å¿ƒè·³å˜æ£€æµ‹ï¼š
 	{
 		RangeImage& pRangeImage = pRangeImgObjs[i];
-		//ÕâÀï±¾À´ÒªÓĞ¸öpointimage×ªrangeimageµÄ²Ù×÷
+		//è¿™é‡Œæœ¬æ¥è¦æœ‰ä¸ªpointimageè½¬rangeimageçš„æ“ä½œ
 		pRangeImage = *fusionFrames[i];
 		pRangeImage.set_rigidMatrix(rtSet[i]);
 
 		const Eigen::Vector3f& gGravity = rtSet[i] * get_genter_of_gravity(pRangeImage.get_vCoords());
 		_vFrameCogs.push_back(gGravity);
 		const int index = _vFrameCogs.size() - 1;
-		int corrFrameId = index - 1;        //Ä¬ÈÏ±ß£ºµ±Ç°Ö¡ ¡ª¡ª¡ª¡ªÉÏÒ»Ö¡
-		if (corrFrameId < 0)                //Èç¹ûÊÇ µÚÒ»Ö¡£¬Ã»ÉÏÒ»Ö¡£¬Ö±½Ó±ê ³É¹¦ ²¢¼ÌĞø
+		int corrFrameId = index - 1;        //é»˜è®¤è¾¹ï¼šå½“å‰å¸§ â€”â€”â€”â€”ä¸Šä¸€å¸§
+		if (corrFrameId < 0)                //å¦‚æœæ˜¯ ç¬¬ä¸€å¸§ï¼Œæ²¡ä¸Šä¸€å¸§ï¼Œç›´æ¥æ ‡ æˆåŠŸ å¹¶ç»§ç»­
 		{
 			_vFusionSuccess.push_back(true);
 			vCorrIds.push_back(corrFrameId);
@@ -127,12 +127,12 @@ void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrame
 		auto cogFrame = _vFrameCogs[index];
 		auto cogFrame_cor = _vFrameCogs[corrFrameId];
 		const double len = (cogFrame - cogFrame_cor).norm();
-		if (len < 5)                        //Ğ¡ÓÚ5 mm£¬ÔòÈÏÎª Á¬Ğø¸ú×Ù³É¹¦£¬ÓÃÄ¬ÈÏ±ß
+		if (len < 5)                        //å°äº5 mmï¼Œåˆ™è®¤ä¸º è¿ç»­è·Ÿè¸ªæˆåŠŸï¼Œç”¨é»˜è®¤è¾¹
 		{
 			_vFusionSuccess.push_back(true);
 			vCorrIds.push_back(corrFrameId);
 		}
-		else                                //´óÓÚ5 mm£¬ÈÏÎª Ìø±ä/¶ªÖ¡£¬±êÊ§°Ü£¬²¢ÖØĞÂÕÒ×î½ü³É¹¦Ö¡µ±±ß£¬·ÀÖ¹Í¼¶ÏÁÑ¡£
+		else                                //å¤§äº5 mmï¼Œè®¤ä¸º è·³å˜/ä¸¢å¸§ï¼Œæ ‡å¤±è´¥ï¼Œå¹¶é‡æ–°æ‰¾æœ€è¿‘æˆåŠŸå¸§å½“è¾¹ï¼Œé˜²æ­¢å›¾æ–­è£‚ã€‚
 		{
 			_vFusionSuccess.push_back(false);
 			corrFrameId = get_corresponding_frameId(index);
@@ -143,7 +143,7 @@ void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrame
 	std::vector<const PointImage*> pRangeImgPtrObjs;
 	for (const auto& rgImg : pRangeImgObjs)
 		pRangeImgPtrObjs.push_back(&rgImg);
-	auto ret = _realTimeReg->add_frames(pRangeImgPtrObjs, vCorrIds);    //È«²¿Èû½øÍ¼ÓÅ»¯Æ÷
+	auto ret = _realTimeReg->add_frames(pRangeImgPtrObjs, vCorrIds);    //å…¨éƒ¨å¡è¿›å›¾ä¼˜åŒ–å™¨
 }
 
 const std::vector<RigidMatrix>& RealtimeRegistWorker::get_last_deltaRts(bool isToLock)
@@ -168,10 +168,10 @@ const std::vector<RigidMatrix>& RealtimeRegistWorker::get_current_deltaRts()
 }
 
 
-//Èç¹ûÄ³Ö¡µãÔÆÔÚºóĞø´¦Àí£¨Ï´Æ¬¡¢È¥Ôë£©ºó±»¸ÄÁË£¬¾ÍÍ¨ÖªÊµÊ±ÓÅ»¯Æ÷ÓÃĞÂÊı¾İÌæ»»¾ÉÖ¡£¬·ñÔò°ÑËü±ê¼ÇÎª¿ÕÖ¡
+//å¦‚æœæŸå¸§ç‚¹äº‘åœ¨åç»­å¤„ç†ï¼ˆæ´—ç‰‡ã€å»å™ªï¼‰åè¢«æ”¹äº†ï¼Œå°±é€šçŸ¥å®æ—¶ä¼˜åŒ–å™¨ç”¨æ–°æ•°æ®æ›¿æ¢æ—§å¸§ï¼Œå¦åˆ™æŠŠå®ƒæ ‡è®°ä¸ºç©ºå¸§
 bool RealtimeRegistWorker::updata_frame_data(int idx, const RangeImage& rangeImage)
 {
-	if (rangeImage.get_vn() < 2500)     //ÅĞ¶ÏµãÊıÁ¿
+	if (rangeImage.get_vn() < 2500)     //åˆ¤æ–­ç‚¹æ•°é‡
 		return true;
 	int vCoordNum = rangeImage.get_vCoords().size();
 	int vNormalNum = rangeImage.get_vNrvs().size();
@@ -192,7 +192,7 @@ bool RealtimeRegistWorker::updata_frame_data(int idx, const RangeImage& rangeIma
 }
 
 
-//ÖØĞÄ×î½üÁÚËÑË÷£¬¸ø¶ªÖ¡£¨Ïà½ÏÓÚÇ°Ò»Ö¡ÖØĞÄÌø±ä£©È¥Á¬½ÓÒ»¸öĞÂµÄ±ß£¬·ÀÖ¹Í¼ÓÅ»¯¶Ï±ß¡£
+//é‡å¿ƒæœ€è¿‘é‚»æœç´¢ï¼Œç»™ä¸¢å¸§ï¼ˆç›¸è¾ƒäºå‰ä¸€å¸§é‡å¿ƒè·³å˜ï¼‰å»è¿æ¥ä¸€ä¸ªæ–°çš„è¾¹ï¼Œé˜²æ­¢å›¾ä¼˜åŒ–æ–­è¾¹ã€‚
 int RealtimeRegistWorker::get_corresponding_frameId(int frameId)
 {
 	int frameCount = _vFrameCogs.size();
@@ -238,11 +238,11 @@ void RealtimeRegistWorker::delete_fast_regist_object()
 	if (_fastReg) _fastReg = nullptr;
 }
 
-//ĞÂÔöµÄÖ¡×öÒ»ÏÂ¿ìËÙÅä×¼
+//æ–°å¢çš„å¸§åšä¸€ä¸‹å¿«é€Ÿé…å‡†
 void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>& allRgImgs)
 {
 	//cout << "Fast regist new frames .." << endl;
-	if (allRgImgs.size() <= _deltaRTs_new.size())        //Ö»´¦Àí ¡°ĞÂÔö¡± µÄÖ¡£¬¾ÉµÄ²»ÖØ¸´Ëã¡£
+	if (allRgImgs.size() <= _deltaRTs_new.size())        //åªå¤„ç† â€œæ–°å¢â€ çš„å¸§ï¼Œæ—§çš„ä¸é‡å¤ç®—ã€‚
 		return;
 	std::vector<RigidMatrix> bufDelta;
 
@@ -251,7 +251,7 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 	{
 		int allPImgSize = allRgImgs.size();
 		int lastNum = _deltaRTs_new.size();
-		int newPImgSize = allPImgSize - lastNum;         //Ö»´¦ÀíĞÂÔöÖ¡ÊıÁ¿£¬¾ÉÖ¡²»ÔÙÖØ¸´Åä×¼¡£
+		int newPImgSize = allPImgSize - lastNum;         //åªå¤„ç†æ–°å¢å¸§æ•°é‡ï¼Œæ—§å¸§ä¸å†é‡å¤é…å‡†ã€‚
 
 		if (newPImgSize > 0)
 		{
@@ -262,7 +262,7 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 			for (int i = lastNum; i < allRgImgs.size(); ++i)
 			{
 				RangeImage* rangeImage = new RangeImage();
-				//×ª»»
+				//è½¬æ¢
 				*rangeImage = *allRgImgs[i];
 				buf.push_back(rangeImage);
 				if (i < 1)
@@ -301,6 +301,6 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 
 	for (auto& rt : bufDelta)
 	{
-		_deltaRTs_new.push_back(rt); //¶ÔÓÚ_deltaRTsµÄ¸üĞÂÔÚrealtimecallbackÖĞ
+		_deltaRTs_new.push_back(rt); //å¯¹äº_deltaRTsçš„æ›´æ–°åœ¨realtimecallbackä¸­
 	}
 }
