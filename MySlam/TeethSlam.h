@@ -148,6 +148,107 @@ public:
 
     void reset_fusion();
 
+    bool reset_fusion_thread();
+
+    void fusion_start();
+
+    RetVal fusion_pause();
+
+    /**  \brief 判断当前扫描是否稳定，如果连续五帧拼接成功返回RetVal_OK表示稳定，可以开始正式拼接
+            *   \param[in] oneFrame								用于验证稳定的当前帧。
+            *   \param[out] resultRt							当前帧拼接后得到的RT。
+            */
+    RetVal check_track_is_stable(const PointImage& oneFrame, RigidMatrix& resultRt); //暂未实现
+
+    /**  \brief 设置扫描进行时时，删除网格孤岛的频率
+    *   \param[in] frequencyOfDeleteIsland                           扫描进行时时，删除网格孤岛的频率
+    */
+    void set_frequency_of_delete_island(int frequencyOfDeleteIsland);
+
+
+    /**  \brief 输入相机位置以及单片对数据进行融合,fusion按中间结点记录
+    *   \param[in] pFusionTrack                         功能类指针
+    *   \param[in] oneFrame                             用于融合和跟踪的单片点
+    *   \param[in] rt                                   外部输入的当前的相机位置
+    *   \param[in] isIntegrate                          當前是否進行融合還是抽取（1）融合（0）抽取
+    */
+    int fusion_without_track_with_middleNode_parallel(const std::vector<PointImage*>& allsuccessPointImage,
+        const std::vector<RigidMatrix>& allSuccessPos, std::vector<unsigned char*>* colorImageSet, const bool isIntergrate, const int codeNum);
+
+
+    /**  \brief 获得扫描中的面片数据,利用fusion时记录的middle node changeId
+*    \param[out] istable                            用于获取点是否得到稳定的vector标识符
+*    \param[in] isTexScan                           是否为纹理扫描
+*    \param[in] fetchWeight                         获取点云的权重
+*    \param[out] vaildNum                           Mesh中有效的点个数
+*    \param[out] validFaces                         Mesh中有效的面片个数
+*    \param[in] isDeleteIsland                      该功能开启时，算法会依据显示的数据进行孤岛数据删除，并且映射到体块中去
+*    \param[in] numThread                           删除孤岛时，判定孤岛的阈值，小于numThread定义为孤岛，当numThread设置为0时，只保留最大的那个岛
+*    \param[in] changeId                            告诉软件端被修改点的Id
+*    \param[in] colorImage                          用于给场着色的纹理图片指针
+*    \param[in] rtToColCor                          这个rt可以将整体模型转到彩色相机坐标系之下
+*    \param[in] colorImageSize                      纹理图片的分辨率
+*    \param[in] timeCost                            函數執行時間消耗
+*    \param[in] isUsevolumeFront                    是否使用前台场
+*/
+    const AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
+        const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, bool isUsevolumeFront = true);
+    const AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
+        const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront = true);
+
+    /**  \brief 切换完场后，获取网格。
+    *   \param[in] isDelIsland                         是否对网格进行删孤岛操作
+    *   \param[out] resultMesh                         返回后台场的 mesh 结果
+    *   \param[out] pointWeight                        mesh中每个点的权重，也就是每个点的可靠性。
+    *   \param[out] vaildNum                           Mesh中有效的点个数
+    *   \param[out] validFaces                         Mesh中有效的面片个数
+    *   \param[out] timeCost                           算法运行时间
+    *   \param[out] AIFlag                             网格顶点的AI信息
+    */
+    void get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight,
+        int& validNum, int& validFaces, const std::vector<int>* AIFlag);
+
+
+    /**  \brief 并行拼接切换前后场接口,只融合但这不获取网格
+    *   \param[in] pointimageSet                       输入的用于融合的点云
+    *   \param[in] rt                                  用于融合的点云数据的相机位置
+    *   \param[in] codeNum                             执行该函数并行的核数
+    */
+    RetVal switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet,
+        const int codeNum);
+
+
+    /**  \brief 在后台场中融合单帧。
+    *   \param[in] pointimageSet                       输入的用于融合的点云
+    *   \param[in] rt                                  用于融合的点云数据的相机位置
+    *   \param[in] codeNum                             执行该函数并行的核数
+    */
+    RetVal fusion_frames_in_behind_volume(const std::vector<PointImage*>& pointImageSet,
+        const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
+
+
+    /**  \brief 该函数融合全局优化后全部的帧，此时前台场继续实时扫描。在这个函数操作的时候已经默认后台场在场切换过程中被清理干净。
+    *   \param[in] pointimageSet                       输入的用于融合的点云
+    *   \param[in] rt                                  用于融合的点云数据的相机位置
+    *   \param[in] codeNum                             执行该函数并行的核数
+    */
+    RetVal ini_volume_and_fusion_all_frame(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt,
+        const int codeNum, int& timeCost, std::vector<unsigned char*>* colorImageSet = NULL);
+
+    /**  \brief 根据融合后得到的距离场确定哪些点是杂点，进行距离场的比对，并且将这些杂点标记出来
+    *    \param[in] oriDataSet                                 单片点
+    *    \param[in] rtSet                                      单片点变换到全局坐标系下的变换
+    *    \param[in] disToIso                                   点到等值面阈值，大于这个阈值就删除这个点
+    *    \param[in] sampleRate                                 洗单片时，单片的采样率。后台场融合对单片进行4采样，多以后台场融合前的洗单片需要设置为2
+    *    \param[in] isUseVolumeBehind                          是否用后台场洗单帧，默认为否，用前台场洗
+    */
+    RetVal delete_single_frame_through_distoIso(PointImage& oriData, const RigidMatrix& rtSet, const float disToIso, int sampleRate, bool isUseVolumeBehind = false);
+
+    /**  \brief 设置扫描进行时时，删除网格孤岛的频率
+            *   \param[in] frequencyOfDeleteIsland                           扫描进行时时，删除网格孤岛的频率
+            */
+    void set_frequency_of_delete_island(int frequencyOfDeleteIsland);
+
     bool get_isPause() { return _isPause; }
     const std::vector<RigidMatrix>& get_all_rt() { return _volumeFront->_rtRecord; }
     bool get_isIniSuccess() { return _isIniSuccess; }
