@@ -6,7 +6,9 @@
 #include "ScanData.h"
 #include "ReturnDataRebuildTeeth.h"
 #include "ReturnDataFusionTeeth.h"
-
+#include "ParticleTrack.h"
+#include "IcpBaseOnCam.h"
+#include "RealtimeMarchingCubes.h"
 #include "FusionDataTeeth.h"
 #include "CommonParameter.h"
 #include "TrackParameter.h"

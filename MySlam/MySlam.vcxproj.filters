@@ -120,6 +120,12 @@
     <ClCompile Include="TeethSlam.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="ParticalTrack.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="IcpBaseOnCam.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">
@@ -292,6 +298,24 @@
     </ClInclude>
     <ClInclude Include="TopTree.h">
       <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="ColorFusionParam.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="MtBuffer.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleTrack.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="IcpBaseOnCam.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="tbb_include_helper.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="RealtimeMarchingCubes.h">
+      <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

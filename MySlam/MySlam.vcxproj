@@ -100,17 +100,17 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;_USE_MATH_DEFINES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\include;D:\ExternalLib\AiditeSlam\opencv453\include;D:\ExternalLib\AiditeSlam\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\include;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\include;D:\ExternalLib\AiditeSlam\opencv453\include;D:\ExternalLib\AiditeSlam\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DisableSpecificWarnings>4819;4267</DisableSpecificWarnings>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\lib\intel64\vc14;D:\ExternalLib\AiditeSlam\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>opencv_world453d.lib;tbb_debug.lib;tbb12_debug.lib;tbbbind_debug.lib;tbbbind_2_0_debug.lib;tbbbind_2_5_debug.lib;tbbmalloc_debug.lib;tbbmalloc_proxy_debug.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\lib;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\lib\intel64\vc14;D:\ExternalLib\AiditeSlam\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opencv_world453d.lib;tbb_debug.lib;tbb12_debug.lib;tbbbind_debug.lib;tbbbind_2_0_debug.lib;tbbbind_2_5_debug.lib;tbbmalloc_debug.lib;tbbmalloc_proxy_debug.lib;OpenMeshCored.lib;OpenMeshToolsd.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -141,10 +141,12 @@
     </ClCompile>
     <ClCompile Include="FusionTrackInterface.cpp" />
     <ClCompile Include="FusionTrackWorker.cpp" />
+    <ClCompile Include="IcpBaseOnCam.cpp" />
     <ClCompile Include="LeafTSDFTeeth.cpp" />
     <ClCompile Include="LoadDataTeeth.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MiddelTree.cpp" />
+    <ClCompile Include="ParticalTrack.cpp" />
     <ClCompile Include="PoseFusionWorker.cpp" />
     <ClCompile Include="RangeImageHalf.cpp" />
     <ClCompile Include="RawDataQueue.cpp" />
@@ -182,6 +184,7 @@
     <ClInclude Include="FusionTrackInterface.h" />
     <ClInclude Include="FusionTrackWorker.h" />
     <ClInclude Include="FusionTsdf.h" />
+    <ClInclude Include="IcpBaseOnCam.h" />
     <ClInclude Include="Leaf.h" />
     <ClInclude Include="leafPool.h" />
     <ClInclude Include="LeafTSDFTeeth.h" />
@@ -190,6 +193,7 @@
     <ClInclude Include="MiddleTree.h" />
     <ClInclude Include="MtBuffer.h" />
     <ClInclude Include="Octree.h" />
+    <ClInclude Include="ParticleTrack.h" />
     <ClInclude Include="PointImage.hpp" />
     <ClInclude Include="PoseFusionWorker.h" />
     <ClInclude Include="RangeImageHalf.h" />
@@ -198,6 +202,7 @@
     <ClInclude Include="RayCastNormal.h" />
     <ClInclude Include="RayCastPoint.h" />
     <ClInclude Include="RayDelete.h" />
+    <ClInclude Include="RealtimeMarchingCubes.h" />
     <ClInclude Include="RealtimeRegistPar.h" />
     <ClInclude Include="RealtimeRegistWorker.h" />
     <ClInclude Include="RebuildData.h" />
@@ -213,6 +218,7 @@
     <ClInclude Include="Semaphore.hpp" />
     <ClInclude Include="SlamBuffer.h" />
     <ClInclude Include="SynchronizedQueue.h" />
+    <ClInclude Include="tbb_include_helper.hpp" />
     <ClInclude Include="TeethSlam.h" />
     <ClInclude Include="TopTree.h" />
     <ClInclude Include="TrackParameter.h" />
