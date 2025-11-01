@@ -35,7 +35,6 @@ public:
 	int get_space_contribution(const PointImage& oneFrame, const RigidMatrix& rt);
 
 	bool get_shift(const Cloud& oneFrame, const RigidMatrix& rt);
-
 	const Eigen::Vector3f& get_treeShift() { return(_octreeObject.get_treeShift()); }
 
 	void tree_output(const std::string& str, const int& isCompact);
@@ -44,139 +43,49 @@ public:
 		tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb,
 		bool isIntegrate = true, const unsigned char* colorImage = nullptr);
 
-	void integrate_tsdfcolor_speckle(const PointImage& oneFrame, const RigidMatrix& rt_inverse, const int leafId
-		, const float pointDis);
+	void integrate_tsdfcolor_speckle(const PointImage& oneFrame, const RigidMatrix& rt_inverse, const int leafId, const float pointDis);
 
-	void integrate_tsdfvolume_speckle_teeth(const PointImage& oneFrame, const RigidMatrix& rt, const size_t& pN, tbb::concurrent_vector<AdOctree::MiddleTree::middleTreeNode*>& changeIdTbb,
+	void integrate_tsdfvolume_speckle_teeth(const PointImage& oneFrame, const RigidMatrix& rt, const size_t& pN, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb,
 		const float pointDis, const int vLimit, const std::vector<int>& isVaildId, const bool isIntegrate, const unsigned char* colorImage = nullptr, bool isImpressionFrame = false);
 
 	inline const int get_vaild_leaf_num() { return _octreeObject.get_vaild_leafNum(); }
-
 	inline int get_odd(int n) { return n % 2 == 0 ? n + 1 : n; }
-
 	inline const Eigen::Vector3f& get_model_shift() { return _octreeObject.get_treeShift(); }
-
-	void set_point_dis(const float pointDis);
-
 	void set_shift(const Eigen::Vector3f& treeOriCoor) { _octreeObject.set_treeShift(treeOriCoor); }
 
+	void set_point_dis(const float pointDis);
 	void set_node_data(const Eigen::Vector3i& coor, float sdf, int scanTime, float weight);
 
-	bool save_whole_tree(std::ofstream& output);
+	bool save_whole_tree(std::ofstream& output) { return _octreeObject.output_whole_tree(output); }
+	bool read_whole_tree(std::ifstream& input) { return _octreeObject.read_whole_tree(input); }
 
-	bool read_whole_tree(std::ifstream& input);
-
-	int get_treeDepth();
-
-	void set_treeDepth(const int treeDepth);
-
-	float get_pointDis();
-
+	int get_treeDepth() { return _octreeObject.get_tree_depth(); }
+	void set_treeDepth(const int treeDepth) { return _octreeObject.init(treeDepth); }
+	float get_pointDis() { return _octreeObject.get_pointDis(); }
 	const Octree<T>& get_fusion_tree() const { return _octreeObject; }
-
 	inline Octree<T>& get_fusion_tree() { return _octreeObject; }
+
+
+	inline int get_fusionRange() const { return _fusionRange; }
+	inline void set_smooth_threshold(float smoothTh) { _Smooththread = smoothTh; }
+	inline float get_smooth_threshold() const { return _Smooththread; }
+	inline const std::vector<Eigen::Vector3f>& get_shiftLT() const { return _ShiftLT; }
+	inline const std::vector<Eigen::Vector3i>& get_shiftLTInt() const { return _ShiftLTInt; }
+	void reset_code_Num(const int codeNum) { _codeNumSet = codeNum < 1 ? 1 : codeNum; }
+	int get_code_Num() { return _codeNumSet; }
+	std::vector<std::vector<Eigen::Vector3f>>& get_pointscone() { return _pointsCone; }
+	const BottomTreeCoordShiftAndLeafShift& get_parent_shift() { return _parentShiftAndLeafShift; }
 
 	void set_fusionRange(const int fusionRange);
 
-	inline int get_fusionRange() const { return _fusionRange; }
+	void modify_smooth_and_fusionrange(const float smooth, const int fusionRange);
 
-	inline void set_smooth_threshold(float smoothTh) { _Smooththread = smoothTh; }
-
-	inline float get_smooth_threshold() const { return _Smooththread; }
-
-	inline const std::vector<Eigen::Vector3f>& get_shiftLT() const { return _ShiftLT; }
-
-	inline const std::vector<Eigen::Vector3i>& get_shiftLTInt() const { return _ShiftLTInt; }
-
-	void reset_code_Num(const int codeNum)
-	{
-		_codeNumSet = codeNum;
-		if (_codeNumSet <= 0)
-		{
-			_codeNumSet = 1;
-		}
-	}
-
-
-	void modify_smooth_and_fusionrange(const float smooth, const int fusionRange)
-	{
-		_fusionRange = fusionRange;
-		_Smooththread = smooth;
-		Eigen::Vector3i ShiftLTInt;
-		int fusionRangeSize = _fusionRange * _fusionRange * _fusionRange;
-		_ShiftLT.resize(fusionRangeSize, Eigen::Vector3f(0, 0, 0));
-		_ShiftLTInt.resize(fusionRangeSize, Eigen::Vector3i(0, 0, 0));
-		float pointDis = _octreeObject.get_pointDis();
-		for (int vId = 0; vId < fusionRangeSize; vId++)
-		{
-			ShiftLTInt(2) = (vId / (_fusionRange * _fusionRange)) - (_fusionRange >> 1);
-			int zY = vId % (_fusionRange * _fusionRange);
-			ShiftLTInt(1) = zY / _fusionRange - (_fusionRange >> 1);
-			ShiftLTInt(0) = zY % _fusionRange - (_fusionRange >> 1);
-			_ShiftLT[vId] = Eigen::Vector3f(ShiftLTInt(0) * pointDis, ShiftLTInt(1) * pointDis, ShiftLTInt(2) * pointDis);
-			_ShiftLTInt[vId] = ShiftLTInt;
-		}
-
-		_parentShiftAndLeafShift.reset(fusionRange, pointDis);
-	}
-
-
-	void reset_smooth_and_fusionrange()
-	{
-		_Smooththread = 0.5;
-		_fusionRange = 5;
-		Eigen::Vector3i ShiftLTInt;
-		int fusionRangeSize = _fusionRange * _fusionRange * _fusionRange;
-		_ShiftLT.resize(fusionRangeSize, Eigen::Vector3f(0, 0, 0));
-		_ShiftLTInt.resize(fusionRangeSize, Eigen::Vector3i(0, 0, 0));
-		float pointDis = _octreeObject.get_pointDis();
-		for (int vId = 0; vId < fusionRangeSize; vId++)
-		{
-			ShiftLTInt(2) = (vId / (_fusionRange * _fusionRange)) - (_fusionRange >> 1);
-			int zY = vId % (_fusionRange * _fusionRange);
-			ShiftLTInt(1) = zY / _fusionRange - (_fusionRange >> 1);
-			ShiftLTInt(0) = zY % _fusionRange - (_fusionRange >> 1);
-			_ShiftLT[vId] = Eigen::Vector3f(ShiftLTInt(0) * pointDis, ShiftLTInt(1) * pointDis, ShiftLTInt(2) * pointDis);
-			_ShiftLTInt[vId] = ShiftLTInt;
-		}
-		_parentShiftAndLeafShift.reset(_fusionRange, pointDis);
-	}
-
-	int get_code_Num() { return _codeNumSet; }
+	void reset_smooth_and_fusionrange();
 
 	void set_tex_params(const int texSampleRata, const RigidMatrix& cam2texRT,
-		const CameraInParam& texCamPar, const Eigen::Vector2i& texImgSize, const Eigen::Vector3f& moulageColor)
-	{
-		_texCamPar = texCamPar;
-		_texSampleRata = texSampleRata;
-		_texImgSize = texImgSize;
-
-		RigidMatrix tex2Img;
-		tex2Img.get_rotation()(0, 0) = _texCamPar.get_fx();
-		tex2Img.get_rotation()(1, 1) = _texCamPar.get_fy();
-		tex2Img.get_rotation()(2, 2) = 1;
-
-		_cam2tex2Img = tex2Img * cam2texRT;
-		_cam2texRT = cam2texRT;
-
-		_moulageColor = moulageColor;
-
-		_colorFuParAllFrame.imgWTs = int(texImgSize(0) / texSampleRata);
-		_colorFuParAllFrame.imgHTs = int(texImgSize(1) / texSampleRata);
-		_colorFuParAllFrame.texSampleRata = texSampleRata;
-		_colorFuParAllFrame.cxT = float(texCamPar.get_cx());
-		_colorFuParAllFrame.cyT = float(texCamPar.get_cy());
-
-		_colorFuParAllFrame.cam2tex2Img = _cam2tex2Img;
-		_colorFuParAllFrame.cam2texRT = _cam2texRT;
-
-	}
+		const CameraInParam& texCamPar, const Eigen::Vector2i& texImgSize, const Eigen::Vector3f& moulageColor);
 
 	void set_colorFusionParam(const CameraInParam& texCamParam, const int texSampleRate, const RigidMatrix& cam2texRT, const Eigen::Vector2i& texImgSize);
-
-	std::vector<std::vector<Eigen::Vector3f>>& get_pointscone() { return _pointsCone; }
-
-	const BottomTreeCoordShiftAndLeafShift& get_parent_shift() { return _parentShiftAndLeafShift; }
 
 private:
 	Octree<T>_octreeObject; ///<八叉树对象
@@ -204,7 +113,6 @@ private:
 	std::vector<std::vector<Eigen::Vector3f>> _pointsCone;//几何融合的约束半径视锥
 	//std::vector<std::vector<Eigen::Vector3f>> _colorsCone;//颜色融合的约束半径视锥
 	std::vector<std::vector<Eigen::Vector3f>> _lesserPointsCone;//半径较小的几何融合的约束视锥，用于在单帧的边缘位置，缩小平滑半径			
-
 
 	bool _mc_opt;  //设定是否使用优化的mc
 	bool _refine;  //设定是否使用refine功能
@@ -476,6 +384,306 @@ inline void FusionTsdf<T>::integrate_tsdfcolor_speckle(const PointImage& oneFram
 		colorWeight = 0.001;
 	}
 	nodeTemp.color_run(oneFrame.get_vColor(picPointID), colorWeight);
+}
+
+template<class T>
+inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth(const PointImage& oneFrame, const RigidMatrix& rt, const size_t& pN, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb, const float pointDis, const int vLimit, const std::vector<int>& isVaildId, const bool isIntegrate, const unsigned char* colorImage, bool isImpressionFrame)
+{
+	int pointId = isVaildId[pN];
+	const Eigen::Vector3f& normalTemp = oneFrame.get_vNrv(pointId);
+	const Eigen::Vector3f& pointTemp = oneFrame.get_vCoord(pointId);
+	const float reliablilty = oneFrame.get_vWeight(pointId);
+
+	float w = 1.f;
+	if (oneFrame.get_vFlag(pointId).Boundary)
+	{
+		w = 0.1f;
+	}
+
+	float coef = pointTemp(2) / 130.f;
+	if (coef > 1.0769)
+	{
+		coef = 0.95f;
+	}
+	else if (coef < 1)
+	{
+		coef = 1.f;
+	}
+	else
+	{
+		coef = 0.95f + 0.05f * exp(-(coef - 1) * (coef - 1) / 0.001f);
+	}
+
+
+	Eigen::Vector2f imageId(pointId % oneFrame.get_image_width(), pointId / oneFrame.get_image_width());///<这个点在像平面上的投影
+	if (imageId(0) < 0 || imageId(1) < 0 || imageId(0) >= oneFrame.get_image_width() || imageId(1) >= oneFrame.get_image_height())
+	{
+		return;
+	}
+	const Eigen::Vector3f& treeShift = _octreeObject.get_treeShift();
+	const Eigen::Vector3f loacalPointPosition = rt * pointTemp - treeShift;
+	const Eigen::Vector3i volumeId = (loacalPointPosition / pointDis).cast<int>();///<获取这个点在树局部坐标系之下叶子的树结构ID
+	if (volumeId(0) <= 2 || volumeId(0) >= vLimit || volumeId(1) <= 2 || volumeId(1) >= vLimit || volumeId(2) <= 2 || volumeId(2) >= vLimit)
+	{
+		return;
+	}
+	const Eigen::Vector3f& centerPosition = (volumeId.cast<float>() + Eigen::Vector3f(0.5, 0.5, 0.5)) * pointDis;
+
+	const float& cxC = float(oneFrame.get_camPar().get_cx());
+	const float& cyC = float(oneFrame.get_camPar().get_cy());
+	int imgHC = oneFrame.get_image_height();// 分辨率同深度图
+	int imgWC = oneFrame.get_image_width();// 分辨率同深度图
+
+
+	int imgHT = _texImgSize(1);// 全分辨率
+	int imgWT = _texImgSize(0);// 全分辨率
+	const float& cxT = float(_texCamPar.get_cx());
+	const float& cyT = float(_texCamPar.get_cy());
+
+
+	bool isFront = true;
+	const Eigen::Vector3f& texCoordNormal = _cam2texRT.transform_normal(normalTemp);// 纹理相机坐标系下的法向
+
+	/*float coef2 = abs(texCoordNormal(2));
+	if (coef2 > 0.8)
+	{
+		coef2 = 1;
+	}
+	else
+	{
+		coef2 = 0.95f + 0.05f*exp(-(coef2 - 0.8)*(coef2 - 0.8) / 0.15f);
+	}
+
+	coef *= coef2;*/
+
+	/*if (texCoordNormal(2) > 0)
+	{
+		isFront = false;
+	}*/
+
+	///<确定视椎的四个平面
+	///<找到这个像素在像平面上的作用范围，并且开始求取这四个面的法向，这四个法向是像平面上在光心坐标系下的空间位置
+	/*const Vector3f& leftPadLocal = _pointsCone[pointId][0], upPadLocal = _pointsCone[pointId][1];
+	const Vector3f& rightPadLocal = _pointsCone[pointId][2], downPadLocal = _pointsCone[pointId][3];
+
+	const Vector3f& leftPad = rt.transform_normal(leftPadLocal);
+	const Vector3f& upPad = rt.transform_normal(upPadLocal);
+	const Vector3f& rightPad = rt.transform_normal(rightPadLocal);
+	const Vector3f& downPad = rt.transform_normal(downPadLocal);*/
+
+	//const Vector3f&localViewPoint = rt.get_translation().cast<float>() - treeShift;
+	const Eigen::Vector3f& globalNormalDirect = rt.transform_normal(normalTemp);
+	float TSDF(0);
+	//int fusionVolumeSize = _ShiftLT.size();
+	//const Vector3f&forSpeed = localViewPoint - centerPosition;
+	const Eigen::Vector3f& centerPosToPointPos = centerPosition - loacalPointPosition;
+
+	bool iscreateFlag(false);
+	int centerLeafId = 0;
+	MiddleTree::middleTreeNode* pCenterMidTree = NULL;
+	typename Leaf<T>::LeafNode* pCenterNode = _octreeObject.get_node_and_midtree_parallel(volumeId, iscreateFlag, centerLeafId, &pCenterMidTree);
+	if (pCenterNode == NULL) return;
+
+	//将middleNode及其邻域添加到_octreeMiddleNodesNeighbors中
+	//middleNode->_idInChangeVect 为当前middle node在_octreeMiddleNodesNeighbors的索引
+	MiddleNodeNeighbors& middleNodeNeighbor = _octreeObject.get_MiddleNodeNeighbors_of_middleNode(pCenterMidTree);
+
+	typename Leaf<T>::LeafNode* neighbor3NodePtr[3][3][3] = { NULL };
+	MiddleTree::middleTreeNode* neighbor3MiddleNodePtr[3][3][3] = { NULL };
+	_octreeObject.get_neighbors3_of_currentNode_by_octreeMiddleNodesNeighbors(middleNodeNeighbor, volumeId, neighbor3NodePtr, neighbor3MiddleNodePtr);
+
+	int parentId = -1;
+	//for (int vId = 0; vId < fusionVolumeSize; ++vId)
+	for (int i = 0; i < 3; ++i)for (int j = 0; j < 3; ++j)for (int k = 0; k < 3; ++k)
+	{
+		/*const Vector3f&tempDirect = forSpeed - _ShiftLT[vId];///<这行代码和forSpeed这两行代码构成了对上面两行代码的加速
+		isValid = tempDirect.dot(leftPad);
+		if (isValid > 0) { continue; }
+		isValid = tempDirect.dot(upPad);
+		if (isValid > 0) { continue; }
+		isValid = tempDirect.dot(rightPad);
+		if (isValid > 0) { continue; }
+		isValid = tempDirect.dot(downPad);
+		if (isValid > 0) { continue; }*/
+
+		T* nodeTemp = neighbor3NodePtr[i][j][k] == NULL ? NULL : &(neighbor3NodePtr[i][j][k]->leafData);
+
+		if (nodeTemp != NULL)
+		{
+			///<这里之前会造成体块在不进则退准则中删除，通过在不进则退准则中引入一定区域内有点被更新就不参与删除准则可以解决这个问题		
+			//const Vector3f&pointToVolumeMiddle = centerPosition + _ShiftLT[vId] - loacalPointPosition;
+			int vId = i + j * 3 + k * 9;
+			const Eigen::Vector3f& pointToVolumeMiddle = centerPosToPointPos + _ShiftLT[vId];
+			TSDF = pointToVolumeMiddle.dot(globalNormalDirect);
+			if (isIntegrate)
+			{
+				nodeTemp->run(TSDF, reliablilty, !isImpressionFrame);
+				if (oneFrame.is_enable_vFlag())
+				{
+					//nodeTemp->upData_AI_flag(oneFrame.get_vFlag(pointId).get_ai_flag()); ///更新该节点的AI信息
+				}
+			}
+			else
+			{
+				nodeTemp->run_deintegrate(TSDF, reliablilty);
+				if (oneFrame.is_enable_vFlag())
+				{
+					//nodeTemp->upData_AI_flag_deintegrate(oneFrame.get_vFlag(pointId).get_ai_flag());
+				}
+			}
+
+			///<颜色也在该阶段设置，因为减少叶子changeId的数量会导致虎斑纹。
+			//const Vector3f&tempDirect = forSpeed - _ShiftLT[vId];///<这行代码和forSpeed这两行代码构成了对上面两行代码的加速
+			////@@@@@@@@@@@@@@@@@@@颜色融合@@@@@@@@@@@@@@@@@@@@@@ see origin
+
+			nodeTemp->color_run(oneFrame.get_vColor(pointId), w * abs(normalTemp(2)), 1);
+
+
+			//nodeTemp->for_updata_expand();
+			nodeTemp->set_isupdata(1);
+			if (neighbor3MiddleNodePtr[i][j][k]->set_update())
+			{
+				changeIdTbb.push_back(neighbor3MiddleNodePtr[i][j][k]);
+			}
+		}
+	}
+}
+
+template<class T>
+inline void FusionTsdf<T>::set_point_dis(const float pointDis)
+{
+	_octreeObject.set_pointDis(pointDis);
+	int fusionRangeSize = _ShiftLT.size();
+	if (_fusionRange <= 0)
+	{
+		_fusionRange = 1;
+	}
+	for (int vId = 0; vId < fusionRangeSize; vId++)
+	{
+		_ShiftLT[vId] = Eigen::Vector3f(_ShiftLTInt[vId](0) * pointDis, _ShiftLTInt[vId](1) * pointDis, _ShiftLTInt[vId](2) * pointDis);
+	}
+	_parentShiftAndLeafShift.reset(_fusionRange, pointDis);
+}
+
+template<class T>
+inline void FusionTsdf<T>::set_node_data(const Eigen::Vector3i& coor, float sdf, int scanTime, float weight)
+{
+	bool isCreate;
+	auto leafdata = _octreeObject.get_node_parallel(coor, isCreate);
+	leafdata->_TSDF = sdf;
+	leafdata->_scanTime = scanTime;
+	leafdata->_weight = weight;
+}
+
+template<class T>
+inline void FusionTsdf<T>::set_fusionRange(const int fusionRange)
+{
+	float pointDis = _octreeObject.get_pointDis();
+	Eigen::Vector3i ShiftLTInt;
+	_fusionRange = get_odd(fusionRange);
+	int fusionRangeSize = _fusionRange * _fusionRange * _fusionRange;
+	_ShiftLT.resize(fusionRangeSize, Eigen::Vector3f(0, 0, 0));
+	_ShiftLTInt.resize(fusionRangeSize, Eigen::Vector3i(0, 0, 0));
+
+	for (int vId = 0; vId < fusionRangeSize; vId++)
+	{
+		ShiftLTInt(2) = (vId / (_fusionRange * _fusionRange)) - (_fusionRange >> 1);
+		int zY = vId % (_fusionRange * _fusionRange);
+		ShiftLTInt(1) = zY / _fusionRange - (_fusionRange >> 1);
+		ShiftLTInt(0) = zY % _fusionRange - (_fusionRange >> 1);
+		_ShiftLT[vId] = Eigen::Vector3f(ShiftLTInt(0) * pointDis, ShiftLTInt(1) * pointDis, ShiftLTInt(2) * pointDis);
+		_ShiftLTInt[vId] = ShiftLTInt;
+	}
+}
+
+template<class T>
+inline void FusionTsdf<T>::modify_smooth_and_fusionrange(const float smooth, const int fusionRange)
+{
+	_fusionRange = fusionRange;
+	_Smooththread = smooth;
+	Eigen::Vector3i ShiftLTInt;
+	int fusionRangeSize = _fusionRange * _fusionRange * _fusionRange;
+	_ShiftLT.resize(fusionRangeSize, Eigen::Vector3f(0, 0, 0));
+	_ShiftLTInt.resize(fusionRangeSize, Eigen::Vector3i(0, 0, 0));
+	float pointDis = _octreeObject.get_pointDis();
+	for (int vId = 0; vId < fusionRangeSize; vId++)
+	{
+		ShiftLTInt(2) = (vId / (_fusionRange * _fusionRange)) - (_fusionRange >> 1);
+		int zY = vId % (_fusionRange * _fusionRange);
+		ShiftLTInt(1) = zY / _fusionRange - (_fusionRange >> 1);
+		ShiftLTInt(0) = zY % _fusionRange - (_fusionRange >> 1);
+		_ShiftLT[vId] = Eigen::Vector3f(ShiftLTInt(0) * pointDis, ShiftLTInt(1) * pointDis, ShiftLTInt(2) * pointDis);
+		_ShiftLTInt[vId] = ShiftLTInt;
+	}
+
+	_parentShiftAndLeafShift.reset(fusionRange, pointDis);
+}
+
+template<class T>
+inline void FusionTsdf<T>::reset_smooth_and_fusionrange()
+{
+	_Smooththread = 0.5;
+	_fusionRange = 5;
+	Eigen::Vector3i ShiftLTInt;
+	int fusionRangeSize = _fusionRange * _fusionRange * _fusionRange;
+	_ShiftLT.resize(fusionRangeSize, Eigen::Vector3f(0, 0, 0));
+	_ShiftLTInt.resize(fusionRangeSize, Eigen::Vector3i(0, 0, 0));
+	float pointDis = _octreeObject.get_pointDis();
+	for (int vId = 0; vId < fusionRangeSize; vId++)
+	{
+		ShiftLTInt(2) = (vId / (_fusionRange * _fusionRange)) - (_fusionRange >> 1);
+		int zY = vId % (_fusionRange * _fusionRange);
+		ShiftLTInt(1) = zY / _fusionRange - (_fusionRange >> 1);
+		ShiftLTInt(0) = zY % _fusionRange - (_fusionRange >> 1);
+		_ShiftLT[vId] = Eigen::Vector3f(ShiftLTInt(0) * pointDis, ShiftLTInt(1) * pointDis, ShiftLTInt(2) * pointDis);
+		_ShiftLTInt[vId] = ShiftLTInt;
+	}
+	_parentShiftAndLeafShift.reset(_fusionRange, pointDis);
+}
+
+template<class T>
+inline void FusionTsdf<T>::set_tex_params(const int texSampleRata, const RigidMatrix& cam2texRT, const CameraInParam& texCamPar, const Eigen::Vector2i& texImgSize, const Eigen::Vector3f& moulageColor)
+{
+	_texCamPar = texCamPar;
+	_texSampleRata = texSampleRata;
+	_texImgSize = texImgSize;
+
+	RigidMatrix tex2Img;
+	tex2Img.get_rotation()(0, 0) = _texCamPar.get_fx();
+	tex2Img.get_rotation()(1, 1) = _texCamPar.get_fy();
+	tex2Img.get_rotation()(2, 2) = 1;
+
+	_cam2tex2Img = tex2Img * cam2texRT;
+	_cam2texRT = cam2texRT;
+
+	_moulageColor = moulageColor;
+
+	_colorFuParAllFrame.imgWTs = int(texImgSize(0) / texSampleRata);
+	_colorFuParAllFrame.imgHTs = int(texImgSize(1) / texSampleRata);
+	_colorFuParAllFrame.texSampleRata = texSampleRata;
+	_colorFuParAllFrame.cxT = float(texCamPar.get_cx());
+	_colorFuParAllFrame.cyT = float(texCamPar.get_cy());
+
+	_colorFuParAllFrame.cam2tex2Img = _cam2tex2Img;
+	_colorFuParAllFrame.cam2texRT = _cam2texRT;
+
+}
+
+template<class T>
+inline void FusionTsdf<T>::set_colorFusionParam(const CameraInParam& texCamParam, const int texSampleRate, const RigidMatrix& cam2texRT, const Eigen::Vector2i& texImgSize)
+{
+	_colorFuParAllFrame.imgWTs = int(texImgSize(0) / texSampleRate);
+	_colorFuParAllFrame.imgHTs = int(texImgSize(1) / texSampleRate);
+	_colorFuParAllFrame.texSampleRata = texSampleRate;
+	_colorFuParAllFrame.cxT = float(texCamParam.get_cx());
+	_colorFuParAllFrame.cyT = float(texCamParam.get_cy());
+	RigidMatrix tex2Img;
+	tex2Img.get_rotation()(0, 0) = texCamParam.get_fx();
+	tex2Img.get_rotation()(1, 1) = texCamParam.get_fy();
+	tex2Img.get_rotation()(2, 2) = 1;
+
+	_colorFuParAllFrame.cam2tex2Img = tex2Img * cam2texRT;
+	_colorFuParAllFrame.cam2texRT = cam2texRT;
 }
 
 template<class T>

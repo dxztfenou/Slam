@@ -157,6 +157,7 @@
     <ClInclude Include="AddFrameData.h" />
     <ClInclude Include="AddFrameWorker.h" />
     <ClInclude Include="BottomTreeCoordShiftAndLeafShift.h" />
+    <ClInclude Include="BottomTreeCoordShiftAndLeafShift8leaf.h" />
     <ClInclude Include="CameraInParam.h" />
     <ClInclude Include="Cloud.h" />
     <ClInclude Include="CloudForParallel.h" />
@@ -188,6 +189,7 @@
     <ClInclude Include="PoseFusionWorker.h" />
     <ClInclude Include="RangeImageHalf.h" />
     <ClInclude Include="RawDataQueue.h" />
+    <ClInclude Include="RayCastCloud.h" />
     <ClInclude Include="RealtimeRegistPar.h" />
     <ClInclude Include="RealtimeRegistWorker.h" />
     <ClInclude Include="RebuildData.h" />

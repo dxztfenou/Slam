@@ -2,10 +2,18 @@
 #include "RetVal.h"
 #include "Octree.h"
 #include "Leaf.h"
+#include "RayCastCloud.h"
+#include "RayDelete.h"
+#include "RayCastNormal.h"
+#include "RayCastPoint.h"
+#include "CloudForParallel.h"
+#include "BottomTreeCoordShiftAndLeafShift8leaf.h"
+#include "MiddleNodeNeighbors.h"
 #include "PointImage.hpp"
 #include "RigidMatrix.h"
 #include <Eigen/Core>
 #include <tbb/concurrent_vector.h>
+#include <tbb/concurrent_unordered_map.h>
 #include <thread>
 #include <iostream>
 
@@ -41,8 +49,8 @@ public:
         const RigidMatrix& viewPoint, PointImage& resultFrame, const bool ifGuild,
         const Eigen::Vector2f& viewBox, const int pN, const float guildDis, bool isStaticLineScan);
 
-    void raycast_exactCloud_tbb(const Octree<LeafData>& octreeObject, const Cloud& guildCloud,
-        const RigidMatrix& viewPoint, Cloud& resultCloud, const float guildDis, const int pN);
+    //void raycast_exactCloud_tbb(const Octree<LeafData>& octreeObject, const Cloud& guildCloud,
+    //    const RigidMatrix& viewPoint, Cloud& resultCloud, const float guildDis, const int pN);
 
     void get_raycast_box(float& timeBegin, float& timeEnd, const Eigen::Vector3f& rayStartOri,
         const Eigen::Vector3f& rayDir, const Octree<LeafData>& octreeObject);
@@ -89,12 +97,12 @@ private:
     Eigen::Vector3f computer_coord_ray_across_plane(const Eigen::Vector3f& rayCurrentposition,
         const Eigen::Vector3f& cobeCoord, const Eigen::Vector3f& rayDirect, float pointDis);
 
-    float get_tsdf_value_vector_field(const Octree<LeafData>& octreeObject, const Eigen::Vector3i& volumeId);
+    //float get_tsdf_value_vector_field(const Octree<LeafData>& octreeObject, const Eigen::Vector3i& volumeId);
 
 private:
-    Octree<IsVaildCube>* _isVaildTree;
+    //Octree<IsVaildCube>* _isVaildTree;
     int _codeNumSet = std::thread::hardware_concurrency(); ///<cpu并行线程数控制
-    Parallel _parallel;
+    //Parallel _parallel;
     BottomTreeCoordShiftAndLeafShift8leaf _8leafShift;
 };
 
@@ -108,13 +116,14 @@ RetVal FusionAttach<LeafData>::raycast(const Octree<LeafData>& octreeObject, con
         if (resultFrame.get_vn() != guildFrame.get_vn())
         {
             std::cout << "resultFrame.get_vn() != guildFrame.get_vn()" << std::endl;
-            cout << "resultFrame.get_vn() = " << resultFrame.get_vn() << std::endl;
-            cout << "guildFrame.get_vn() = " << guildFrame.get_vn() << std::endl;
+            std::cout << "resultFrame.get_vn() = " << resultFrame.get_vn() << std::endl;
+            std::cout << "guildFrame.get_vn() = " << guildFrame.get_vn() << std::endl;
             return RetVal_ILLEGAL_INPUT;
         }
     }
     resultFrame.enable_vNormal();
     RigidMatrix rtLocal = viewPoint;
+    bool isTbb = true;
     if (isTbb)
     {
         raycast_exactPoint_parallel(octreeObject, guildFrame, rtLocal, resultFrame, ifGuild, viewBox, guildDis);
@@ -148,8 +157,8 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
         if (resultFrame.get_vn() != guildFrameNum)
         {
             std::cout << "resultFrame.get_vn() != guildFrame.get_vn()" << std::endl;
-            cout << "resultFrame.get_vn() = " << resultFrame.get_vn() << std::endl;
-            cout << "guildFrame.get_vn() = " << guildFrameNum << std::endl;
+            std::cout << "resultFrame.get_vn() = " << resultFrame.get_vn() << std::endl;
+            std::cout << "guildFrame.get_vn() = " << guildFrameNum << std::endl;
             return RetVal_ILLEGAL_INPUT;
         }
     }
@@ -158,6 +167,7 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
     resultFrame.disable_vFlag(); resultFrame.enable_vFlag();
     //resultFrame.disable_vColor(); resultFrame.enable_vColor();//为了debug可视化
     RigidMatrix rtLocal = viewPoint;
+    bool isTbb = 1;
     if (isTbb)
     {
         tbb::task_arena threadLimit(_codeNumSet);
@@ -193,7 +203,7 @@ void FusionAttach<LeafData>::raycast_cloud_guild(const Octree<LeafData>& octreeO
     const RigidMatrix& viewPoint, Cloud& resultCloud, const float guildDis)
 {
     resultCloud.resize_vn(guildCloud.get_vn());
-    rayCastCloud<LeafData> text(octreeObject, guildCloud, viewPoint, resultCloud, guildDis, this);
+    RayCastCloud<LeafData> text(octreeObject, guildCloud, viewPoint, resultCloud, guildDis, this);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, guildCloud.get_vn()), text, tbb::auto_partitioner());
 }
 
@@ -238,7 +248,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_tbb(const Octree<LeafData>& octr
     if (ifGuild)
     {
         const Eigen::Vector3f& pointTemp = guildFrame.get_vCoord(pN);
-        if (pointTemp(2) < Ad_F_EPS || std::isnan(pointTemp(2)))
+        if (pointTemp(2) < 1e-5 || std::isnan(pointTemp(2)))
         {
             return;
         }
@@ -363,7 +373,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_tbb(const Octree<LeafData>
     if (ifGuild)
     {
         const Eigen::Vector3f& pointTemp = guildFrame.get_vCoord(pN);
-        if (pointTemp(2) < Ad_F_EPS || std::isnan(pointTemp(2)))
+        if (pointTemp(2) < 1e-5 || std::isnan(pointTemp(2)))
         {
             return;
         }
@@ -542,6 +552,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_tbb(const Octree<LeafData>
     }
 }
 
+#if 0
 template<class LeafData>
 void FusionAttach<LeafData>::raycast_exactCloud_tbb(const Octree<LeafData>& octreeObject,
     const Cloud& guildCloud, const RigidMatrix& viewPoint, Cloud& resultCloud, const float guildDis, const int pN)
@@ -549,7 +560,7 @@ void FusionAttach<LeafData>::raycast_exactCloud_tbb(const Octree<LeafData>& octr
     resultCloud.get_vCoord(pN).setZero();
     ///<如果这个点是无效的，这个点就不光线投射了
     const Eigen::Vector3f& pointTemp = guildCloud.get_vCoord(pN);
-    if (pointTemp(2) < Ad_F_EPS || std::isnan(pointTemp(2)))
+    if (pointTemp(2) < 1e-5 || std::isnan(pointTemp(2)))
     {
         return;
     }
@@ -658,6 +669,7 @@ void FusionAttach<LeafData>::raycast_exactCloud_tbb(const Octree<LeafData>& octr
         }
     }
 }
+#endif
 
 template<class LeafData>
 void FusionAttach<LeafData>::get_raycast_box(float& timeBegin, float& timeEnd, const Eigen::Vector3f& rayStartOri,
@@ -766,8 +778,8 @@ void FusionAttach<LeafData>::get_raycast_box(float& timeBegin, float& timeEnd, c
         zEnd = zeroz;
     }
 
-    float inVolume = Ad_max(Ad_max(xBegin, yBegin), zBegin);
-    float outVolume = Ad_min(Ad_min(xEnd, yEnd), zEnd);
+    float inVolume = std::max(std::max(xBegin, yBegin), zBegin);
+    float outVolume = std::min(std::min(xEnd, yEnd), zEnd);
     if (inVolume > outVolume || timeBegin > outVolume)
     {
         timeBegin = -1e9;
@@ -944,7 +956,7 @@ RetVal FusionAttach<LeafData>::delete_noisy_through_rayCast(const Octree<LeafDat
     }
     nearDepth -= 0.1;
 
-    rayDelete<LeafData> text(octreeObject, viewPoint, guildFrameCopy, viewBox, deleteVolume, this, nearDepth);
+    RayDelete<LeafData> text(octreeObject, viewPoint, guildFrameCopy, viewBox, deleteVolume, this, nearDepth);
     tbb::task_arena threadLimit(_codeNumSet);
     threadLimit.execute([&]
         {
@@ -991,9 +1003,9 @@ void FusionAttach<LeafData>::reduce_weight_through_raycast(Octree<LeafData>& oct
     const CameraInParam& thisCamPar = guildFrameCopy.get_camPar();
     float pointDis = octreeObject.get_pointDis();
 
-    const Vector3f& treeShift = octreeObject.get_treeShift();
+    const Eigen::Vector3f& treeShift = octreeObject.get_treeShift();
     const float shiftDis(0.5 * pointDis);
-    const Vector3f shiftCoord(shiftDis, shiftDis, shiftDis);
+    const Eigen::Vector3f shiftCoord(shiftDis, shiftDis, shiftDis);
 
     float reduceRatio = std::max(1.0f, reWeightRatio);
 
@@ -1017,26 +1029,26 @@ void FusionAttach<LeafData>::reduce_weight_through_raycast(Octree<LeafData>& oct
         {
             for (size_t pN = br.begin(); pN != br.end(); ++pN)
             {
-                const Vector3f& pointTemp = guildFrameCopy.get_vCoord(pN);
-                const Vector3f& normalTemp = guildFrameCopy.get_vNrv(pN);
-                if (pointTemp(2) < Ad_F_EPS || std::isnan(pointTemp(2)) || guildFrameCopy.get_vFlag(pN).Boundary || abs(normalTemp(2)) < Ad_F_EPS || std::isnan(normalTemp(2)))
+                const Eigen::Vector3f& pointTemp = guildFrameCopy.get_vCoord(pN);
+                const Eigen::Vector3f& normalTemp = guildFrameCopy.get_vNrv(pN);
+                if (pointTemp(2) < 1e-5 || std::isnan(pointTemp(2)) || guildFrameCopy.get_vFlag(pN).Boundary || abs(normalTemp(2)) < 1e-5 || std::isnan(normalTemp(2)))
                 {
                     continue;
                 }
                 int height = pN / imageWidth;
                 int width = pN - height * imageWidth;
-                Vector3f thisPoint;
+                Eigen::Vector3f thisPoint;
                 thisCamPar.depth_to_point(pointTemp(2) - 1, Eigen::Vector2f(float(width + 0.5), float(height + 0.5)), thisPoint);
 
                 //该像素在相机坐标系下光线射出的方向和在Z轴方向下的单位长度
-                Vector3f rayDirect = guildFrameCopy.get_ray_direct(pN);
+                Eigen::Vector3f rayDirect = guildFrameCopy.get_ray_direct(pN);
                 rayDirect.normalize();
                 //该像素射出的光线在全局坐标系下的方向
-                const Vector3f& rayDirectGlobal = viewPoint.transform_normal(rayDirect);
+                const Eigen::Vector3f& rayDirectGlobal = viewPoint.transform_normal(rayDirect);
                 //表示光线开始投射和结束投射的位置
                 float timeBegin(0), timeEnd(0);
                 ///<光线投射光线飞行的起点
-                const Vector3f& rayStart = viewPoint.get_translation().cast<float>();
+                const Eigen::Vector3f& rayStart = viewPoint.get_translation().cast<float>();
                 ///<之所以要這麽做爲了在刪除雜點的時候只刪除在當前片上方的點，當前片中間的某些點可能會判斷不準確，所以不參與刪除
                 timeEnd = thisPoint.norm();
 
@@ -1047,16 +1059,16 @@ void FusionAttach<LeafData>::reduce_weight_through_raycast(Octree<LeafData>& oct
                     continue;
                 }
 
-                Vector3f rayCurrentposition = rayStart + timeBegin * rayDirectGlobal;
+                Eigen::Vector3f rayCurrentposition = rayStart + timeBegin * rayDirectGlobal;
 
                 LeafData* leafDataTemp(NULL);
                 MiddleTree::middleTreeNode* middleTreeNode;
                 typename Leaf<LeafData>::LeafNode* leafNode;
 
-                const Vector3f& stepDis = pointDis * rayDirectGlobal;//光线每一步步长
+                const Eigen::Vector3f& stepDis = pointDis * rayDirectGlobal;//光线每一步步长
                 while (timeBegin < timeEnd)
                 {
-                    const Vector3i& cubeID = ((rayCurrentposition - treeShift - shiftCoord) / pointDis).cast<int>();
+                    const Eigen::Vector3i& cubeID = ((rayCurrentposition - treeShift - shiftCoord) / pointDis).cast<int>();
 
                     //如果查找起始点已经超出体块位置则放弃该点的计算
                     if (cubeID(0) <= 0 || cubeID(1) <= 0 || cubeID(2) <= 0 ||
@@ -1131,7 +1143,7 @@ void FusionAttach<LeafData>::get_noisy_onray_tbb(const Octree<LeafData>& octreeO
     int volumeLimit = (1 << octreeObject.get_tree_depth()) - sub;
     const Eigen::Vector3f& pointTemp = guildFrame.get_vCoord(pN);
     const Eigen::Vector3f& normalTemp = guildFrame.get_vNrv(pN);
-    if (pointTemp(2) < Ad_F_EPS || std::isnan(pointTemp(2)) || guildFrame.get_vFlag(pN).Boundary || abs(normalTemp(2)) < Ad_F_EPS || std::isnan(normalTemp(2)))
+    if (pointTemp(2) < 1e-5 || std::isnan(pointTemp(2)) || guildFrame.get_vFlag(pN).Boundary || abs(normalTemp(2)) < 1e-5 || std::isnan(normalTemp(2)))
     {
         return;
     }
@@ -1139,7 +1151,7 @@ void FusionAttach<LeafData>::get_noisy_onray_tbb(const Octree<LeafData>& octreeO
     int height = pN / imageWidth;
     int width = pN - height * imageWidth;
     const CameraInParam& thisCamPar = guildFrame.get_camPar();
-    Vector3f thisPoint;
+    Eigen::Vector3f thisPoint;
     thisCamPar.depth_to_point(nearDepth, Eigen::Vector2f(float(width + 0.5), float(height + 0.5)), thisPoint);
     //以体块大小作为光线飞行的距离
     float timestep = octreeObject.get_pointDis();
@@ -1286,7 +1298,7 @@ template<class LeafData>
 void FusionAttach<LeafData>::count_normal_cross_parallel(PointImage& resultFrame, const float disThres)
 {
     int pointNum = resultFrame.get_vn();
-    vector<int>vaildPointId; vaildPointId.reserve(pointNum);
+    std::vector<int>vaildPointId; vaildPointId.reserve(pointNum);
     for (int pointId = 0; pointId < pointNum; ++pointId)
     {
         const Eigen::Vector3f& pointTemp = resultFrame.get_vCoord(pointId);
@@ -1297,7 +1309,7 @@ void FusionAttach<LeafData>::count_normal_cross_parallel(PointImage& resultFrame
         }
     }
     pointNum = vaildPointId.size();
-    rayCastNormal<LeafData> text(resultFrame, this, vaildPointId, disThres);
+    RayCastNormal<LeafData> text(resultFrame, this, vaildPointId, disThres);
     tbb::task_arena threadLimit(_codeNumSet);
     threadLimit.execute([&]
         {
@@ -1425,7 +1437,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
     tbb::concurrent_vector<int>changeIdTbb;
     tbb::task_arena threadLimit(_codeNumSet);
     int needUpDataLeafNum = volumeChangedId.size();
-    LeafIdShiftAndSignLookUpTable3 lookuptable;
+    //LeafIdShiftAndSignLookUpTable3 lookuptable;
     Eigen::Vector3f centerShift = Eigen::Vector3f(0.5, 0.5, 0.5);
     float pointDis = octreeObject.get_pointDis();
     float halfptdis = pointDis * 0.5;
@@ -1434,7 +1446,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
         {
             tbb::parallel_for(0, needUpDataLeafNum, [&](size_t midtreeid)
                 {
-                    AdOctree::MiddleTree::middleTreeNode* midtreenode = volumeChangedId[midtreeid];
+                    MiddleTree::middleTreeNode* midtreenode = volumeChangedId[midtreeid];
                     if (midtreenode == NULL || !midtreenode->need_update())
                     {
                         return;
@@ -1445,7 +1457,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
                     for (int i = 0; i < 8; i++)
                     {
                         //auto& leafNode = octreeObject.get_leaf().leaf[cubeIniLeafId + i];
-                        typename AdOctree::Leaf<LeafData>::LeafNode& leafNode = octreeObject.get_leaf().leaf[cubeIniLeafId + i];
+                        typename Leaf<LeafData>::LeafNode& leafNode = octreeObject.get_leaf().leaf[cubeIniLeafId + i];
 
                         //if (!leafNode.leafData._leafFlag._isUpdata)
                         if (!leafNode.leafData.get_isupdata())
@@ -1486,7 +1498,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
 
                         Eigen::Vector3f pointNormal(0, 0, 0);//<点的法向通过计算周边体块tsdf和该体块的梯度得到
 
-                        const Vector3si& vpSI = leafNode.leafCoor;
+                        const Eigen::Vector3<int16_t>& vpSI = leafNode.leafCoor;
                         const Eigen::Vector3i vP = Eigen::Vector3i(int(vpSI(0)), int(vpSI(1)), int(vpSI(2)));
                         const Eigen::Vector3f thisPoint = Eigen::Vector3f(float(vP(0)) + 0.5, float(vP(1)) + 0.5, float(vP(2)) + 0.5) * pointDis;// (vP.cast<float>() + centerShift)*pointDis;
                         Eigen::Vector3f pointResult;   pointResult.setZero();
@@ -1496,7 +1508,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
                         int localPoint(0);
                         bool isGetResult = false;
                         ///<此处切勿returen ，因为防止一些点距离场被平滑但是显示没有置0
-                        LeafIdShiftAndSign3& shifttable = lookuptable.get_shift_and_sign(i);
+                        //LeafIdShiftAndSign3& shifttable = lookuptable.get_shift_and_sign(i);
                         std::pair<int, int>* shiftandsign;// = &shifttable._LeafIdShfitandSign[0];
                         const LeafData* pleafNode;// = &((shiftandsign->first + leafNode)->leafData);
 
@@ -1516,7 +1528,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
                             }
                         }
 
-                        pleafNode = octreeObject.get_node_without_create(Vector3i(vP(0), vP(1) + 1, vP(2)));
+                        pleafNode = octreeObject.get_node_without_create(Eigen::Vector3i(vP(0), vP(1) + 1, vP(2)));
                         if (pleafNode && pleafNode->get_scantime() > fetchWeight)
                         {
                             tsdfLeaf = pleafNode->get_tsdf();
@@ -1586,7 +1598,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
                         maxPt = pointDis * fabs(thisTsdf) / (maxPt + fabs(thisTsdf));
                         pointResult += nrvValid * maxPt;
 
-                        const Vector3f& treeShift = octreeObject.get_treeShift();
+                        const Eigen::Vector3f& treeShift = octreeObject.get_treeShift();
                         pointResult += treeShift;
 
                         if (thisresultId < 0)
@@ -1735,7 +1747,7 @@ void FusionAttach<LeafData>::raycast_exact_point(const Octree<LeafData>& octreeO
         //若该点无效，则设置为0
         resultFrame.get_vCoord(pointId).setZero();
         const Eigen::Vector3f& pointTemp = guildFrame.get_vCoord(pointId);
-        if (pointTemp(2) < Ad_F_EPS)
+        if (pointTemp(2) < 1e-5)
         {
             continue;
         }
@@ -1811,14 +1823,14 @@ void FusionAttach<LeafData>::raycast_exactPoint_parallel(const Octree<LeafData>&
     validIds.reserve(guildFrame.get_vn());
     for (int i = 0; i < guildFrame.get_vn(); ++i) {
         const Eigen::Vector3f& pointTemp = guildFrame.get_vCoord(i);
-        if (pointTemp(2) < Ad_F_EPS || std::isnan(pointTemp(2)))
+        if (pointTemp(2) < 1e-5 || std::isnan(pointTemp(2)))
         {
             continue;
         }
         validIds.push_back(i);
     }
 
-    rayCastPoint<LeafData> text(octreeObject, guildFrame, viewPoint, resultFrame, ifGuild, viewBox, this, validIds, guildDis);
+    RayCastPoint<LeafData> text(octreeObject, guildFrame, viewPoint, resultFrame, ifGuild, viewBox, this, validIds, guildDis);
     tbb::task_arena threadLimit(_codeNumSet);
 
     threadLimit.execute([&]
@@ -1875,8 +1887,8 @@ void FusionAttach<LeafData>::get_raycast_begin(float& beginTime, float endTime, 
         zBegin = maxz;
         zEnd = zeroz;
     }
-    float inVolume = Ad_max(Ad_max(xBegin, yBegin), zBegin);
-    float outVolume = Ad_min(Ad_min(xEnd, yEnd), zEnd);
+    float inVolume = std::max(std::max(xBegin, yBegin), zBegin);
+    float outVolume = std::min(std::min(xEnd, yEnd), zEnd);
     if (inVolume > outVolume || beginTime > outVolume)
     {
         beginTime = -1e9;
@@ -1897,11 +1909,12 @@ Eigen::Vector3f FusionAttach<LeafData>::computer_coord_ray_across_plane(const Ei
     float xStep = (rayDirect(0) > 0 ? (cobeCoord(0) + pointDis - rayCurrentposition(0)) : (cobeCoord(0) - rayCurrentposition(0))) / rayDirect(0);
     float yStep = (rayDirect(1) > 0 ? (cobeCoord(1) + pointDis - rayCurrentposition(1)) : (cobeCoord(1) - rayCurrentposition(1))) / rayDirect(1);
     float zStep = (rayDirect(2) > 0 ? (cobeCoord(2) + pointDis - rayCurrentposition(2)) : (cobeCoord(2) - rayCurrentposition(2))) / rayDirect(2);
-    float step = min(xStep, min(yStep, zStep));
+    float step = std::min(xStep, std::min(yStep, zStep));
 
     return rayCurrentposition + step * rayDirect;
 }
 
+#if 0
 template<class LeafData>
 float FusionAttach<LeafData>::get_tsdf_value_vector_field(const Octree<LeafData>& octreeObject, const Eigen::Vector3i& volumeId)
 {
@@ -1915,6 +1928,7 @@ float FusionAttach<LeafData>::get_tsdf_value_vector_field(const Octree<LeafData>
     if (nodeNormal.isZero())
         return 0;
     Eigen::Vector3f d = leafNode->_d / leafNode->get_dWeight();
-    Scalar tsdf = d.dot(nodeNormal);
+    float tsdf = d.dot(nodeNormal);
     return tsdf;
 }
+#endif

@@ -266,5 +266,11 @@
     <ClInclude Include="BottomTreeCoordShiftAndLeafShift.h">
       <Filter>头文件\Data\Octree</Filter>
     </ClInclude>
+    <ClInclude Include="BottomTreeCoordShiftAndLeafShift8leaf.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayCastCloud.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
   </ItemGroup>
 </Project>
