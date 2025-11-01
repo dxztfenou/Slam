@@ -179,7 +179,7 @@ private:
 	*  \param[in,out]  treeIndex                     输入为该节点在顶层树的位置。返回该节点下层子树子节点的起始位置
 	*  \param[out] isCreate                          是否为新建的节点
 	*/
-	void get_top_Index(int& treeIndex, bool& isCreate);
+	void get_top_Index(int& topTreeIndex, bool& isCreate);
 
 
 	/** \brief 根据顶层树的信息，返回值为该节点下一层树子节点的起始位置。如果输入的treeIndex的值异常，则treeIndex返回-1,并行接口。
@@ -435,10 +435,6 @@ LeafData* Octree<LeafData>::get_node(const Eigen::Vector3i& coordinate, bool& is
 	get_top_Index(treeIndex, isCreate);
 	if (treeIndex < 0)
 	{
-		if (isDe)
-		{
-			Ad_Error("Error node Input");
-		}
 		return NULL;
 	}
 	for (int i = 0; i < _middleTreeObject.size(); ++i)
@@ -446,21 +442,12 @@ LeafData* Octree<LeafData>::get_node(const Eigen::Vector3i& coordinate, bool& is
 		get_down_tree_index(treeIndex, coordinate, i, isCreate);
 		if (treeIndex < 0)
 		{
-			if (isDe)
-			{
-				Ad_Error("Error node Input");
-			}
 			return NULL;
 		}
 	}
 	toleaf(treeIndex, coordinate, isCreate);
 	if (treeIndex < 0)
 	{
-		if (isDe)
-		{
-			Ad_Error("Error node Input");
-		}
-
 		return NULL;
 	}
 	leafId = treeIndex;
@@ -486,10 +473,6 @@ inline LeafData* Octree<LeafData>::get_node_parallel(const Eigen::Vector3i& coor
 	get_top_Index_parallal(treeIndex, isCreate);
 	if (treeIndex < 0)
 	{
-		if (isDe)
-		{
-			Ad_Error("Error node Input");
-		}
 		return NULL;
 	}
 
@@ -498,10 +481,6 @@ inline LeafData* Octree<LeafData>::get_node_parallel(const Eigen::Vector3i& coor
 		get_down_tree_index_parallel(treeIndex, coordinate, i, isCreate);
 		if (treeIndex < 0)
 		{
-			if (isDe)
-			{
-				Ad_Error("Error node Input");
-			}
 			return NULL;
 		}
 
@@ -509,10 +488,6 @@ inline LeafData* Octree<LeafData>::get_node_parallel(const Eigen::Vector3i& coor
 	toleaf_parallel(treeIndex, coordinate, isCreate);
 	if (treeIndex < 0)
 	{
-		if (isDe)
-		{
-			Ad_Error("Error node Input");
-		}
 		return NULL;
 	}
 	leafId = treeIndex;
@@ -522,57 +497,40 @@ inline LeafData* Octree<LeafData>::get_node_parallel(const Eigen::Vector3i& coor
 template<class LeafData>
 LeafData* Octree<LeafData>::get_node_parallel(const Eigen::Vector3i& coordinate, typename Leaf<LeafData>::LeafNode* centerleafNode, bool& isCreate)
 {
-	if (coordinate(0) < 0 || coordinate(1) < 0 || coordinate(2) < 0 ||
-		coordinate(0) >= 1 << _treeDepth || coordinate(1) >= 1 << _treeDepth || coordinate(2) >= 1 << _treeDepth)
-	{
-		return NULL;
-	}
-	int treeIndex = get_topindex(coordinate);
-	get_top_Index_parallal(treeIndex, isCreate);
-	if (treeIndex < 0)
-	{
-		if (isDe)
-		{
-			Ad_Error("Error node Input");
-		}
-		return NULL;
-	}
-
-	for (int i = 0; i < _middleTreeObject.size(); i++)
-	{
-		get_down_tree_index_parallel(treeIndex, coordinate, i, isCreate);
-		if (treeIndex < 0)
-		{
-			if (isDe)
-			{
-				Ad_Error("Error node Input");
-			}
-			return NULL;
-		}
-
-	}
-	toleaf_parallel(treeIndex, coordinate, isCreate);
-	if (treeIndex < 0)
-	{
-		if (isDe)
-		{
-			Ad_Error("Error node Input");
-		}
-		return NULL;
-	}
-	leafId = treeIndex;
-	return  &_LeafObject.leaf[treeIndex].leafData;
-}
-
-template<class LeafData>
-LeafData* Octree<LeafData>::get_node_parallel(const Eigen::Vector3i& coordinate, typename Leaf<LeafData>::LeafNode* centerleafNode, bool& isCreate, int& leafId)
-{
 	int leafId;
 	if (centerleafNode == NULL)
 	{
 		return NULL;
 	}
 	return get_node_parallel(coordinate, centerleafNode, isCreate, leafId);
+}
+
+template<class LeafData>
+LeafData* Octree<LeafData>::get_node_parallel(const Eigen::Vector3i& coordinate, typename Leaf<LeafData>::LeafNode* centerleafNode, bool& isCreate, int& leafId)
+{
+	if (centerleafNode == NULL)
+	{
+		leafId = -1;
+		return NULL;
+	}
+	if (coordinate(0) < 0 || coordinate(1) < 0 || coordinate(2) < 0 ||
+		coordinate(0) >= 1 << _treeDepth || coordinate(1) >= 1 << _treeDepth || coordinate(2) >= 1 << _treeDepth)
+	{
+		leafId = -1;
+		return NULL;
+	}
+	const Eigen::Vector3i centerVec = centerleafNode->leafCoor.template cast<int>();
+	int shiftId = _leafDepth;
+
+	//判断是否在相同treeDepth-1的节点
+	if (!((coordinate(0) >> shiftId) ^ (centerVec(0) >> shiftId)) && !((coordinate(1) >> shiftId) ^ (centerVec(1) >> shiftId)) && !((coordinate(2) >> shiftId) ^ (centerVec(2) >> shiftId)))
+	{
+		return get_leafdata_firstlayer(coordinate, centerleafNode, isCreate, leafId);
+	}
+
+	//最近的两层没中的话返回常规方法
+	return  get_node_parallel(coordinate, isCreate, leafId);
+
 }
 
 template<class LeafData>
@@ -1259,7 +1217,7 @@ inline void Octree<LeafData>::create_leafNode_for_midtree_node(MiddleTree::middl
 	int y = coordinate(1) & 1;
 	int z = coordinate(2) & 1;
 	int shift = x + (y << 1) + (z << 2);
-	Leaf<LeafData>::LeafNode& thisNode = _LeafObject.leaf[leafIndex + shift];
+	typename Leaf<LeafData>::LeafNode& thisNode = _LeafObject.leaf[leafIndex + shift];
 	if ((int)thisNode.leafCoor(0) < 0)
 	{
 		thisNode.indexLock.lock();
@@ -1884,7 +1842,7 @@ inline const int Octree<LeafData>::get_topindex(const Eigen::Vector3i& coordinat
 }
 
 template<class LeafData>
-inline void Octree<LeafData>::get_top_Index(int& treeIndex, bool& isCreate)
+inline void Octree<LeafData>::get_top_Index(int& topTreeIndex, bool& isCreate)
 {
 	if (topTreeIndex >= int(_topTreeObject.index.size()) || topTreeIndex < 0)
 	{
@@ -2401,7 +2359,7 @@ inline LeafData* Octree<LeafData>::get_neighbor_leafData_by_octreeMiddleNodesNei
 				else
 					leafDataTemp = &get_node_and_midtree_parallel(shiftCoord + currentNodeVolumeId, tempB, leafId, neighborMiddLeafNodePtr)->leafData;
 				middleNodeNeighbor.lowerNeighborPtr[0] = *neighborMiddLeafNodePtr;
-				AdOctree::MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
+				MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
 				middleNodeNeighborTemp.upperNeighbotPtr[0] = middleNodeNeighbor.currentNode;
 				return leafDataTemp;
 			}
@@ -2432,7 +2390,7 @@ inline LeafData* Octree<LeafData>::get_neighbor_leafData_by_octreeMiddleNodesNei
 				else
 					leafDataTemp = &get_node_and_midtree_parallel(shiftCoord + currentNodeVolumeId, tempB, leafId, neighborMiddLeafNodePtr)->leafData;
 				middleNodeNeighbor.upperNeighbotPtr[1] = *neighborMiddLeafNodePtr;
-				AdOctree::MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
+				MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
 				middleNodeNeighborTemp.lowerNeighborPtr[1] = middleNodeNeighbor.currentNode;
 				return leafDataTemp;
 			}
@@ -2460,7 +2418,7 @@ inline LeafData* Octree<LeafData>::get_neighbor_leafData_by_octreeMiddleNodesNei
 				else
 					leafDataTemp = &get_node_and_midtree_parallel(shiftCoord + currentNodeVolumeId, tempB, leafId, neighborMiddLeafNodePtr)->leafData;
 				middleNodeNeighbor.lowerNeighborPtr[1] = *neighborMiddLeafNodePtr;
-				AdOctree::MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
+				MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
 				middleNodeNeighborTemp.upperNeighbotPtr[1] = middleNodeNeighbor.currentNode;
 				return leafDataTemp;
 			}
@@ -2491,7 +2449,7 @@ inline LeafData* Octree<LeafData>::get_neighbor_leafData_by_octreeMiddleNodesNei
 				else
 					leafDataTemp = &get_node_and_midtree_parallel(shiftCoord + currentNodeVolumeId, tempB, leafId, neighborMiddLeafNodePtr)->leafData;
 				middleNodeNeighbor.upperNeighbotPtr[2] = *neighborMiddLeafNodePtr;
-				AdOctree::MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
+				MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
 				middleNodeNeighborTemp.lowerNeighborPtr[2] = middleNodeNeighbor.currentNode;
 				return leafDataTemp;
 			}
@@ -2519,7 +2477,7 @@ inline LeafData* Octree<LeafData>::get_neighbor_leafData_by_octreeMiddleNodesNei
 				else
 					leafDataTemp = &get_node_and_midtree_parallel(shiftCoord + currentNodeVolumeId, tempB, leafId, neighborMiddLeafNodePtr)->leafData;
 				middleNodeNeighbor.lowerNeighborPtr[2] = *neighborMiddLeafNodePtr;
-				AdOctree::MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
+				MiddleNodeNeighbors& middleNodeNeighborTemp = get_MiddleNodeNeighbors_of_middleNode(*neighborMiddLeafNodePtr);
 				middleNodeNeighborTemp.upperNeighbotPtr[2] = middleNodeNeighbor.currentNode;
 				return leafDataTemp;
 			}

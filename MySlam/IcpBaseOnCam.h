@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "getIcpMat.h"
 #include "RigidMatrix.h"
 #include "PointImage.hpp"
 #include "CloudWithWeight.hpp"
@@ -7,57 +8,6 @@
 #include <tbb/concurrent_vector.h>
 #include <thread>
 
-class getIcpMat
-{
-public:
-	void operator()(const tbb::blocked_range<size_t>& r)
-	{
-		for (size_t pN = r.begin(); pN < r.end(); ++pN)
-		{
-			Eigen::Matrix<double, 6, 1> covMatBThread;   covMatBThread.setZero();
-			Eigen::Matrix<double, 6, 6> covMatThread;  covMatThread.setZero();
-			_isWithPenalty ? _pIcp->getmat_penalty_tbb(pN, _limit, _disFactor, covMatBThread, covMatThread) : _pIcp->getmat_tbb(pN, _limit, covMatBThread, covMatThread);
-			covMatB += covMatBThread;
-			covMat += covMatThread;
-		}
-	}
-
-	getIcpMat(getIcpMat& x, tbb::split)
-	{
-		_pIcp = x._pIcp;
-		_limit = x._limit;
-		_isWithPenalty = x._isWithPenalty;
-		_disFactor = x._disFactor;
-		covMatB.setZero();
-		covMat.setZero();
-	}
-
-	void join(const getIcpMat& y)
-	{
-		covMatB += y.covMatB;
-		covMat += y.covMat;
-	}
-
-	getIcpMat(IcpBaseOnCam* pIcp, float limit, bool isWithPenalty = false, float disFactor = 1)
-	{
-		_limit = limit;
-		_pIcp = pIcp;
-		covMatB.setZero();
-		covMat.setZero();
-		_isWithPenalty = isWithPenalty;
-		_disFactor = disFactor;
-	}
-
-public:
-	Eigen::Matrix<double, 6, 1> covMatB;
-	Eigen::Matrix<double, 6, 6> covMat;
-
-private:
-	IcpBaseOnCam* _pIcp;
-	float _limit;
-	bool _isWithPenalty;
-	float _disFactor;
-};
 
 class IcpBaseOnCam
 {
@@ -234,7 +184,8 @@ public:
 		bool isCheckAllPoint = false, const bool isRigid = true);
 
 public:
-	const float Ad_F_EPS = 1e-5;
+	const float Ad_F_EPS = (float)1e-5;
+	static const int _tbbfloattoint = 1'000'000;
 	int _iterNum; //<迭代总次
 	int _iterNumFixed;//<固定迭代次数
 	Eigen::Vector2f _IcpRataRay;//<收敛准则，（0）对应点个数占不动点个数的比例（1）对应点个数占浮动点个数的比
@@ -267,7 +218,7 @@ public:
 	std::atomic<int>_corrNum;///<在TBB中用于记录对应点个数
 	std::atomic<long long>_allColorResidual;///<在TBB中用于记录对应点之间的误
 	///<如果这个比例值大于saveRata时则认为这次拼接依然是成功的
-	static const int _tbbfloattoint = 1e6;
+	
 	int _spacksampleRata;///<在迭代初期，为了加速对应点的查
 	std::string _outputPath;///<程序在调试状态下的输出路
 	std::vector<int>_cloudMoveVaildIdRecord;///<动点中有效点ID压缩记录

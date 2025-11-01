@@ -126,6 +126,12 @@
     <ClCompile Include="IcpBaseOnCam.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="getIcpMat.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="Count_one_particle_tbb.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">
@@ -315,6 +321,15 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="RealtimeMarchingCubes.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="getIcpMat.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Count_one_particle_tbb.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="MCDataDefines.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>

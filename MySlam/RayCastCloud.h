@@ -1,7 +1,9 @@
 ﻿#pragma once
 
+#include "FusionAttach.h"
 #include "Cloud.h"
 #include "RigidMatrix.h"
+#include "Octree.h"
 #include <tbb/blocked_range.h>
 
 template<class LeafData>
@@ -18,7 +20,7 @@ public:
 		_guildDis = guildDis;
 	}
 
-	void operator()(const tbb::blocked_range<size_t>& r) const
+	void operator()(const tbb::blocked_range<size_t>& r)
 	{
 		for (size_t pN = r.begin(); pN < r.end(); ++pN)
 		{

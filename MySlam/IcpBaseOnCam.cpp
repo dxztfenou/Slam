@@ -3,7 +3,7 @@
 #include <tbb\task_arena.h>
 #include <tbb\parallel_reduce.h>
 
-float gaussPar = 1 / (sqrt(2 * 3.1415926) * 3);
+float gaussPar = 1 / (sqrt(2 * 3.1415926f) * 3);
 
 IcpBaseOnCam::IcpBaseOnCam(const int iterNum, const int iterNumFixed, const Eigen::Vector2f& icpDis,
 	const float& disAvgThread, const Eigen::Vector2f& IcpRataRay, const std::string& outputPath,
@@ -2991,4 +2991,916 @@ RetVal IcpBaseOnCam::noise_check_when_unstable(const PointImage& cloudFix, const
 		return RetVal_OK;
 	else
 		return RetVal_RUNNING_ERROR;
+}
+
+RetVal IcpBaseOnCam::realTimeIcpSparseData(const PointImage& cloudFixed, const PointImage& cloudMove, RigidMatrix& rtReslut, const RigidMatrix& oriTrack, const int picNum, const bool isCheckAllPoint)
+{
+	//AD_SCOPE_LOG_WITHOUT_CHECK_MEM("realTimeIcpSparseData");
+	if (!_isIniSuccess)
+	{
+		//AD_LOG(warn) << "!_isIniSuccess";
+		return RetVal_RUNNING_ERROR;
+	}
+	if (!cloudFixed.is_enable_vNormal() || !cloudMove.is_enable_vNormal() || !cloudMove.is_enable_vWeight())
+	{
+		//AD_LOG(warn) << "!cloudFixed.is_enable_vNormal() || !cloudMove.is_enable_vNormal()|| !cloudMove.is_enable_vWeight()";
+		return RetVal_ILLEGAL_INPUT;
+	}
+	int resolution = cloudMove.get_image_width() * cloudMove.get_image_height();
+	///<对应点统计记录
+	_cloudCorr.resize(resolution);
+	_disCorrespond.assign(resolution, 0);///<对应点误差统计记录
+	int vaildNumFixed(0), vaildNumMove(0);///<统计参考面和动点面片中有效点个数
+
+	_cloudFixCopy = &cloudFixed;///<对固定点进行拷贝，减少后续函数参数
+	_cloudMoveCopy = &cloudMove;///<对固动点进行拷贝，减少后续函数参数
+	///<在这种利用相机平面找对应点的算法中不用考虑动点的法向，应为相机位置相反的两帧率不会去拼接，把定点和动点都移动到重心坐标处
+	compact_movecloud(cloudMove, vaildNumMove, vaildNumFixed);///<压缩动点，包括有效点的权重,计算定点重心， 计算定点有效位置参考
+	if (_isDebug)
+	{
+		//write_asc(_outputPath + "fixCloud_ICP.asc", cloudFixed);
+		//write_asc(_outputPath + "moveCloud_ICP.asc", cloudMove, oriTrack);
+	}
+	///<迭代大循
+	_rtIter.set_identity();///<当下两帧点运行结果
+	int wrostThanBeforeNum(0);///<记录ICP迭代结果比之前结果更差的次数如果连续三次迭代结果变差则表示收敛
+	_correspondNum = 0; ///<记录找到的对应点个数
+	float disAvg(0); ///<记录当前迭代平均误差
+	float disAVGPre(1e6);///<记录之前最小的平均误差
+	float disMin(1e6);///<用于残差最小的值
+
+	/////<变换初始化
+	_rtIterNow = oriTrack;///<因为之前迭代给出的rt是在以光心为原点的坐标系之下变换，现在坐标系发生了变化，所以这个rt也要跟着变化
+	///<调试参数
+	_isStable = true;
+	_corrPoint.setZero();
+	float residualLimit(0);///<用于参与矩阵计算的对应点之间距离阈值
+	///<调试参数
+	auto find_corr_pt = [&](const int iterId, float& residualLimit, float& disAvg) {
+
+		const auto cloudMove = _cloudMoveCopy;
+		_disCorrespond.assign(_disCorrespond.size(), 0);///<对应点距离残差清空
+		_corrNum = 0;///<对应点个数计数清零
+		_sampleRata = 1;
+		int countNum = _cloudMoveVaildIdRecord.size() / _sampleRata;
+
+		tbb::task_arena threadLimit(_codeNumSet);
+		threadLimit.execute([&]
+			{
+				tbb::parallel_for(0, countNum, [&](size_t pointIndex)
+					{
+						int moveCloudId = pointIndex * _sampleRata;
+						if (moveCloudId < 0 || moveCloudId >= _cloudMoveVaildIdRecord.size())
+						{
+							std::cout << "wrong moveCloudId < 0 || moveCloudId >= _cloudMoveVaildIdRecord.size() " << std::endl;
+							return;
+						}
+
+						int cloudId = _cloudMoveVaildIdRecord[moveCloudId];
+						Eigen::Vector2d pointMoveProjectOri;///<像平面投影点
+						int pixPointBelongTo;
+						float disTemp;
+						if (!find_correspond_of_point_and_computer_residual(cloudId, pointMoveProjectOri, pixPointBelongTo, disTemp, cloudMove))
+							return;
+						if (disTemp > _iterDIsAndThread[iterId])
+						{
+							return;
+						}
+						int pointId = _corrNum.fetch_add(1);
+						if (pointId < 0 || pointId >= _disCorrespond.size() || pointId >= _cloudCorr.size())
+						{
+							std::cout << "wrong pointId < 0 || pointId >= _disCorrespond.size() || pointId >= _cloudCorr.size() " << std::endl;
+							return;
+						}
+						_disCorrespond[pointId] = disTemp;
+
+						///<判断这个点是要靠插值找对应点还是直接靠某个点找对应点
+						Eigen::Vector2f pointMoveProject = pointMoveProjectOri.cast<float>();
+						pointMoveProject(1) -= _cloudFixCopy->get_viewRadialY();///<减cloudFixed.get_viewRadialY()是为了把坐标系移动到以像素中心点为原点的坐标系之下
+						pointMoveProject(0) -= _cloudFixCopy->get_viewRadialX();///<减cloudFixed.get_viewRadialX()是为了把坐标系移动到以像素中心点为原点的坐标系之下
+						const Eigen::Vector2i& leftUpPix = Eigen::Vector2i(int(pointMoveProject(0)), int(pointMoveProject(1)));
+
+						int imageWidth = _cloudFixCopy->get_image_width();
+						int pointIdLeftUp = leftUpPix(1) * imageWidth + leftUpPix(0);///<要明确每个点的影响区域，也就是说明确定义落在每个点像素位置的定义
+						int pointIdRightUp = pointIdLeftUp + 1;
+						int pointIdLeftDown = pointIdLeftUp + imageWidth;
+						int pointIdRightDown = pointIdLeftDown + 1;
+						_cloudCorr[pointId] = Eigen::Vector4i(pixPointBelongTo, cloudId, 0, pixPointBelongTo);
+
+					}, tbb::auto_partitioner());
+			});
+		_correspondNum = _corrNum;
+		if (_corrNum <= 0)
+		{
+			disAvg = 1e6;
+			return;
+		}
+
+		///<计算对应点平均残差
+		disAvg = computer_disAvg(iterId, residualLimit);
+		};
+	auto write_corr_pt = [](const std::string& path, int iterNum,
+		const PointImage& fix, const PointImage& move, int corrCount,
+		std::vector<Eigen::Vector4i>& corrPtMap,
+		const RigidMatrix& currentRt, const Eigen::Vector3d& focus, const double scale) {
+			char t[512];
+			//sprintf(t, "moveCloud_ICP_%d.asc", iterNum);
+			//write_asc(path + t, move, currentRt);
+			sprintf(t, "corr_%d.obj", iterNum);
+			std::string fileName = path + t;
+			std::ofstream output; output.open(fileName.c_str());
+			int vaildNum(0);
+			auto get_corr_pt = [](const PointImage& fix, const PointImage& move,
+				const Eigen::Vector4i& ptCoor,
+				const RigidMatrix& currentRt, const CameraInParam& camPar, const Eigen::Vector3d& fixFocus, const double scale,
+				Eigen::Vector3d& pointfixed, Eigen::Vector3d& nrvlfixed, Eigen::Vector3d& pointMove, Eigen::Vector3d& nrvMove) {
+					const PointImage& cloudFixCopy = fix;
+					const PointImage& cloudMoveCopy = move;
+					if (ptCoor(0) < 0 || ptCoor(0) >= cloudFixCopy.get_vn() || ptCoor(1) >= cloudMoveCopy.get_vn() || ptCoor(1) < 0)
+					{
+						return false;
+					}
+					Eigen::Vector3d oneMovePoint = cloudMoveCopy.get_vCoord(ptCoor(1)).cast<double>();
+					Eigen::Vector3d oneMovePointNrv = cloudMoveCopy.get_vNrv(ptCoor(1)).cast<double>();
+					nrvlfixed = cloudFixCopy.get_vNrv(ptCoor(0)).cast<double>();
+					pointfixed = cloudFixCopy.get_vCoord(ptCoor(0)).cast<double>() - fixFocus; pointfixed *= scale;///<归一化操作
+					pointMove = (currentRt * oneMovePoint).cast<double>() - fixFocus;
+					pointMove *= scale;///<归一化操作	
+					nrvMove = currentRt.transform_normal(oneMovePointNrv);
+					return true;
+				};
+
+			for (int numId = 0; numId < corrCount; ++numId)
+			{
+				Eigen::Vector3d movePoint, moveNrv, fixPoint, normalfixed;
+				if (!get_corr_pt(fix, move, corrPtMap[numId], currentRt, fix.get_camPar(), focus, scale, fixPoint,
+					normalfixed, movePoint, moveNrv))
+				{
+					continue;
+				}
+				movePoint /= scale;
+				fixPoint /= scale;
+				movePoint += focus;
+				fixPoint += focus;
+				Eigen::Vector3d thisMiddlePoint = (fixPoint + movePoint) * 0.5;
+				output << "v" << "\t" << fixPoint(0) << "\t" << fixPoint(1) << "\t" << fixPoint(2) << std::endl;
+				output << "v" << "\t" << thisMiddlePoint(0) << "\t" << thisMiddlePoint(1) << "\t" << thisMiddlePoint(2) << std::endl;
+				output << "v" << "\t" << movePoint(0) << "\t" << movePoint(1) << "\t" << movePoint(2) << std::endl;
+				++vaildNum;
+			}
+			for (int faceId = 0; faceId < vaildNum; ++faceId)
+			{
+				output << "f" << "\t" << (faceId * 3 + 1) << "\t" << (faceId * 3 + 2) << "\t" << (faceId * 3 + 3) << std::endl;
+			}
+			output.close();
+		};
+	auto error_correspond_delete = [](const Cloud& fixCloud, const std::vector<bool>& fixValid,
+		const Cloud& moveCloud, const std::vector<int>& moveValidId,
+		const RigidMatrix& currentRt, const CameraInParam& fixCamPar,
+		const Eigen::Vector2i& imgSize, const Eigen::Vector2f& viewRad, int codeNum, float corrDisThre,
+		float intToFloat,
+		int& corrPtCount,
+		std::vector<float>& corrPtDisSet, float& disAvg, std::vector<Eigen::Vector4i>& corrPtInfo)
+		{
+			//AD_SCOPE_LOG_WITHOUT_CHECK_MEM("error_correspond_delete");
+			corrPtDisSet.assign(corrPtDisSet.size(), 0);
+			int movePointNum = moveValidId.size();
+			corrPtCount = 0;
+			int imageWidth = imgSize[0], imageHeight = imgSize[1];
+			std::atomic<long long>allDis;   allDis = 0;
+			std::atomic<int> corrPtC;   corrPtC = 0;
+			struct coorRepeatRemove
+			{
+			public:
+				coorRepeatRemove()
+				{
+					minDid = 1e6;
+				}
+
+				~coorRepeatRemove()
+				{
+
+				}
+
+				float minDid = 1e6;
+				tbb::spin_mutex _poolLock;
+			};
+			std::vector<coorRepeatRemove> repeatRecord(fixValid.size());
+			auto find_corr_pt_sparse = [](const Cloud& fixCld, const std::vector<bool>& fixValid, std::vector<coorRepeatRemove>& fixRes,
+				const Cloud& moveCld, const std::vector<int>& moveValidId,
+				const CameraInParam& camPar, const RigidMatrix& currentRt, int validId,
+				const Eigen::Vector2i& imgSize, const Eigen::Vector2f& viewRad, float corrDisT,
+				Eigen::Vector2f& fixUV, int& fixPtId, float& res) {
+					int ptId = moveValidId[validId];
+					if (ptId < 0 || ptId >= moveCld.get_vn())
+					{
+						return false;
+					}
+
+					const Eigen::Vector3f& pointMoveCount = currentRt * moveCld.get_vCoord(ptId);
+					const Eigen::Vector3f& normalMove = currentRt.transform_normal(moveCld.get_vNrv(ptId));
+					camPar.point_to_image(pointMoveCount, fixUV);
+
+					//<先过滤边缘点
+					int imageWidth = imgSize[0];
+					int imageHeight = imgSize[1];
+					if (fixUV(0) < 5 || fixUV(0) >= imageWidth - 5 ||
+						fixUV(1) < 5 || fixUV(1) >= imageHeight - 5)
+					{
+						return false;
+					}
+					//<查找对应点所在像素位置
+					Eigen::Vector2f pointMoveProject = fixUV;
+					pointMoveProject(1) += (-viewRad[1]);
+					pointMoveProject(0) += (-viewRad[0]);
+					fixPtId = int(pointMoveProject(1)) * imageWidth + int(pointMoveProject(0));
+					int fixNear = int(pointMoveProject(1) + 0.5) * imageWidth + int(pointMoveProject(0) + 0.5);
+					if (!fixValid[fixPtId] && !fixValid[fixNear])
+						return false;
+
+					int pointIdLeftUp = fixPtId;
+					int pointIdRightUp = fixPtId + 1;
+					int pointIdLeftDown = fixPtId + 1 * imageWidth;
+					int pointIdRightDown = fixPtId + 1 * imageWidth + 1;
+
+					const Eigen::Vector3f& pointLeftUp = fixCld.get_vCoord(pointIdLeftUp);
+					const Eigen::Vector3f& pointRightUp = fixCld.get_vCoord(pointIdRightUp);
+					const Eigen::Vector3f& pointLeftDown = fixCld.get_vCoord(pointIdLeftDown);
+					const Eigen::Vector3f& pointRightDown = fixCld.get_vCoord(pointIdRightDown);
+
+					if (abs(pointLeftUp(2) - pointRightUp(2)) > 5 || abs(pointLeftUp(2) - pointRightUp(2)) > 5 ||
+						abs(pointLeftUp(2) - pointLeftDown(2)) > 5 || abs(pointLeftUp(2) - pointRightDown(2)) > 5)
+					{
+						int fixPro = fixPtId;
+						fixPtId = fixNear;
+						Eigen::Vector3f pointCorr = fixCld.get_vCoord(fixPtId);
+						Eigen::Vector3f normalCorr = fixCld.get_vNrv(fixPtId);
+						if (pointCorr.isZero())
+						{
+							fixPtId = fixPro;
+							pointCorr = fixCld.get_vCoord(fixPtId);
+							normalCorr = fixCld.get_vNrv(fixPtId);
+						}
+
+						const Eigen::Vector3f& subResult = pointMoveCount - pointCorr;
+						if (subResult.norm() > corrDisT)
+						{
+							return false;
+						}
+
+						if (normalMove.dot(normalCorr) < 0.9)
+							return false;
+
+						res = fabs(subResult.dot(normalCorr));
+						coorRepeatRemove& remover = fixRes[fixPtId];
+						bool flag = false;
+						remover._poolLock.lock();
+						if (res < remover.minDid)
+						{
+							remover.minDid = res;
+							flag = true;
+						}
+						remover._poolLock.unlock();
+						return flag;
+					}
+
+					const Eigen::Vector3f& normalLeftUp = fixCld.get_vNrv(pointIdLeftUp);
+					const Eigen::Vector3f& normalRightUp = fixCld.get_vNrv(pointIdRightUp);
+					const Eigen::Vector3f& normalLeftDown = fixCld.get_vNrv(pointIdLeftDown);
+					const Eigen::Vector3f& normalRightDown = fixCld.get_vNrv(pointIdRightDown);
+
+					double rata = pointMoveProject(0) - int(pointMoveProject(0));///<在X插值方向上的比例
+					double xUp = double(1.0) / double(pointLeftUp(2)) + (double(1.0) / double(pointRightUp(2)) - double(1.0) / double(pointLeftUp(2))) * rata;
+					const Eigen::Vector3d& normalUp = normalLeftUp.cast<double>() + (normalRightUp.cast<double>() - normalLeftUp.cast<double>()) * rata;
+					double xDown = double(1.0) / double(pointLeftDown(2)) + (double(1.0) / double(pointRightDown(2)) - double(1.0) / double(pointLeftDown(2))) * rata;
+					const Eigen::Vector3d& normalDown = normalLeftDown.cast<double>() + (normalRightDown.cast<double>() - normalLeftDown.cast<double>()) * rata;
+					rata = pointMoveProject(1) - int(pointMoveProject(1));
+					double depthResult = double(1.0) / (xUp + (xDown - xUp) * rata);
+					Eigen::Vector3f nrvIntePo = (normalUp + (normalDown - normalUp) * rata).cast<float>();
+					nrvIntePo.normalize();
+					Eigen::Vector3f ptIntePo;
+					camPar.depth_to_point(float(depthResult), fixUV, ptIntePo);
+					const Eigen::Vector3f& subResult = pointMoveCount - ptIntePo;
+					if (subResult.norm() > corrDisT)
+						return false;
+
+					if (normalMove.dot(nrvIntePo) < 0.9)
+						return false;
+					res = fabs(subResult.dot(nrvIntePo));
+					coorRepeatRemove& remover = fixRes[fixPtId];
+					bool flag = false;
+					remover._poolLock.lock();
+					if (res < remover.minDid)
+					{
+						remover.minDid = res;
+						flag = true;
+					}
+					remover._poolLock.unlock();
+					return flag;
+				};
+			std::vector<Eigen::Vector2i> fixCorr(fixCloud.get_vn(), Eigen::Vector2i::Zero());
+			disAvg = 0;
+			tbb::task_arena threadLimit(codeNum);
+			threadLimit.execute([&]
+				{
+					tbb::parallel_for(0, movePointNum, [&](size_t pointIndex)
+						{
+							int cloudId = moveValidId[pointIndex];
+							Eigen::Vector2f pointMoveProject;
+
+							float minRes = 1e6; int minId;
+
+							if (!find_corr_pt_sparse(fixCloud, fixValid, repeatRecord,
+								moveCloud, moveValidId, fixCamPar, currentRt, pointIndex, imgSize,
+								viewRad, corrDisThre, pointMoveProject, minId, minRes))
+								return;
+							if (fixCorr[minId][0] > 1)
+							{
+								allDis.fetch_add(-corrPtDisSet[fixCorr[minId][1]] * intToFloat);
+								allDis.fetch_add(minRes * intToFloat);
+								corrPtInfo[fixCorr[minId][1]] = Eigen::Vector4i(minId, cloudId, 0, minId);
+								corrPtDisSet[fixCorr[minId][1]] = minRes;
+								fixCorr[minId][0] = cloudId;
+								return;
+							}
+
+							allDis.fetch_add(minRes * intToFloat);
+							int corrId = corrPtC.fetch_add(1);
+							fixCorr[minId][0] = cloudId;
+							fixCorr[minId][1] = corrId;
+							corrPtInfo[corrId] = Eigen::Vector4i(minId, cloudId, 0, minId);///<主要是为了测试输出
+							corrPtDisSet[corrId] = minRes;///<主要是为了测试输出
+
+						}, tbb::auto_partitioner());
+
+				});
+			corrPtCount = corrPtC;
+			if (corrPtCount <= 0)
+			{
+				disAvg = 1e6;
+				return;
+			}
+			float multiTemp = float(corrPtC) * float(intToFloat);
+			disAvg = float(allDis) / multiTemp;
+		};
+	auto calculate_rt = [&](
+		const std::vector<float>& corrDis, const std::vector<Eigen::Vector4i>& corrPtInfo,
+		const PointImage& fixCld, const PointImage& moveCld, const RigidMatrix& currentRt,
+		const Eigen::Vector3d fixFocus, float scale, float disThreshold,
+		Eigen::Matrix<double, 6, 6>& covMatGlo,
+		Eigen::Matrix<double, 6, 1>& covMatGloTr,
+		int codeNum, int corrCount, RigidMatrix& resRt) {
+			auto get_corr_pt = [](Eigen::Vector3d& pointfixed, Eigen::Vector3d& normalfixed, Eigen::Vector3d& pointMove,
+				const Cloud& fixCld, const Cloud& moveCld,
+				const RigidMatrix& currentRt, const CameraInParam& fixCamPar,
+				const Eigen::Vector2f& viewRad, const Eigen::Vector2f& imgSize,
+				const Eigen::Vector3d& fixFocus, float scale,
+				const Eigen::Vector4i& corrIndex, const float depthLimit) {
+
+					if (corrIndex(0) < 0 || corrIndex(0) >= fixCld.get_vn() || corrIndex(1) >= moveCld.get_vn() || corrIndex(1) < 0)
+					{
+						return false;
+					}
+					Eigen::Vector3d oneMovePoint = moveCld.get_vCoord(corrIndex(1)).cast<double>();
+					if (corrIndex(2))
+					{
+						pointMove = currentRt * oneMovePoint;
+						Eigen::Vector2d pointMoveProjectOri;///<像平面投影点
+						fixCamPar.point_to_image(pointMove, pointMoveProjectOri);
+						Eigen::Vector2d pointMoveProject = pointMoveProjectOri;
+						pointMoveProject(1) -= viewRad[1];///<减cloudFixed.get_viewRadialY()是为了把坐标系移动到以像素中心点为原点的坐标系之下
+						pointMoveProject(0) -= viewRad[0];///<减cloudFixed.get_viewRadialX()是为了把坐标系移动到以像素中心点为原点的坐标系之下
+						Eigen::Vector2i leftUpPix;///<插值左上角起始点的图像坐标，在四个点中，点像素坐标X+Y最小的点。
+						leftUpPix(1) = int(pointMoveProject(1));
+						leftUpPix(0) = int(pointMoveProject(0));
+						int pointIdLeftUp = corrIndex(0);///<要明确每个点的影响区域，也就是说明确定义落在每个点像素位置的定义
+						int pointIdRightUp = pointIdLeftUp + 1;
+						int pointIdLeftDown = pointIdLeftUp + imgSize[0];
+						int pointIdRightDown = pointIdLeftDown + 1;
+
+						const Eigen::Vector3f& pointLeftUp = fixCld.get_vCoord(pointIdLeftUp); const Eigen::Vector3f& pointRightUp = fixCld.get_vCoord(pointIdRightUp);
+						const Eigen::Vector3f& pointLeftDown = fixCld.get_vCoord(pointIdLeftDown); const Eigen::Vector3f& pointRightDown = fixCld.get_vCoord(pointIdRightDown);
+
+						//考虑用于插值的四个点之间的深度差，如果深度差较大则认为当前对应点无效
+						if (abs(pointLeftUp(2) - pointRightUp(2)) > depthLimit || abs(pointLeftUp(2) - pointRightUp(2)) > depthLimit ||
+							abs(pointLeftUp(2) - pointLeftDown(2)) > depthLimit || abs(pointLeftUp(2) - pointRightDown(2)) > depthLimit)
+							return false;
+
+						const Eigen::Vector3f& normalLeftUp = fixCld.get_vNrv(pointIdLeftUp);  const Eigen::Vector3f& normalRightUp = fixCld.get_vNrv(pointIdRightUp);
+						const Eigen::Vector3f& normalLeftDown = fixCld.get_vNrv(pointIdLeftDown); const Eigen::Vector3f& normalRightDown = fixCld.get_vNrv(pointIdRightDown);
+
+						double rata = pointMoveProject(0) - leftUpPix(0);///<在X插值方向上的比例
+						double xUp = double(1.0) / double(pointLeftUp(2)) + (double(1.0) / double(pointRightUp(2)) - double(1.0) / double(pointLeftUp(2))) * rata;
+						const Eigen::Vector3d& normalUp = normalLeftUp.cast<double>() + (normalRightUp.cast<double>() - normalLeftUp.cast<double>()) * rata;
+						double xDown = double(1.0) / double(pointLeftDown(2)) + (double(1.0) / double(pointRightDown(2)) - double(1.0) / double(pointLeftDown(2))) * rata;
+						const Eigen::Vector3d& normalDown = normalLeftDown.cast<double>() + (normalRightDown.cast<double>() - normalLeftDown.cast<double>()) * rata;
+						rata = pointMoveProject(1) - leftUpPix(1);
+						double depthResult = double(1.0) / (xUp + (xDown - xUp) * rata);
+						normalfixed = normalUp + (normalDown - normalUp) * rata;  normalfixed.normalize();///<切莫忘记归一
+						fixCamPar.depth_to_point(depthResult, pointMoveProjectOri, pointfixed);
+						///<在这个拼接过程中，点云数据都必须在相机坐标系之下，所以点的Z坐标必须大于0
+						pointfixed -= fixFocus; pointfixed *= scale;///<归一化操作
+						pointMove -= fixFocus; pointMove *= scale;///<归一化操作
+					}
+					else
+					{
+						normalfixed = fixCld.get_vNrv(corrIndex(0)).cast<double>();
+						pointfixed = fixCld.get_vCoord(corrIndex(0)).cast<double>() - fixFocus; pointfixed *= scale;///<归一化操作
+						pointMove = currentRt * oneMovePoint - fixFocus;  pointMove *= scale;///<归一化操作
+					}
+					return true;
+
+				};
+			auto getmat = [&](float errorDis, const Eigen::Vector4i& cloudCorr,
+				const PointImage& fixCld, const PointImage& moveCld, const RigidMatrix& currentRt, const Eigen::Vector3d& fixFocus, float scale,
+				float limit, Eigen::Matrix<double, 6, 1>& covMatBThread, Eigen::Matrix<double, 6, 6>& covMatThread)
+				{
+					if (errorDis > limit || errorDis < Ad_F_EPS)
+					{
+						return;
+					}
+					Eigen::Vector3d pointfixed, normalfixed, pointmove;
+					if (!get_corr_pt(pointfixed, normalfixed, pointmove, fixCld, moveCld, currentRt, fixCld.get_camPar(),
+						Eigen::Vector2f(fixCld.get_viewRadialX(), fixCld.get_viewRadialY()), Eigen::Vector2f(fixCld.get_image_width(), fixCld.get_image_height()),
+						fixFocus, scale, cloudCorr, 1.0))
+					{
+						return;
+					}
+					double weight = moveCld.get_vWeight(cloudCorr(1));
+					double weightFix = fixCld.get_vWeight(cloudCorr(0));
+					weight *= weightFix;
+					Eigen::Matrix<double, 7, 1> rowTemp; rowTemp.setZero();
+					rowTemp.block<3, 1>(0, 0) = weight * pointmove.cross(normalfixed);
+					rowTemp.block<3, 1>(3, 0) = weight * normalfixed;
+					rowTemp[6] = weight * normalfixed.dot(pointfixed - pointmove);
+					covMatBThread.setZero();   covMatThread.setZero();
+					for (int rows = 0; rows < 6; ++rows)
+					{
+						for (int cols = rows; cols < 7; ++cols)
+						{
+							if (cols == 6)
+							{
+								covMatBThread(rows, 0) = rowTemp[rows] * rowTemp[6];
+							}
+							else
+							{
+								covMatThread(cols, rows) = covMatThread(rows, cols) = rowTemp[rows] * rowTemp[cols];
+							}
+						}
+					}
+				};
+			getmat_parallel(disThreshold);///<计算AX=B矩阵
+
+			//covMatGlo.setZero();
+			//covMatGloTr.setZero();
+			//Eigen::Matrix<double, 6, 6> covMatGloTmp; covMatGloTmp.setZero();
+			//Eigen::Matrix<double, 6, 1> covMatGloTrTmp; covMatGloTrTmp.setZero();
+			//codeNum = 1;
+			//int blockSize = ceil(float(corrCount) / float(codeNum));
+			//tbb::spin_mutex _poolLock;
+			//	parallel_for(tbb::blocked_range<size_t>(0, codeNum),
+			//		[&](const tbb::blocked_range<size_t>& t) {
+			//		for (size_t i = t.begin(); i != t.end(); ++i)
+			//		{
+			//			Eigen::Matrix<double, 6, 1> covMatB; covMatB.setZero();
+			//			Eigen::Matrix<double, 6, 6> covMat; covMat.setZero();
+			//			for (int blockInnerId = 0; blockInnerId < blockSize; ++blockInnerId)
+			//			{
+			//				int corrPtId = blockInnerId + blockSize * i;
+			//				if (corrPtId >= corrCount)
+			//					break;
+			//				Eigen::Matrix<double, 6, 1> covMatBThread;
+			//				covMatBThread.setZero();
+			//				Eigen::Matrix<double, 6, 6> covMatThread;
+			//				covMatThread.setZero();
+
+			//				getmat(corrDis[corrPtId], corrPtInfo[corrPtId],
+			//					fixCld, moveCld, currentRt, fixFocus, scale, disThreshold, covMatBThread, covMatThread);
+
+			//				covMatB += covMatBThread;
+			//				covMat += covMatThread;
+			//			}
+			//			_poolLock.lock();
+			//			covMatGloTmp += covMat;
+			//			covMatGloTrTmp += covMatB;
+			//			_poolLock.unlock();
+			//		}
+			//	});
+			//	//covMatGlo = covMatGloTmp;
+			//	covMatGloTr = covMatGloTrTmp;
+			float det = covMatGlo.determinant();
+			//if (ADan(det))
+			//{
+			//	//AD_LOG(err) << "Icp False covMat.determinant() is too small ";
+			//	return false;
+			//}
+			//calculate rt
+			Eigen::Matrix<double, 6, 1> result = covMatGlo.llt().solve(covMatGloTr);
+			Eigen::Matrix3d Rinc = (Eigen::Matrix3d)Eigen::AngleAxisd(result(2), Eigen::Vector3d::UnitZ()) * Eigen::AngleAxisd(result(1), Eigen::Vector3d::UnitY()) * Eigen::AngleAxisd(result(0), Eigen::Vector3d::UnitX());
+			Eigen::Vector3d tinc = result.tail<3>();
+			tinc = tinc + (fixFocus - Rinc * fixFocus);
+			RigidMatrix rtIterSignal;
+			rtIterSignal.set_rotation(Rinc); rtIterSignal.set_translation(tinc);
+			resRt = rtIterSignal * currentRt;
+			Eigen::Matrix3d& thisRoation = resRt.get_rotation();
+			Eigen::Vector3d tempVector;
+			rodrigures(thisRoation, tempVector);
+			rodrigures(tempVector, thisRoation);
+			return true;
+		};
+	for (int iterId(0); iterId < _iterNum; ++iterId)
+	{
+		if (iterId < _iterNumFixed)
+		{
+			_sampleRata = 1;// _spacksampleRata;
+		}
+		else
+		{
+			if (iterId > _iterNumFixed)
+			{
+				disAVGPre = disAvg;
+			}
+			_sampleRata = 1;
+		}
+		{///<查找对应点
+			//find_corr_pt(iterId, residualLimit, disAvg);
+			//AD_SCOPE_LOG_WITHOUT_CHECK_MEM("find_correspond_sparse_parallel");
+			find_correspond_sparse_parallel(*_cloudFixCopy, _fixCloudVaildMap, *_cloudMoveCopy,
+				_cloudMoveVaildIdRecord, _rtIterNow, _cloudFixCopy->get_camPar(),
+				Eigen::Vector2f(_cloudFixCopy->get_viewRadialX(), _cloudFixCopy->get_viewRadialY()),
+				Eigen::Vector2i(_cloudFixCopy->get_image_width(), _cloudFixCopy->get_image_height()),
+				_iterDIsAndThread[iterId], _icpDelRata[iterId], _sampleRata, _codeNumSet, _correspondNum,
+				residualLimit, disAvg, _disCorrespond, _cloudCorr);
+			//find_correspond_parallel(iterId, residualLimit, disAvg);
+
+		}///<查找对应点
+
+		if (fabs(disAvg) < 1e-6)
+		{
+			//AD_LOG(warn) << "Error!!!! icp failed because average distance = 0";
+			std::cout << "Error!!!! icp failed because average distance = 0" << std::endl;
+			return RetVal_ILLEGAL_INPUT;
+		}
+		if (_correspondNum <= 0)
+		{
+			//AD_LOG(warn) << "icp False correspondNum = 0";
+			printf("icp False correspondNum = 0 \n");
+			_residual = 1e6;
+			return RetVal_MULTIPLY_REGIONS;
+		}
+		if (_isDebug)
+		{
+			std::cout << "correspondNum = " << _correspondNum << std::endl;
+			std::cout << "disAvg = " << disAvg << std::endl;
+		}
+		if (iterId < _iterNumFixed)
+		{
+			if (!prepare_for_next_inter(residualLimit))///<求取当前找到对应点计算得到的变换
+			{
+				_residual = 1e6;
+				return RetVal_RUNNING_ERROR;
+			}
+			if (_isDebug)
+			{
+				write_corr_pt(_outputPath, iterId,
+					cloudFixed, cloudMove, _correspondNum, _cloudCorr, _rtIterNow, _focuseFixCloud, _scale);
+			}
+			continue;
+		}
+		if (disAvg < disMin)
+		{
+			disMin = disAvg;
+			_fineRtRecord = _rtIterNow;
+			wrostThanBeforeNum = 0;
+		}
+		else
+		{
+			++wrostThanBeforeNum;
+		}
+		if (wrostThanBeforeNum == _converNum || iterId == _iterNum - 1 || (fabs(disAvg - disAVGPre) < 0.05 * disAVGPre && disAVGPre < _disAvgThread))
+		{
+			if (_isDebug)
+			{
+				write_corr_pt(_outputPath, iterId, cloudFixed, cloudMove, _correspondNum, _cloudCorr, _rtIterNow, _focuseFixCloud, _scale);
+			}
+			_corrPoint[0] = _correspondNum;
+			_corrPoint[1] = _IcpRataRay(0) * vaildNumFixed;
+			_corrPoint[2] = _IcpRataRay(1) * vaildNumMove;
+
+			//SelfAdjointEigenSolver<Eigen::Matrix<double, 6, 6> >solver(_covMat);
+			//VectorXd evalsReal = solver.eigenvalues();
+			//float minEigenValue = evalsReal(0);
+			//for (int eigenId = 1; eigenId < 6; ++eigenId)
+			//{
+			//	const double&value = evalsReal(eigenId);
+			//	if (value > minEigenValue)
+			//	{
+			//		continue;
+			//	}
+			//	minEigenValue = value;
+			//}
+			////if (minEigenValue < _stableThreadhold)
+			//float stableRate = evalsReal[0] / minEigenValue;
+			//if(stableRate > 300)
+			//{
+			//	_isStable = false;
+			//	//AD_LOG(info) << "this is a unstable , icp may fail.";
+			//	printf("this is a unstable , icp may fail. %f < %f \n", minEigenValue, _stableThreadhold);
+			//}
+			_correspondNum = 0;
+			float colorResidualAvg;
+			error_correspond_delete(*_cloudFixCopy, _fixCloudVaildMap, *_cloudMoveCopy,
+				_cloudMoveVaildIdRecord, _fineRtRecord, _cloudFixCopy->get_camPar(),
+				Eigen::Vector2i(_cloudFixCopy->get_image_width(), _cloudFixCopy->get_image_height()),
+				Eigen::Vector2f(_cloudFixCopy->get_viewRadialX(), _cloudFixCopy->get_viewRadialY()),
+				_codeNumSet, _iterDIsAndThread[0], _tbbfloattoint, _correspondNum, _disCorrespond, disAvg, _cloudCorr);
+			//error_correspond_detect_parallel(disAvg, colorResidualAvg, isCheckAllPoint);
+			_residual = disAvg;
+			if (_isDebug)
+			{
+				_rtIterNow = _fineRtRecord;
+				std::cout << "correspondNum = " << _correspondNum << std::endl;
+				std::cout << "disAvg = " << disAvg << std::endl;
+				//AD_LOG(info) << "correspondNum = " << _correspondNum << "disAvg = " << disAvg;
+			}
+			if (disAvg < _disAvgThread)
+			{
+				//AD_LOG(trace) << "disAvg = " << disAvg << " < " << _disAvgThread;
+				if (/*_correspondNum > _corrPoint[1] &&*/ _correspondNum > _corrPoint[2])
+				{
+					///<用所有误差小于收敛阈值的点的总数作为两片点是否收敛的判断准则更加合理些
+					rtReslut = _fineRtRecord;
+					if (_isDebug)
+					{
+						std::cout << "iterId time = " << iterId << std::endl;
+					}
+
+					if (isSlippageAnalysis)
+					{
+						bool flag = slippage_analysis(rtReslut, true);
+						if (!flag)
+							return RetVal_RUNNING_ERROR;
+					}
+					return RetVal_OK;
+				}
+				else
+				{
+					//AD_LOG(info) << "icp False, vaildCorrNum too smal \n" << 
+						//"corrThresholdCloudFix = "<< _corrPoint[1] << "corrThresholdRaCloudMove = " << _corrPoint[2] <<
+						//"_IcpRataRay(0) = " << _IcpRataRay(0) << "_IcpRataRay(1) = " << _IcpRataRay(1) << "vaildCorrNum = " << _correspondNum;
+					printf("icp False , vaildCorrNum too small \n");
+					printf("corrThresholdCloudFix = %f    corrThresholdRaCloudMove = %f \n", _corrPoint[1], _corrPoint[2]);
+					printf("_IcpRataRay(0) = %f     _IcpRataRay(1) = %f  \n", _IcpRataRay(0), _IcpRataRay(1));
+					printf("vaildCorrNum = %d \n", _correspondNum);
+					_residual = disAvg;
+					return RetVal_MULTIPLY_REGIONS;
+				}
+			}
+			else
+			{
+				//AD_LOG(info) << "icp False , because disAvg > disThread \n" <<
+					//"disAvg = " << disAvg<< "disThread = " << _disAvgThread;
+				printf("icp False , because disAvg > disThread\n");
+				printf("disAvg = %f   disThread = %f \n", disAvg, _disAvgThread);
+				_residual = disAvg;
+				rtReslut = _fineRtRecord;
+				return RetVal_MULTIPLY_REGIONS;
+			}
+
+		}
+
+		///<如果上一次迭代没有收敛，再准备下一次的迭代，免得重复计算
+		if (!prepare_for_next_inter(residualLimit))///<求取当前找到对应点计算得到的变换
+			//if(!calculate_rt(_disCorrespond, _cloudCorr, *_cloudFixCopy, *_cloudMoveCopy, _rtIterNow, _focuseFixCloud,
+			//	_scale, residualLimit, _covMat, _covMatT, _codeNumSet, _correspondNum, _rtIterNow))
+		{
+			_residual = 1e6;
+			return RetVal_RUNNING_ERROR;
+		}
+		if (_isDebug)
+		{
+			write_corr_pt(_outputPath, iterId, cloudFixed, cloudMove, _correspondNum, _cloudCorr, _rtIterNow, _focuseFixCloud, _scale);
+		}
+
+	}
+	return RetVal_MULTIPLY_REGIONS;
+}
+
+void IcpBaseOnCam::find_correspond_sparse_parallel(
+	const Cloud& cloudFix, const std::vector<bool>& fixValid,
+	const Cloud& cloudMove, const std::vector<int>& moveValidId,
+	const RigidMatrix& curretRt,
+	const CameraInParam& fixCamPar, const Eigen::Vector2f& viewRad, const Eigen::Vector2i& imgSize,
+	float corrDisThreshold, float corrDisDelRate, int sampleRate, int codeNum,
+	int& corrPtCount, float& residualLimit, float& disAvg, std::vector<float>& corrDisSet, std::vector<Eigen::Vector4i>& corrPtRecord)
+{
+	corrDisSet.assign(corrDisSet.size(), 0);
+	corrPtRecord.assign(corrDisSet.size(), Eigen::Vector4i::Zero());
+	corrPtCount = 0;///<对应点个数计数清零
+	int countNum = moveValidId.size() / sampleRate;
+	struct coorRepeatRemove
+	{
+	public:
+		coorRepeatRemove()
+		{
+			minDid = 1e6;
+		}
+
+		~coorRepeatRemove()
+		{
+
+		}
+
+		float minDid = 1e6;
+		tbb::spin_mutex _poolLock;
+	};
+	std::vector<coorRepeatRemove> repeatRecord(fixValid.size());
+
+	auto find_corr_pt_sparse = [](const Cloud& fixCld, const std::vector<bool>& fixValid, std::vector<coorRepeatRemove>& fixRes,
+		const Cloud& moveCld,
+		const CameraInParam& camPar, const RigidMatrix& currentRt, int ptId,
+		const Eigen::Vector2i& imgSize, const Eigen::Vector2f& viewRad, float corrDisT,
+		Eigen::Vector2f& fixUV, int& fixPtId, float& res, bool& isIntPlo) {
+			if (ptId < 0 || ptId >= moveCld.get_vn())
+			{
+				return false;
+			}
+			Eigen::Vector3d pointMoveCount = moveCld.get_vCoord(ptId).cast<double>();
+			pointMoveCount = currentRt * pointMoveCount;
+			const Eigen::Vector3f& normalMove = currentRt.transform_normal(moveCld.get_vNrv(ptId));
+			Eigen::Vector2d fixdouble;
+			camPar.point_to_image(pointMoveCount, fixdouble);
+			fixUV = fixdouble.cast<float>();
+			//<先过滤边缘点
+			int imageWidth = imgSize[0];
+			int imageHeight = imgSize[1];
+			if (fixUV(0) < 5 || fixUV(0) >= imageWidth - 5 ||
+				fixUV(1) < 5 || fixUV(1) >= imageHeight - 5)
+			{
+				return false;
+			}
+			//<查找对应点所在像素位置
+			Eigen::Vector2f pointMoveProject = fixUV;
+			pointMoveProject(1) += (-viewRad[1]);
+			pointMoveProject(0) += (-viewRad[0]);
+			fixPtId = int(pointMoveProject(1)) * imageWidth + int(pointMoveProject(0));
+			int fixPtNear = int(pointMoveProject(1) + 0.5) * imageWidth + int(pointMoveProject(0) + 0.5);
+			if (!fixValid[fixPtId] && !fixValid[fixPtNear])
+			{
+				return false;
+			}
+
+			int pointIdLeftUp = fixPtId;
+			int pointIdRightUp = fixPtId + 1;
+			int pointIdLeftDown = fixPtId + 1 * imageWidth;
+			int pointIdRightDown = fixPtId + 1 * imageWidth + 1;
+
+			const Eigen::Vector3f& pointLeftUp = fixCld.get_vCoord(pointIdLeftUp);
+			const Eigen::Vector3f& pointRightUp = fixCld.get_vCoord(pointIdRightUp);
+			const Eigen::Vector3f& pointLeftDown = fixCld.get_vCoord(pointIdLeftDown);
+			const Eigen::Vector3f& pointRightDown = fixCld.get_vCoord(pointIdRightDown);
+
+			if (abs(pointLeftUp(2) - pointRightUp(2)) > 5 || abs(pointLeftUp(2) - pointRightUp(2)) > 5 ||
+				abs(pointLeftUp(2) - pointLeftDown(2)) > 5 || abs(pointLeftUp(2) - pointRightDown(2)) > 5)
+			{
+				int fixPro = fixPtId;
+				fixPtId = int(pointMoveProject(1) + 0.5) * imageWidth + int(pointMoveProject(0) + 0.5);
+				Eigen::Vector3f pointCorr = fixCld.get_vCoord(fixPtId);
+				Eigen::Vector3f normalCorr = fixCld.get_vNrv(fixPtId);
+				if (pointCorr.isZero())
+				{
+					fixPtId = fixPro;
+					pointCorr = fixCld.get_vCoord(fixPtId);
+					normalCorr = fixCld.get_vNrv(fixPtId);
+				}
+				const Eigen::Vector3f& subResult = pointMoveCount.cast<float>() - pointCorr;
+				if (subResult.norm() > corrDisT)
+				{
+					return false;
+				}
+
+				if (normalMove.dot(normalCorr) < 0.9)
+				{
+					return false;
+				}
+
+				res = fabs(subResult.dot(normalCorr));
+				coorRepeatRemove& remover = fixRes[fixPtId];
+				bool flag = false;
+				remover._poolLock.lock();
+				if (res < remover.minDid)
+				{
+					remover.minDid = res;
+					flag = true;
+				}
+				remover._poolLock.unlock();
+				isIntPlo = false;
+				return flag;
+			}
+
+			const Eigen::Vector3f& normalLeftUp = fixCld.get_vNrv(pointIdLeftUp);
+			const Eigen::Vector3f& normalRightUp = fixCld.get_vNrv(pointIdRightUp);
+			const Eigen::Vector3f& normalLeftDown = fixCld.get_vNrv(pointIdLeftDown);
+			const Eigen::Vector3f& normalRightDown = fixCld.get_vNrv(pointIdRightDown);
+
+			double rata = pointMoveProject(0) - int(pointMoveProject(0));///<在X插值方向上的比例
+			double xUp = double(1.0) / double(pointLeftUp(2)) + (double(1.0) / double(pointRightUp(2)) - double(1.0) / double(pointLeftUp(2))) * rata;
+			const Eigen::Vector3d& normalUp = normalLeftUp.cast<double>() + (normalRightUp.cast<double>() - normalLeftUp.cast<double>()) * rata;
+			double xDown = double(1.0) / double(pointLeftDown(2)) + (double(1.0) / double(pointRightDown(2)) - double(1.0) / double(pointLeftDown(2))) * rata;
+			const Eigen::Vector3d& normalDown = normalLeftDown.cast<double>() + (normalRightDown.cast<double>() - normalLeftDown.cast<double>()) * rata;
+			rata = pointMoveProject(1) - int(pointMoveProject(1));
+			double depthResult = double(1.0) / (xUp + (xDown - xUp) * rata);
+			Eigen::Vector3f nrvIntePo = (normalUp + (normalDown - normalUp) * rata).cast<float>();
+			nrvIntePo.normalize();
+			Eigen::Vector3f ptIntePo;
+			camPar.depth_to_point(float(depthResult), fixUV, ptIntePo);
+			const Eigen::Vector3f& subResult = pointMoveCount.cast<float>() - ptIntePo;
+			if (subResult.norm() > corrDisT)
+			{
+				return false;
+			}
+			if (normalMove.dot(nrvIntePo) < 0.9)
+				return false;
+			res = fabs(subResult.dot(nrvIntePo));
+			coorRepeatRemove& remover = fixRes[fixPtId];
+			bool flag = false;
+			remover._poolLock.lock();
+			if (res < remover.minDid)
+			{
+				remover.minDid = res;
+				flag = true;
+			}
+			remover._poolLock.unlock();
+			return flag;
+
+		};
+
+	std::atomic<int> corrPtCountTbb; corrPtCountTbb = 0;
+	tbb::task_arena threadLimit(codeNum);
+	std::vector<Eigen::Vector2i> fixCorr(cloudFix.get_vn(), Eigen::Vector2i::Zero());
+	threadLimit.execute([&]
+		{
+			tbb::parallel_for(size_t(0), size_t(countNum), [&](size_t pointIndex)
+				{
+					int moveCloudId = pointIndex * sampleRate;
+					int cloudId = moveValidId[moveCloudId];
+					Eigen::Vector2f pointMoveProjectOri;///<像平面投影点
+					int pixPointBelongTo;
+					float disTemp;
+					bool isInterPlo = true;
+					if (!find_corr_pt_sparse(cloudFix, fixValid, repeatRecord, cloudMove, fixCamPar, curretRt,
+						cloudId, imgSize, viewRad, corrDisThreshold, pointMoveProjectOri, pixPointBelongTo, disTemp, isInterPlo))
+						return;
+					if (disTemp > corrDisThreshold)
+					{
+						return;
+					}
+					if (fixCorr[pixPointBelongTo][0] > 1)
+					{
+						corrPtRecord[fixCorr[pixPointBelongTo][1]] = Eigen::Vector4i(pixPointBelongTo, cloudId, int(isInterPlo), pixPointBelongTo);
+						corrDisSet[fixCorr[pixPointBelongTo][1]] = disTemp;
+						fixCorr[pixPointBelongTo][0] = cloudId;
+						return;
+					}
+
+					int pointId = corrPtCountTbb.fetch_add(1);
+					fixCorr[pixPointBelongTo][0] = cloudId;
+					fixCorr[pixPointBelongTo][1] = pointId;
+					corrDisSet[pointId] = disTemp;
+					corrPtRecord[pointId] = Eigen::Vector4i(pixPointBelongTo, cloudId, int(isInterPlo), pixPointBelongTo);
+
+				}, tbb::auto_partitioner());
+		});
+	corrPtCount = corrPtCountTbb;
+	if (corrPtCount <= 0)
+	{
+		disAvg = 1e6;
+		return;
+	}
+
+	//<计算对应点平均残差
+	auto compute_dis = [](const std::vector<float>& corrDis, int corrPtC,
+		float corrDisDeleRate, int tbbFloatToInt, float& averageDis, float& limitRes) {
+			float disAvg = 0;
+			std::vector<float>disCorrespondCopy = corrDis;
+			int nth = corrDisDeleRate * corrPtC, validNum(0);
+			std::nth_element(&disCorrespondCopy[0], &disCorrespondCopy[0] + nth, &disCorrespondCopy[0] + corrPtC);
+			limitRes = disCorrespondCopy[nth];
+
+			for (int pointId = 0; pointId < corrPtC; ++pointId)
+			{
+				float oneResidual = corrDis[pointId];
+				if (oneResidual > limitRes)
+				{
+					continue;
+				}
+				disAvg += (oneResidual * tbbFloatToInt);
+				++validNum;
+			}
+			long long validConvert = (long long)(validNum) * (long long)(tbbFloatToInt);
+			averageDis = disAvg / (float)(validConvert);
+			return;
+
+		};
+	compute_dis(corrDisSet, corrPtCount, corrDisDelRate, 1e6, disAvg, residualLimit);
 }

@@ -100,10 +100,10 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;_USE_MATH_DEFINES;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;_USE_MATH_DEFINES;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
       <AdditionalIncludeDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\include;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\include;D:\ExternalLib\AiditeSlam\opencv453\include;D:\ExternalLib\AiditeSlam\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <DisableSpecificWarnings>4819;4267</DisableSpecificWarnings>
+      <DisableSpecificWarnings>4819;4267;4244</DisableSpecificWarnings>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
@@ -133,6 +133,7 @@
     <ClCompile Include="Cloud.cpp" />
     <ClCompile Include="CloudForParallel.cpp" />
     <ClCompile Include="CommonParameter.cpp" />
+    <ClCompile Include="Count_one_particle_tbb.cpp" />
     <ClCompile Include="FusionAlgoManagerTeeth.cpp" />
     <ClCompile Include="FusionDataTeeth.cpp" />
     <ClCompile Include="FusionParameter.cpp" />
@@ -141,6 +142,7 @@
     </ClCompile>
     <ClCompile Include="FusionTrackInterface.cpp" />
     <ClCompile Include="FusionTrackWorker.cpp" />
+    <ClCompile Include="getIcpMat.cpp" />
     <ClCompile Include="IcpBaseOnCam.cpp" />
     <ClCompile Include="LeafTSDFTeeth.cpp" />
     <ClCompile Include="LoadDataTeeth.cpp" />
@@ -171,6 +173,7 @@
     <ClInclude Include="ColorFusionParam.h" />
     <ClInclude Include="CommonParameter.h" />
     <ClInclude Include="ContinuousRegistration.h" />
+    <ClInclude Include="Count_one_particle_tbb.h" />
     <ClInclude Include="DeleteIslandPar.h" />
     <ClInclude Include="FusionAlgoManagerTeeth.h" />
     <ClInclude Include="FusionAttach.h" />
@@ -184,11 +187,13 @@
     <ClInclude Include="FusionTrackInterface.h" />
     <ClInclude Include="FusionTrackWorker.h" />
     <ClInclude Include="FusionTsdf.h" />
+    <ClInclude Include="getIcpMat.h" />
     <ClInclude Include="IcpBaseOnCam.h" />
     <ClInclude Include="Leaf.h" />
     <ClInclude Include="leafPool.h" />
     <ClInclude Include="LeafTSDFTeeth.h" />
     <ClInclude Include="LoadDataTeeth.h" />
+    <ClInclude Include="MCDataDefines.h" />
     <ClInclude Include="MiddleNodeNeighbors.h" />
     <ClInclude Include="MiddleTree.h" />
     <ClInclude Include="MtBuffer.h" />

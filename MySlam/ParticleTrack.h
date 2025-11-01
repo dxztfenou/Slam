@@ -6,48 +6,6 @@
 #include <Eigen/Core>
 #include <tbb/blocked_range.h>
 
-class Count_one_particle_tbb
-{
-public:
-	Count_one_particle_tbb(ParticleTrack* pParticle, const int interNum, const std::vector<RigidMatrix>& particleSet, std::vector<RigidMatrix>& particleResultSet,
-		std::vector<float>& disAvgRecord, const int picNum, const bool isDebug, const int corrThread, const std::string& pathName)
-	{
-		_pParticle = pParticle;
-		_interNum = interNum;
-		_particleSet = &particleSet;
-		_particleResultSet = &particleResultSet;
-		_disAvgRecord = &disAvgRecord;
-		_picNum = picNum;
-		_isDebug = isDebug;
-		_corrThread = corrThread;
-		_pathName = pathName;
-		//functor = AVXImp::create<AVXImp::Algorithmavx>(AVXInstance::instance());
-	}
-
-	void operator()(const tbb::blocked_range<size_t>& r) const
-	{
-		for (size_t particleId = r.begin(); particleId < r.end(); ++particleId)
-		{
-			/*_pParticle->count_one_particle(_interNum, (*_particleSet)[particleId], (*_particleResultSet)[particleId], (*_disAvgRecord)[particleId],
-				_picNum, particleId, _isDebug, _corrThread, _pathName, functor);*/
-			_pParticle->count_one_particle(_interNum, (*_particleSet)[particleId], (*_particleResultSet)[particleId], (*_disAvgRecord)[particleId],
-				_picNum, particleId, _isDebug, _corrThread, _pathName);
-		}
-	}
-
-private:
-	ParticleTrack* _pParticle;
-	int _interNum;
-	const std::vector<RigidMatrix>* _particleSet;
-	std::vector<RigidMatrix>* _particleResultSet;
-	std::vector<float>* _disAvgRecord;
-	int _picNum;
-	bool _isDebug;
-	int _corrThread;
-	std::string _pathName;
-	//std::shared_ptr<AVXImp::Algorithmavx> functor;
-};
-
 class ParticleTrack
 {
 public:

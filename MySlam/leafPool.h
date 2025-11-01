@@ -1,6 +1,14 @@
 ﻿#pragma once
+#include <cassert>
 #include <mutex>
 #include <thread>
+#include <vector>
+#include <queue>
+#include <cstdint>
+#include <iostream>
+#include <fstream>
+#include <condition_variable>
+#include <tbb\spin_mutex.h>
 
 template <class LeafNode>
 class leafPool
@@ -172,7 +180,7 @@ LeafNode& leafPool<LeafNode>::operator[](uint64_t i) const
 		while (i >= size())
 		{
 			_resizeNotify.notify_one();
-			Sleep(1);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		_poolLock.unlock();
 	}
@@ -250,7 +258,7 @@ LeafNode& leafPool<LeafNode>::get_LeafNode(uint64_t i)
 		while (i >= size())
 		{
 			_resizeNotify.notify_one();
-			Sleep(1);
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 		_poolLock.unlock();
 	}

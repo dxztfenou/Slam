@@ -121,7 +121,7 @@ struct Volume
 	}
 
 	void set_pFusion_texParam(const int texSampleRata, const RigidMatrix& cam2texRT, 
-		CameraInParam& texCamPar, const Eigen::Vector2i& texImgSize,
+		const CameraInParam& texCamPar, const Eigen::Vector2i& texImgSize,
 		const Eigen::Vector3f& moulageColor)
 	{
 		_pFusion->set_tex_params(texSampleRata, cam2texRT, texCamPar, texImgSize, moulageColor);

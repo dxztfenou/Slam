@@ -639,7 +639,7 @@ const AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std::vector<float>*
 	const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront)
 {
 	volumePointer volumePtr = isUsevolumeFront ? _volumeFront : _volumeBehind;
-	return -1;
+	return AdtMesh();
 }
 
 void TeethSLAM::set_icpStableThresholdFeature(const float stableThreadhold)
@@ -2178,8 +2178,11 @@ void TeethSLAM::track_and_fusion_thread_function()
 			static int nCallBackCount = 0;
 			if (_pointCloudcb && nCallBackCount++ % 20 == 0)
 			{
-				_pointCloudcb(std::vector<Eigen::Vector3f>(pose.begin(), pose.end()),
-					std::vector<Eigen::Vector3f>(norm.begin(), norm.end()), Eigen::Matrix4f());
+				Eigen::Matrix4f ret;
+				std::vector<Eigen::Vector3f> tPose(pose.begin(), pose.end());
+				std::vector<Eigen::Vector3f> tNorm(norm.begin(), norm.end());
+				//_pointCloudcb(std::vector<Eigen::Vector3f>(pose.begin(), pose.end()), std::vector<Eigen::Vector3f>(norm.begin(), norm.end()), ret);
+				_pointCloudcb(tPose, tNorm, ret);
 			}
 		}
 

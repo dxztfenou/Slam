@@ -27,7 +27,6 @@
 
 //#define PART
 
-typedef int AdtMesh;
 class TeethSLAM
 {
     typedef std::function<void(std::vector<Eigen::Vector3f>&, std::vector<Eigen::Vector3f>&, Eigen::Matrix4f&)> PointCloudCallBack;
@@ -184,7 +183,6 @@ public:
 
     RetVal delete_single_frame_through_distoIso(PointImage& oriData, const RigidMatrix& rtSet, const float disToIso, int sampleRate, bool isUseVolumeBehind = false);
 #endif
-    void set_frequency_of_delete_island(int frequencyOfDeleteIsland);
 
     bool get_isPause() { return _isPause; }
     const std::vector<RigidMatrix>& get_all_rt() { return _volumeFront->_rtRecord; }

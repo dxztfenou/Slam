@@ -1,11 +1,13 @@
 ﻿#pragma once
 #include "Octree.h"
+#include "MCDataDefines.h"
 #include <Eigen/Core>
 #include <OpenMesh/Core/IO/MeshIO.hh>
 #include <OpenMesh/Core/Mesh/TriMesh_ArrayKernelT.hh>
 #include <tbb/concurrent_vector.h>
 #include <tuple>
 #include <vector>
+#include <unordered_set>
 #include <fstream>
 
 typedef OpenMesh::TriMesh_ArrayKernelT<> AdtMesh;

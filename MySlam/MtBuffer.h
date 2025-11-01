@@ -77,9 +77,6 @@ public:
 			{
 				++_size;
 				_fullcond.notify_one();
-
-				bool newdata = _emptycond.timed_wait(lock, waitduration);*/
-
 				_emptycond.wait(lock);
 				--_size;
 			}
