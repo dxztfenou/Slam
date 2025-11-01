@@ -117,6 +117,9 @@
     <ClCompile Include="TopTree.cpp">
       <Filter>源文件\Data\Octree</Filter>
     </ClCompile>
+    <ClCompile Include="TeethSlam.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">

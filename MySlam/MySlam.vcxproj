@@ -151,6 +151,7 @@
     <ClCompile Include="RealtimeRegistWorker.cpp" />
     <ClCompile Include="ReturnDataRebuildTeeth.cpp" />
     <ClCompile Include="RigidMatrix.cpp" />
+    <ClCompile Include="TeethSlam.cpp" />
     <ClCompile Include="TopTree.cpp" />
     <ClCompile Include="TrackParameter.cpp" />
   </ItemGroup>
@@ -165,6 +166,7 @@
     <ClInclude Include="CloudWithWeight.hpp" />
     <ClInclude Include="ColorFusionPar.h" />
     <ClInclude Include="ColorFusionParAll.h" />
+    <ClInclude Include="ColorFusionParam.h" />
     <ClInclude Include="CommonParameter.h" />
     <ClInclude Include="ContinuousRegistration.h" />
     <ClInclude Include="DeleteIslandPar.h" />
@@ -186,6 +188,7 @@
     <ClInclude Include="LoadDataTeeth.h" />
     <ClInclude Include="MiddleNodeNeighbors.h" />
     <ClInclude Include="MiddleTree.h" />
+    <ClInclude Include="MtBuffer.h" />
     <ClInclude Include="Octree.h" />
     <ClInclude Include="PointImage.hpp" />
     <ClInclude Include="PoseFusionWorker.h" />

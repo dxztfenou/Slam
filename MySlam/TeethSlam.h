@@ -4,6 +4,10 @@
 #include "PointImage.hpp"
 #include "RetVal.h"
 #include "ScanData.h"
+#include "ReturnDataRebuildTeeth.h"
+#include "ReturnDataFusionTeeth.h"
+
+#include "FusionDataTeeth.h"
 #include "CommonParameter.h"
 #include "TrackParameter.h"
 #include "FusionParameter.h"
@@ -12,13 +16,14 @@
 #include "FusionparallelInputDataTeeth.hpp"
 #include "Volume.hpp"
 #include "RawDataQueue.h"
+#include "MtBuffer.h"
 #include <functional>
 #include <Eigen/Core>
 #include <map>
 #include <condition_variable>
 #include <tbb/concurrent_vector.h>
 
-#define PART
+//#define PART
 
 typedef int AdtMesh;
 class TeethSLAM
@@ -121,7 +126,7 @@ public:
     /**********************用于多线程并行的中间数据结构************************/
 
 public:
-    TeethSLAM() {}
+    TeethSLAM() = default;
     TeethSLAM(const CommonParameter& commPar, const TrackParameter& trackPar, const FusionParameter& fusionPar);
     virtual ~TeethSLAM();
 
@@ -140,11 +145,11 @@ public:
 
     void reset_code_Num(const int codeNum);
 
-    void output_whole_tree(const std::string& outputPath, const bool isCompact);
+    void output_whole_tree(const std::string& outputPath, const bool isCompact) { _volumeFront->_pFusion->tree_output(outputPath, isCompact); }
 
     void find_points_of_inconsistent_depth(PointImage& oneFrame, RigidMatrix currPos);
 
-    bool is_ini_success();
+    bool is_ini_success() { return _isIniSuccess; }
 
     void reset_fusion();
 
@@ -154,99 +159,29 @@ public:
 
     RetVal fusion_pause();
 
-    /**  \brief 判断当前扫描是否稳定，如果连续五帧拼接成功返回RetVal_OK表示稳定，可以开始正式拼接
-            *   \param[in] oneFrame								用于验证稳定的当前帧。
-            *   \param[out] resultRt							当前帧拼接后得到的RT。
-            */
     RetVal check_track_is_stable(const PointImage& oneFrame, RigidMatrix& resultRt); //暂未实现
 
-    /**  \brief 设置扫描进行时时，删除网格孤岛的频率
-    *   \param[in] frequencyOfDeleteIsland                           扫描进行时时，删除网格孤岛的频率
-    */
     void set_frequency_of_delete_island(int frequencyOfDeleteIsland);
 
-
-    /**  \brief 输入相机位置以及单片对数据进行融合,fusion按中间结点记录
-    *   \param[in] pFusionTrack                         功能类指针
-    *   \param[in] oneFrame                             用于融合和跟踪的单片点
-    *   \param[in] rt                                   外部输入的当前的相机位置
-    *   \param[in] isIntegrate                          當前是否進行融合還是抽取（1）融合（0）抽取
-    */
     int fusion_without_track_with_middleNode_parallel(const std::vector<PointImage*>& allsuccessPointImage,
         const std::vector<RigidMatrix>& allSuccessPos, std::vector<unsigned char*>* colorImageSet, const bool isIntergrate, const int codeNum);
 
-
-    /**  \brief 获得扫描中的面片数据,利用fusion时记录的middle node changeId
-*    \param[out] istable                            用于获取点是否得到稳定的vector标识符
-*    \param[in] isTexScan                           是否为纹理扫描
-*    \param[in] fetchWeight                         获取点云的权重
-*    \param[out] vaildNum                           Mesh中有效的点个数
-*    \param[out] validFaces                         Mesh中有效的面片个数
-*    \param[in] isDeleteIsland                      该功能开启时，算法会依据显示的数据进行孤岛数据删除，并且映射到体块中去
-*    \param[in] numThread                           删除孤岛时，判定孤岛的阈值，小于numThread定义为孤岛，当numThread设置为0时，只保留最大的那个岛
-*    \param[in] changeId                            告诉软件端被修改点的Id
-*    \param[in] colorImage                          用于给场着色的纹理图片指针
-*    \param[in] rtToColCor                          这个rt可以将整体模型转到彩色相机坐标系之下
-*    \param[in] colorImageSize                      纹理图片的分辨率
-*    \param[in] timeCost                            函數執行時間消耗
-*    \param[in] isUsevolumeFront                    是否使用前台场
-*/
     const AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
         const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, bool isUsevolumeFront = true);
+
     const AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
         const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront = true);
+#if 0
+    void get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);
 
-    /**  \brief 切换完场后，获取网格。
-    *   \param[in] isDelIsland                         是否对网格进行删孤岛操作
-    *   \param[out] resultMesh                         返回后台场的 mesh 结果
-    *   \param[out] pointWeight                        mesh中每个点的权重，也就是每个点的可靠性。
-    *   \param[out] vaildNum                           Mesh中有效的点个数
-    *   \param[out] validFaces                         Mesh中有效的面片个数
-    *   \param[out] timeCost                           算法运行时间
-    *   \param[out] AIFlag                             网格顶点的AI信息
-    */
-    void get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight,
-        int& validNum, int& validFaces, const std::vector<int>* AIFlag);
+    RetVal switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
 
+    RetVal fusion_frames_in_behind_volume(const std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
 
-    /**  \brief 并行拼接切换前后场接口,只融合但这不获取网格
-    *   \param[in] pointimageSet                       输入的用于融合的点云
-    *   \param[in] rt                                  用于融合的点云数据的相机位置
-    *   \param[in] codeNum                             执行该函数并行的核数
-    */
-    RetVal switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet,
-        const int codeNum);
+    RetVal ini_volume_and_fusion_all_frame(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const int codeNum, int& timeCost, std::vector<unsigned char*>* colorImageSet = NULL);
 
-
-    /**  \brief 在后台场中融合单帧。
-    *   \param[in] pointimageSet                       输入的用于融合的点云
-    *   \param[in] rt                                  用于融合的点云数据的相机位置
-    *   \param[in] codeNum                             执行该函数并行的核数
-    */
-    RetVal fusion_frames_in_behind_volume(const std::vector<PointImage*>& pointImageSet,
-        const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
-
-
-    /**  \brief 该函数融合全局优化后全部的帧，此时前台场继续实时扫描。在这个函数操作的时候已经默认后台场在场切换过程中被清理干净。
-    *   \param[in] pointimageSet                       输入的用于融合的点云
-    *   \param[in] rt                                  用于融合的点云数据的相机位置
-    *   \param[in] codeNum                             执行该函数并行的核数
-    */
-    RetVal ini_volume_and_fusion_all_frame(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt,
-        const int codeNum, int& timeCost, std::vector<unsigned char*>* colorImageSet = NULL);
-
-    /**  \brief 根据融合后得到的距离场确定哪些点是杂点，进行距离场的比对，并且将这些杂点标记出来
-    *    \param[in] oriDataSet                                 单片点
-    *    \param[in] rtSet                                      单片点变换到全局坐标系下的变换
-    *    \param[in] disToIso                                   点到等值面阈值，大于这个阈值就删除这个点
-    *    \param[in] sampleRate                                 洗单片时，单片的采样率。后台场融合对单片进行4采样，多以后台场融合前的洗单片需要设置为2
-    *    \param[in] isUseVolumeBehind                          是否用后台场洗单帧，默认为否，用前台场洗
-    */
     RetVal delete_single_frame_through_distoIso(PointImage& oriData, const RigidMatrix& rtSet, const float disToIso, int sampleRate, bool isUseVolumeBehind = false);
-
-    /**  \brief 设置扫描进行时时，删除网格孤岛的频率
-            *   \param[in] frequencyOfDeleteIsland                           扫描进行时时，删除网格孤岛的频率
-            */
+#endif
     void set_frequency_of_delete_island(int frequencyOfDeleteIsland);
 
     bool get_isPause() { return _isPause; }
@@ -260,7 +195,6 @@ public:
     const RigidMatrix& get_current_rt();
 
     void reset_Point_dis(const float pointDis);
-
 
     const Octree<LeafTSDFTeeth>& get_volumeFront_octree() const { return _volumeFront->_pFusion->get_fusion_tree(); }
 
@@ -399,10 +333,11 @@ protected:
     */
     void deletePointsOfOutDepth(PointImage& currentFrame);
 
+#if 0
     bool feature_align_updata_dataForTrack(ptrScanData currentFrameData, MiddleDataForTrack& dataForTrack);
     bool feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult);
     bool feature_align(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult);
-
+#endif
     /**  \brief 跟踪融合线程函数
     */
     virtual void track_and_fusion_thread_function();
@@ -430,7 +365,6 @@ protected:
     IcpBaseOnCam* _pIcpFine;//用于精拼接的Icp指针
 #endif // !PART
 
-
     int _frequencyOfDeleteIsland; //扫描进行时时，删除孤岛的频率
     int _icpLimitNum;//输入用于融合的点最小点个数限制，小于数，点太少不可靠，不进行跟踪和融合
 
@@ -447,6 +381,7 @@ protected:
     Eigen::Vector4i _frameROI;//单帧数据在像平面的ROI,wMin,wMax,hMin,hMax
 
     FusionAttach<LeafTSDFTeeth>* _fusionAttach;
+    RealtimeMarchingCubes<LeafTSDFTeeth> _realtimeMC;
 
     int _normalRange;//在光线投射出来的那片点求法相时，用于拟合平面的临域大小
     float _disThread;//在拟合平面时，如果点和中心在相机Z轴方向上的差距大于该值时，该点不参与拟合
@@ -534,8 +469,8 @@ protected:
     //AdSlam::SlamBuffer<AdSlam::ScanData>* _bufferCurrentFrame;///<记录将要用于跟踪的单数帧。
     SynchronizedQueue<ptrScanData>  _bufferCurrentFrame;
 
-    SlamBuffer<MiddleDataForShowFA>* _bufferForFusion;///<用于融合的数据
-    SlamBuffer<MiddleDataForShowFA>* _bufferForShow;///<记录了回调函数要交给软件端获取的数据
+    MtBuffer<MiddleDataForShowFA>* _bufferForFusion;///<用于融合的数据
+    MtBuffer<MiddleDataForShowFA>* _bufferForShow;///<记录了回调函数要交给软件端获取的数据
     std::vector<MiddleDataForShowFA> _dataForShowArray; //此案成间MiddleDataForShowFA传递的内存池
 
     std::mutex _lockForScanState;///<为了防止重复写扫描状态
@@ -556,8 +491,6 @@ protected:
     FUSION_FAIL_CALLBACK_TEETH _failCallBack;///<跟踪失败回调函数对象
     //ILLEGAL_INPUT_CALLBACK_TEETH _illegalInputCallBack;///<无效值输入回调
     //FEATURE_ALINE_SUCCESS_CALLBACK_TEETH _featureAlineSuccessCallBack; ///<特征拼接成功后的回调函数
-
-
 
     //bool _isShowCostTime;
     bool _printfFrameWithTrackFaild;

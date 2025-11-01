@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "ColorFusionParam.h"
 #include "RigidMatrix.h"
 #include <Eigen/Core>
 #include <iostream>
@@ -31,4 +32,5 @@ public:
     int                 fusionRange = 3;            //后处理融合时的融合半径
     int                 fusionGroupSizeLimit = -1;  //融合组大小上限默认无限制
     bool                FusionWithTexture = false;
+    ColorFusionParam    colorFusionPar;
 };
