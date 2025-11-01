@@ -114,6 +114,9 @@
     <ClCompile Include="RawDataQueue.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="TopTree.cpp">
+      <Filter>源文件\Data\Octree</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">
@@ -270,6 +273,21 @@
       <Filter>头文件\Data\Octree</Filter>
     </ClInclude>
     <ClInclude Include="RayCastCloud.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayDelete.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="MiddleNodeNeighbors.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayCastNormal.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayCastPoint.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="TopTree.h">
       <Filter>头文件\Data\Octree</Filter>
     </ClInclude>
   </ItemGroup>

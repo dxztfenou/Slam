@@ -151,6 +151,7 @@
     <ClCompile Include="RealtimeRegistWorker.cpp" />
     <ClCompile Include="ReturnDataRebuildTeeth.cpp" />
     <ClCompile Include="RigidMatrix.cpp" />
+    <ClCompile Include="TopTree.cpp" />
     <ClCompile Include="TrackParameter.cpp" />
   </ItemGroup>
   <ItemGroup>
@@ -183,6 +184,7 @@
     <ClInclude Include="leafPool.h" />
     <ClInclude Include="LeafTSDFTeeth.h" />
     <ClInclude Include="LoadDataTeeth.h" />
+    <ClInclude Include="MiddleNodeNeighbors.h" />
     <ClInclude Include="MiddleTree.h" />
     <ClInclude Include="Octree.h" />
     <ClInclude Include="PointImage.hpp" />
@@ -190,6 +192,9 @@
     <ClInclude Include="RangeImageHalf.h" />
     <ClInclude Include="RawDataQueue.h" />
     <ClInclude Include="RayCastCloud.h" />
+    <ClInclude Include="RayCastNormal.h" />
+    <ClInclude Include="RayCastPoint.h" />
+    <ClInclude Include="RayDelete.h" />
     <ClInclude Include="RealtimeRegistPar.h" />
     <ClInclude Include="RealtimeRegistWorker.h" />
     <ClInclude Include="RebuildData.h" />
@@ -206,6 +211,7 @@
     <ClInclude Include="SlamBuffer.h" />
     <ClInclude Include="SynchronizedQueue.h" />
     <ClInclude Include="TeethSlam.h" />
+    <ClInclude Include="TopTree.h" />
     <ClInclude Include="TrackParameter.h" />
     <ClInclude Include="Volume.hpp" />
   </ItemGroup>
