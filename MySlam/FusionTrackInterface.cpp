@@ -1,88 +1,217 @@
 ﻿#include "FusionTrackInterface.h"
+#include "TeethSlam.h"
 
-void* fusion_and_track_ini_teeth(CommonParameter commomPar, TrackParameter trackPar, FusionParameter fusionPar)
+#include <iostream>
+
+void* fusion_and_track_ini_teeth(const CommonParameter& commomPar, const TrackParameter& trackPar, const FusionParameter& fusionPar)
 {
-    int* pDummy = new(int);
-    return (void*)(pDummy);
+	TeethSLAM* pTeethSLAM = new TeethSLAM(commomPar, trackPar, fusionPar);
+
+	if (!pTeethSLAM->is_ini_success()) {
+		std::cout << "fusion_and_track_ini false";
+		delete pTeethSLAM;
+		pTeethSLAM = nullptr;
+		return nullptr;
+	}
+	else {
+		return  pTeethSLAM;
+	}
 }
 
-void set_fusion_success_call_back_teeth(void* p, std::function<void(ptrScanData)> cbFun)
+void set_fusion_success_call_back_teeth(void* pFusionTrack, std::function<void(ptrScanData)> cbFun)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->fusion_success_call_back_bundle(cbFun);
+
+	return;
 }
 
-void set_fusion_fail_call_back_teeth(void* p, std::function<void(ptrScanData)> cbFun)
+void set_fusion_fail_call_back_teeth(void* pFusionTrack, std::function<void(ptrScanData)> cbFun)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->fusion_fail_call_back_bundle(cbFun);
+
+	return;
 }
 
-int fusion_reset_parallel_teeth(void* p)
+RetVal fusion_reset_parallel_teeth(void* pFusionTrack)
 {
-    return 0;
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	bool bRet = static_cast<TeethSLAM*>(pFusionTrack)->reset_fusion_thread();
+
+	return bRet ? RetVal_OK : RetVal_FINISHED;
 }
 
-int fusiontrack_release_teeth(void* p)
+RetVal fusiontrack_release_teeth(void* pFusionTrack)
 {
-    return 0;
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	TeethSLAM* pFT = static_cast<TeethSLAM*>(pFusionTrack);
+	if (pFT) {
+		delete pFT;
+		pFT = nullptr;
+	}
+
+	pFusionTrack = nullptr;
+
+	return RetVal_OK;
 }
 
-void fusion_parallel_start_teeth(void* p)
+RetVal fusion_parallel_start_teeth(void* pFusionTrack)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->fusion_start();
+
+	return RetVal_OK;
 }
 
-int check_track_is_stable_teeth(void* p, PointImage ptImg, RigidMatrix rt)
+RetVal check_track_is_stable_teeth(void* pFusionTrack, const PointImage& ptImg, RigidMatrix& rt)
 {
-    return 0;
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->check_track_is_stable(ptImg, rt);
 }
 
-int fusion_and_track_parallel_teeth(void* p, ptrScanData data)
+RetVal fusion_and_track_parallel_teeth(void* pFusionTrack, ptrScanData data)
 {
-    return 0;
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->fusion_and_track_parallel(data);
 }
 
-void get_fusion_scan_state_teeth(void* p, bool& b)
+RetVal get_fusion_scan_state_teeth(void* pFusionTrack, bool& b)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	b = static_cast<TeethSLAM*>(pFusionTrack)->get_isPause();
+
+	return RetVal_OK;
 }
 
-int fusion_paralle_pause_teeth(void* p)
+RetVal fusion_parallel_pause_teeth(void* pFusionTrack)
 {
-    return 0;
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->fusion_pause();
 }
 
-int fusion_paralle_start_teeth(void* p)
+RetVal set_frequency_of_delete_island_teeth(void* pFusionTrack, int nFreq)
 {
-    return 0;
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->set_frequency_of_delete_island(nFreq);
+
+	return RetVal_OK;
 }
 
-void set_frequency_of_delete_island_teeth(void* p, int nFreq)
+int fusion_without_track_with_middleNode_teeth_parallel(void* pFusionTrack, const std::vector<PointImage*>& vptImg, const std::vector<RigidMatrix>& vRt, std::vector<unsigned char*>* vImgColor, bool isIntegrate, const int codeNum)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->fusion_without_track_with_middleNode_parallel(vptImg, vRt, vImgColor, isIntegrate, codeNum);
 }
 
-void fusion_without_track_with_middleNode_teeth_parallel(void* p, std::vector<PointImage*> vptImg, std::vector<RigidMatrix> vRt)
+const AdtMesh& get_show_data_teeth_mesh_with_middleNode(void* pFusionTrack, std::vector<float>*& pointsWeight, int& validVertexNum, int& validFaceNum,
+	const bool bDeleteIsland, const int nThread, std::vector<int>& vMeshFaceIds, std::vector<int>& vMeshVertexIds, int& timeCost, bool bUsevolumeFront)
 {
+	TeethSLAM* pFT = static_cast<TeethSLAM*>(pFusionTrack);
+	if (!pFT) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+	}
+
+	return pFT->get_show_data_Mesh_with_middleNode(pointsWeight, validVertexNum, validFaceNum, bDeleteIsland, nThread, vMeshFaceIds, vMeshVertexIds, timeCost, bUsevolumeFront);
 }
 
-void get_show_data_teeth_mesh_with_middleNode(void* p, std::vector<float>* pointsWeight, int validVertexNum, int validFaceNum, bool b, int n, std::vector<int> vMeshFaceIds, std::vector<int> vMeshVertexIds, int timeCost)
+RetVal get_mesh_after_switch_volume(void* pFusionTrack, bool isDelIsland, AdtMesh*& resultMesh,
+	std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->get_mesh_after_switch_volume(isDelIsland, resultMesh, pointWeight, validNum, validFaces, AIFlag);
+
+	return RetVal_OK;
 }
 
-void get_mesh_after_switch_volume(void* p, int n, std::vector<float>* pointWeight, int validVertexNum, int validFaceNum, std::vector<int>* vertexAIFlag)
+RetVal switch_volume_only_fusion_frames(void* pFusionTrack, std::vector<PointImage*>& pointImageSet,
+	const std::vector<RigidMatrix>& rt, const int codeNum, std::vector<unsigned char*>* colorImageSet)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->switch_volume_only_fusion_frames(pointImageSet, rt, colorImageSet, codeNum);
 }
 
-int switch_volume_only_fusion_frames(void* p, std::vector<RangeImageHalf*> newRangeImages, std::vector<RigidMatrix> deltaRTs, int n)
+RetVal reset_code_num_teeth(void* pFusionTrack, int n)
 {
-    return 0;
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->reset_code_Num(n);
+
+	return RetVal_OK;
 }
 
-void reset_code_num_teeth(void* p, int n)
+RetVal ini_volume_and_fusion_all_frame_teeth(void* pFusionTrack, std::vector<PointImage*>& pointImageSet,
+	const std::vector<RigidMatrix>& rt, const int codeNum, int& fusionTimeCost, std::vector<unsigned char*>* colorImageSet)
 {
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->ini_volume_and_fusion_all_frame(pointImageSet, rt, codeNum, fusionTimeCost, colorImageSet);
 }
 
-int ini_volume_and_fusion_all_frame_teeth(void* p, std::vector<RangeImageHalf*> allPointImages, std::vector<RigidMatrix> DeltaRTs, int parallelNum)
+RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate)
 {
-    return 0;
-}
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
 
-int delete_single_frame_point_teeth(void* p, RangeImageHalf hfImg, RigidMatrix rt, float disToIso)
-{
-    return 0;
+	return static_cast<TeethSLAM*>(pFusionTrack)->delete_single_frame_through_distoIso(oneOriData, thisRt, disToIso, sampleRate);
 }

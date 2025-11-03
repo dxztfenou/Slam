@@ -51,8 +51,9 @@ bool PoseFusionWorker::load_frames_From_Group(LoadDataTeeth* pLoadData)
     int timeCost = 0;
     std::vector<float>* pointsWeight = nullptr;
 
+    // Luo: Todo
     get_show_data_teeth_mesh_with_middleNode(_parentPtr->get_fusiontrack_handle(), pointsWeight, validVertexNum, validFaceNum,
-        false, 1000, vMeshFaceIds, vMeshVertexIds, timeCost);
+        false, 1000, vMeshFaceIds, vMeshVertexIds, timeCost, false);
 
     if (validVertexNum > 0)
     {
@@ -137,10 +138,10 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
         int validFaceNum = 0;
         int validVertexNum = 0;
         std::vector<float>* pointWeight = nullptr;
-        //Algorithm::AdtMesh* scanMesh = nullptr;
+        AdtMesh* scanMesh = nullptr;
         std::vector<int>* vertexAIFlag = nullptr;
         get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-            /*scanMesh,*/ pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+            scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
         _mtxForGetMesh.unlock();
         _switchSemaphore.post();
     }
@@ -230,6 +231,7 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 {
     fastReg_and_deleteNoise(newFrameNum, -1);
     std::vector<RangeImageHalf*> newRangeImages;
+    std::vector<PointImage*> newRangeImages_dummy;  // Todo:Luo
     std::vector<RigidMatrix> deltaRTs;
     get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs);
 
@@ -238,7 +240,7 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
     std::vector<float>* pointWeight = nullptr;
     int timeCost = 0;
     int ret = switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(),
-        newRangeImages, deltaRTs, 8);
+        newRangeImages_dummy, deltaRTs, 8);
     /*if (RetVal_OK != switch_front_behind_volume_parallel_teeth(_parentPtr->get_fusiontrack_handle(),
         newPointImages, newRTs, 8, scanMesh, pointWeight, validVertexNum, validFaceNum, timeCost))*/
     if (ret != 0)
@@ -268,11 +270,12 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
         fastReg_and_deleteNoise(frameNum, parallelNum);
 
         std::vector<RangeImageHalf*> allPointImages;
+        std::vector<PointImage*> allPointImages_dummy;  //Luo:Todo
         std::vector<RigidMatrix> DeltaRTs;
         get_frame_and_rt(-1, allPointImages, DeltaRTs);
 
         int time = 0;
-        if (0 != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages, DeltaRTs, parallelNum))
+        if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_dummy, DeltaRTs, parallelNum, time))
         {
             _mtxForUpdata.unlock();
             return false;
@@ -285,10 +288,11 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 
             //获取新扫的数据
             std::vector<RangeImageHalf*> newRangeImages;
+            std::vector<PointImage*> newRangeImages_dummy;  //Luo:Todo
             std::vector<RigidMatrix> newDeltaRTs;
             get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
 
-            if (0 != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), newRangeImages, newDeltaRTs, parallelNum))
+            if (0 != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), newRangeImages_dummy, newDeltaRTs, parallelNum, time))
             {
                 _mtxForUpdata.unlock();
                 return false;
@@ -306,10 +310,10 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
         int validFaceNum = 0;
         int validVertexNum = 0;
         std::vector<float>* pointWeight = nullptr;
-        //Algorithm::AdtMesh* scanMesh = nullptr;
+        AdtMesh* scanMesh = nullptr;
         std::vector<int>* vertexAIFlag = nullptr;
         get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-            /*scanMesh,*/ pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+            scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
 
 
         //goto 更新fusion线程中的整体点云
