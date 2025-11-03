@@ -102,14 +102,14 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;_USE_MATH_DEFINES;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\include;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\include;D:\ExternalLib\AiditeSlam\opencv453\include;D:\ExternalLib\AiditeSlam\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\include;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\include;$(AIDITE_SLAM_THIRDPARTY)\opencv453\include;$(AIDITE_SLAM_THIRDPARTY)\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DisableSpecificWarnings>4819;4267;4244;4305</DisableSpecificWarnings>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\lib;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\lib\intel64\vc14;D:\ExternalLib\AiditeSlam\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\lib;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\lib\intel64\vc14;$(AIDITE_SLAM_THIRDPARTY)\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>opencv_world453d.lib;tbb_debug.lib;tbb12_debug.lib;tbbbind_debug.lib;tbbbind_2_0_debug.lib;tbbbind_2_5_debug.lib;tbbmalloc_debug.lib;tbbmalloc_proxy_debug.lib;OpenMeshCored.lib;OpenMeshToolsd.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
