@@ -36,28 +36,28 @@ void CameraInParam::point_to_image(const Eigen::Vector3d& coord, Eigen::Vector2d
     imageCoord[1] = (coord[1] / coord[2] * double(_fy) + double(_cy));
 }
 
-inline void CameraInParam::image_to_point(const Eigen::Vector2f& imageCoord, float z, Eigen::Vector3f& coord) const
+void CameraInParam::image_to_point(const Eigen::Vector2f& imageCoord, float z, Eigen::Vector3f& coord) const
 {
     coord[2] = z;
     coord[0] = ((imageCoord[0] - (float)_cx) / (float)_fx * z);
     coord[1] = ((imageCoord[1] - (float)_cy) / (float)_fy * z);
 }
 
-inline void CameraInParam::image_to_point(const Eigen::Vector2d& imageCoord, double z, Eigen::Vector3d& coord) const
+void CameraInParam::image_to_point(const Eigen::Vector2d& imageCoord, double z, Eigen::Vector3d& coord) const
 {
     coord[2] = z;
     coord[0] = ((imageCoord[0] - double(_cx)) / double(_fx) * z);
     coord[1] = ((imageCoord[1] - double(_cy)) / double(_fy) * z);
 }
 
-inline void CameraInParam::depth_to_point(const float depth, const Eigen::Vector2f& pixId, Eigen::Vector3f& point) const
+void CameraInParam::depth_to_point(const float depth, const Eigen::Vector2f& pixId, Eigen::Vector3f& point) const
 {
     point(0) = (depth * (pixId(0) - (float)_cx) / (float)_fx);
     point(1) = (depth * (pixId(1) - (float)_cy) / (float)_fy);
     point(2) = (depth);
 }
 
-inline void CameraInParam::depth_to_point(const double depth, const Eigen::Vector2d& pixId, Eigen::Vector3d& point) const
+void CameraInParam::depth_to_point(const double depth, const Eigen::Vector2d& pixId, Eigen::Vector3d& point) const
 {
     point(0) = (depth * (pixId(0) - double(_cx)) / double(_fx));  // 修改命名空间
     point(1) = (depth * (pixId(1) - double(_cy)) / double(_fy));

@@ -1,14 +1,14 @@
-#pragma once
+ï»¿#pragma once
 #include "RetVal.h"
 #include "RigidMatrix.h"
 #include "PointImage.hpp"
 #include "RangeImageHalf.h"
 #include <memory>
-/** @brief		ºóÌ¨³ÖĞøÓÅ»¯
-	 *	@warning	Èç¹ûÊı¾İ´«ÈëÓĞÎó£¬ÄÚ²¿½«»áÍ£Ö¹¹¦ÄÜ
-	 *	@warning	Ä¿Ç°ËùÓĞAPI¶¼²»ÊÇÏß³Ì°²È«µÄ£¬ÈçÓĞĞèÒªºóĞøĞŞ¸Ä
-	 *	@note		ÄÚ²¿idÓÉµ÷ÓÃadd_frame¡¢add_framesÊ±¾ö¶¨£¬²¢Ê¼ÖÕ²»±ä¡£¼´Ê¹Ä³¸öidÖ¡±»É¾³ıÁË£¬Õâ¸öidÒ²Ô¤Áô×Å
-	 *	@note		ËùÓĞpointImageµÄµãÔÆ²»¿ÉÎª¿Õ£¬±ØĞëĞ¯´ø·¨Ïò
+/** @brief		åå°æŒç»­ä¼˜åŒ–
+	 *	@warning	å¦‚æœæ•°æ®ä¼ å…¥æœ‰è¯¯ï¼Œå†…éƒ¨å°†ä¼šåœæ­¢åŠŸèƒ½
+	 *	@warning	ç›®å‰æ‰€æœ‰APIéƒ½ä¸æ˜¯çº¿ç¨‹å®‰å…¨çš„ï¼Œå¦‚æœ‰éœ€è¦åç»­ä¿®æ”¹
+	 *	@note		å†…éƒ¨idç”±è°ƒç”¨add_frameã€add_framesæ—¶å†³å®šï¼Œå¹¶å§‹ç»ˆä¸å˜ã€‚å³ä½¿æŸä¸ªidå¸§è¢«åˆ é™¤äº†ï¼Œè¿™ä¸ªidä¹Ÿé¢„ç•™ç€
+	 *	@note		æ‰€æœ‰pointImageçš„ç‚¹äº‘ä¸å¯ä¸ºç©ºï¼Œå¿…é¡»æºå¸¦æ³•å‘
 	 */
 class ContinuousRegistration
 {
@@ -17,16 +17,16 @@ public:
 
 	struct Option
 	{
-		double combineDistance = 0.02;	//< ·Ö×é¼ä¾à£¬½¨ÒéÊ¹ÓÃÄ¬ÈÏÖµ¡£´ıÊµ¼Ê²âÊÔºóĞŞ¸ÄÄ¬ÈÏÖµ
-		bool threadSafe = false;		//< ÊÇ·ñÌá¹©¶àÏß³Ì·ÃÎÊ±£»¤¡£true»áÓ°ÏìĞÔÄÜ
-		int simpleRate = 4;				//< ¼ò»¯±ÈÀı
-		double updateDis = 0.3;			//< ¶¨Î»Îó²îÌáÊ¾¸üĞÂãĞÖµ£¬¸Ä²ÎÊıÔ½Ğ¡£¬Ô½ÈİÒ×ÌáÊ¾¸üĞÂ¡£
-		unsigned int leastUpdateThre = 100;	//< ¶àÉÙ´ÎÒÔÄÚ²»ÔÙÖØ¸´ÌáÊ¾¸üĞÂ£¬µ÷ÓÃdone_update()»áÖØÖÃ
-		unsigned int maxUpdateThre = 500;	//< Ã¿³¬¹ıÕâ¸ö´ÎÊıÒ»¶¨»áÌáÊ¾¸üĞÂ£¬µ÷ÓÃdone_update()»áÖØÖÃ
-		bool isIntraoral = false;		//< ÊÇ·ñ¿ÚÄÚ»·¾³¡£¿ÚÄÚÔëÉù¶à£¬ºóÌ¨»á¾¡¿ÉÄÜ×÷ÓÅ»¯
-		bool reduceShift = true;	    //< ÊÇ·ñ½µµÍÈ«¾Ö¶¶¶¯¡£¿ªÆôºó£¬µÚ0Ö¡½«²»ÊÇµ¥Î»¾ØÕó
-		bool useGInfo = false;			//< ÊÇ·ñ¶Ô¹Ø¼ü½øĞĞ·Ö×é¡£¾É°æ±¾Ã»ÓĞ
-		bool selectFirstIfFramesTooMuch = true;		//< Ö¡Êı¹ı¶àÊ±£¬ÓÅ»¯Á÷³Ì£¬ÏÈÑ¡¹Ø¼üÖ¡¡£
+		double combineDistance = 0.02;	//< åˆ†ç»„é—´è·ï¼Œå»ºè®®ä½¿ç”¨é»˜è®¤å€¼ã€‚å¾…å®é™…æµ‹è¯•åä¿®æ”¹é»˜è®¤å€¼
+		bool threadSafe = false;		//< æ˜¯å¦æä¾›å¤šçº¿ç¨‹è®¿é—®ä¿æŠ¤ã€‚trueä¼šå½±å“æ€§èƒ½
+		int simpleRate = 4;				//< ç®€åŒ–æ¯”ä¾‹
+		double updateDis = 0.3;			//< å®šä½è¯¯å·®æç¤ºæ›´æ–°é˜ˆå€¼ï¼Œæ”¹å‚æ•°è¶Šå°ï¼Œè¶Šå®¹æ˜“æç¤ºæ›´æ–°ã€‚
+		unsigned int leastUpdateThre = 100;	//< å¤šå°‘æ¬¡ä»¥å†…ä¸å†é‡å¤æç¤ºæ›´æ–°ï¼Œè°ƒç”¨done_update()ä¼šé‡ç½®
+		unsigned int maxUpdateThre = 500;	//< æ¯è¶…è¿‡è¿™ä¸ªæ¬¡æ•°ä¸€å®šä¼šæç¤ºæ›´æ–°ï¼Œè°ƒç”¨done_update()ä¼šé‡ç½®
+		bool isIntraoral = false;		//< æ˜¯å¦å£å†…ç¯å¢ƒã€‚å£å†…å™ªå£°å¤šï¼Œåå°ä¼šå°½å¯èƒ½ä½œä¼˜åŒ–
+		bool reduceShift = true;	    //< æ˜¯å¦é™ä½å…¨å±€æŠ–åŠ¨ã€‚å¼€å¯åï¼Œç¬¬0å¸§å°†ä¸æ˜¯å•ä½çŸ©é˜µ
+		bool useGInfo = false;			//< æ˜¯å¦å¯¹å…³é”®è¿›è¡Œåˆ†ç»„ã€‚æ—§ç‰ˆæœ¬æ²¡æœ‰
+		bool selectFirstIfFramesTooMuch = true;		//< å¸§æ•°è¿‡å¤šæ—¶ï¼Œä¼˜åŒ–æµç¨‹ï¼Œå…ˆé€‰å…³é”®å¸§ã€‚
 		static Option defaul() { return Option(); }
 	};
 
@@ -37,23 +37,23 @@ public:
 
 	typedef struct
 	{
-		bool isDel;		//ÊÇ·ñÉ¾³ı¡£Õâ¸öÎªtrue£¬ÆäËûµÄ¾ùÎŞĞ§
-		bool needKeep; //±íÊ¾Æ´½ÓÈ¥ÈßÓà½á¹û£¬true±íÊ¾²»¿ÉÉ¾³ı£¬false±íÊ¾¿ÉÉ¾³ı
+		bool isDel;		//æ˜¯å¦åˆ é™¤ã€‚è¿™ä¸ªä¸ºtrueï¼Œå…¶ä»–çš„å‡æ— æ•ˆ
+		bool needKeep; //è¡¨ç¤ºæ‹¼æ¥å»å†—ä½™ç»“æœï¼Œtrueè¡¨ç¤ºä¸å¯åˆ é™¤ï¼Œfalseè¡¨ç¤ºå¯åˆ é™¤
 
-		bool isKey;		//ÊÇ·ñ¹Ø¼üÖ¡
-		bool isNormal;	//ÊÇ·ñÆÕÍ¨Ö¡
-		bool unDealed;	//¼È²»ÊÇ¹Ø¼üÖ¡£¬Ò²²»ÊÇÆÕÍ¨Ö¡£¬ÊôÓÚĞÂÀ´µÄÖ¡£¬»¹Ã»ÓĞÑ¡¹Ø¼üÖ¡£¬Ò²Ã»ÓĞ±»É¾³ı¡£
+		bool isKey;		//æ˜¯å¦å…³é”®å¸§
+		bool isNormal;	//æ˜¯å¦æ™®é€šå¸§
+		bool unDealed;	//æ—¢ä¸æ˜¯å…³é”®å¸§ï¼Œä¹Ÿä¸æ˜¯æ™®é€šå¸§ï¼Œå±äºæ–°æ¥çš„å¸§ï¼Œè¿˜æ²¡æœ‰é€‰å…³é”®å¸§ï¼Œä¹Ÿæ²¡æœ‰è¢«åˆ é™¤ã€‚
 
-		int dstKeyFrameid; //isNormalÓĞĞ§Ê±£¬Ö¸Ê¾Ëü¶ÔÓ¦ÄÄÒ»¸ö¹Ø¼üÖ¡£¨ÆÕÍ¨Ö¡ÓëÆä¶ÔÓ¦µÄ¹Ø¼üÖ¡Ö®¼ä²»´æÔÚÏà»¥ÔË¶¯£©
+		int dstKeyFrameid; //isNormalæœ‰æ•ˆæ—¶ï¼ŒæŒ‡ç¤ºå®ƒå¯¹åº”å“ªä¸€ä¸ªå…³é”®å¸§ï¼ˆæ™®é€šå¸§ä¸å…¶å¯¹åº”çš„å…³é”®å¸§ä¹‹é—´ä¸å­˜åœ¨ç›¸äº’è¿åŠ¨ï¼‰
 
-		RigidMatrix rt;	//µ±Ç°Ö¡RT
+		RigidMatrix rt;	//å½“å‰å¸§RT
 	} FrameInfo_t;
 	
 	struct CallBackInfo
 	{
-		// Èç¹û·µ»ØµÄRT´óĞ¡Ğ¡ÓÚÊı¾İÁ¿(½ÓÊÕµ½µÄ)£¬Ôò±íÊ¾ºóÌ¨Î´Íê³É
+		// å¦‚æœè¿”å›çš„RTå¤§å°å°äºæ•°æ®é‡(æ¥æ”¶åˆ°çš„)ï¼Œåˆ™è¡¨ç¤ºåå°æœªå®Œæˆ
 		std::vector<FrameInfo_t> frameInfo;
-		std::vector<std::vector<int>> keyFrameGroup;//¹Ø¼üÖ¡·Ö×é
+		std::vector<std::vector<int>> keyFrameGroup;//å…³é”®å¸§åˆ†ç»„
 		//summuraInfo. only for show
 		mutable int keyFrameNum = 0;
 		mutable int normalFrameNum = 0;
@@ -73,28 +73,28 @@ public:
 	};
 
 	/**
-	 *	@brief	»Øµ÷º¯Êı£¬±íÊ¾ÕâĞ©Ö¡ÒÑÔÚºóÌ¨Æ´½ÓºÃ¡£ÊÕµ½Í¨ÖªÊ±Çëµ÷ÓÃfast_regÆ´½ÓÄÇĞ©Ã»ÓĞÆ´½ÓµÄÖ¡
-	 *	@note	µÚÒ»¸östd::vector<bool>±íÊ¾ÊÇ·ñ±»É¾³ı
-	 *	@note	µÚ¶ş¸östd::vector<bool>±íÊ¾Æ´½ÓÈ¥ÈßÓà½á¹û£¬true±íÊ¾²»¿ÉÉ¾³ı£¬false±íÊ¾¿ÉÉ¾³ı
-	 *	@note	Èç¹û·µ»ØµÄRT´óĞ¡Ğ¡ÓÚÊı¾İÁ¿(½ÓÊÕµ½µÄ)£¬Ôò±íÊ¾ºóÌ¨Î´Íê³É
+	 *	@brief	å›è°ƒå‡½æ•°ï¼Œè¡¨ç¤ºè¿™äº›å¸§å·²åœ¨åå°æ‹¼æ¥å¥½ã€‚æ”¶åˆ°é€šçŸ¥æ—¶è¯·è°ƒç”¨fast_regæ‹¼æ¥é‚£äº›æ²¡æœ‰æ‹¼æ¥çš„å¸§
+	 *	@note	ç¬¬ä¸€ä¸ªstd::vector<bool>è¡¨ç¤ºæ˜¯å¦è¢«åˆ é™¤
+	 *	@note	ç¬¬äºŒä¸ªstd::vector<bool>è¡¨ç¤ºæ‹¼æ¥å»å†—ä½™ç»“æœï¼Œtrueè¡¨ç¤ºä¸å¯åˆ é™¤ï¼Œfalseè¡¨ç¤ºå¯åˆ é™¤
+	 *	@note	å¦‚æœè¿”å›çš„RTå¤§å°å°äºæ•°æ®é‡(æ¥æ”¶åˆ°çš„)ï¼Œåˆ™è¡¨ç¤ºåå°æœªå®Œæˆ
 	 */
 	typedef std::function<void(std::vector<RigidMatrix>, std::vector<bool>, std::vector<bool>)> CallBack;
 
-	//²Î¿¼CallBackInfoµÄ¶¨Òå¡£infosÕâ¸öÊı¾İµÄÈ¨ÏŞÖ»ÔÚ»Øµ÷ÆÚ¼äÓĞĞ§¡£
+	//å‚è€ƒCallBackInfoçš„å®šä¹‰ã€‚infosè¿™ä¸ªæ•°æ®çš„æƒé™åªåœ¨å›è°ƒæœŸé—´æœ‰æ•ˆã€‚
 	typedef std::function<void(const CallBackInfo& infos)> CallBackEx;
 
 	class IFastReg {
 	public:
 		virtual ~IFastReg() {}
-		/** ¿ìËÙÆ´½Ó
-		 *  @param[in]  datas			ÒªÆ´½ÓµÄÖ¡£¬Ö¡ºÅ´Óidx0¿ªÊ¼ÀÛ¼Ó
-		 *  @param[out] deltaRTs		ÓÅ»¯ºóµÄdeltaRT£¬Óëdatas³¤¶ÈÒ»ÖÂ
-		 *  @param[in]  lastDeltaRts	Ç°Ì¨Ê¹ÓÃµÄrt×´Ì¬¡£size±ØĞë´óÓÚµÈÓÚframe_size()
-		 *  @param[in]  correspondingId	datasÖĞÃ¿Ò»Ö¡¶ÔÓ¦µÄÖ¡ºÅ
-		 *  @param[in]  parallel		ÊÇ·ñ²¢ĞĞ
-		 *  @thread		ÎŞÏß³Ì°²È«
-		 *	@warning	datas±ØĞë´ø·¨Ïò£¬·ñÔòÄÚ²¿½«ÖÕÖ¹ÔË×÷
-		 *	@note		Ã¿´Îµ÷ÓÃºó£¬ºóÌ¨µÄ idx0 += datas.size()
+		/** å¿«é€Ÿæ‹¼æ¥
+		 *  @param[in]  datas			è¦æ‹¼æ¥çš„å¸§ï¼Œå¸§å·ä»idx0å¼€å§‹ç´¯åŠ 
+		 *  @param[out] deltaRTs		ä¼˜åŒ–åçš„deltaRTï¼Œä¸datasé•¿åº¦ä¸€è‡´
+		 *  @param[in]  lastDeltaRts	å‰å°ä½¿ç”¨çš„rtçŠ¶æ€ã€‚sizeå¿…é¡»å¤§äºç­‰äºframe_size()
+		 *  @param[in]  correspondingId	datasä¸­æ¯ä¸€å¸§å¯¹åº”çš„å¸§å·
+		 *  @param[in]  parallel		æ˜¯å¦å¹¶è¡Œ
+		 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+		 *	@warning	dataså¿…é¡»å¸¦æ³•å‘ï¼Œå¦åˆ™å†…éƒ¨å°†ç»ˆæ­¢è¿ä½œ
+		 *	@note		æ¯æ¬¡è°ƒç”¨åï¼Œåå°çš„ idx0 += datas.size()
 		 *	@ret		RetVal
 		 */
 		virtual int fast_reg(
@@ -103,7 +103,7 @@ public:
 			const std::vector<RigidMatrix>& lastDeltaRts,
 			const std::vector<int>& correspondingId,
 			bool parallel) = 0;
-		//·µ»Øµ±Ç°FastRegObjectµÄºóÌ¨Ö¡ÊıÁ¿¡£²âÊÔ¿É¼ì²âÇ°ºóÌ¨Ö¡ÊıÊÇ·ñÒ»ÖÂ
+		//è¿”å›å½“å‰FastRegObjectçš„åå°å¸§æ•°é‡ã€‚æµ‹è¯•å¯æ£€æµ‹å‰åå°å¸§æ•°æ˜¯å¦ä¸€è‡´
 		virtual int frame_size() = 0;
 	};
 
@@ -112,57 +112,57 @@ public:
 public:
 	virtual ~ContinuousRegistration() {}
 
-	/** »ñÈ¡Ò»¸ö¿ìËÙÆ´½Ó¶ÔÏó£¨¿ÉÒÔ´æ´¢Ò»Ğ©»º´æ£¬Ïû³ı¶à´Îfast_retµÄÖØ¸´¼ÆËã£©
-	 *  @param[in]  idx0			ÆğÊ¼Ö¡ºÅ
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@ret		FastRegObject	¿Éµ÷ÓÃ¶ÔÏó£¬¿ÉÄÜÊÇnull(idx0²»ÕıÈ·)
+	/** è·å–ä¸€ä¸ªå¿«é€Ÿæ‹¼æ¥å¯¹è±¡ï¼ˆå¯ä»¥å­˜å‚¨ä¸€äº›ç¼“å­˜ï¼Œæ¶ˆé™¤å¤šæ¬¡fast_retçš„é‡å¤è®¡ç®—ï¼‰
+	 *  @param[in]  idx0			èµ·å§‹å¸§å·
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@ret		FastRegObject	å¯è°ƒç”¨å¯¹è±¡ï¼Œå¯èƒ½æ˜¯null(idx0ä¸æ­£ç¡®)
 	 */
 	virtual FastRegObject create_fast_reg_object(int idx0) = 0;
 
-	/** ×èÈûAPI£¬³õÊ¼»¯ÒÑÓĞµÄÖ¡
-	 *  @param[in]  datas			 Ö¡
-	 *  @param[in]  correspondingIds datasÖĞÃ¿Ò»Ö¡¶ÔÓ¦µÄÖ¡ºÅ
-	 *  @param[in]  initCB			 API·µ»ØÇ°»áµ÷ÓÃinitCB¡£×¢Òâ£¬create´«ÈëµÄcallBack²»»á±»µ÷ÓÃ¡£
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@warning	data±ØĞë´ø·¨Ïò£¬·ñÔòÄÚ²¿½«ÖÕÖ¹ÔË×÷
-	 *	@warning	±ØĞëÔÚadd_frame(s)½Ó¿ÚÖ®Ç°µ÷ÓÃ¡£¿ÉÒÔ²»µ÷ÓÃ
-	 *	@ret		RetVal			 Èç¹û·µ»ØµÄ²»ÊÇRetVal_OK,ÔòÆäËûº¯ÊıÈ«²¿Ê§Ğ§£¬Çë×¢ÒâÕâ¸öº¯ÊıµÄ·µ»ØÖµ
+	/** é˜»å¡APIï¼Œåˆå§‹åŒ–å·²æœ‰çš„å¸§
+	 *  @param[in]  datas			 å¸§
+	 *  @param[in]  correspondingIds datasä¸­æ¯ä¸€å¸§å¯¹åº”çš„å¸§å·
+	 *  @param[in]  initCB			 APIè¿”å›å‰ä¼šè°ƒç”¨initCBã€‚æ³¨æ„ï¼Œcreateä¼ å…¥çš„callBackä¸ä¼šè¢«è°ƒç”¨ã€‚
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@warning	dataå¿…é¡»å¸¦æ³•å‘ï¼Œå¦åˆ™å†…éƒ¨å°†ç»ˆæ­¢è¿ä½œ
+	 *	@warning	å¿…é¡»åœ¨add_frame(s)æ¥å£ä¹‹å‰è°ƒç”¨ã€‚å¯ä»¥ä¸è°ƒç”¨
+	 *	@ret		RetVal			 å¦‚æœè¿”å›çš„ä¸æ˜¯RetVal_OK,åˆ™å…¶ä»–å‡½æ•°å…¨éƒ¨å¤±æ•ˆï¼Œè¯·æ³¨æ„è¿™ä¸ªå‡½æ•°çš„è¿”å›å€¼
 	 */
 	virtual int init_frames(
 		const std::vector<const PointImage*>& datas,
 		const std::vector<int>& correspondingIds,
 		CallBackEx initCB) = 0;
 
-	/** Ìí¼ÓÖ¡µ½ºóÌ¨
-	 *  @param[in]  data			Ö¡
-	 *  @param[in]  correspondingId	data¶ÔÓ¦µÄÖ¡ºÅ£¬µÚ0Ö¡ËæÒâ£¬ÆäËüÖ¡±ØĞëÌá¹©ÕıÈ·µÄ¶ÔÓ¦Ö¡
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@warning	data±ØĞë´ø·¨Ïò£¬·ñÔòÄÚ²¿½«ÖÕÖ¹ÔË×÷
-	 *	@note		data¿ÉÒÔÃ»ÓĞÊı¾İµãÉõÖÁ¿ÉÒÔÊÇnullptr£¬ÏÖÔÚ²»»á³ö´í
+	/** æ·»åŠ å¸§åˆ°åå°
+	 *  @param[in]  data			å¸§
+	 *  @param[in]  correspondingId	dataå¯¹åº”çš„å¸§å·ï¼Œç¬¬0å¸§éšæ„ï¼Œå…¶å®ƒå¸§å¿…é¡»æä¾›æ­£ç¡®çš„å¯¹åº”å¸§
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@warning	dataå¿…é¡»å¸¦æ³•å‘ï¼Œå¦åˆ™å†…éƒ¨å°†ç»ˆæ­¢è¿ä½œ
+	 *	@note		dataå¯ä»¥æ²¡æœ‰æ•°æ®ç‚¹ç”šè‡³å¯ä»¥æ˜¯nullptrï¼Œç°åœ¨ä¸ä¼šå‡ºé”™
 	 *	@ret		RetVal
 	 */
 	virtual RetVal add_frame(
 		const PointImage* data,
 		int correspondingId) = 0;
 
-	/** Ìí¼ÓÖ¡µ½ºóÌ¨
-	 *  @param[in]  datas			 Ö¡
-	 *  @param[in]  correspondingIds datasÖĞÃ¿Ò»Ö¡¶ÔÓ¦µÄÖ¡ºÅ
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@warning	data±ØĞë´ø·¨Ïò£¬·ñÔòÄÚ²¿½«ÖÕÖ¹ÔË×÷
-	 *	@note		data¿ÉÒÔÃ»ÓĞÊı¾İµãÉõÖÁ¿ÉÒÔÊÇnullptr£¬ÏÖÔÚ²»»á³ö´í
+	/** æ·»åŠ å¸§åˆ°åå°
+	 *  @param[in]  datas			 å¸§
+	 *  @param[in]  correspondingIds datasä¸­æ¯ä¸€å¸§å¯¹åº”çš„å¸§å·
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@warning	dataå¿…é¡»å¸¦æ³•å‘ï¼Œå¦åˆ™å†…éƒ¨å°†ç»ˆæ­¢è¿ä½œ
+	 *	@note		dataå¯ä»¥æ²¡æœ‰æ•°æ®ç‚¹ç”šè‡³å¯ä»¥æ˜¯nullptrï¼Œç°åœ¨ä¸ä¼šå‡ºé”™
 	 *	@ret		RetVal
 	 */
 	virtual RetVal add_frames(
 		const std::vector<const PointImage*>& datas,
 		const std::vector<int>& correspondingIds) = 0;
 
-	/** ¸üĞÂÖ¡Êı¾İ
-	 *  @param[in]  frameId			 Ö¡id
-	 *  @param[in]  datas			 ĞÂµÄÊı¾İÖ¡
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@warning	data±ØĞë´ø·¨Ïò£¬·ñÔòÄÚ²¿½«ÖÕÖ¹ÔË×÷
-	 *	@note		data¿ÉÒÔÃ»ÓĞÊı¾İµãÉõÖÁ¿ÉÒÔÊÇnullptr£¬ÕâÁ½¸ö¶¼±íÊ¾É¾³ı
+	/** æ›´æ–°å¸§æ•°æ®
+	 *  @param[in]  frameId			 å¸§id
+	 *  @param[in]  datas			 æ–°çš„æ•°æ®å¸§
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@warning	dataå¿…é¡»å¸¦æ³•å‘ï¼Œå¦åˆ™å†…éƒ¨å°†ç»ˆæ­¢è¿ä½œ
+	 *	@note		dataå¯ä»¥æ²¡æœ‰æ•°æ®ç‚¹ç”šè‡³å¯ä»¥æ˜¯nullptrï¼Œè¿™ä¸¤ä¸ªéƒ½è¡¨ç¤ºåˆ é™¤
 	 *	@ret		RetVal
 	 */
 	virtual RetVal update_frame(
@@ -170,63 +170,63 @@ public:
 		const PointImage* data) = 0;
 
 	/**
-	 *  @param[in]  rts				Í¨ÖªºóÌ¨Ê¹ÓÃÕâĞ©rt¸üĞÂÁËÇ°Ì¨Êı¾İ
-	 *  @param[in]  idDel			Í¨ÖªºóÌ¨Ê¹ÓÃÕâĞ©flag¸üĞÂÁËÇ°Ì¨Êı¾İ
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@note		¸üĞÂÊı¾İºóµ÷ÓÃ£¬Ö®ºóÒ»¶¨´ÎÊı(leastUpdateThre)ÄÚ²»ÔÙÌáÊ¾¸üĞÂ
+	 *  @param[in]  rts				é€šçŸ¥åå°ä½¿ç”¨è¿™äº›rtæ›´æ–°äº†å‰å°æ•°æ®
+	 *  @param[in]  idDel			é€šçŸ¥åå°ä½¿ç”¨è¿™äº›flagæ›´æ–°äº†å‰å°æ•°æ®
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@note		æ›´æ–°æ•°æ®åè°ƒç”¨ï¼Œä¹‹åä¸€å®šæ¬¡æ•°(leastUpdateThre)å†…ä¸å†æç¤ºæ›´æ–°
 	 */
 	virtual void done_update(const std::vector<RigidMatrix>& rts, const std::vector<bool>& isDel) = 0;
 
-	/** ¸üĞÂÖ¡Êı¾İ
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@note		·µ»ØĞèÒª¸üĞÂ¡£Ã¿´Îµ÷ÓÃºó£¬ÄÚ²¿»áÖØĞÂÖÃÎªfalse
+	/** æ›´æ–°å¸§æ•°æ®
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@note		è¿”å›éœ€è¦æ›´æ–°ã€‚æ¯æ¬¡è°ƒç”¨åï¼Œå†…éƒ¨ä¼šé‡æ–°ç½®ä¸ºfalse
 	 */
 	virtual bool need_update() = 0;
 
-	/** ÊÇ·ñ¿ÉÓÃ
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@note		¹ı³ÌÖĞ£¬Èç¹ûÌí¼ÓÁË·Ç·¨µÄÊı¾İ£¬Ôòis_alive»á·µ»Øfalse£¬ºóÌ¨Í£Ö¹ÔËĞĞ¡£·¢²¼Ç°Ó¦ĞŞ¸´ÈÎºÎ³öÏÖfalseµÄÇé¿ö
+	/** æ˜¯å¦å¯ç”¨
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@note		è¿‡ç¨‹ä¸­ï¼Œå¦‚æœæ·»åŠ äº†éæ³•çš„æ•°æ®ï¼Œåˆ™is_aliveä¼šè¿”å›falseï¼Œåå°åœæ­¢è¿è¡Œã€‚å‘å¸ƒå‰åº”ä¿®å¤ä»»ä½•å‡ºç°falseçš„æƒ…å†µ
 	 *	@ret		boool
 	 */
 	virtual bool is_alive() = 0;
 
-	/** Í£Ö¹ºóÌ¨ÔËĞĞ
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@note		Îö¹¹Ê±£¬×Ô¶¯µ÷ÓÃ
+	/** åœæ­¢åå°è¿è¡Œ
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@note		ææ„æ—¶ï¼Œè‡ªåŠ¨è°ƒç”¨
 	 */
 	virtual void stop() = 0;
 
-	/** »ñÈ¡keyframe
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@note		±ØĞëÔÚstopÖ®ºóµ÷ÓÃ
-	 *	@ret		ËùÓĞkeyframeµÄid
+	/** è·å–keyframe
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@note		å¿…é¡»åœ¨stopä¹‹åè°ƒç”¨
+	 *	@ret		æ‰€æœ‰keyframeçš„id
 	 */
 	virtual std::vector<int> key_frames() = 0;
 
-	/** ÄÚ²¿Ê¹ÓÃ£¡»ñÈ¡ºóÌ¨µ¥Ö¡Êı¾İ
-	 *  @param[out]	images			µ¥Ö¡Êı¾İ¡£Ö»ÄÜÉèÖÃflag£¬²»ÄÜsqueeze£¡
-	 *  @param[in]	imageInfo		¹Ø¼üÖ¡ĞÅÏ¢µÈ¡£rt²»ÄÜÊ¹ÓÃ£¬¶¼ÊÇµ¥Î»¾ØÕó
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@note		Ä¿Ç°Ö»ÄÜÔÚcall_backÀï»ñÈ¡¡£·ñÔò·µ»Øfalse
-	 *	@warning	images»áÓÉnullptr¡£²»ÒªdeleteÕâÀïÃæµÄÖ¸Õë
+	/** å†…éƒ¨ä½¿ç”¨ï¼è·å–åå°å•å¸§æ•°æ®
+	 *  @param[out]	images			å•å¸§æ•°æ®ã€‚åªèƒ½è®¾ç½®flagï¼Œä¸èƒ½squeezeï¼
+	 *  @param[in]	imageInfo		å…³é”®å¸§ä¿¡æ¯ç­‰ã€‚rtä¸èƒ½ä½¿ç”¨ï¼Œéƒ½æ˜¯å•ä½çŸ©é˜µ
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@note		ç›®å‰åªèƒ½åœ¨call_backé‡Œè·å–ã€‚å¦åˆ™è¿”å›false
+	 *	@warning	imagesä¼šç”±nullptrã€‚ä¸è¦deleteè¿™é‡Œé¢çš„æŒ‡é’ˆ
 	 */
 	virtual bool get_interal_frames(
 		std::vector<RangeImage*>& images,
 		std::vector<FrameInfo_t>& imageInfo) = 0;
 
-	// ´´½¨ÊµÀı
-	//*@thread		ÎŞÏß³Ì°²È«
+	// åˆ›å»ºå®ä¾‹
+	//*@thread		æ— çº¿ç¨‹å®‰å…¨
 	static Instance create(CallBackEx callBack, Version_e version, Option opt);
 	static Instance create(CallBack callBack, Version_e version, Option opt) { return nullptr; };
 
-	/** @brief		´´½¨ÊµÀı
-	 *  @param[in]	callBack		»Øµ÷Í¨Öªº¯Êı
-	 *  @param[in]	version			¹Ì¶¨ÊäÈëKeyframeDentalVersion
-	 *  @param[in]	opt				²ÎÊı
-	 *  @param[in]	fixFrames		ÒÑ¾­É¨Ãè³öÀ´µÄ¹Ì¶¨Ö¡
-	 *  @thread		ÎŞÏß³Ì°²È«
-	 *	@ret		Instance		·µ»ØÉ¨ÃèÊµÀı
-	 *	@note		fixFramesÖĞµÄÖ¡²»»áÕ¼ÓÃid£¬ºóĞøInstance¡£³ÉÔ±º¯Êı»¹ÊÇ´Ó0¿ªÊ¼
+	/** @brief		åˆ›å»ºå®ä¾‹
+	 *  @param[in]	callBack		å›è°ƒé€šçŸ¥å‡½æ•°
+	 *  @param[in]	version			å›ºå®šè¾“å…¥KeyframeDentalVersion
+	 *  @param[in]	opt				å‚æ•°
+	 *  @param[in]	fixFrames		å·²ç»æ‰«æå‡ºæ¥çš„å›ºå®šå¸§
+	 *  @thread		æ— çº¿ç¨‹å®‰å…¨
+	 *	@ret		Instance		è¿”å›æ‰«æå®ä¾‹
+	 *	@note		fixFramesä¸­çš„å¸§ä¸ä¼šå ç”¨idï¼Œåç»­Instanceã€‚æˆå‘˜å‡½æ•°è¿˜æ˜¯ä»0å¼€å§‹
 	 */
 	static Instance create(CallBackEx callBack, Version_e version, Option opt, const std::vector<const RangeImage*>& fixFrames);
 

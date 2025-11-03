@@ -1,13 +1,13 @@
-#pragma once
+ï»¿#pragma once
 #include <cstdint>
-///Ëã·¨½Ó¿ÚµÄ·µ»ØÖµ
+///ç®—æ³•æ¥å£çš„è¿”å›å€¼
 enum RetVal : uint32_t {
-	RetVal_OK = 0				///< Ö´ĞĞÕıÈ·
-	, RetVal_FINISHED			///< Ö´ĞĞÍê³É£¬µ«ÎŞ²Ù×÷
-	, RetVal_ILLEGAL_INPUT		///< ÊäÈë·Ç·¨
-	, RetVal_RUNNING_ERROR		///< ÔËĞĞÊ±±¨´í
-	, RetVal_FATAL_ERROR		///< Ö´ĞĞ·¢ÉúÑÏÖØ´íÎó£¬²»½¨Òé¼ÌĞøµ÷ÓÃ
-	, RetVal_CANCELLED          ///< ±»Íâ²¿Ç¿ÖÆ½áÊø
-	, RetVal_NOT_ENOUGH_MEMORY	///< ÄÚ´æ²»×ã
+	RetVal_OK = 0				///< æ‰§è¡Œæ­£ç¡®
+	, RetVal_FINISHED			///< æ‰§è¡Œå®Œæˆï¼Œä½†æ— æ“ä½œ
+	, RetVal_ILLEGAL_INPUT		///< è¾“å…¥éæ³•
+	, RetVal_RUNNING_ERROR		///< è¿è¡Œæ—¶æŠ¥é”™
+	, RetVal_FATAL_ERROR		///< æ‰§è¡Œå‘ç”Ÿä¸¥é‡é”™è¯¯ï¼Œä¸å»ºè®®ç»§ç»­è°ƒç”¨
+	, RetVal_CANCELLED          ///< è¢«å¤–éƒ¨å¼ºåˆ¶ç»“æŸ
+	, RetVal_NOT_ENOUGH_MEMORY	///< å†…å­˜ä¸è¶³
 	, RetVal_MULTIPLY_REGIONS
 };

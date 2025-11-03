@@ -40,6 +40,12 @@
     <Filter Include="头文件\Utils\Base">
       <UniqueIdentifier>{addd9c19-d438-4d3f-8c96-20abec6baf23}</UniqueIdentifier>
     </Filter>
+    <Filter Include="头文件\Data\Octree">
+      <UniqueIdentifier>{3104dc6c-a9be-41bd-ad49-e6cd4f34d69f}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="源文件\Data\Octree">
+      <UniqueIdentifier>{6d9b141c-68c9-4296-acef-38156dec8647}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp">
@@ -96,7 +102,34 @@
     <ClCompile Include="RealtimeRegistWorker.cpp">
       <Filter>源文件\Worker</Filter>
     </ClCompile>
-    <ClCompile Include="ContinuousRegistration.cpp">
+    <ClCompile Include="MiddelTree.cpp">
+      <Filter>源文件\Data\Octree</Filter>
+    </ClCompile>
+    <ClCompile Include="LeafTSDFTeeth.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="CloudForParallel.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="RawDataQueue.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="TopTree.cpp">
+      <Filter>源文件\Data\Octree</Filter>
+    </ClCompile>
+    <ClCompile Include="TeethSlam.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="ParticalTrack.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="IcpBaseOnCam.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="getIcpMat.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
+    <ClCompile Include="Count_one_particle_tbb.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
   </ItemGroup>
@@ -202,6 +235,102 @@
     </ClInclude>
     <ClInclude Include="RetVal.h">
       <Filter>头文件\Utils\Base</Filter>
+    </ClInclude>
+    <ClInclude Include="TeethSlam.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="MiddleTree.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="leafPool.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionparallelInputDataTeeth.hpp">
+      <Filter>头文件\Data</Filter>
+    </ClInclude>
+    <ClInclude Include="Volume.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionTsdf.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Octree.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="LeafTSDFTeeth.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="SynchronizedQueue.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionAttach.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="CloudForParallel.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="RawDataQueue.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Leaf.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="ColorFusionPar.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="ColorFusionParAll.h">
+      <Filter>头文件\Param</Filter>
+    </ClInclude>
+    <ClInclude Include="BottomTreeCoordShiftAndLeafShift.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="BottomTreeCoordShiftAndLeafShift8leaf.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayCastCloud.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayDelete.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="MiddleNodeNeighbors.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayCastNormal.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="RayCastPoint.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="TopTree.h">
+      <Filter>头文件\Data\Octree</Filter>
+    </ClInclude>
+    <ClInclude Include="ColorFusionParam.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="MtBuffer.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ParticleTrack.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="IcpBaseOnCam.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="tbb_include_helper.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="RealtimeMarchingCubes.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="getIcpMat.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Count_one_particle_tbb.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="MCDataDefines.h">
+      <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

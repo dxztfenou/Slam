@@ -100,17 +100,17 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>_DEBUG;_CONSOLE;_USE_MATH_DEFINES;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\ExternalLib\AiditeSlam\opencv453\include;D:\ExternalLib\AiditeSlam\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <DisableSpecificWarnings>4819;4267</DisableSpecificWarnings>
+      <AdditionalIncludeDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\include;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\include;D:\ExternalLib\AiditeSlam\opencv453\include;D:\ExternalLib\AiditeSlam\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <DisableSpecificWarnings>4819;4267;4244;4305</DisableSpecificWarnings>
       <LanguageStandard>stdcpp17</LanguageStandard>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>D:\ExternalLib\AiditeSlam\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
-      <AdditionalDependencies>opencv_world453d.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalLibraryDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\lib;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\lib\intel64\vc14;D:\ExternalLib\AiditeSlam\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opencv_world453d.lib;tbb_debug.lib;tbb12_debug.lib;tbbbind_debug.lib;tbbbind_2_0_debug.lib;tbbbind_2_5_debug.lib;tbbmalloc_debug.lib;tbbmalloc_proxy_debug.lib;OpenMeshCored.lib;OpenMeshToolsd.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -131,8 +131,9 @@
     <ClCompile Include="AddFrameWorker.cpp" />
     <ClCompile Include="CameraInParam.cpp" />
     <ClCompile Include="Cloud.cpp" />
+    <ClCompile Include="CloudForParallel.cpp" />
     <ClCompile Include="CommonParameter.cpp" />
-    <ClCompile Include="ContinuousRegistration.cpp" />
+    <ClCompile Include="Count_one_particle_tbb.cpp" />
     <ClCompile Include="FusionAlgoManagerTeeth.cpp" />
     <ClCompile Include="FusionDataTeeth.cpp" />
     <ClCompile Include="FusionParameter.cpp" />
@@ -141,37 +142,72 @@
     </ClCompile>
     <ClCompile Include="FusionTrackInterface.cpp" />
     <ClCompile Include="FusionTrackWorker.cpp" />
+    <ClCompile Include="getIcpMat.cpp" />
+    <ClCompile Include="IcpBaseOnCam.cpp" />
+    <ClCompile Include="LeafTSDFTeeth.cpp" />
     <ClCompile Include="LoadDataTeeth.cpp" />
     <ClCompile Include="main.cpp" />
+    <ClCompile Include="MiddelTree.cpp" />
+    <ClCompile Include="ParticalTrack.cpp" />
     <ClCompile Include="PoseFusionWorker.cpp" />
     <ClCompile Include="RangeImageHalf.cpp" />
+    <ClCompile Include="RawDataQueue.cpp" />
     <ClCompile Include="RealtimeRegistWorker.cpp" />
     <ClCompile Include="ReturnDataRebuildTeeth.cpp" />
     <ClCompile Include="RigidMatrix.cpp" />
+    <ClCompile Include="TeethSlam.cpp" />
+    <ClCompile Include="TopTree.cpp" />
     <ClCompile Include="TrackParameter.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="AddFrameData.h" />
     <ClInclude Include="AddFrameWorker.h" />
+    <ClInclude Include="BottomTreeCoordShiftAndLeafShift.h" />
+    <ClInclude Include="BottomTreeCoordShiftAndLeafShift8leaf.h" />
     <ClInclude Include="CameraInParam.h" />
     <ClInclude Include="Cloud.h" />
+    <ClInclude Include="CloudForParallel.h" />
     <ClInclude Include="CloudWithWeight.hpp" />
+    <ClInclude Include="ColorFusionPar.h" />
+    <ClInclude Include="ColorFusionParAll.h" />
+    <ClInclude Include="ColorFusionParam.h" />
     <ClInclude Include="CommonParameter.h" />
     <ClInclude Include="ContinuousRegistration.h" />
+    <ClInclude Include="Count_one_particle_tbb.h" />
     <ClInclude Include="DeleteIslandPar.h" />
     <ClInclude Include="FusionAlgoManagerTeeth.h" />
+    <ClInclude Include="FusionAttach.h" />
     <ClInclude Include="FusionData.h" />
     <ClInclude Include="FusionDataTeeth.h" />
+    <ClInclude Include="FusionparallelInputDataTeeth.hpp" />
     <ClInclude Include="FusionParameter.h" />
     <ClInclude Include="FusionParIScan.h">
       <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">false</ExcludedFromBuild>
     </ClInclude>
     <ClInclude Include="FusionTrackInterface.h" />
     <ClInclude Include="FusionTrackWorker.h" />
+    <ClInclude Include="FusionTsdf.h" />
+    <ClInclude Include="getIcpMat.h" />
+    <ClInclude Include="IcpBaseOnCam.h" />
+    <ClInclude Include="Leaf.h" />
+    <ClInclude Include="leafPool.h" />
+    <ClInclude Include="LeafTSDFTeeth.h" />
     <ClInclude Include="LoadDataTeeth.h" />
+    <ClInclude Include="MCDataDefines.h" />
+    <ClInclude Include="MiddleNodeNeighbors.h" />
+    <ClInclude Include="MiddleTree.h" />
+    <ClInclude Include="MtBuffer.h" />
+    <ClInclude Include="Octree.h" />
+    <ClInclude Include="ParticleTrack.h" />
     <ClInclude Include="PointImage.hpp" />
     <ClInclude Include="PoseFusionWorker.h" />
     <ClInclude Include="RangeImageHalf.h" />
+    <ClInclude Include="RawDataQueue.h" />
+    <ClInclude Include="RayCastCloud.h" />
+    <ClInclude Include="RayCastNormal.h" />
+    <ClInclude Include="RayCastPoint.h" />
+    <ClInclude Include="RayDelete.h" />
+    <ClInclude Include="RealtimeMarchingCubes.h" />
     <ClInclude Include="RealtimeRegistPar.h" />
     <ClInclude Include="RealtimeRegistWorker.h" />
     <ClInclude Include="RebuildData.h" />
@@ -186,7 +222,12 @@
     <ClInclude Include="ScanResultDataTeeth.h" />
     <ClInclude Include="Semaphore.hpp" />
     <ClInclude Include="SlamBuffer.h" />
+    <ClInclude Include="SynchronizedQueue.h" />
+    <ClInclude Include="tbb_include_helper.hpp" />
+    <ClInclude Include="TeethSlam.h" />
+    <ClInclude Include="TopTree.h" />
     <ClInclude Include="TrackParameter.h" />
+    <ClInclude Include="Volume.hpp" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
