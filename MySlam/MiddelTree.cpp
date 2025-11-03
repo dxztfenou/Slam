@@ -208,4 +208,3 @@ void MiddleTree::clear() {
     index.clear();
     treeCountatomic = 0;
 }
-

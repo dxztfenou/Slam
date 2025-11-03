@@ -3,7 +3,7 @@
 #include "LoadDataTeeth.h"
 #include "ScanData.h"
 #include "RealtimeRegistWorker.h"
-#include "Semaphore.hpp"
+#include "Semaphore.h"
 #include <mutex>
 
 class FusionAlgoManagerTeeth;

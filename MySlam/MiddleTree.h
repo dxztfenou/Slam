@@ -4,7 +4,7 @@
 #include <string>
 #include <fstream>
 
-#include "leafPool.h"
+#include "leafPool.hpp"
 
 class MiddleTree
 {

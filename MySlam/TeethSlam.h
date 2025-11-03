@@ -1,7 +1,7 @@
 ﻿#pragma once
-#include "SlamBuffer.h"
-#include "SynchronizedQueue.h"
-#include "PointImage.hpp"
+#include "SlamBuffer.hpp"
+#include "SynchronizedQueue.hpp"
+#include "PointImage.h"
 #include "RetVal.h"
 #include "ScanData.h"
 #include "ReturnDataRebuildTeeth.h"
@@ -14,9 +14,9 @@
 #include "TrackParameter.h"
 #include "FusionParameter.h"
 #include "MiddleTree.h"
-#include "FusionTsdf.h"
+#include "FusionTsdf.hpp"
 #include "FusionparallelInputDataTeeth.hpp"
-#include "Volume.hpp"
+#include "Volume.h"
 #include "RawDataQueue.h"
 #include "MtBuffer.h"
 #include <functional>

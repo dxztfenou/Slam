@@ -43,7 +43,7 @@ public:
 	///<获取已经开辟叶子节点的个数
 	uint64_t get_leaf_Num_alloc();
 
-	void strat_resize_thread();
+	void start_resize_thread();
 
 	//<get_LeafNode 不因缓存不足申请内存
 	LeafNode& get_LeafNode(uint64_t i);
@@ -200,6 +200,7 @@ LeafNode& leafPool<LeafNode>::operator[](uint64_t i) const
 template <class LeafNode>
 LeafNode& leafPool<LeafNode>::operator[](uint64_t i)
 {
+	start_resize_thread();
 	// 1. 将 this 转为 const 指针，调用 const 版本 operator[]
 	// 2. 用 const_cast 移除返回值的 const 限定（仅非 const 对象调用，安全）
 	return const_cast<LeafNode&>(
@@ -383,7 +384,7 @@ void leafPool<LeafNode>::resize(uint64_t new_size) const
 }
 
 template <class LeafNode>
-void leafPool<LeafNode>::strat_resize_thread()
+void leafPool<LeafNode>::start_resize_thread()
 {
 	if (_resizeThread != nullptr)
 		return;

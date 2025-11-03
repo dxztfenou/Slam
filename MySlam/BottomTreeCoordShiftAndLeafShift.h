@@ -6,6 +6,8 @@
 struct BottomTreeCoordShiftAndLeafShift
 {
 public:
+	BottomTreeCoordShiftAndLeafShift() {};
+
 	void ini(int T, float ptDis)
 	{
 		int lenght = T;

@@ -1,7 +1,7 @@
 ﻿#pragma once
 #include "ReturnDataRebuild.h"
-#include "PointImage.hpp"
-#include "CloudWithWeight.hpp"
+#include "PointImage.h"
+#include "CloudWithWeight.h"
 
 #include <vector>
 

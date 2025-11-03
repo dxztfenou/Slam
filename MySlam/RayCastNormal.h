@@ -1,6 +1,6 @@
 ﻿#pragma once
-#include "FusionAttach.h"
-#include "PointImage.hpp"
+#include "FusionAttach.hpp"
+#include "PointImage.h"
 #include <vector>
 #include <tbb/blocked_range.h>
 

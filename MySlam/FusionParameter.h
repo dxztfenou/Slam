@@ -9,7 +9,7 @@ class FusionParameter
 public:
     FusionParameter();
     void set_default_parameter(bool b = true);
-    std::ostream& Print(std::ostream&)const;
+    std::ostream& Print(std::ostream&) const;
 
 public:
     int                 treeDepth;                  //<构建融合树的深度

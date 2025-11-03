@@ -4,7 +4,7 @@
 #include "TrackParameter.h"
 #include "FusionParameter.h"
 
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include "RigidMatrix.h"
 #include "RangeImageHalf.h"
 #include "RetVal.h"

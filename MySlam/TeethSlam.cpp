@@ -976,7 +976,6 @@ RetVal TeethSLAM::raycast(const PointImage& guideFrame, const RigidMatrix& viewP
 				float tsdfPre(0);
 
 				float weight(0);
-#define GET_WEIGHT(t0,w0,t1,w1) weight = (w0*std::fabs(t1) + w1*std::fabs(t0))/(std::fabs(t0) + std::fabs(t1));
 
 				//在空间中顺序查找，直到该光线和距离场相交得到一个点
 				for (; timeBegin <= timeEnd; timeBegin += timestep)
@@ -1464,13 +1463,13 @@ void TeethSLAM::fusion(ptrScanData currFrame, const RigidMatrix& rtToglobalPos,
 		{
 			//range锁定模式下单帧点的过滤
 			get_select_pos_range(oneFrameCopy, rtToglobalPos);
-			*retFusionData->get_outOfScanRangeId() = _deletePointId;	//返回单帧中被删除的点
+			retFusionData->get_outOfScanRangeId() = _deletePointId;	//返回单帧中被删除的点
 		}
 		if (_isLockVolume)
 		{
 			//volume锁定模式下单帧点过滤
 			get_select_pos_volume(oneFrameCopy, rtToglobalPos); ////临时修改 seeorigin
-			*retFusionData->get_outOfScanRangeId() = _deletePointId;	//返回单帧中被删除的点
+			retFusionData->get_outOfScanRangeId() = _deletePointId;	//返回单帧中被删除的点
 		}
 		if (_isRangeScan)
 		{
@@ -1481,7 +1480,7 @@ void TeethSLAM::fusion(ptrScanData currFrame, const RigidMatrix& rtToglobalPos,
 			}
 			//rangeScan 范围扫描模式下单帧点的过滤
 			get_select_pos_scan_Range(oneFrameCopy, rtToglobalPos);
-			*retFusionData->get_outOfScanRangeId() = _deletePointId;	//返回单帧中被删除的点
+			retFusionData->get_outOfScanRangeId() = _deletePointId;	//返回单帧中被删除的点
 		}
 
 		//替代de_integrate;先把杂点删除，再用剩余的点参与融合

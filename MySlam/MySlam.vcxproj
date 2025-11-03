@@ -167,7 +167,7 @@
     <ClInclude Include="CameraInParam.h" />
     <ClInclude Include="Cloud.h" />
     <ClInclude Include="CloudForParallel.h" />
-    <ClInclude Include="CloudWithWeight.hpp" />
+    <ClInclude Include="CloudWithWeight.h" />
     <ClInclude Include="ColorFusionPar.h" />
     <ClInclude Include="ColorFusionParAll.h" />
     <ClInclude Include="ColorFusionParam.h" />
@@ -176,7 +176,7 @@
     <ClInclude Include="Count_one_particle_tbb.h" />
     <ClInclude Include="DeleteIslandPar.h" />
     <ClInclude Include="FusionAlgoManagerTeeth.h" />
-    <ClInclude Include="FusionAttach.h" />
+    <ClInclude Include="FusionAttach.hpp" />
     <ClInclude Include="FusionData.h" />
     <ClInclude Include="FusionDataTeeth.h" />
     <ClInclude Include="FusionparallelInputDataTeeth.hpp" />
@@ -186,20 +186,20 @@
     </ClInclude>
     <ClInclude Include="FusionTrackInterface.h" />
     <ClInclude Include="FusionTrackWorker.h" />
-    <ClInclude Include="FusionTsdf.h" />
+    <ClInclude Include="FusionTsdf.hpp" />
     <ClInclude Include="getIcpMat.h" />
     <ClInclude Include="IcpBaseOnCam.h" />
-    <ClInclude Include="Leaf.h" />
-    <ClInclude Include="leafPool.h" />
+    <ClInclude Include="Leaf.hpp" />
+    <ClInclude Include="leafPool.hpp" />
     <ClInclude Include="LeafTSDFTeeth.h" />
     <ClInclude Include="LoadDataTeeth.h" />
     <ClInclude Include="MCDataDefines.h" />
     <ClInclude Include="MiddleNodeNeighbors.h" />
     <ClInclude Include="MiddleTree.h" />
     <ClInclude Include="MtBuffer.h" />
-    <ClInclude Include="Octree.h" />
+    <ClInclude Include="Octree.hpp" />
     <ClInclude Include="ParticleTrack.h" />
-    <ClInclude Include="PointImage.hpp" />
+    <ClInclude Include="PointImage.h" />
     <ClInclude Include="PoseFusionWorker.h" />
     <ClInclude Include="RangeImageHalf.h" />
     <ClInclude Include="RawDataQueue.h" />
@@ -220,14 +220,14 @@
     <ClInclude Include="ScanData.h" />
     <ClInclude Include="ScanResultData.h" />
     <ClInclude Include="ScanResultDataTeeth.h" />
-    <ClInclude Include="Semaphore.hpp" />
-    <ClInclude Include="SlamBuffer.h" />
-    <ClInclude Include="SynchronizedQueue.h" />
+    <ClInclude Include="Semaphore.h" />
+    <ClInclude Include="SlamBuffer.hpp" />
+    <ClInclude Include="SynchronizedQueue.hpp" />
     <ClInclude Include="tbb_include_helper.hpp" />
     <ClInclude Include="TeethSlam.h" />
     <ClInclude Include="TopTree.h" />
     <ClInclude Include="TrackParameter.h" />
-    <ClInclude Include="Volume.hpp" />
+    <ClInclude Include="Volume.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "Octree.h"
+#include "Octree.hpp"
 #include "MCDataDefines.h"
 #include <Eigen/Core>
 #include <OpenMesh/Core/IO/MeshIO.hh>

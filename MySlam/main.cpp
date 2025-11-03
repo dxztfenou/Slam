@@ -1,6 +1,6 @@
 ﻿#include "FusionParIScan.h"
 #include "FusionAlgoManagerTeeth.h"
-#include "CloudWithWeight.hpp"
+#include "CloudWithWeight.h"
 #include "ReturnDataRebuildTeeth.h"
 #include "FusionDataTeeth.h"
 #include "ReturnDataFusionTeeth.h"

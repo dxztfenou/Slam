@@ -1,11 +1,11 @@
 ﻿#pragma once
 #include "RetVal.h"
-#include "Octree.h"
-#include "Leaf.h"
+#include "Octree.hpp"
+#include "Leaf.hpp"
 #include "CloudForParallel.h"
 #include "BottomTreeCoordShiftAndLeafShift8leaf.h"
 #include "MiddleNodeNeighbors.h"
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include "RigidMatrix.h"
 #include <Eigen/Core>
 #include <tbb/concurrent_vector.h>
@@ -13,10 +13,17 @@
 #include <thread>
 #include <iostream>
 
-#define GET_WEIGHT(t0,w0,t1,w1) weight = (w0*std::fabs(t1) + w1*std::fabs(t0))/(std::fabs(t0) + std::fabs(t1));
+#define GET_WEIGHT(t0,w0,t1,w1) weight = (w0 * std::fabs(t1) + w1 * std::fabs(t0)) / (std::fabs(t0) + std::fabs(t1));
 
-#define GET_LEAF_INFO(l)	if(l){leafVector.push_back(l->get_tsdf()); leafWeight.push_back(l->get_weight()); isLock |= l->get_isLock();}\
-							else{leafVector.push_back(0); leafWeight.push_back(0);}
+#define GET_LEAF_INFO(l) \
+    if (l) { \
+        leafVector.push_back(l->get_tsdf()); \
+        leafWeight.push_back(l->get_weight()); \
+        isLock |= l->get_isLock(); \
+    } else { \
+        leafVector.push_back(0); \
+        leafWeight.push_back(0); \
+    }
 
 template<class LeafData> class RayDelete;
 template<class LeafData> class RayCastNormal;

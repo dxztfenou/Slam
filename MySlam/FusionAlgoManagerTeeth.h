@@ -11,6 +11,7 @@
 #include <Eigen/Core>
 #include <vector>
 #include <mutex>
+
 typedef void* pfusiontrack;
 typedef std::function<void(ptrScanData InputData)> SCAN_SUCCESS_CALLBACK;
 typedef std::function<void(ptrScanData InputData)> SCAN_FAIL_CALLBACK;
@@ -114,6 +115,6 @@ private:
     unsigned int _groupId;
 
     bool _isIni;
-    pfusiontrack _pFusionTrack;//扫描跟踪融合句柄    
+    pfusiontrack _pFusionTrack;//扫描跟踪融合句柄
     std::mutex _mtxForReq;//外部请求改变状态的接口锁
 };

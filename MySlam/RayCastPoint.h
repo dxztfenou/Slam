@@ -1,8 +1,8 @@
 #pragma once
-#include "Octree.h"
-#include "PointImage.hpp"
+#include "Octree.hpp"
+#include "PointImage.h"
 #include "RigidMatrix.h"
-#include "FusionAttach.h"
+#include "FusionAttach.hpp"
 #include "Eigen/Core"
 #include "vector"
 template<class LeafData>
