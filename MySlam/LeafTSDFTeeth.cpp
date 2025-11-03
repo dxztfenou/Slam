@@ -24,6 +24,10 @@ LeafTSDFTeeth::CubeInfo& LeafTSDFTeeth::CubeInfo::operator=(const CubeInfo& from
 	return *this;
 }
 
+bool LeafTSDFTeeth::_isNonRigid = false; // 必须初始化（可以是默认值）
+leafPool<LeafTSDFTeeth::CubeInfo> LeafTSDFTeeth::_cubeInfoPool;
+std::atomic<int> LeafTSDFTeeth::_cubeInfoCounter{ 0 };
+
 LeafTSDFTeeth::LeafTSDFTeeth()
 {
 	_scanTime = 0;

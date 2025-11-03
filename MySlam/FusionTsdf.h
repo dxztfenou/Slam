@@ -274,7 +274,7 @@ inline bool FusionTsdf<T>::get_shift(const Cloud& oneFrame, const RigidMatrix& r
 template<class T>
 inline void FusionTsdf<T>::tree_output(const std::string& str, const int& isCompact)
 {
-	_octreeObject.outPut_all_leaf(str, isCompact);
+	_octreeObject.output_all_leaf(str, isCompact);
 }
 
 template<class T>

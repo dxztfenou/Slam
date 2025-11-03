@@ -122,14 +122,15 @@ private:
 		char flag_c[4];
 	};
 
-private:
+public:
 	static bool _isNonRigid;					///<是否是非刚体融合
-	static leafPool<struct CubeInfo> _cubeInfoPool;		///<Mc算法三角面片ID 对每个体块来说最多五个
+	static leafPool<CubeInfo> _cubeInfoPool;		///<Mc算法三角面片ID 对每个体块来说最多五个
 	static std::atomic<int> _cubeInfoCounter;						///<_cubeInfo已使用的数量
 
+private:
 	tbb::spin_mutex		_forPara;				///<并行时锁  //<next lock开销挺大的，可以考虑测试以结点并行优化
 
-	struct CubeInfo* _cubeInfo;				///<每个体块点上临近的三个交点ID
+	CubeInfo* _cubeInfo;				///<每个体块点上临近的三个交点ID
 
 	LeafFlag			_leafFlag;				///<叶子上的flag
 	Eigen::Matrix<unsigned char, 3, 1>		_color;					///<代表了这个体块的颜色

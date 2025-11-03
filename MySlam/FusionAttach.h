@@ -2,10 +2,10 @@
 #include "RetVal.h"
 #include "Octree.h"
 #include "Leaf.h"
-#include "RayCastCloud.h"
-#include "RayDelete.h"
-#include "RayCastNormal.h"
-#include "RayCastPoint.h"
+//#include "RayCastCloud.h"
+//#include "RayDelete.h"
+//#include "RayCastNormal.h"
+//#include "RayCastPoint.h"
 #include "CloudForParallel.h"
 #include "BottomTreeCoordShiftAndLeafShift8leaf.h"
 #include "MiddleNodeNeighbors.h"
@@ -21,6 +21,11 @@
 
 #define GET_LEAF_INFO(l)	if(l){leafVector.push_back(l->get_tsdf()); leafWeight.push_back(l->get_weight()); isLock |= l->get_isLock();}\
 							else{leafVector.push_back(0); leafWeight.push_back(0);}
+
+template<class LeafData> class RayDelete;
+template<class LeafData> class RayCastNormal;
+template<class LeafData> class RayCastPoint;
+template<class LeafData> class RayCastCloud;
 
 template<class LeafData>
 class FusionAttach
@@ -955,7 +960,6 @@ RetVal FusionAttach<LeafData>::delete_noisy_through_rayCast(const Octree<LeafDat
         return RetVal_ILLEGAL_INPUT;
     }
     nearDepth -= 0.1;
-
     RayDelete<LeafData> text(octreeObject, viewPoint, guildFrameCopy, viewBox, deleteVolume, this, nearDepth);
     tbb::task_arena threadLimit(_codeNumSet);
     threadLimit.execute([&]
@@ -1309,13 +1313,14 @@ void FusionAttach<LeafData>::count_normal_cross_parallel(PointImage& resultFrame
         }
     }
     pointNum = vaildPointId.size();
+#if 0
     RayCastNormal<LeafData> text(resultFrame, this, vaildPointId, disThres);
     tbb::task_arena threadLimit(_codeNumSet);
     threadLimit.execute([&]
         {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, pointNum), text, tbb::auto_partitioner());
         });
-
+#endif
     //vector<int>vaildPointIdTemp;
     //vaildPointId.swap(vaildPointIdTemp);
 }
@@ -1829,7 +1834,6 @@ void FusionAttach<LeafData>::raycast_exactPoint_parallel(const Octree<LeafData>&
         }
         validIds.push_back(i);
     }
-
     RayCastPoint<LeafData> text(octreeObject, guildFrame, viewPoint, resultFrame, ifGuild, viewBox, this, validIds, guildDis);
     tbb::task_arena threadLimit(_codeNumSet);
 
