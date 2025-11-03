@@ -172,9 +172,9 @@ public:
 
     const AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
         const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront = true);
-#if 0
     void get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);
 
+#if 1
     RetVal switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
 
     RetVal fusion_frames_in_behind_volume(const std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);

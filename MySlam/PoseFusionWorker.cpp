@@ -3,6 +3,7 @@
 #include "FusionTrackInterface.h"
 #include "ReturnDataFusionTeeth.h"
 #include "ReturnDataRebuildTeeth.h"
+#include "RealtimeMarchingCubes.h"
 #include "RangeImageHalf.h"
 #include "RigidMatrix.h"
 #include <utility>

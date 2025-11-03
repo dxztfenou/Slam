@@ -3,6 +3,7 @@
 #include "TopTree.h"
 #include "MiddleNodeNeighbors.h"
 #include <Eigen/Core>
+#include <tbb/parallel_for.h>
 
 template<class LeafData>
 class Octree

@@ -642,6 +642,114 @@ const AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std::vector<float>*
 	return AdtMesh();
 }
 
+RetVal TeethSLAM::switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt,
+	const std::vector<unsigned char*>* colorImageSet, const int codeNum)
+{
+	size_t pointImageSize = pointImageSet.size();
+	RetVal ret = fusion_frames_in_behind_volume(pointImageSet, rt, colorImageSet, codeNum);
+	if (ret != RetVal_OK)
+		return ret;
+
+	if (!_volumeBehind->_rtRecord.size())
+		return RetVal_ILLEGAL_INPUT;///<如果到这一个阶段后场中的rt还是0，说明根本没有必要进行前后场切换，直接退掉就可以。
+
+	// Luo: Todo
+	//switch_volume_reset_ini_mutual_data();//清理共有的数据，次操作必须要在切换前后场指针之前执行。
+	//switch_volume_point();///<切换前后场指针。为快速完成切换场没有清理转为后场的场的数据，放在抽网格后完成。
+
+	_fusionAttach->reset_code_Num(codeNum);
+	_dataForTrack._referFrame.setZero();
+	RetVal result = _fusionAttach->raycast_teeth(_volumeFront->_pFusion->get_fusion_tree(), _theLastFrame, _volumeFront->_rtRecord.back(),
+		_dataForTrack._referFrame, true, _viewBox, _normalRange, _disThread, _rayCastDis);
+
+	if (result == RetVal_OK)
+		_dataForTrack._referFrame.to_ori_coor(); //防止_referFrame被clear导致崩溃
+
+	_dataForTrack._globalPos = _volumeFront->_rtRecord.back();
+	_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
+	_framePre = _theLastFrame;
+	_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
+
+	_fusionAttach->reset_code_Num(_codeNumSet);
+	_isSwitching = true; //跟踪线程只融合不抽取网格，先将changId暂存
+
+
+	return ret;
+}
+
+void TeethSLAM::get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag)
+{
+	return;
+}
+
+RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum)
+{
+	int pointImagesSize = pointImageSet.size();
+	///<在这个函数操作的时候已经默认后台场在场切换过程中被清理干净
+	if (pointImagesSize != rt.size())
+	{
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	if (!pointImagesSize)
+	{
+		return RetVal_OK;
+	}
+
+	///<这里不对场进行清空操作，是因为这个函数可能会被多次调用，为了在后续暂停的时候只有尽量少的帧数据需要重新融合
+	int rtSize = rt.size();
+	_volumeBehind->_rtRecord.reserve(_volumeBehind->_rtRecord.size() + rtSize);
+	for (int rtId = 0; rtId < rtSize; rtId++)
+	{
+		_volumeBehind->_rtRecord.push_back(rt[rtId]);
+	}
+	///<获取模型阶段
+	///<融合所有的帧，更新后场。
+
+	// Luo: Todo
+	//if (_volumeBehind->_pFusion->parallel_fusion_all_frame_run_with_texture(                                      //parallel_fusion_all_frame_run_with_texture这个函数需要添加
+	//	pointImageSet, rt, colorImageSet, _volumeBehind->_changeMTreeNodeIdTbb, codeNum, 2) != RetVal_OK)
+	//{
+	//	return RetVal_ILLEGAL_INPUT;
+	//}
+
+	_theLastFrame = *pointImageSet.back();
+	return RetVal_OK;
+}
+
+RetVal TeethSLAM::ini_volume_and_fusion_all_frame(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const int codeNum, int& timeCost, std::vector<unsigned char*>* colorImageSet)
+{
+	//设置后场的核数
+	_volumeBehind->reset_code_Num(codeNum);
+	///<在这个函数操作的时候已经默认后台场在场切换过程中被清理干净	
+	RetVal ret = fusion_frames_in_behind_volume(pointImageSet, rt, colorImageSet, codeNum);
+	if (ret != RetVal_OK) {
+		return ret;
+	}
+
+	///<先获取一部分的网格，免得所有的网格获取都在暂停时进行。影响使用体验
+	//这里实现一下抽网格代码块
+
+	//恢复后场并行核数
+	_volumeBehind->reset_code_Num(_codeNumSet);
+	return RetVal_OK;
+}
+
+RetVal TeethSLAM::delete_single_frame_through_distoIso(PointImage& oriData, const RigidMatrix& rtSet, const float disToIso, int sampleRate, bool isUseVolumeBehind)
+{
+	//待补全本函数
+	int pointNum = oriData.get_vn();
+	if (pointNum <= 0)
+	{
+		return RetVal_ILLEGAL_INPUT;
+	}
+	oriData.enable_vFlag();
+
+	//<网格的曲率属性
+	volumePointer volumePtr = isUseVolumeBehind ? _volumeBehind : _volumeFront;
+	return RetVal_OK;
+}
+
 void TeethSLAM::set_icpStableThresholdFeature(const float stableThreadhold)
 {
 	_icpStableThreadholdFeature = stableThreadhold;

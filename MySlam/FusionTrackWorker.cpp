@@ -176,7 +176,7 @@ bool FusionTrackWorker::set_fusionAlgo_pause(bool isPause)
     if (isPause) //暂停
         return (fusion_paralle_pause_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //别处需要封装一个fusion_paralle_pause_teeth
     else //开始
-        return (fusion_paralle_start_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //fusion_paralle_start_teeth，它们是和fusion_paralle_start_teeth配合的
+        return (fusion_paralle_pause_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //fusion_paralle_start_teeth，它们是和fusion_paralle_start_teeth配合的
 }
 
 bool FusionTrackWorker::release()
