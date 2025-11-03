@@ -21,7 +21,7 @@ protected:
 	FusionAttach<LeafData>* _FusionAttachPoint;
 	bool _ifGuild;
 	const Eigen::Vector2f* _viewBox;
-	const AdOctree::Octree<LeafData>* _ptree;
+	const Octree<LeafData>* _ptree;
 	const std::vector<int>* _vaildIds;
 	float _guildDis;
 };

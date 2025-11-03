@@ -146,7 +146,7 @@ leafPool<LeafNode>& leafPool<LeafNode>::operator= (const leafPool<LeafNode>& fro
 				_leafPool[blockId] = new LeafNode[_blockSize];
 				//LeafNode可能有指针成员，不能直接浅拷贝
 				//memcpy(&_leafPool[blockId][0], &from._leafPool[blockId][0], sizeof(LeafNode)*_blockSize);
-				for (int iter = 0; iter < _blockSize; ++iter)
+				for (unsigned int iter = 0; iter < _blockSize; ++iter)
 					_leafPool[blockId][iter] = from._leafPool[blockId][iter];
 			}
 		}
@@ -350,7 +350,7 @@ void leafPool<LeafNode>::resize(uint64_t new_size) const
 	{
 		try
 		{
-			for (int i = _currentBlockCount; i < blockCount; ++i)
+			for (unsigned int i = _currentBlockCount; i < blockCount; ++i)
 			{
 				assert(_leafPool[i] == NULL);
 
@@ -363,7 +363,7 @@ void leafPool<LeafNode>::resize(uint64_t new_size) const
 		catch (std::bad_alloc& a) {
 
 			std::cout << " clear data " << std::endl;
-			for (int i = _currentBlockCount; i < blockCount; ++i)
+			for (unsigned int i = _currentBlockCount; i < blockCount; ++i)
 			{
 				if (_leafPool[i] != NULL)
 				{

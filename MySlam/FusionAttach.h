@@ -2,10 +2,6 @@
 #include "RetVal.h"
 #include "Octree.h"
 #include "Leaf.h"
-//#include "RayCastCloud.h"
-//#include "RayDelete.h"
-//#include "RayCastNormal.h"
-//#include "RayCastPoint.h"
 #include "CloudForParallel.h"
 #include "BottomTreeCoordShiftAndLeafShift8leaf.h"
 #include "MiddleNodeNeighbors.h"
@@ -110,6 +106,11 @@ private:
     //Parallel _parallel;
     BottomTreeCoordShiftAndLeafShift8leaf _8leafShift;
 };
+
+#include "RayCastCloud.h"
+#include "RayDelete.h"
+#include "RayCastNormal.h"
+#include "RayCastPoint.h"
 
 template<class LeafData>
 RetVal FusionAttach<LeafData>::raycast(const Octree<LeafData>& octreeObject, const PointImage& guildFrame,
@@ -1313,14 +1314,12 @@ void FusionAttach<LeafData>::count_normal_cross_parallel(PointImage& resultFrame
         }
     }
     pointNum = vaildPointId.size();
-#if 0
     RayCastNormal<LeafData> text(resultFrame, this, vaildPointId, disThres);
     tbb::task_arena threadLimit(_codeNumSet);
     threadLimit.execute([&]
         {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, pointNum), text, tbb::auto_partitioner());
         });
-#endif
     //vector<int>vaildPointIdTemp;
     //vaildPointId.swap(vaildPointIdTemp);
 }
@@ -1514,7 +1513,7 @@ void FusionAttach<LeafData>::get_show_data(Octree<LeafData>& octreeObject,
                         bool isGetResult = false;
                         ///<此处切勿returen ，因为防止一些点距离场被平滑但是显示没有置0
                         //LeafIdShiftAndSign3& shifttable = lookuptable.get_shift_and_sign(i);
-                        std::pair<int, int>* shiftandsign;// = &shifttable._LeafIdShfitandSign[0];
+                        std::pair<int, int>* shiftandsign = nullptr;// = &shifttable._LeafIdShfitandSign[0];
                         const LeafData* pleafNode;// = &((shiftandsign->first + leafNode)->leafData);
 
                         Eigen::Vector3f vecValid; vecValid.setZero();
