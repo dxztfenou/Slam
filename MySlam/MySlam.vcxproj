@@ -165,6 +165,7 @@
     <ClCompile Include="LoadDataTeeth.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="MiddelTree.cpp" />
+    <ClCompile Include="ParamsJson.cpp" />
     <ClCompile Include="ParticalTrack.cpp" />
     <ClCompile Include="PoseFusionWorker.cpp" />
     <ClCompile Include="RangeImageHalf.cpp" />
@@ -206,6 +207,8 @@
     <ClInclude Include="FusionTsdf.hpp" />
     <ClInclude Include="getIcpMat.h" />
     <ClInclude Include="IcpBaseOnCam.h" />
+    <ClInclude Include="json.hpp" />
+    <ClInclude Include="json_fwd.hpp" />
     <ClInclude Include="Leaf.hpp" />
     <ClInclude Include="leafPool.hpp" />
     <ClInclude Include="LeafTSDFTeeth.h" />
@@ -215,6 +218,7 @@
     <ClInclude Include="MiddleTree.h" />
     <ClInclude Include="MtBuffer.h" />
     <ClInclude Include="Octree.hpp" />
+    <ClInclude Include="ParamsJson.h" />
     <ClInclude Include="ParticleTrack.h" />
     <ClInclude Include="PointImage.h" />
     <ClInclude Include="PoseFusionWorker.h" />

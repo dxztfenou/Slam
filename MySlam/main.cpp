@@ -4,41 +4,80 @@
 #include "ReturnDataRebuildTeeth.h"
 #include "FusionDataTeeth.h"
 #include "ReturnDataFusionTeeth.h"
+#include "ParamsJson.h"
 #include <opencv2/opencv.hpp>
 #include <iostream>
 #include <memory>
 #include <filesystem>
+#include <string>
 
 void foo(void*, PointImage*, RigidMatrix)
 {
-    std::cout << "foo\n";
+    std::cout << "foo_FusionTrackWorker::add_frame_after_fusion. \n";
     return;
 }
 
-int main()
+int main(int argc, char* argv[])
 {
-    std::cout << "Hello world!\n";
+    // Command-line: frames_dir startIdx count
+    if (argc < 4) {
+        std::cout << "Usage: " << argv[0] << " <frames_dir> <startIdx> <count>" << std::endl;
+        return -1;
+    }
 
+    std::string path = argv[1]; // set your frames directory here
+    int startIdx = std::stoi(argv[2]);                      // start frame index
+    int count = std::stoi(argv[3]);                       // number of frames to process
+
+    // 1) 先用默认值初始化
     FusionParameter fusionPar;
-    fusionPar.set_default_parameter(false);
+    fusionPar.set_default_parameter();
 
     TrackParameter trackPar;
     trackPar.set_default_parameter();
 
     CommonParameter commonPar;
+    commonPar.set_default_parameter();
+
+    // 2) 尝试读取 ./algPara.json 并覆盖默认值（缺失字段不影响默认）
+    {
+        std::filesystem::path jsonPath = std::filesystem::current_path() / "algPara.json";
+        std::string err;
+        if (std::filesystem::exists(jsonPath)) {
+            if (LoadAlgParamsFromFile(jsonPath, fusionPar, trackPar, commonPar, &err)) {
+                std::cout << "已从 JSON 载入参数: " << jsonPath.string() << std::endl;
+            }
+            else {
+                std::cerr << "读取 algPara.json 失败，沿用默认参数。原因: " << err << std::endl;
+            }
+        }
+        else {
+            std::cout << "未找到 algPara.json，沿用默认参数。查找路径: " << jsonPath.string() << std::endl;
+        }
+
+        // 3) 打印当前配置参数到控制台
+        std::cout << "================ 当前配置参数 ================\n";
+        commonPar.Print(std::cout);
+        fusionPar.Print(std::cout);
+        trackPar.Print(std::cout);
+        std::cout << "=============================================\n" << std::endl;
+    }
 
     FusionParIScan allPar(fusionPar, trackPar, commonPar, foo);
+    {
+        ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
+        allPar.set_realTimeRegPar(false, opt, false);
+        allPar.set_deleteIsLandPara(0, 0, 0);
+    }
 
     FusionAlgoManagerTeeth mgr;
     mgr.ini(&allPar);
     mgr.fusion_start();
     SlamBuffer<ScanData>* pSlamBuffer = mgr.get_fusion_buffer();
 
-    std::filesystem::path root = std::filesystem::path(R"(D:\DataSet\FileServerShared\DataSet\output)");
-
-    for (int i = 0; i < 20; i++)
+    for (int i = startIdx; i < count; i++)
     {
-        std::filesystem::path folder = root / std::to_string(i);
+        std::filesystem::path folder = path + "/" + std::to_string(i);
         std::filesystem::path fileDepth = folder / "0.exr";
         std::filesystem::path fileNorm = folder / "1.exr";
         cv::Mat imgDepth = cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED);
@@ -97,5 +136,9 @@ int main()
 
         pSlamBuffer->put(pScanData);
     }
-    // gr
+    // 收尾：停止内部线程并释放资源
+    mgr.fusion_end();
+    mgr.release();
+
+    return 0;
 }
