@@ -70,6 +70,3 @@ bool ReturnDataRebuildTeeth::get_current_frame(PointImage* p3dFusion, CloudWithW
     picId = _picId;
     return true;
 }
-
-
-

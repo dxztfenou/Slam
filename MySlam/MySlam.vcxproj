@@ -74,12 +74,17 @@
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;_DEBUG;_CONSOLE;_USE_MATH_DEFINES;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\include;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\include;$(AIDITE_SLAM_THIRDPARTY)\opencv453\include;$(AIDITE_SLAM_THIRDPARTY)\Eigen3\include\eigen3</AdditionalIncludeDirectories>
+      <DisableSpecificWarnings>4819;4267;4244;4305</DisableSpecificWarnings>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\lib;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\lib\intel64\vc14;$(AIDITE_SLAM_THIRDPARTY)\opencv453\x64\vc15\lib</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opencv_world453d.lib;tbb_debug.lib;tbb12_debug.lib;tbbbind_debug.lib;tbbbind_2_0_debug.lib;tbbbind_2_5_debug.lib;tbbmalloc_debug.lib;tbbmalloc_proxy_debug.lib;OpenMeshCored.lib;OpenMeshToolsd.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
@@ -88,12 +93,17 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;_USE_MATH_DEFINES;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\include;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\include;$(AIDITE_SLAM_THIRDPARTY)\opencv453\include;$(AIDITE_SLAM_THIRDPARTY)\Eigen3\include\eigen3</AdditionalIncludeDirectories>
+      <DisableSpecificWarnings>4819;4267;4244;4305</DisableSpecificWarnings>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\lib;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\lib\intel64\vc14;$(AIDITE_SLAM_THIRDPARTY)\opencv453\x64\vc15\lib</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opencv_world453.lib;tbb.lib;tbb12.lib;tbbbind.lib;tbbbind_2_0.lib;tbbbind_2_5.lib;tbbmalloc.lib;tbbmalloc_proxy.lib;OpenMeshCore.lib;OpenMeshTools.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -102,14 +112,15 @@
       <SDLCheck>true</SDLCheck>
       <PreprocessorDefinitions>_DEBUG;_CONSOLE;_USE_MATH_DEFINES;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
-      <AdditionalIncludeDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\include;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\include;D:\ExternalLib\AiditeSlam\opencv453\include;D:\ExternalLib\AiditeSlam\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\include;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\include;$(AIDITE_SLAM_THIRDPARTY)\opencv453\include;$(AIDITE_SLAM_THIRDPARTY)\Eigen3\include\eigen3;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <DisableSpecificWarnings>4819;4267;4244;4305</DisableSpecificWarnings>
       <LanguageStandard>stdcpp17</LanguageStandard>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
-      <AdditionalLibraryDirectories>D:\ExternalLib\AiditeSlam\OpenMesh\lib;D:\ExternalLib\AiditeSlam\oneapi-tbb-2022.0.0\lib\intel64\vc14;D:\ExternalLib\AiditeSlam\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\lib;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\lib\intel64\vc14;$(AIDITE_SLAM_THIRDPARTY)\opencv453\x64\vc15\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>opencv_world453d.lib;tbb_debug.lib;tbb12_debug.lib;tbbbind_debug.lib;tbbbind_2_0_debug.lib;tbbbind_2_5_debug.lib;tbbmalloc_debug.lib;tbbmalloc_proxy_debug.lib;OpenMeshCored.lib;OpenMeshToolsd.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
@@ -119,12 +130,18 @@
       <FunctionLevelLinking>true</FunctionLevelLinking>
       <IntrinsicFunctions>true</IntrinsicFunctions>
       <SDLCheck>true</SDLCheck>
-      <PreprocessorDefinitions>NDEBUG;_CONSOLE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>NDEBUG;_CONSOLE;_USE_MATH_DEFINES;_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\include;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\include;$(AIDITE_SLAM_THIRDPARTY)\opencv453\include;$(AIDITE_SLAM_THIRDPARTY)\Eigen3\include\eigen3</AdditionalIncludeDirectories>
+      <DisableSpecificWarnings>4819;4267;4244;4305</DisableSpecificWarnings>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
     </ClCompile>
     <Link>
       <SubSystem>Console</SubSystem>
       <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalLibraryDirectories>$(AIDITE_SLAM_THIRDPARTY)\OpenMesh\lib;$(AIDITE_SLAM_THIRDPARTY)\oneapi-tbb-2022.0.0\lib\intel64\vc14;$(AIDITE_SLAM_THIRDPARTY)\opencv453\x64\vc15\lib</AdditionalLibraryDirectories>
+      <AdditionalDependencies>opencv_world453.lib;tbb.lib;tbb12.lib;tbbbind.lib;tbbbind_2_0.lib;tbbbind_2_5.lib;tbbmalloc.lib;tbbmalloc_proxy.lib;OpenMeshCore.lib;OpenMeshTools.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
@@ -167,7 +184,7 @@
     <ClInclude Include="CameraInParam.h" />
     <ClInclude Include="Cloud.h" />
     <ClInclude Include="CloudForParallel.h" />
-    <ClInclude Include="CloudWithWeight.hpp" />
+    <ClInclude Include="CloudWithWeight.h" />
     <ClInclude Include="ColorFusionPar.h" />
     <ClInclude Include="ColorFusionParAll.h" />
     <ClInclude Include="ColorFusionParam.h" />
@@ -176,7 +193,7 @@
     <ClInclude Include="Count_one_particle_tbb.h" />
     <ClInclude Include="DeleteIslandPar.h" />
     <ClInclude Include="FusionAlgoManagerTeeth.h" />
-    <ClInclude Include="FusionAttach.h" />
+    <ClInclude Include="FusionAttach.hpp" />
     <ClInclude Include="FusionData.h" />
     <ClInclude Include="FusionDataTeeth.h" />
     <ClInclude Include="FusionparallelInputDataTeeth.hpp" />
@@ -186,20 +203,20 @@
     </ClInclude>
     <ClInclude Include="FusionTrackInterface.h" />
     <ClInclude Include="FusionTrackWorker.h" />
-    <ClInclude Include="FusionTsdf.h" />
+    <ClInclude Include="FusionTsdf.hpp" />
     <ClInclude Include="getIcpMat.h" />
     <ClInclude Include="IcpBaseOnCam.h" />
-    <ClInclude Include="Leaf.h" />
-    <ClInclude Include="leafPool.h" />
+    <ClInclude Include="Leaf.hpp" />
+    <ClInclude Include="leafPool.hpp" />
     <ClInclude Include="LeafTSDFTeeth.h" />
     <ClInclude Include="LoadDataTeeth.h" />
     <ClInclude Include="MCDataDefines.h" />
     <ClInclude Include="MiddleNodeNeighbors.h" />
     <ClInclude Include="MiddleTree.h" />
     <ClInclude Include="MtBuffer.h" />
-    <ClInclude Include="Octree.h" />
+    <ClInclude Include="Octree.hpp" />
     <ClInclude Include="ParticleTrack.h" />
-    <ClInclude Include="PointImage.hpp" />
+    <ClInclude Include="PointImage.h" />
     <ClInclude Include="PoseFusionWorker.h" />
     <ClInclude Include="RangeImageHalf.h" />
     <ClInclude Include="RawDataQueue.h" />
@@ -220,14 +237,14 @@
     <ClInclude Include="ScanData.h" />
     <ClInclude Include="ScanResultData.h" />
     <ClInclude Include="ScanResultDataTeeth.h" />
-    <ClInclude Include="Semaphore.hpp" />
-    <ClInclude Include="SlamBuffer.h" />
-    <ClInclude Include="SynchronizedQueue.h" />
+    <ClInclude Include="Semaphore.h" />
+    <ClInclude Include="SlamBuffer.hpp" />
+    <ClInclude Include="SynchronizedQueue.hpp" />
     <ClInclude Include="tbb_include_helper.hpp" />
     <ClInclude Include="TeethSlam.h" />
     <ClInclude Include="TopTree.h" />
     <ClInclude Include="TrackParameter.h" />
-    <ClInclude Include="Volume.hpp" />
+    <ClInclude Include="Volume.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">

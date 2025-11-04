@@ -37,3 +37,16 @@ std::ostream& CommonParameter::Print(std::ostream& o) const {
     o << "campar = " << parSet.camPar.get_cx() << "\t" << parSet.camPar.get_cy() << "\t" << parSet.camPar.get_fx() << "\t" << parSet.camPar.get_fy() << std::endl;
     return o;
 }
+
+CameraInParam CommonParameter::get_camPar_sample() const
+{
+    CameraInParam camparSample;
+    camparSample.set_param(
+        camPar.get_fx() / float(sampleRata),
+        camPar.get_fy() / float(sampleRata),
+        camPar.get_cx() / float(sampleRata),
+        camPar.get_cy() / float(sampleRata)
+    );
+
+    return camparSample;
+}

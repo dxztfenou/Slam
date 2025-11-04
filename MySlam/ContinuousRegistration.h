@@ -1,7 +1,7 @@
 ﻿#pragma once
 #include "RetVal.h"
 #include "RigidMatrix.h"
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include "RangeImageHalf.h"
 #include <memory>
 /** @brief		后台持续优化
@@ -13,8 +13,6 @@
 class ContinuousRegistration
 {
 public:
-	typedef std::shared_ptr<ContinuousRegistration> Instance;
-
 	struct Option
 	{
 		double combineDistance = 0.02;	//< 分组间距，建议使用默认值。待实际测试后修改默认值
@@ -71,6 +69,8 @@ public:
 			}
 		}
 	};
+
+	typedef std::shared_ptr<ContinuousRegistration> Instance;
 
 	/**
 	 *	@brief	回调函数，表示这些帧已在后台拼接好。收到通知时请调用fast_reg拼接那些没有拼接的帧
@@ -216,7 +216,7 @@ public:
 
 	// 创建实例
 	//*@thread		无线程安全
-	static Instance create(CallBackEx callBack, Version_e version, Option opt);
+	static Instance create(CallBackEx callBack, Version_e version, Option opt);  // Luo:Todo
 	static Instance create(CallBack callBack, Version_e version, Option opt) { return nullptr; };
 
 	/** @brief		创建实例

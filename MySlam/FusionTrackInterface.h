@@ -4,56 +4,61 @@
 #include "TrackParameter.h"
 #include "FusionParameter.h"
 
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include "RigidMatrix.h"
 #include "RangeImageHalf.h"
+#include "RetVal.h"
+#include "RealtimeMarchingCubes.h"
 #include <functional>
 #include <vector>
+#include <thread>
 
 // ----FusionAlgoManagerTeeth----
-// Caller: FusionAlgoManagerTeeth::ini()
-void* fusion_and_track_ini_teeth(CommonParameter commomPar, TrackParameter trackPar, FusionParameter fusionPar);
-void set_fusion_success_call_back_teeth(void* p, std::function<void(ptrScanData)> cbFun);
-void set_fusion_fail_call_back_teeth(void* p, std::function<void(ptrScanData)> cbFun);
+// FusionAlgoManagerTeeth::ini()
+void* fusion_and_track_ini_teeth(const CommonParameter& commomPar, const TrackParameter& trackPar, const FusionParameter& fusionPar);
+void set_fusion_success_call_back_teeth(void* pFusionTrack, std::function<void(ptrScanData)> cbFun);
+void set_fusion_fail_call_back_teeth(void* pFusionTrack, std::function<void(ptrScanData)> cbFun);
 
-// Caller: FusionAlgoManagerTeeth::reset_scan_i(), FusionAlgoManagerTeeth::release()
-int fusion_reset_parallel_teeth(void* p);
+// FusionAlgoManagerTeeth::reset_scan_i(), release()
+RetVal fusion_reset_parallel_teeth(void* pFusionTrack);
 // FusionAlgoManagerTeeth::release()
-int fusiontrack_release_teeth(void* p);
+RetVal fusiontrack_release_teeth(void* pFusionTrack);
 
-// FusionAlgoManagerTeeth::fusion_start()
-void fusion_parallel_start_teeth(void* p);
+// FusionAlgoManagerTeeth::fusion_start(), FusionTrackWorker::set_fusionAlgo_pause()
+RetVal fusion_parallel_start_teeth(void* pFusionTrack);
 
 // ----FusionTrackWorker----
 // FusionTrackWorker::fusion_operator()
-int check_track_is_stable_teeth(void* p, PointImage ptImg, RigidMatrix rt);
-int fusion_and_track_parallel_teeth(void* p, ptrScanData data);
+RetVal check_track_is_stable_teeth(void* pFusionTrack, const PointImage& ptImg, RigidMatrix& rt);
+RetVal fusion_and_track_parallel_teeth(void* pFusionTrack, ptrScanData data);
 
 // FusionTrackWorker::check_fusionAlgo_Pause()
-void get_fusion_scan_state_teeth(void* p, bool& b);
+RetVal get_fusion_scan_state_teeth(void* pFusionTrack, bool& b);
 
 // FusionTrackWorker::set_fusionAlgo_pause()
-int fusion_paralle_pause_teeth(void* p);
-int fusion_paralle_start_teeth(void* p);
+RetVal fusion_parallel_pause_teeth(void* pFusionTrack);
 
 // FusionTrackWorker::set_whether_delete_island()
-void set_frequency_of_delete_island_teeth(void* p, int nFreq);
+RetVal set_frequency_of_delete_island_teeth(void* pFusionTrack, int nFreq);
 
 // ----PoseFusionWorker----
 // PoseFusionWorker::load_frames_From_Group()
-void fusion_without_track_with_middleNode_teeth_parallel(void* p, std::vector<PointImage*> vptImg, std::vector<RigidMatrix> vRt);
-void get_show_data_teeth_mesh_with_middleNode(void* p, std::vector<float>* pointsWeight, int validVertexNum, int validFaceNum,
-    bool b, int n, std::vector<int> vMeshFaceIds, std::vector<int> vMeshVertexIds, int timeCost);
+int fusion_without_track_with_middleNode_teeth_parallel(void* pFusionTrack, const std::vector<PointImage*>& vptImg, const std::vector<RigidMatrix>& vRt, std::vector<unsigned char*>* vImgColor = nullptr, bool isIntegrate = true, const int codeNum = std::thread::hardware_concurrency());
+const AdtMesh& get_show_data_teeth_mesh_with_middleNode(void* pFusionTrack, std::vector<float>*& pointsWeight, int& validVertexNum, int& validFaceNum,
+    const bool bDeleteIsland, const int nThread, std::vector<int>& vMeshFaceIds, std::vector<int>& vMeshVertexIds, int& timeCost, bool bUsevolumeFront);
 
 // PoseFusionWorker::switch_scan_fields_ifNeeded(), PoseFusionWorker::fusion_scan_backField_waitSwitch()
-void reset_code_num_teeth(void* p, int n);
-void get_mesh_after_switch_volume(void* p, int n, std::vector<float>* pointWeight, int validVertexNum, int validFaceNum, std::vector<int>* vertexAIFlag);
+RetVal reset_code_num_teeth(void* pFusionTrack, int n);
+RetVal get_mesh_after_switch_volume(void* pFusionTrack, bool isDelIsland, AdtMesh*& resultMesh,
+    std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);
 
 // PoseFusionWorker::switch_scan_back_field()
-int switch_volume_only_fusion_frames(void* p, std::vector<RangeImageHalf*> newRangeImages, std::vector<RigidMatrix> deltaRTs, int n);
+RetVal switch_volume_only_fusion_frames(void* pFusionTrack, std::vector<PointImage*>& pointImageSet,
+    const std::vector<RigidMatrix>& rt, const int codeNum, std::vector<unsigned char*>* colorImageSet = nullptr);
 
 // PoseFusionWorker::fusion_scan_backField_waitSwitch()
-int ini_volume_and_fusion_all_frame_teeth(void* p, std::vector<RangeImageHalf*> allPointImages, std::vector<RigidMatrix> DeltaRTs, int parallelNum);
+RetVal ini_volume_and_fusion_all_frame_teeth(void* pFusionTrack, std::vector<PointImage*>& pointImageSet,
+    const std::vector<RigidMatrix>& rt, const int codeNum, int& fusionTimeCost, std::vector<unsigned char*>* colorImageSet = nullptr);
 
 // PoseFusionWorker::delete_frames_parallel()
-int delete_single_frame_point_teeth(void* p, RangeImageHalf hfImg, RigidMatrix rt, float disToIso);
+RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate = 1);

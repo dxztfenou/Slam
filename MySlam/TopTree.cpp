@@ -134,4 +134,3 @@ void TopTree::clear() {
     }
     treeCountatomic = 0;
 }
-

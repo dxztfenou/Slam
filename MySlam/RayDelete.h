@@ -1,8 +1,8 @@
 #pragma once
-#include "Octree.h"
-#include "FusionAttach.h"
+#include "Octree.hpp"
+#include "FusionAttach.hpp"
 #include "RigidMatrix.h"
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include <Eigen/Core>
 #include <tbb/concurrent_vector.h>
 #include <tbb/blocked_range.h>

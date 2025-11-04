@@ -1,8 +1,8 @@
 ﻿#pragma once
 #include "getIcpMat.h"
 #include "RigidMatrix.h"
-#include "PointImage.hpp"
-#include "CloudWithWeight.hpp"
+#include "PointImage.h"
+#include "CloudWithWeight.h"
 #include "RetVal.h"
 #include <Eigen/Core>
 #include <tbb/concurrent_vector.h>

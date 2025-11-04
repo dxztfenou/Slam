@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include "ContinuousRegistration.h"
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include "RangeImageHalf.h"
 #include "RigidMatrix.h"
 #include <vector>

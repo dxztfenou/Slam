@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include <vector>
 
 struct FusionparallelInputDataTeeth

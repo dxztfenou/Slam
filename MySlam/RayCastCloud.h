@@ -1,9 +1,9 @@
 ﻿#pragma once
 
-#include "FusionAttach.h"
+#include "FusionAttach.hpp"
 #include "Cloud.h"
 #include "RigidMatrix.h"
-#include "Octree.h"
+#include "Octree.hpp"
 #include <tbb/blocked_range.h>
 
 template<class LeafData>

@@ -1,10 +1,12 @@
 ﻿#pragma once
-#include "Octree.h"
+#include "Octree.hpp"
 #include "MCDataDefines.h"
 #include <Eigen/Core>
 #include <OpenMesh/Core/IO/MeshIO.hh>
 #include <OpenMesh/Core/Mesh/TriMesh_ArrayKernelT.hh>
 #include <tbb/concurrent_vector.h>
+#include <tbb/concurrent_unordered_map.h>
+#include <tbb/enumerable_thread_specific.h>
 #include <tuple>
 #include <vector>
 #include <unordered_set>

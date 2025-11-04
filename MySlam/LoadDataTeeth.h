@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include <vector>
-#include "PointImage.hpp"
+#include "PointImage.h"
 class LoadDataTeeth
 {
 public:

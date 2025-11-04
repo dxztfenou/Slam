@@ -12,7 +12,7 @@ public:
     void release() {};
     void clean_before_restock() {};
 
-    inline std::vector<int>* get_outOfScanRangeId() { return &_outOfScanRangeId; }
+    std::vector<int>& get_outOfScanRangeId() { return _outOfScanRangeId; }
 
 public:
     bool _isFeatureAlign;//是否为特征拼接

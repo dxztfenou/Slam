@@ -4,7 +4,7 @@
 #include "CommonParameter.h"
 #include "RealtimeRegistPar.h"
 #include "DeleteIslandPar.h"
-#include "PointImage.hpp"
+#include "PointImage.h"
 #include "RigidMatrix.h"
 #include "ContinuousRegistration.h"
 #include <vector>
@@ -12,7 +12,7 @@
 
 class FusionAlgoManagerTeeth;
 
-typedef std::function<void(void*, PointImage*, RigidMatrix)> MAP_FUSION_RESULT_CALLBACK;  // Todo
+typedef std::function<void(void*, PointImage*, RigidMatrix)> MAP_FUSION_RESULT_CALLBACK;  // Luo:Todo
 typedef std::function<void(std::vector<int>&)> SCAN_DELETE_FRAMES_RESOURCE_CALLBACK;
 
 class FusionParIScan

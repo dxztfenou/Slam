@@ -1,10 +1,10 @@
 ﻿#pragma once
 #include "CameraInParam.h"
-#include "FusionTsdf.h"
+#include "FusionTsdf.hpp"
 #include "RigidMatrix.h"
 #include "MiddleTree.h"
 #include "LeafTSDFTeeth.h"
-#include "FusionAttach.h"
+#include "FusionAttach.hpp"
 #include "CloudForParallel.h"
 #include <tbb/concurrent_vector.h>
 

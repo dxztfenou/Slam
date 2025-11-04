@@ -25,8 +25,8 @@ LeafTSDFTeeth::CubeInfo& LeafTSDFTeeth::CubeInfo::operator=(const CubeInfo& from
 }
 
 bool LeafTSDFTeeth::_isNonRigid = false; // 必须初始化（可以是默认值）
-leafPool<LeafTSDFTeeth::CubeInfo> LeafTSDFTeeth::_cubeInfoPool;
-std::atomic<int> LeafTSDFTeeth::_cubeInfoCounter{ 0 };
+leafPool<LeafTSDFTeeth::CubeInfo> LeafTSDFTeeth::_cubeInfoPool = leafPool<LeafTSDFTeeth::CubeInfo>();
+std::atomic<int> LeafTSDFTeeth::_cubeInfoCounter;
 
 LeafTSDFTeeth::LeafTSDFTeeth()
 {

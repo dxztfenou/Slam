@@ -28,7 +28,7 @@ FusionAlgoManagerTeeth::~FusionAlgoManagerTeeth()
 
 bool FusionAlgoManagerTeeth::is_algorithim_initialized() const
 {
-    return (_isIni && _realTimeRegPar.setFlag && _deleteIsLandPar.setFlag);
+    return _isIni;
 }
 
 bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
@@ -131,6 +131,10 @@ void FusionAlgoManagerTeeth::fusion_start()
 
     if (_poseFusionWorker == nullptr)
         _poseFusionWorker = new PoseFusionWorker(this);
+
+    if (_fusionBuffer == nullptr) {
+        _fusionBuffer = new SlamBuffer<ScanData>;
+    }
 
     _fusionBuffer->ini(5);
 

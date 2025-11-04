@@ -1,8 +1,9 @@
 ﻿#pragma once
-#include "Leaf.h"
+#include "Leaf.hpp"
 #include "TopTree.h"
 #include "MiddleNodeNeighbors.h"
 #include <Eigen/Core>
+#include <tbb/parallel_for.h>
 
 template<class LeafData>
 class Octree
@@ -372,7 +373,7 @@ void Octree<LeafData>::init(int treeDepth, int leafDepth, int topTreeDepth, unsi
 	{
 		_octreeMiddleNodesNeighbors.clear();
 		_octreeMiddleNodesNeighbors.init(oriNodeNumExponential - 2, oriNodeNumExponential - 2);
-		_octreeMiddleNodesNeighbors.resize(/*_middleTreeObject.back().middleOriNodeNum*/1 << (oriNodeNumExponential - 2));
+		_octreeMiddleNodesNeighbors.resize(/*_middleTreeObject.back().middleOriNodeNum*/1ULL << (oriNodeNumExponential - 2));
 		_middleNodesNeighborsCounter = 0;
 	}
 }

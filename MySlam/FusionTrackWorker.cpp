@@ -92,8 +92,8 @@ bool FusionTrackWorker::fusion_operator()
         if (!_scanStable) {
             //检查拼接是否稳定，这期间的数据不会融入场中
             RigidMatrix rt;
-            int scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
-            if (scanStable == 0) {
+            RetVal scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
+            if (scanStable == RetVal_OK) {
                 _scanStable = true;
             }
 
@@ -174,9 +174,9 @@ bool FusionTrackWorker::check_fusionAlgo_Pause()
 bool FusionTrackWorker::set_fusionAlgo_pause(bool isPause)
 {
     if (isPause) //暂停
-        return (fusion_paralle_pause_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //别处需要封装一个fusion_paralle_pause_teeth
+        return (fusion_parallel_pause_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //别处需要封装一个fusion_paralle_pause_teeth
     else //开始
-        return (fusion_paralle_start_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //fusion_paralle_start_teeth，它们是和fusion_paralle_start_teeth配合的
+        return (fusion_parallel_start_teeth(_parentPtr->get_fusiontrack_handle()) == 0);   //fusion_paralle_start_teeth，它们是和fusion_paralle_start_teeth配合的
 }
 
 bool FusionTrackWorker::release()
