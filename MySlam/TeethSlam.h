@@ -333,11 +333,10 @@ protected:
     */
     void deletePointsOfOutDepth(PointImage& currentFrame);
 
-#if 0
     bool feature_align_updata_dataForTrack(ptrScanData currentFrameData, MiddleDataForTrack& dataForTrack);
     bool feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult);
     bool feature_align(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult);
-#endif
+
     /**  \brief 跟踪融合线程函数
     */
     virtual void track_and_fusion_thread_function();

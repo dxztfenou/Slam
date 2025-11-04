@@ -46,6 +46,9 @@
     <Filter Include="源文件\Data\Octree">
       <UniqueIdentifier>{6d9b141c-68c9-4296-acef-38156dec8647}</UniqueIdentifier>
     </Filter>
+    <Filter Include="ReLoc">
+      <UniqueIdentifier>{8eff2746-ed35-4f39-8619-b2cba97f78ec}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="main.cpp">
@@ -132,6 +135,21 @@
     <ClCompile Include="Count_one_particle_tbb.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="ReLoc\ReLOC.cpp">
+      <Filter>ReLoc</Filter>
+    </ClCompile>
+    <ClCompile Include="ReLoc\ReLOC_Hough.cpp">
+      <Filter>ReLoc</Filter>
+    </ClCompile>
+    <ClCompile Include="ReLoc\ReLOC_LRF.cpp">
+      <Filter>ReLoc</Filter>
+    </ClCompile>
+    <ClCompile Include="ReLoc\ReLOC_RANSAC.cpp">
+      <Filter>ReLoc</Filter>
+    </ClCompile>
+    <ClCompile Include="ReLoc\ReLOC_utils.cpp">
+      <Filter>ReLoc</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">
@@ -164,9 +182,6 @@
     <ClInclude Include="RigidMatrix.h">
       <Filter>头文件\Utils</Filter>
     </ClInclude>
-    <ClInclude Include="PointImage.hpp">
-      <Filter>头文件\Utils</Filter>
-    </ClInclude>
     <ClInclude Include="TrackParameter.h">
       <Filter>头文件\Param</Filter>
     </ClInclude>
@@ -188,9 +203,6 @@
     <ClInclude Include="ScanResultDataTeeth.h">
       <Filter>头文件</Filter>
     </ClInclude>
-    <ClInclude Include="SlamBuffer.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
     <ClInclude Include="PoseFusionWorker.h">
       <Filter>头文件\Worker</Filter>
     </ClInclude>
@@ -205,9 +217,6 @@
     </ClInclude>
     <ClInclude Include="ReturnDataRebuild.h">
       <Filter>头文件\Data</Filter>
-    </ClInclude>
-    <ClInclude Include="CloudWithWeight.hpp">
-      <Filter>头文件\Utils</Filter>
     </ClInclude>
     <ClInclude Include="FusionData.h">
       <Filter>头文件\Data</Filter>
@@ -227,9 +236,6 @@
     <ClInclude Include="RealtimeRegistWorker.h">
       <Filter>头文件\Worker</Filter>
     </ClInclude>
-    <ClInclude Include="Semaphore.hpp">
-      <Filter>头文件</Filter>
-    </ClInclude>
     <ClInclude Include="ContinuousRegistration.h">
       <Filter>头文件</Filter>
     </ClInclude>
@@ -242,38 +248,17 @@
     <ClInclude Include="MiddleTree.h">
       <Filter>头文件\Data\Octree</Filter>
     </ClInclude>
-    <ClInclude Include="leafPool.h">
-      <Filter>头文件\Data\Octree</Filter>
-    </ClInclude>
     <ClInclude Include="FusionparallelInputDataTeeth.hpp">
       <Filter>头文件\Data</Filter>
     </ClInclude>
-    <ClInclude Include="Volume.hpp">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="FusionTsdf.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="Octree.h">
-      <Filter>头文件\Data\Octree</Filter>
-    </ClInclude>
     <ClInclude Include="LeafTSDFTeeth.h">
       <Filter>头文件\Data\Octree</Filter>
-    </ClInclude>
-    <ClInclude Include="SynchronizedQueue.h">
-      <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="FusionAttach.h">
-      <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="CloudForParallel.h">
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="RawDataQueue.h">
       <Filter>头文件</Filter>
-    </ClInclude>
-    <ClInclude Include="Leaf.h">
-      <Filter>头文件\Data\Octree</Filter>
     </ClInclude>
     <ClInclude Include="ColorFusionPar.h">
       <Filter>头文件\Param</Filter>
@@ -331,6 +316,54 @@
     </ClInclude>
     <ClInclude Include="MCDataDefines.h">
       <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="CloudWithWeight.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionAttach.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="FusionTsdf.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Leaf.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="leafPool.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Octree.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="PointImage.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Semaphore.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="SlamBuffer.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="SynchronizedQueue.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="Volume.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ReLoc\ReLOC.h">
+      <Filter>ReLoc</Filter>
+    </ClInclude>
+    <ClInclude Include="ReLoc\ReLOC_Hough.h">
+      <Filter>ReLoc</Filter>
+    </ClInclude>
+    <ClInclude Include="ReLoc\ReLOC_LRF.h">
+      <Filter>ReLoc</Filter>
+    </ClInclude>
+    <ClInclude Include="ReLoc\ReLOC_RANSAC.h">
+      <Filter>ReLoc</Filter>
+    </ClInclude>
+    <ClInclude Include="ReLoc\ReLOC_utils.h">
+      <Filter>ReLoc</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>
