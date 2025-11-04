@@ -92,8 +92,8 @@ bool FusionTrackWorker::fusion_operator()
         if (!_scanStable) {
             //检查拼接是否稳定，这期间的数据不会融入场中
             RigidMatrix rt;
-            int scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
-            if (scanStable == 0) {
+            RetVal scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
+            if (scanStable == RetVal_OK) {
                 _scanStable = true;
             }
 
