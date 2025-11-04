@@ -19,6 +19,10 @@ FusionAlgoManagerTeeth::FusionAlgoManagerTeeth()
     _pFusionTrack = nullptr;
     _isScanPlant = false;
     _groupId = UINT32_MAX;
+
+    //配置默认cb函数，以免未分配时崩溃 // zhou_realTimeDebuging1105
+    _successCallBack = [](ptrScanData) {};
+    _failCallBack = [](ptrScanData) {};
 }
 
 FusionAlgoManagerTeeth::~FusionAlgoManagerTeeth()
