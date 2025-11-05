@@ -1,4 +1,6 @@
 ﻿#include "TeethSlam.h"
+#include "ReLOC_utils.h"
+#include "ReLOC.h"
 #include <cmath>
 
 #define Fusion_Track_Parallel 1
@@ -1810,7 +1812,7 @@ void TeethSLAM::deletePointsOfOutDepth(PointImage& currentFrame)
 	}
 }
 
-#if 0
+
 bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, MiddleDataForTrack& dataForTrack)
 {
 	//LogInfo("Begin Feature align ");
@@ -2022,7 +2024,7 @@ bool TeethSLAM::feature_align(const ptrScanData thisFrameData, const Cloud* clou
 	reLOC.Verbose(true);
 	reLOC.GetFLAREParams().radiusInmeshRes_tangent = Rx;
 	reLOC.GetFLAREParams().selector = "FLARE";
-	vector<vtkTransform*> vPairwiseRigidMotions = reLOC.Align(cMeshes);
+	std::vector<vtkTransform*> vPairwiseRigidMotions = reLOC.Align(cMeshes);
 
 	if (vPairwiseRigidMotions.size() > 0)
 	{
@@ -2041,7 +2043,6 @@ bool TeethSLAM::feature_align(const ptrScanData thisFrameData, const Cloud* clou
 	}
 }
 
-#endif
 void TeethSLAM::track_and_fusion_thread_function()
 {
 	//"track_and_fusion_thread_function"
@@ -2115,7 +2116,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 				if ((isMust || icpFailTime > 1) && (currentFrameCloud.count_vaildNum() > 60000))
 				{
 					deletePointsOfOutDepth(*returnDataBuild->get_PointImage_ptr()); //特征拼接删除井深以外的数据
-					//isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
+					isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
 				}
 				///<需要回收当前 currFrame 指向的内存
 				if (isFeatureAlignSuccess)
