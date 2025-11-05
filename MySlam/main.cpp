@@ -123,11 +123,11 @@ int main(int argc, char* argv[])
 
         ReturnDataRebuildTeeth* pRebuildRetData = new ReturnDataRebuildTeeth();
         pRebuildRetData->set_current_frame(ptImg, pWCloud);
-        pRebuildRetData->set_picture_id(i);
+        pRebuildRetData->set_picture_id(i - startIdx);
 
         FusionDataTeeth* pFusionData = new FusionDataTeeth();
         pFusionData->set_fusion_param(false, true, 300, 30);
-        pFusionData->_frameId = i;
+        pFusionData->_frameId = i - startIdx;
 
         std::shared_ptr<ScanData> pScanData = std::make_shared<ScanData>();
         pScanData->set_rebuild_return_data(pRebuildRetData);
