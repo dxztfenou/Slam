@@ -24,12 +24,11 @@ std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
 
 int main(int argc, char* argv[])
 {
-    // 0.1 命令行参数: 帧目录 起始索引 帧数量 [配置文件路径]
-    std::string path = "D:\\Data\\output251023\\"; // 本地帧文件存放主目录
-    int startIdx = 0; // 帧文件读取起始号
-    int count = 20;   // 帧文件读取个数
-    std::string jsonConfigPath = "algPara.json"; // 默认配置文件路径
-
+    // 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
+    std::string path = "D:\\Data\\output251023\\"; 
+    int startIdx = 0; 
+    int count = 20;   
+    std::string jsonConfigPath = "algPara.json"; 
     if (argc >= 4) {
         path = argv[1];
         startIdx = std::stoi(argv[2]);
@@ -51,9 +50,9 @@ int main(int argc, char* argv[])
         std::cout << "Config file not found: " << jsonConfigPath << ", using default parameters." << std::endl;
     }
 
-    // 1. 创建并初始化接口（使用JSON配置）
+    // 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）
     SlamInterface slam;
-    if (!slam.Init(jsonConfig)) {
+    if (!slam.Init(jsonConfig, true)) {
         std::cerr << "Failed to init SlamInterface." << std::endl;
         return -1;
     }
@@ -64,10 +63,12 @@ int main(int argc, char* argv[])
         return -1;
     }
 
+#ifdef _CONSOLE
     // 可选：注册简单的回调函数
     slam.SetTrackingStatusCallback([](bool tracking) {
         std::cout << "[DefaultCallback] Tracking: " << (tracking ? "ON" : "OFF") << std::endl;
-    });
+        });
+#endif // _CONSOLE
 
     // 3. 逐帧输入数据
     for (int i = startIdx; i < startIdx + count; ++i) {

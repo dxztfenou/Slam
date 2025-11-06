@@ -171,7 +171,6 @@
     <ClCompile Include="IcpBaseOnCam.cpp" />
     <ClCompile Include="LeafTSDFTeeth.cpp" />
     <ClCompile Include="LoadDataTeeth.cpp" />
-    <ClCompile Include="main.cpp" />
     <ClCompile Include="MiddelTree.cpp" />
     <ClCompile Include="ParamsJson.cpp" />
     <ClCompile Include="ParticalTrack.cpp" />

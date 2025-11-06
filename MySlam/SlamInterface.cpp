@@ -21,44 +21,33 @@ SlamInterface::~SlamInterface()
  * 初始化系统
  * @param jsonConfig: JSON格式的配置字符串，若为空则使用默认参数
  ---------------------------------------*/
-bool SlamInterface::Init(const std::string& jsonConfig)
+bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 {
     _fusionMgr = std::make_shared<FusionAlgoManagerTeeth>();
 
-    // 1)先用默认值初始化参数
+    // 1) 先用默认值初始化参数
     FusionParameter fusionPar;    fusionPar.set_default_parameter();
     TrackParameter trackPar;      trackPar.set_default_parameter();
     CommonParameter commonPar;    commonPar.set_default_parameter();
 
     // 2) 如果提供了JSON配置，从JSON字符串加载参数并覆盖默认值
-    //if (!jsonConfig.empty()) {
-    //std::string err;
-    //    if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, &err)) {
-    //        // 继续使用默认参数
-    //        std::cerr << "SlamInterface Init: Failed to load params from JSON: " << err << std::endl;
-    //    }
-    //}
-
-            std::filesystem::path jsonPath = std::filesystem::current_path() / "algPara.json";
-        std::string err;
-        if (std::filesystem::exists(jsonPath)) {
-            if (LoadAlgParamsFromFile(jsonPath, fusionPar, trackPar, commonPar, &err)) {
-                std::cout << "已从 JSON 载入参数: " << jsonPath.string() << std::endl;
-            }
-            else {
-                std::cerr << "读取 algPara.json 失败，沿用默认参数。原因: " << err << std::endl;
-            }
+    if (!jsonConfig.empty()) {
+    std::string err;
+        if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, &err)) {
+            // 继续使用默认参数
+            std::cerr << "SlamInterface Init: Failed to load params from JSON: " << err << std::endl;
         }
-        else {
-            std::cout << "未找到 algPara.json，沿用默认参数。查找路径: " << jsonPath.string() << std::endl;
-        }
+    }
 
-        // 3) 打印当前配置参数到控制台
+    if (print) {
+        // 打印当前配置参数到控制台
         std::cout << "================ 当前配置参数 ================\n";
         commonPar.Print(std::cout);
         fusionPar.Print(std::cout);
         trackPar.Print(std::cout);
         std::cout << "=============================================\n" << std::endl;
+    }
+
 
     // 3)组装 FusionParIScan，并设置实时/删孤岛参数
     ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();

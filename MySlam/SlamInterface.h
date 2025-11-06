@@ -70,7 +70,7 @@ public:
     ~SlamInterface();
 
 	// 系统初始化、暂停、开始、停止
-    bool Init(const std::string& jsonConfig = "");
+    bool Init(const std::string& jsonConfig = "", bool print = false);
     bool Start();
     bool Pause();
     bool Stop();
