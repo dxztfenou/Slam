@@ -153,6 +153,9 @@
     <ClCompile Include="ParamsJson.cpp">
       <Filter>源文件</Filter>
     </ClCompile>
+    <ClCompile Include="SlamInterface.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">
@@ -375,6 +378,9 @@
       <Filter>头文件</Filter>
     </ClInclude>
     <ClInclude Include="ParamsJson.h">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="SlamInterface.h">
       <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>
