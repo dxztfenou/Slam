@@ -110,8 +110,6 @@ bool SlamInterface::Stop()
 
     _fusionMgr->fusion_end();
     _fusionMgr->release();
-    _addFrameWorker->set_stop(true);
-    _poseFusionWorker->enable_back_field_fusion(false);
     _isRunning = false;
 
     if (_trackingCallback)
