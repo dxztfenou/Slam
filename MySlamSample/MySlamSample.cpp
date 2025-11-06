@@ -100,7 +100,7 @@ int main(int argc, char* argv[])
     // 4. 停止SLAM系统（可选暂停）
     slam.Stop();
 
-    // 5. 获取输出点云
+    // 5. 获取输出
 
     return 0;
 }

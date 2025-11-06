@@ -66,15 +66,11 @@ bool SlamInterface::Init(const std::string& jsonConfig)
     allPar.set_realTimeRegPar(false, opt, false);
     allPar.set_deleteIsLandPara(0,0,0);
 
-    // 4) 初始化算法并启动融合线程与缓冲
+    // 4) 初始化算法
     if (!_fusionMgr->ini(&allPar)) {
         std::cerr << "SlamInterface Init---> manager ini() failed" << std::endl;
         return false;
     }
-
-    // 5) 获取融合缓冲区指针
-    pSlamBuffer = _fusionMgr->get_fusion_buffer();
-
     if (!_fusionMgr->is_algorithim_initialized()) {
         std::cerr << "SlamInterface Init---> manager ini() failed" << std::endl;
         return false;
@@ -85,8 +81,6 @@ bool SlamInterface::Init(const std::string& jsonConfig)
     if (_trackingCallback)
         _trackingCallback(false);  // 通知：初始化完成，但还未开始跟踪
 
-    _fusionMgr->fusion_start();
-
     return true;
 }
 
@@ -95,7 +89,9 @@ bool SlamInterface::Init(const std::string& jsonConfig)
  ---------------------------------------*/
 bool SlamInterface::Start()
 {
-    //_fusionMgr->fusion_start();
+    _fusionMgr->fusion_start();
+	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
+    pSlamBuffer = _fusionMgr->get_fusion_buffer();
     std::cout << "SlamInterface---> start." << std::endl;
     return true;
 }
