@@ -33,6 +33,7 @@
 #include "ReturnDataRebuildTeeth.h"
 #include "FusionDataTeeth.h"
 #include "ReturnDataFusionTeeth.h"
+#include "CommonParameter.h"
 
 
 /**********************************************************************
@@ -107,5 +108,8 @@ private:
     mastercontrol::TrackingStatusCallBack _trackingCallback = nullptr;
 
     bool _isRunning = false;
+
+    // 保存配置参数
+    CommonParameter _commonParam;
 };
 

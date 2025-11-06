@@ -204,6 +204,16 @@ static void apply_to(CommonParameter& p, const json& j) {
         if (j.contains("edgePointWeight")) p.edgePointWeight = static_cast<float>(j["edgePointWeight"].get<double>());
         if (j.contains("cam2texRT")) p.cam2texRT = json_util::rigid_or(j, "cam2texRT", p.cam2texRT);
         if (j.contains("texSampleRata")) p.texSampleRata = j["texSampleRata"].get<int>();
+  
+        // InputFrame ²ÎÊý½âÎö
+        if (j.contains("inputFrameSize")) p.inputFrameSize = json_util::to_vec2i(j["inputFrameSize"], p.inputFrameSize);
+        if (j.contains("inputFrameCamPar")) {
+            CameraInParam tmp = json_util::cam_or(j, "inputFrameCamPar", p.inputFrameCamPar);
+            p.inputFrameCamPar = tmp;
+        }
+        if (j.contains("inputFrameLeftUpCoor")) p.inputFrameLeftUpCoor = json_util::to_vec2f(j["inputFrameLeftUpCoor"], p.inputFrameLeftUpCoor);
+        if (j.contains("inputFrameSampleX")) p.inputFrameSampleX = j["inputFrameSampleX"].get<int>();
+        if (j.contains("inputFrameSampleY")) p.inputFrameSampleY = j["inputFrameSampleY"].get<int>();
     } catch (...) {}
 }
 

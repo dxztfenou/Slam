@@ -48,6 +48,8 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
         std::cout << "=============================================\n" << std::endl;
     }
 
+    // 保存 CommonParameter 供 InputFrameMat 使用
+    _commonParam = commonPar;
 
     // 3)组装 FusionParIScan，并设置实时/删孤岛参数
     ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
@@ -126,13 +128,13 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 {
     PointImage* ptImg = new PointImage();
 
-    // zhou_1106 注意后面要改成参数化
-    ptImg->ini(424, 400);
+    // 使用配置参数初始化 PointImage
+    ptImg->ini(_commonParam.inputFrameSize(0), _commonParam.inputFrameSize(1));
     ptImg->setZero();
-    ptImg->set_camPar(CameraInParam(3114.5987, 3114.5987, 199.63, 259.62));
-    ptImg->set_leftupcoor(Eigen::Vector2f({ 0.0f, 0.0f }));
-    ptImg->set_sampleX(2);
-    ptImg->set_sampleY(2);
+    ptImg->set_camPar(_commonParam.inputFrameCamPar);
+    ptImg->set_leftupcoor(_commonParam.inputFrameLeftUpCoor);
+    ptImg->set_sampleX(_commonParam.inputFrameSampleX);
+    ptImg->set_sampleY(_commonParam.inputFrameSampleY);
 
     ptImg->enable_vFlag();
     ptImg->enable_vWeight();

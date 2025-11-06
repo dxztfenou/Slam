@@ -29,6 +29,13 @@ public:
     RigidMatrix            cam2texRT;            //<深度相机到纹理相机刚体矩阵
     int                    texSampleRata;        //<纹理图采样率
 
+    // InputFrame 相关参数
+    Eigen::Vector2i      inputFrameSize;        //<输入帧图像尺寸 (宽度, 高度)
+    CameraInParam        inputFrameCamPar;    //<输入帧相机内参
+    Eigen::Vector2f        inputFrameLeftUpCoor; //<输入帧左上角坐标
+    int            inputFrameSampleX;    //<输入帧X方向采样率
+    int          inputFrameSampleY;    //<输入帧Y方向采样率
+
 private:
     CameraInParam        camPar;                //<重建相机的相机参数
     CameraInParam        texCamPar;            //<纹理相机的相机参数

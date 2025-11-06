@@ -98,6 +98,22 @@
 				0
 			]
 		},
-		"texSampleRata": 1
+		"texSampleRata": 1,
+		"inputFrameSize": [
+			424,
+			400
+		],
+		"inputFrameCamPar": {
+			"fx": 3114.5987,
+			"fy": 3114.5987,
+			"cx": 199.63,
+			"cy": 259.62
+		},
+		"inputFrameLeftUpCoor": [
+			0.0,
+			0.0
+		],
+		"inputFrameSampleX": 2,
+		"inputFrameSampleY": 2
 	}
 }
