@@ -2284,9 +2284,17 @@ private:
 
 void ReLOC::LRFDescriptor_1::describeImpl(vtkPolyData *cloud, Feature3D *&feat, Desc & desc, int nPoints)
 {
+	// 空输入的安全处理：保留desc尺寸信息，但不解引用
+	if (nPoints <= 0) {
+		desc.updateFloat(0, m_descLength); 
+		return;
+	}
+
 	KdTree kdtree(cloud);
 
-	float *ptrDesc = *(desc.updateFloat(nPoints, m_descLength));
+	float** buf = desc.updateFloat(nPoints, m_descLength);
+	if (!buf) return; // 双保险，防止空指针解引用
+	float* ptrDesc = buf[0];
 
 	Feature3D* ptrFeat = feat;
 	if(m_params.flareParams.selector == "FLARE_Sampled_T")

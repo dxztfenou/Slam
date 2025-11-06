@@ -150,6 +150,9 @@
     <ClCompile Include="ReLoc\ReLOC_utils.cpp">
       <Filter>ReLoc</Filter>
     </ClCompile>
+    <ClCompile Include="ParamsJson.cpp">
+      <Filter>源文件</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="FusionAlgoManagerTeeth.h">
@@ -364,6 +367,15 @@
     </ClInclude>
     <ClInclude Include="ReLoc\ReLOC_utils.h">
       <Filter>ReLoc</Filter>
+    </ClInclude>
+    <ClInclude Include="json.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="json_fwd.hpp">
+      <Filter>头文件</Filter>
+    </ClInclude>
+    <ClInclude Include="ParamsJson.h">
+      <Filter>头文件</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

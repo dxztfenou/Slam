@@ -49,7 +49,7 @@ public:
     void set_fail_call_back(SCAN_FAIL_CALLBACK failCallBack) { _failCallBack = failCallBack; };
     SCAN_FAIL_CALLBACK get_fail_callback() { return _failCallBack; }
 
-    SlamBuffer<ScanData>* get_fusion_buffer() { return _fusionBuffer; };
+    SlamBuffer<ScanData>* get_fusion_buffer() const { return _fusionBuffer.get(); }
 
     //从扫描场里更新数据
     void update_scanMesh(bool isDelIsland);
@@ -100,7 +100,7 @@ private:
     //删除杂数据，孤岛参数
     DeleteIslandPar _deleteIsLandPar;
 
-    SlamBuffer<ScanData>* _fusionBuffer;
+    std::unique_ptr<SlamBuffer<ScanData>> _fusionBuffer;
     SCAN_SUCCESS_CALLBACK _successCallBack = nullptr;
     SCAN_FAIL_CALLBACK _failCallBack = nullptr;
 

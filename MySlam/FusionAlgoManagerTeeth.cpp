@@ -4,6 +4,7 @@
 #include <functional>
 #include <vector>
 #include <set>
+#include <future>
 
 FusionAlgoManagerTeeth::FusionAlgoManagerTeeth()
 {
@@ -19,6 +20,10 @@ FusionAlgoManagerTeeth::FusionAlgoManagerTeeth()
     _pFusionTrack = nullptr;
     _isScanPlant = false;
     _groupId = UINT32_MAX;
+
+    //配置默认cb函数，以免未分配时崩溃 // zhou_realTimeDebuging1105
+    _successCallBack = [](ptrScanData) {};
+    _failCallBack = [](ptrScanData) {};
 }
 
 FusionAlgoManagerTeeth::~FusionAlgoManagerTeeth()
@@ -68,8 +73,31 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 bool FusionAlgoManagerTeeth::release()
 {
     _isIni = false;
+
+    //1) 若有运行中的线程，先将其停止并等待其退出，避免 join 阻塞或库句柄重置时死锁
+    if (_fusionTrackThread != nullptr || _addFrameThread != nullptr) {
+        stop_scan_i();
+    }
+
+    //2)释放算法库句柄（在所有并行任务停止后）
     if (_pFusionTrack) {
-        if (fusion_reset_parallel_teeth(_pFusionTrack) != 0) {
+
+        //置空库内回调，避免reset期间触发业务回调造成互等
+        set_fusion_success_call_back_teeth(_pFusionTrack, [](ptrScanData) {});
+        set_fusion_fail_call_back_teeth(_pFusionTrack, [](ptrScanData) {});
+
+        // 显式暂停，并等待进入暂停态。注：实测需要等待20ms左右，具体原因未知
+        fusion_parallel_pause_teeth(_pFusionTrack);//显式暂停
+        bool isPaused = false;
+        int waitCnt =0;
+        do {
+            get_fusion_scan_state_teeth(_pFusionTrack, isPaused);
+            if (!isPaused) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            }
+        } while (!isPaused && ++waitCnt <20/*最多等100ms*/);
+
+        if (fusion_reset_parallel_teeth(_pFusionTrack) !=0) {
             return false;
         }
 
@@ -77,9 +105,10 @@ bool FusionAlgoManagerTeeth::release()
             return false;
         }
 
-        _pFusionTrack = NULL;
+        _pFusionTrack = nullptr;
     }
 
+    //3) 删除 worker 对象（线程已结束，不会再访问这些对象）
     if (_fusionTrackWorker) {
         delete _fusionTrackWorker;
         _fusionTrackWorker = nullptr;
@@ -95,18 +124,7 @@ bool FusionAlgoManagerTeeth::release()
         _poseFusionWorker = nullptr;
     }
 
-    if (_fusionTrackThread) {
-        _fusionTrackThread->join();
-        delete _fusionTrackThread;
-        _fusionTrackThread = nullptr;
-    }
-
-    if (_addFrameThread) {
-        _addFrameThread->join();
-        delete _addFrameThread;
-        _addFrameThread = nullptr;
-    }
-
+    //4) 清理临时资源
     for (auto p : _rangeImgs) {
         if (p) {
             delete p;
@@ -133,7 +151,7 @@ void FusionAlgoManagerTeeth::fusion_start()
         _poseFusionWorker = new PoseFusionWorker(this);
 
     if (_fusionBuffer == nullptr) {
-        _fusionBuffer = new SlamBuffer<ScanData>;
+        _fusionBuffer = std::make_unique<SlamBuffer<ScanData>>(5);
     }
 
     _fusionBuffer->ini(5);
@@ -253,32 +271,18 @@ void FusionAlgoManagerTeeth::restart_scan_i()
 
 void FusionAlgoManagerTeeth::stop_scan_i()
 {
-    if (true) {
-        pause_scan_i();
-        update_scanMesh_i();
-        update_scanCloud_i();
-
-        _fusionTrackWorker->end_fusion(true);
-        _addFrameWorker->set_stop(true);
-    }
-    else if (false)
-    {
-        _fusionTrackWorker->end_fusion(true);
-        _addFrameWorker->set_stop(true);
-    }
-    else if (false)
-    {
-        if (_poseFusionWorker != nullptr) {
-            _poseFusionWorker->enable_back_field_fusion(false);
+    if (_poseFusionWorker || _fusionTrackWorker || _addFrameWorker ||
+        _fusionTrackThread || _addFrameThread) {
+        // 仅在有东西可停时再走后续逻辑
+        if (_poseFusionWorker) {
+            pause_scan_i();
         }
-        update_scanMesh_i();
-        update_scanCloud_i();
-    }
-
-    if (_poseFusionWorker != nullptr)
-    {
-        delete _poseFusionWorker;
-        _poseFusionWorker = nullptr;
+        if (_fusionTrackWorker) {
+            _fusionTrackWorker->end_fusion(true);
+        }
+        if (_addFrameWorker) {
+            _addFrameWorker->set_stop(true);
+        }
     }
 
     if (_fusionTrackThread)
@@ -293,6 +297,16 @@ void FusionAlgoManagerTeeth::stop_scan_i()
         _addFrameThread->join();
         delete _addFrameThread;
         _addFrameThread = nullptr;
+    }
+
+    //线程已退出，读取一次最终数据避免并发
+    update_scanMesh_i();
+    update_scanCloud_i();
+
+    if (_poseFusionWorker != nullptr)
+    {
+        delete _poseFusionWorker;
+        _poseFusionWorker = nullptr;
     }
 }
 

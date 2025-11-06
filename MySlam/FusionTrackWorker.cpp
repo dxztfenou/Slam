@@ -34,7 +34,7 @@ void FusionTrackWorker::initialize()
 
     _isExistLock = false;
 
-    _scanStable = false;
+    _scanStable = true;
     _nextIsNeed = true;
 
     _isLastFrameFeatureAlignSuccess = false;
@@ -139,7 +139,7 @@ bool FusionTrackWorker::fusion_operator()
             _nextIsNeed = true;
         }
 
-        FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
+        //FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
 
         //设置好 fusion参数
         //这里需要打开 fusionData->set_fusion_param();

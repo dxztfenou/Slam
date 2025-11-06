@@ -1,18 +1,18 @@
 {
 	"fusion": {
 		"treeDepth": 13,
-		"pointDis": 0.5,
+		"pointDis": 0.2,
 		"fusionDataSize": [
-			320,
-			256
+			424,
+			400
 		],
-		"currPointOffsetShow": 3.0,
+		"currPointOffsetShow": 0.1,
 		"viewBox": [
-			300.0,
-			700.0
+			90.0,
+			115.0
 		],
-		"fusionLimitNum": 5000,
-		"fusionLimitNumFeature": 8000,
+		"fusionLimitNum": 3000,
+		"fusionLimitNumFeature": 3000,
 		"colorInvaildPoint": [
 			0.0,
 			0.0,
@@ -73,12 +73,12 @@
 			1024
 		],
 		"colorImageSize": [
-			1280,
-			1024
+			1920,
+			1080
 		],
-		"sampleRata": 4,
-		"rawPointDis": 0.6,
-		"outputPath": " ",
+		"sampleRata": 1,
+		"rawPointDis": 0.2,
+		"outputPath": "./debug",
 		"edgePointWeight": 0.1,
 		"cam2texRT": {
 			"rot": [
@@ -98,6 +98,6 @@
 				0
 			]
 		},
-		"texSampleRata": 3
+		"texSampleRata": 1
 	}
 }
