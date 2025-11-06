@@ -11,12 +11,6 @@
 #include <filesystem>
 #include <string>
 
-void foo(void*, PointImage*, RigidMatrix)
-{
-    std::cout << "foo_FusionTrackWorker::add_frame_after_fusion. \n";
-    return;
-}
-
 int main(int argc, char* argv[])
 {
     // Command-line: frames_dir startIdx count
@@ -63,7 +57,7 @@ int main(int argc, char* argv[])
         std::cout << "=============================================\n" << std::endl;
     }
 
-    FusionParIScan allPar(fusionPar, trackPar, commonPar, foo);
+    FusionParIScan allPar(fusionPar, trackPar, commonPar);
     {
         ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
         allPar.set_realTimeRegPar(false, opt, false);

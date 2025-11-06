@@ -174,7 +174,6 @@ public:
         const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront = true);
     void get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);
 
-#if 1
     RetVal switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
 
     RetVal fusion_frames_in_behind_volume(const std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
@@ -182,7 +181,6 @@ public:
     RetVal ini_volume_and_fusion_all_frame(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const int codeNum, int& timeCost, std::vector<unsigned char*>* colorImageSet = NULL);
 
     RetVal delete_single_frame_through_distoIso(PointImage& oriData, const RigidMatrix& rtSet, const float disToIso, int sampleRate, bool isUseVolumeBehind = false);
-#endif
 
     bool get_isPause() { return _isPause; }
     const std::vector<RigidMatrix>& get_all_rt() { return _volumeFront->_rtRecord; }
@@ -358,11 +356,9 @@ protected:
     volumePointer _volumeFront, _volumeBehind;//前台场 后台场的指针
     FusionTsdf<LeafTSDFTeeth>* _pFusionOneFrame = nullptr; //单帧体素场
 
-#ifndef PART
     ParticleTrack* _particleTrackRough;//粒子滤波跟踪类指针粗拼接			
     IcpBaseOnCam* _pIcpRough;//用于粗拼接的Icp指针			
     IcpBaseOnCam* _pIcpFine;//用于精拼接的Icp指针
-#endif // !PART
 
     int _frequencyOfDeleteIsland; //扫描进行时时，删除孤岛的频率
     int _icpLimitNum;//输入用于融合的点最小点个数限制，小于数，点太少不可靠，不进行跟踪和融合

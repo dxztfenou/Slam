@@ -51,7 +51,6 @@ bool PoseFusionWorker::load_frames_From_Group(LoadDataTeeth* pLoadData)
     int timeCost = 0;
     std::vector<float>* pointsWeight = nullptr;
 
-    // Luo: Todo
     get_show_data_teeth_mesh_with_middleNode(_parentPtr->get_fusiontrack_handle(), pointsWeight, validVertexNum, validFaceNum,
         false, 1000, vMeshFaceIds, vMeshVertexIds, timeCost, false);
 

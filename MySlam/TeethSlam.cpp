@@ -709,8 +709,7 @@ RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>&
 	///<融合所有的帧，更新后场。
 
 	// Luo: Todo
-	//if (_volumeBehind->_pFusion->parallel_fusion_all_frame_run_with_texture(                                      //parallel_fusion_all_frame_run_with_texture这个函数需要添加
-	//	pointImageSet, rt, colorImageSet, _volumeBehind->_changeMTreeNodeIdTbb, codeNum, 2) != RetVal_OK)
+	//if (_volumeBehind->_pFusion->parallel_fusion_all_frame_run_with_texture(pointImageSet, rt, colorImageSet, _volumeBehind->_changeMTreeNodeIdTbb, codeNum, 2) != RetVal_OK)
 	//{
 	//	return RetVal_ILLEGAL_INPUT;
 	//}

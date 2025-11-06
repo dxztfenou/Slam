@@ -64,9 +64,9 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 
     set_fusion_fail_call_back_teeth(_pFusionTrack,
         bind(&FusionTrackWorker::fail_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
-    _map_success_result_data_callBack = pFusionParam->get_mapSuccessResultData_callback();
-    _delete_frame_for_resource_callback = pFusionParam->get_deleteFramesForResource_callback();
+
     _isIni = true;
+
     return true;
 }
 
