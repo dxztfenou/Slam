@@ -12,6 +12,15 @@ std::vector<PointImage> dTrackFailedFrame;
 std::vector<PointImage> dTrackFailedRefFrame;
 std::vector<PointImage> dTrackFailedOfPartical;
 
+template<typename Derived>
+static std::string eigen_to_string(const Eigen::MatrixBase<Derived>& mat)
+{
+	Eigen::IOFormat fmt(Eigen::FullPrecision, 0, " ", "\n", "", "");
+	std::ostringstream oss;
+	oss << mat.format(fmt);
+	return oss.str();
+}
+
 TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& trackPar, const FusionParameter& fusionPar)
 {
 	ini(fusionPar.treeDepth, fusionPar.pointDis, commPar.get_camPar_sample(), fusionPar.fusionDataSize,
@@ -65,7 +74,6 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 		_codeNumSet = 1;
 	}
 	int codeNumHalf = std::max(_codeNumSet / 2, 1);
-	_rtForReturn.set_identity();
 	_pIcpRough = new IcpBaseOnCam(iterNum, iterNumFixed, Eigen::Vector2f(icpDis(1), icpDis(1)), 0.3,
 		IcpRataRay, outputPath, corrDeleteRataRough, codeNumHalf);
 	///icp对点点残差删除阈值随着迭代次数严格
@@ -97,7 +105,7 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	//_deleteDisThread = 0.1;
 
 	LeafTSDFTeeth::initCubeInfoPool();
-	// 增量式面片显示调用			
+	// 增量式面片显示调用
 	_volumeFirst.ini_Volume(treeDepth, pointDis, _codeNumSet/*codeNumHalf*/);
 	_volumeSecond.ini_Volume(treeDepth, pointDis, _codeNumSet/*codeNumHalf*/);
 
@@ -562,7 +570,7 @@ void TeethSLAM::fusion_start()
 	_lockForScanState.unlock();
 }
 
-RetVal TeethSLAM::fusion_pause()    //待补全
+RetVal TeethSLAM::fusion_pause()
 {
 	_lockForScanState.lock();
 	_isPause = true;
@@ -582,48 +590,11 @@ RetVal TeethSLAM::check_track_is_stable(const PointImage& oneFrame, RigidMatrix&
 	return RetVal_OK;
 }
 
-void TeethSLAM::set_frequency_of_delete_island(int frequencyOfDeleteIsland)
-{
-	_frequencyOfDeleteIsland = frequencyOfDeleteIsland;
-}
-
-void TeethSLAM::save_Leaf_teeth(const std::string& savePath, const bool isCompact) const
-{
-	_volumeFront->_pFusion->tree_output(savePath, isCompact);
-}
-
-void TeethSLAM::rigidMatrix_regularization(RigidMatrix& rtForRegu)
-{
-	Eigen::Matrix3d& thisRoation = rtForRegu.get_rotation();
-	Eigen::Vector3d tempVector;
-	rodrigures(thisRoation, tempVector);
-	rodrigures(tempVector, thisRoation);
-}
-
-const RigidMatrix& TeethSLAM::get_current_rt()
-{
-	if (!_volumeFront->_rtRecord.size())
-	{
-		return _rtForReturn;
-	}
-	return _volumeFront->_rtRecord.back();
-}
-
-void TeethSLAM::reset_Point_dis(const float pointDis)
-{
-	_volumeFront->_pFusion->set_point_dis(pointDis);
-}
-
 void TeethSLAM::set_cameraInParam(const CameraInParam& camparSetIn)
 {
 	_cameraInParam = camparSetIn;
 	_mapPre.set_camPar(camparSetIn);
 	_projectGuid.set_camPar(camparSetIn);
-}
-
-void TeethSLAM::set_icpStableThreadhold(const float stableThreadhold)
-{
-	_pIcpFine->set_icpStableThreadhold(stableThreadhold);
 }
 
 int TeethSLAM::fusion_without_track_with_middleNode_parallel(const std::vector<PointImage*>& allsuccessPointImage, const std::vector<RigidMatrix>& allSuccessPos, std::vector<unsigned char*>* colorImageSet, const bool isIntergrate, const int codeNum)
@@ -657,7 +628,7 @@ RetVal TeethSLAM::switch_volume_only_fusion_frames(std::vector<PointImage*>& poi
 
 	// Luo: Todo
 	//switch_volume_reset_ini_mutual_data();//清理共有的数据，次操作必须要在切换前后场指针之前执行。
-	//switch_volume_point();///<切换前后场指针。为快速完成切换场没有清理转为后场的场的数据，放在抽网格后完成。
+	switch_volume_point();///<切换前后场指针。为快速完成切换场没有清理转为后场的场的数据，放在抽网格后完成。
 
 	_fusionAttach->reset_code_Num(codeNum);
 	_dataForTrack._referFrame.setZero();
@@ -751,22 +722,6 @@ RetVal TeethSLAM::delete_single_frame_through_distoIso(PointImage& oriData, cons
 	return RetVal_OK;
 }
 
-void TeethSLAM::set_icpStableThresholdFeature(const float stableThreadhold)
-{
-	_icpStableThreadholdFeature = stableThreadhold;
-}
-
-void TeethSLAM::set_icpStable_ratioTH(const Eigen::Vector2f& stableRatioTH)
-{
-	_pIcpFine->set_icpStable_ratio_threshold(stableRatioTH);
-}
-
-void TeethSLAM::set_icp_check_threshold(const float validNumMoveOfDisAvgLarge, const float allDisAvgTh, const Eigen::Vector2f& rataRay,
-	const float disAvgThOfStable, const Eigen::Vector2f& rataRayOfStable)
-{
-	_pIcpFine->set_icp_check_threshold(validNumMoveOfDisAvgLarge, allDisAvgTh, rataRay, disAvgThOfStable, rataRayOfStable);
-}
-
 void TeethSLAM::close_scan_range_mode()
 {
 	_isLocalRange = false;
@@ -798,11 +753,6 @@ RetVal TeethSLAM::set_scan_range(const std::vector<float>& scanRange)
 	_isLocalRange = true;
 	_scanRange = scanRange;
 	return RetVal_OK;
-}
-
-void TeethSLAM::get_delete_range_pos(std::vector<int>& delete_pos)
-{
-	delete_pos.assign(_deletePointId.begin(), _deletePointId.end());
 }
 
 void TeethSLAM::close_lock_volume()
@@ -863,6 +813,12 @@ void TeethSLAM::ini_range_scan_center_coord()
 	}
 
 	_rangeCenterCoord = (_maxCoord + _minCoord) / 2;
+}
+
+void TeethSLAM::enable_scan_plant(bool flag)
+{
+	_isScanPlant = flag;
+	LeafTSDFTeeth::set_isNonRigid(flag);
 }
 
 RetVal TeethSLAM::raycast(const PointImage& guideFrame, const RigidMatrix& viewPoint, PointImage& resultFrame, const bool ifGuide, const bool usePCA)
@@ -1172,11 +1128,6 @@ bool TeethSLAM::kill_all_thread_and_buffer()
 	_realtimeMC.Clean();
 
 	return true;
-}
-
-int  TeethSLAM::get_current_track_frameid()
-{
-	return _currentTrackFrameid;
 }
 
 AdtMesh	TeethSLAM::get_fulljaw_mesh()
@@ -1517,7 +1468,7 @@ bool TeethSLAM::groud_regist_and_delete_noise(const PointImage& referFrame, Poin
 {
 	_pIcpRough->realTimeIcp(referFrame, currentFrameCloud, _groudIcpResult, _icpIniPosition, frameId, 0);
 	RigidMatrix tempRT = _dataForTrack._globalPos * _groudIcpResult;
-	rigidMatrix_regularization(tempRT);
+	regularizationRT(tempRT);
 	auto consistDelete = [&](const tbb::blocked_range<size_t>& r)
 		{
 			for (size_t pN = r.begin(); pN <= r.end(); ++pN)
@@ -2219,7 +2170,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 			//<拼接成功，拼接失败次数置0
 			icpFailTime = 0;
 			_volumeFront->_rtRecord.push_back(rtToGlobal * _rtTwoFrame);
-			rigidMatrix_regularization(_volumeFront->_rtRecord.back());
+			regularizationRT(_volumeFront->_rtRecord.back());
 			get_projectguid_thread(_rtTwoFrame, currentFrameCloud, referFrame, _projectGuid);
 
 			_framePre = currentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
@@ -2589,3 +2540,30 @@ void TeethSLAM::debug_Printf_Frame(const PointImage& currFrame, const PointImage
 		//LOG(info) <<
 	}
 }
+
+void TeethSLAM::switch_volume_point()
+{
+	if (_volumeFront != &_volumeFirst)
+	{
+		_volumeFront = &_volumeFirst;
+		_volumeBehind = &_volumeSecond;
+	}
+	else
+	{
+		_volumeFront = &_volumeSecond;
+		_volumeBehind = &_volumeFirst;
+	}
+
+	//抽完网格后要进行场clear，clear时间会比较长实时性差，应该抽完网格后做，11月中旬前我们先在这里做
+	_volumeBehind->reset_clean();
+}
+
+void TeethSLAM::switch_volume_reset_ini_mutual_data()
+{
+	_projectGuid.setZero();
+	_mapPre.setZero();
+	_rawDataQueue.clear();
+	_deleteVolume.clear();
+	_framePre.setZero();
+}
+

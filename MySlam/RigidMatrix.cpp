@@ -35,10 +35,18 @@ void rodrigures(const Eigen::Vector3d& rVec, Eigen::Matrix3d& rot) {
         + (1 - std::cos(theta)) * K * K;
 }
 
+void regularizationRT(RigidMatrix& rt)
+{
+    Eigen::Matrix3d& thisRoation = rt.get_rotation();
+    Eigen::Vector3d tempVector;
+    rodrigures(thisRoation, tempVector);
+    rodrigures(tempVector, thisRoation);
+}
+
 RigidMatrix::RigidMatrix()
 {
     _rot = Eigen::Matrix3d::Identity();
-    _trans = Eigen::Vector3d::Identity();
+    _trans = Eigen::Vector3d::Zero();
 }
 
 RigidMatrix::RigidMatrix(const Eigen::Matrix3d& rot, const Eigen::Vector3d& vec)
