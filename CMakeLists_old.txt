@@ -1,0 +1,223 @@
+﻿cmake_minimum_required(VERSION 3.16)
+
+project(AiditeSlam LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_DEBUG_POSTFIX "d") #debug的时候添加后缀,此时候应该较前调用.
+
+add_compile_options(/wd4828)
+
+# 表示源代码的字符集.这个一般不用加.
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
+# 源代码编译后的字符集. 如果出现log日志库报错这边需添加这一条.
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
+
+# 取消定义windows 的max 宏和min宏.
+add_definitions(-DNOMINMAX) 
+# windows下开启默认数学函数定义 (如pi等)
+add_definitions(-D_USE_MATH_DEFINES)
+
+set(THIRDPARTY $ENV{AIDITE_SLAM_THIRDPARTY})
+set(OpenCV_DIR "${THIRDPARTY}/opencv453/x64/vc15/lib")
+set(Eigen3_DIR "${THIRDPARTY}/Eigen3/share/eigen3/cmake")
+set(TBB_DIR "${THIRDPARTY}/oneapi-tbb-2022.0.0/lib/cmake/tbb")
+set(OpenMesh_DIR "${THIRDPARTY}/OpenMesh/share/OpenMesh/cmake")
+
+find_package(OpenCV 4.5.3 REQUIRED)
+find_package(Eigen3 REQUIRED)
+find_package(TBB REQUIRED)
+find_package(OpenMesh REQUIRED)
+
+set(src_header_list
+  include/mTBuffer.h
+  include/tbb_include_helper.hpp
+  include/LogCC.hpp
+  include/Utils/Parallel.h
+  include/Utils/SyncQueue.h
+  include/Utils/Synchronized.h
+  Interface/SlamInterface.h
+)
+
+set(src_source_list
+  Utils/Parallel.cpp
+  Utils/Synchronized.cpp
+  Interface/SlamInterface.cpp
+)
+
+set(source_list
+  GeometricTrackFusion/realtimeIcp/realtimeIcp.h
+  GeometricTrackFusion/realtimeIcp/realtimeIcp.cpp
+  GeometricTrackFusion/realtimeIcp/realtimeIcpTeeth.cpp
+  GeometricTrackFusion/realtimeIcp/realtimeIcpSparseData.cpp
+)
+source_group("GeometricTrackFusion/realtimeIcp" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(source_list
+  GeometricTrackFusion/particalFilter/particalFilter.h
+  GeometricTrackFusion/particalFilter/particalFilter.cpp
+  GeometricTrackFusion/particalFilter/particalFilterTbb.h
+)
+source_group("GeometricTrackFusion/particalFilter" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(source_list
+  GeometricTrackFusion/Fusion_TSDF/fusionTsdf.h
+  GeometricTrackFusion/Fusion_TSDF/leafDefines.h
+  GeometricTrackFusion/Fusion_TSDF/fusionAttach.h
+)
+source_group("GeometricTrackFusion/Fusion_TSDF" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(source_list
+  GeometricTrackFusion/MarchingCube/MarchingCube.h
+  GeometricTrackFusion/MarchingCube/MCDataDefines.h
+)
+source_group("GeometricTrackFusion/MarchingCube" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(source_list
+  GeometricTrackFusion/GeometricTrackFusionDefines.h
+)
+source_group("GeometricTrackFusion" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(source_list
+  RealTimeScan/IntraoralScanDefines.cpp
+  RealTimeScan/IntraoralScanDefines.h
+  RealTimeScan/RealtimeScanDefines.cpp
+  RealTimeScan/RealtimeScanDefines.h
+  RealTimeScan/RealtimeScanDefinesBase.hpp
+)
+source_group("RealTimeScan" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(source_list
+  RealTimeScan/teethSlam/teethSlam.cpp
+  RealTimeScan/teethSlam/teethSlam.h
+  RealTimeScan/teethSlam/TeethSlamFusionTrackParallel.cpp
+  RealTimeScan/teethSlam/teethSlamRefusion.cpp
+)
+source_group("RealTimeScan/teethSlam" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(source_list
+  Octree/Octree_Run.h
+  Octree/Octree_Run.inl
+  Octree/Octree_Struct_Data.h
+  Octree/Octree_Struct_Data.cpp
+)
+source_group("Octree" FILES ${source_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+set(header_list
+  include/baseType/Image.hpp
+  include/baseType/BoundingBox.hpp
+  include/baseType/PointImage.hpp
+  include/baseType/ScanDataDefines.hpp
+  include/baseType/CloudWithWeight.hpp
+  include/baseType/BaseData.h
+  include/baseType/RigidMatrix.h
+  include/baseType/Cloud.h
+  include/baseType/GlobalDef.hpp
+  include/baseType/Traits.hpp
+)
+set(source_list
+  baseType/BaseData.cpp
+  baseType/RigidMatrix.cpp
+  baseType/Cloud.cpp
+)
+source_group("baseType/Header Files" FILES ${header_list})
+source_group("baseType/Source Files" FILES ${source_list})
+set(src_header_list ${src_header_list} ${header_list})
+set(src_source_list ${src_source_list} ${source_list})
+
+add_library(${PROJECT_NAME} SHARED 
+  ${src_header_list}
+  ${src_source_list}
+)
+
+target_compile_definitions(${PROJECT_NAME} PRIVATE SLAMDLL_EXPORTS)
+
+target_include_directories(${PROJECT_NAME} PUBLIC .)
+target_include_directories(${PROJECT_NAME} PUBLIC include)
+target_include_directories(${PROJECT_NAME} PRIVATE ${THIRDPARTY}/spdlog/include)
+target_include_directories(${PROJECT_NAME} PRIVATE ${THIRDPARTY}/Log/include)
+
+target_link_directories(${PROJECT_NAME} PRIVATE ${THIRDPARTY}/spdlog/lib)
+target_link_directories(${PROJECT_NAME} PRIVATE ${THIRDPARTY}/Log/lib)
+
+target_link_libraries(${PROJECT_NAME} 
+  PUBLIC ${OpenCV_LIBS}
+  PUBLIC Eigen3::Eigen
+  PUBLIC TBB::tbb
+  PUBLIC OpenMeshCore 
+  PUBLIC OpenMeshTools
+  PUBLIC $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+  PUBLIC $<IF:$<CONFIG:Debug>,Log_d,Log>
+)
+
+# 设置安装前缀为项目内的 install 文件夹
+set(CMAKE_INSTALL_PREFIX ${CMAKE_CURRENT_SOURCE_DIR}/install)
+
+install(
+  TARGETS ${PROJECT_NAME}
+  ARCHIVE DESTINATION lib
+  RUNTIME DESTINATION lib
+)
+
+install(
+  FILES Interface/SlamInterface.h
+  DESTINATION include
+)
+
+add_executable(${PROJECT_NAME}Test Interface/main.cpp)
+
+target_compile_definitions(${PROJECT_NAME}Test PRIVATE SLAMDLL_EXE)
+
+target_include_directories(${PROJECT_NAME}Test PUBLIC .)
+target_include_directories(${PROJECT_NAME}Test PUBLIC include)
+target_include_directories(${PROJECT_NAME}Test PRIVATE ${THIRDPARTY}/spdlog/include)
+target_include_directories(${PROJECT_NAME}Test PRIVATE ${THIRDPARTY}/Log/include)
+
+target_link_directories(${PROJECT_NAME}Test PRIVATE ${THIRDPARTY}/Log/lib)
+target_link_directories(${PROJECT_NAME}Test PRIVATE ${THIRDPARTY}/spdlog/lib)
+
+target_link_libraries(${PROJECT_NAME}Test 
+  PUBLIC ${OpenCV_LIBS}
+  PUBLIC Eigen3::Eigen
+  PUBLIC TBB::tbb
+  PUBLIC OpenMeshCore 
+  PUBLIC OpenMeshTools
+  PUBLIC $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+  PUBLIC $<IF:$<CONFIG:Debug>,Log_d,Log>
+  PUBLIC ${PROJECT_NAME}
+)
+
+string(CONCAT COMMON_PATH
+  "${THIRDPARTY}/oneapi-tbb-2022.0.0/redist/intel64/vc14;"
+  "${THIRDPARTY}/opencv453/x64/vc15/bin;"
+  "${THIRDPARTY}/OpenMesh;"
+  "${THIRDPARTY}/Log/lib;"
+)
+
+set_target_properties(${PROJECT_NAME}Test PROPERTIES
+    VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$(PATH)"
+)
+
+file(GLOB_RECURSE DEMO_HDRS "Global_ICP_Demo/*.h")
+source_group("Header Files" FILES ${DEMO_HDRS})
+file(GLOB_RECURSE DEMO_SRCS "Global_ICP_Demo/*.cpp")
+source_group("Source Files" FILES ${DEMO_SRCS})
+
+add_executable(Global_ICP_Demo ${DEMO_HDRS} ${DEMO_SRCS})
+
+target_include_directories(Global_ICP_Demo PUBLIC "Global_ICP_Demo/")
+
+target_link_libraries(Global_ICP_Demo PUBLIC Eigen3::Eigen)
+
+IF (WIN32 AND MSVC)
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} /MP")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /MP")
+endif()
