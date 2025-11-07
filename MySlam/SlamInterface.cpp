@@ -53,7 +53,7 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 
     // 3)组装 FusionParIScan，并设置实时/删孤岛参数
     ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
-    FusionParIScan allPar(fusionPar, trackPar, commonPar, DefaultMapCallback);
+    FusionParIScan allPar(fusionPar, trackPar, commonPar);
     allPar.set_realTimeRegPar(false, opt, false);
     allPar.set_deleteIsLandPara(0,0,0);
 
@@ -138,26 +138,33 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
     ptImg->enable_vWeight();
     ptImg->enable_vNormal();
 
-    for (int v = 0; v < imgDepth.rows; ++v)
-    {
-        for (int u = 0; u < imgDepth.cols; ++u)
-        {
-            const cv::Vec3f& xyz = imgDepth.at<cv::Vec3f>(v, u);
-            const cv::Vec3f& nxnynz = imgNorm.at<cv::Vec3f>(v, u);
-            if (xyz[2] <= 0) {
-                continue;
-            }
+    std::vector<Eigen::Vector3f>& vNrvs = ptImg->get_vNrvs();
+    std::vector<float>& vWeights = ptImg->get_vWeights();
+    
+    const int rows = imgDepth.rows;
+    const int cols = imgDepth.cols;
+    
+	const cv::Vec3f* pDepth = imgDepth.ptr<cv::Vec3f>(0);
+	const cv::Vec3f* pNorm = imgNorm.ptr<cv::Vec3f>(0);
 
-            Eigen::Vector3f Coord({ xyz[0], xyz[1], xyz[2] });
-            Eigen::Vector3f normal(nxnynz[0], nxnynz[1], nxnynz[2]);
+	for (int v = 0; v < rows; ++v)
+	{
+		for (int u = 0; u < cols; ++u)
+		{
+			const int m = v * cols + u;
+			const cv::Vec3f& xyz = pDepth[m];
 
-            int m = v * imgDepth.cols + u;
+			// 提前跳过无效点，避免后续不必要的计算
+			if (xyz[2] <= 0) {
+				continue;
+			}
 
-            ptImg->set_vCoord(m, Coord);
-            ptImg->set_vNrv(m, normal);
-            ptImg->set_vWeight(m, 1);
-        }
-    }
+			const cv::Vec3f& nxnynz = pNorm[m];
+			ptImg->get_vCoord(m) = Eigen::Vector3f(xyz[0], xyz[1], xyz[2]);
+			vNrvs[m] = Eigen::Vector3f(nxnynz[0], nxnynz[1], nxnynz[2]);
+			vWeights[m] = 1.0f;
+		}
+	}
 
     CloudWithWeight* pWCloud = new CloudWithWeight();
     pWCloud->enable_vWeight();
@@ -189,7 +196,6 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 
     if (_trackingCallback)
         _trackingCallback(true);
-
 
     return true;
 }
