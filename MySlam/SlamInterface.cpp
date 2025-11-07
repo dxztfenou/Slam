@@ -164,8 +164,8 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
     pWCloud->set_vWeights(ptImg->get_vWeights());
 
     ReturnDataRebuildTeeth* pRebuildRetData = new ReturnDataRebuildTeeth();
-    pRebuildRetData->set_current_frame(ptImg, pWCloud);
     pRebuildRetData->set_picture_id(id);
+    pRebuildRetData->set_current_frame(ptImg, pWCloud, id);
 
     FusionDataTeeth* pFusionData = new FusionDataTeeth();
     pFusionData->set_fusion_param(false, true, 300, 30);
