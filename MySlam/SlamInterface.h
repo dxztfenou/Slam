@@ -96,9 +96,6 @@ public:
 private:
     std::shared_ptr<FusionAlgoManagerTeeth> _fusionMgr;
     std::shared_ptr<AddFrameWorker> _addFrameWorker;
-    std::shared_ptr<FusionTrackWorker> _fusionTrackWorker;
-    std::shared_ptr<PoseFusionWorker> _poseFusionWorker;
-    std::shared_ptr<RealtimeRegistWorker> _realTimeWorker;
     SlamBuffer<ScanData>* pSlamBuffer = nullptr; 
 
     // 旧版兼容回调

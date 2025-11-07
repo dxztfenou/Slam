@@ -127,12 +127,12 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
     PointImage* ptImg = new PointImage();
 
     // 使用配置参数初始化 PointImage
-    ptImg->ini(_commonParam.inputFrameSize(0), _commonParam.inputFrameSize(1));
+    ptImg->ini(_commonParam.imageSize(0), _commonParam.imageSize(1));
     ptImg->setZero();
-    ptImg->set_camPar(_commonParam.inputFrameCamPar);
-    ptImg->set_leftupcoor(_commonParam.inputFrameLeftUpCoor);
-    ptImg->set_sampleX(_commonParam.inputFrameSampleX);
-    ptImg->set_sampleY(_commonParam.inputFrameSampleY);
+    ptImg->set_camPar(_commonParam.get_camPar());
+    ptImg->set_leftupcoor(_commonParam.leftUpCoor);
+    ptImg->set_sampleX(_commonParam.sampleRata);
+    ptImg->set_sampleY(_commonParam.sampleRata);
 
     ptImg->enable_vFlag();
     ptImg->enable_vWeight();

@@ -69,14 +69,14 @@
 	},
 	"common": {
 		"imageSize": [
-			1280,
-			1024
+			424,
+			400
 		],
 		"colorImageSize": [
 			1920,
 			1080
 		],
-		"sampleRata": 1,
+		"sampleRata": 2,
 		"rawPointDis": 0.2,
 		"outputPath": "./debug",
 		"edgePointWeight": 0.1,
@@ -99,21 +99,15 @@
 			]
 		},
 		"texSampleRata": 1,
-		"inputFrameSize": [
-			424,
-			400
-		],
-		"inputFrameCamPar": {
+		"camPar": {
 			"fx": 3114.5987,
 			"fy": 3114.5987,
 			"cx": 199.63,
 			"cy": 259.62
 		},
-		"inputFrameLeftUpCoor": [
+		"leftUpCoor": [
 			0.0,
 			0.0
-		],
-		"inputFrameSampleX": 2,
-		"inputFrameSampleY": 2
+		]
 	}
 }
