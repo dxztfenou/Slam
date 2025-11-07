@@ -177,14 +177,6 @@ void ParticleTrack::generate_sparse_partical(const Eigen::Vector3i& particleCube
 {
 }
 
-void ParticleTrack::rigidMatrix_regularization(RigidMatrix& rtForRegu)
-{
-	Eigen::Matrix3d& thisRoation = rtForRegu.get_rotation();
-	Eigen::Vector3d tempVector;
-	rodrigures(thisRoation, tempVector);
-	rodrigures(tempVector, thisRoation);
-}
-
 void ParticleTrack::get_iterRT(RigidMatrix& rtIter, const Eigen::Matrix<double, 6, 6>& covMat, const Eigen::Matrix<double, 6, 1>& covMatT)
 {
 	Eigen::Matrix<double, 6, 1> result = covMat.llt().solve(covMatT);
@@ -195,7 +187,7 @@ void ParticleTrack::get_iterRT(RigidMatrix& rtIter, const Eigen::Matrix<double, 
 	RigidMatrix rtIterSignal;
 	rtIterSignal.set_rotation(Rinc); rtIterSignal.set_translation(tinc);
 	rtIter = rtIterSignal * rtIter;
-	rigidMatrix_regularization(rtIter);
+	regularizationRT(rtIter);
 }
 
 void ParticleTrack::data_prepare(const PointImage& cloudFixed, const PointImage& cloudMove)

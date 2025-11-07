@@ -139,8 +139,6 @@ public:
 
 	void compact_movecloud(const CloudWithWeight& oriCloudMove, int& validNumMove, int& fixValidNum);
 
-	void rigidMatrix_regularization(RigidMatrix& rtForRegu);
-
 	void get_iterRT();
 
 	void get_iterRT(RigidMatrix& rtIter, const Eigen::Matrix<double, 6, 6>& covMat, const Eigen::Matrix<double, 6, 1>& covMatT);

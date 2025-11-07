@@ -45,8 +45,6 @@ protected:
 	void find_correspond(const RigidMatrix& particleintput, const Cloud& moveCloud, const std::vector<float>& weightRecord,
 		std::vector<float>& avgDis, std::vector<Eigen::Vector2i>& corrRecord, std::vector<float>& pointWeight);
 
-	void rigidMatrix_regularization(RigidMatrix& rtForRegu);
-
 	void get_iterRT(RigidMatrix& rtIter, const Eigen::Matrix<double, 6, 6>& covMat, const Eigen::Matrix<double, 6, 1>& covMatT);
 
 	void generate_partical(const Eigen::Vector3i& particleCube, const Eigen::Vector3f& particleDis,
