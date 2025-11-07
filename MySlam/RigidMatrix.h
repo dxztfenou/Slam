@@ -47,3 +47,5 @@ protected:
     Eigen::Matrix3d _rot;  ///< 旋转矩阵
     Eigen::Vector3d _trans; ///< 平移向量
 };
+
+void regularizationRT(RigidMatrix& rt);

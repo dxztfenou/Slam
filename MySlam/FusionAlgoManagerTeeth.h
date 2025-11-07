@@ -63,9 +63,6 @@ public:
     void get_record_track_result(std::vector<RangeImageHalf*>& rImgs);   //@@@@@@@@@@@
     void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
 
-    MAP_FUSION_RESULT_CALLBACK get_mapSuccessResultData_callback() { return _map_success_result_data_callBack; }
-    SCAN_DELETE_FRAMES_RESOURCE_CALLBACK get_deleteFramesResource_callback() { return _delete_frame_for_resource_callback; }
-
     const RealtimeRegistPar& get_realTimeRegParam() { return _realTimeRegPar; }
     const DeleteIslandPar& get_deleteIsLandParam() { return _deleteIsLandPar; }
 
@@ -91,9 +88,6 @@ private:
     CommonParameter _commonParam;
     FusionParameter _fusionParam;
     TrackParameter _trackParam;
-
-    MAP_FUSION_RESULT_CALLBACK _map_success_result_data_callBack;//数据映射到数据管理端
-    SCAN_DELETE_FRAMES_RESOURCE_CALLBACK _delete_frame_for_resource_callback;//删除数据管理中（即映射到文件中的数据）的需要删除的单帧，因为这些单帧洗单片后被删除。
 
     //实时优化的参数
     RealtimeRegistPar _realTimeRegPar;

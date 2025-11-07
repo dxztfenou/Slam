@@ -329,8 +329,6 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
             if (_isLastFrameFeatureAlignSuccess && fusionSuccess)
                 fusionSuccess = false;
 
-            _parentPtr->get_mapSuccessResultData_callback()(nullptr, returnDataRebuild->get_PointImage_ptr(), returnDataFusion->_currentFramRT);
-
             if (currentFrameFusionSuccess && isValidFrameWhenLockData)
             {
                 _parentPtr->get_poseFusionWorker_handle()->add_frame_to_group(buildFusionData, fusionSuccess);
@@ -343,7 +341,6 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
             if (isSucccess)
             {
                 //mapFusionResult(SUCCESS);
-                _parentPtr->get_mapSuccessResultData_callback()(nullptr, returnDataRebuild->get_PointImage_ptr(), returnDataFusion->_currentFramRT);
                 //数据移交给业务端用于文件映射
                 _parentPtr->get_success_callback()(buildFusionData);
             }

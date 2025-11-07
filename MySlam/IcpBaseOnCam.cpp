@@ -121,14 +121,6 @@ void IcpBaseOnCam::set_icpDis(const Eigen::Vector2f& icpDisInput)
 	}
 }
 
-void IcpBaseOnCam::rigidMatrix_regularization(RigidMatrix& rtForRegu)
-{
-	Eigen::Matrix3d& thisRoation = rtForRegu.get_rotation();
-	Eigen::Vector3d tempVector;
-	rodrigures(thisRoation, tempVector);
-	rodrigures(tempVector, thisRoation);
-}
-
 void IcpBaseOnCam::get_iterRT()
 {
 	Eigen::Matrix<double, 6, 1> result = _covMat.llt().solve(_covMatT);
@@ -136,7 +128,7 @@ void IcpBaseOnCam::get_iterRT()
 	Eigen::Vector3d tinc = result.tail<3>();
 	_rtIter.set_rotation(Rinc); _rtIter.set_translation(_scaleInver * tinc + _focuseFixCloud - Rinc * _focuseFixCloud);
 	_rtIterNow = _rtIter * _rtIterNow;
-	rigidMatrix_regularization(_rtIterNow);
+	regularizationRT(_rtIterNow);
 }
 
 void IcpBaseOnCam::get_iterRT(RigidMatrix& rtIter, const Eigen::Matrix<double, 6, 6>& covMat, const Eigen::Matrix<double, 6, 1>& covMatT)
@@ -148,7 +140,7 @@ void IcpBaseOnCam::get_iterRT(RigidMatrix& rtIter, const Eigen::Matrix<double, 6
 	RigidMatrix rtIterSignal;
 	rtIterSignal.set_rotation(Rinc); rtIterSignal.set_translation(tinc);
 	rtIter = rtIterSignal * rtIter;
-	rigidMatrix_regularization(rtIter);
+	regularizationRT(rtIter);
 }
 
 void IcpBaseOnCam::getmat_tbb(const size_t& pN, const float limit, Eigen::Matrix<double, 6, 1>& covMatBThread, Eigen::Matrix<double, 6, 6>& covMatThread)
