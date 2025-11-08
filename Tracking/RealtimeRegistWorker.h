@@ -5,18 +5,12 @@
 #include "RigidMatrix.h"
 #include <vector>
 #include <mutex>
+#include <atomic>
 
 class FusionAlgoManagerTeeth;
 class RealtimeRegistWorker
 {
 public:
-    //RealtimeRegistWorker(void* p) {};
-    //void addFrames(const std::vector<PointImage*> vptImg, const std::vector<RigidMatrix> vRt, std::vector<int> vidx) {};
-    //const std::vector<RigidMatrix>& get_last_deltaRts(bool b = true) { return std::vector<RigidMatrix>(); };
-    //bool add_frame(PointImage* ptImg, RigidMatrix rt, bool b) { return true; };
-    //const std::vector<RigidMatrix>& get_current_deltaRts() { return _deltaRts; };
-    //const std::vector<RigidMatrix>& get_fast_regNewDeltaRts(std::vector<RangeImageHalf*> in) { return _deltaRts; };
-
 	RealtimeRegistWorker(void* parentPrt);
 	~RealtimeRegistWorker();
 
@@ -35,6 +29,9 @@ public:
 	//更新优化池的RangeImage
 	bool updata_frame_data(int idx, const RangeImage& rgImage);
 
+	// 标记对象正在析构，用于阻止新的回调操作
+	void mark_as_destroying();
+
 private:
 	//优化池的实时callback，这里的设置是在m_reg通知需要update的时候 去进行后场融合
 	void realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
@@ -44,6 +41,7 @@ private:
     //std::vector<RigidMatrix> _deltaRts;
 	///实时优化对象锁
 	std::recursive_mutex m_regMtx;
+	std::atomic<bool> _isDestroying{false};  // 标记是否正在析构
 
 	//获得与当前frameID匹配的单帧id
 	int get_corresponding_frameId(int frameID);
@@ -60,7 +58,7 @@ private:
 	//已加入片的当前RT(上一轮优化完成)
 	std::vector<RigidMatrix> _deltaRTs;
 	//最新优化返回RT，包括快速注册
-	std::vector<RigidMatrix> _deltaRTs_new;     //参与优化返回的位姿，但还没有用到fusion中。fastreg和全局reg都会更新这些位姿势
+	std::vector<RigidMatrix> _deltaRTs_new;   //参与优化返回的位姿，但还没有用到fusion中。fastreg和全局reg都会更新这些位姿势
 	//用于实时持续优化
 	std::vector<Eigen::Vector3f> _vFrameCogs;
 	//每帧融合成功标志

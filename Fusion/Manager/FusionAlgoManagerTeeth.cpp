@@ -147,17 +147,17 @@ void FusionAlgoManagerTeeth::fusion_start()
         return;
     }
 
-    if (_poseFusionWorker == nullptr)
+  if (_poseFusionWorker == nullptr)
         _poseFusionWorker = new PoseFusionWorker(this);
 
     if (_fusionBuffer == nullptr) {
-        _fusionBuffer = std::make_unique<SlamBuffer<ScanData>>(5);
+   _fusionBuffer = std::make_unique<SlamBuffer<ScanData>>(5);
     }
 
-    _fusionBuffer->ini(5);
+  _fusionBuffer->ini(5);
 
     //开始时，需要判断是否有锁定区域，如果有，扫描期间禁止前后场切换
-    _poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
+ _poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
     _addFrameWorker->set_stop(false);
 
     if (!_fusionTrackThread) {
@@ -166,7 +166,7 @@ void FusionAlgoManagerTeeth::fusion_start()
 
     if (!_addFrameThread) {
         _addFrameThread = new std::thread([this]() { _addFrameWorker->addFrame_operator(); });
-    }
+ }
 
     fusion_parallel_start_teeth(_pFusionTrack);
 }

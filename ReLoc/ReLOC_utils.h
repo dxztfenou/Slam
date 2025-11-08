@@ -16,8 +16,8 @@
 
 //#include <baseType/RigidMatrix.h>
 //#include "../TeethSlam.h"
-#include "../RealtimeMarchingCubes.h"
-#include "../RigidMatrix.h"
+#include "RealtimeMarchingCubes.h"
+#include "RigidMatrix.h"
 
 #define BOOST_IS_NOT_INCLUDED
 

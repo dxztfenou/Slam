@@ -24,19 +24,19 @@ std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
 
 int main(int argc, char* argv[])
 {
-    // 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
-    std::string path = "D:\\Data\\output251023\\"; 
-    int startIdx = 0; 
-    int count = 20;   
-    std::string jsonConfigPath = "algPara.json"; 
-    if (argc >= 4) {
-        path = argv[1];
-        startIdx = std::stoi(argv[2]);
-        count = std::stoi(argv[3]);
-    }
-    if (argc >= 5) {
-     jsonConfigPath = argv[4];
-    }
+	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
+	std::string path = "D:\\Data\\output251023\\";
+	int startIdx = 0;
+	int count = 5;
+	std::string jsonConfigPath = "../SlamSample/algPara.json";
+	if (argc >= 4) {
+		path = argv[1];
+		startIdx = std::stoi(argv[2]);
+		count = std::stoi(argv[3]);
+	}
+	if (argc >= 5) {
+		jsonConfigPath = argv[4];
+	}
 
     // 0.2 读取JSON配置文件（如果存在）
     std::string jsonConfig;
