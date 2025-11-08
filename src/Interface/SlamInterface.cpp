@@ -5,6 +5,16 @@
 #include "FusionParIScan.h"
 #include "ParamsJson.h"
 #include "ContinuousRegistration.h"
+#include "FusionAlgoManagerTeeth.h"
+#include "AddFrameWorker.h"
+#include "SlamBuffer.hpp"
+#include "ScanData.h"
+#include "CommonParameter.h"
+#include "PointImage.h"
+#include "CloudWithWeight.h"
+#include "ReturnDataRebuildTeeth.h"
+#include "FusionDataTeeth.h"
+#include "ReturnDataFusionTeeth.h"
 
 static void DefaultMapCallback(void*, PointImage*, RigidMatrix) {}
 
@@ -49,7 +59,7 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
     }
 
     // 保存 CommonParameter 供 InputFrameMat 使用
-    _commonParam = commonPar;
+    _commonParam = new CommonParameter(commonPar);
 
     // 3)组装 FusionParIScan，并设置实时/删孤岛参数
     ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
@@ -112,6 +122,12 @@ bool SlamInterface::Stop()
     _fusionMgr->release();
     _isRunning = false;
 
+    // 清理 CommonParameter
+    if (_commonParam) {
+        delete _commonParam;
+        _commonParam = nullptr;
+    }
+
     if (_trackingCallback)
         _trackingCallback(false); // 通知：跟踪已停止
 
@@ -127,12 +143,12 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
     PointImage* ptImg = new PointImage();
 
     // 使用配置参数初始化 PointImage
-    ptImg->ini(_commonParam.imageSize(0), _commonParam.imageSize(1));
+    ptImg->ini(_commonParam->imageSize(0), _commonParam->imageSize(1));
     ptImg->setZero();
-    ptImg->set_camPar(_commonParam.get_camPar());
-    ptImg->set_leftupcoor(_commonParam.leftUpCoor);
-    ptImg->set_sampleX(_commonParam.sampleRata);
-    ptImg->set_sampleY(_commonParam.sampleRata);
+    ptImg->set_camPar(_commonParam->get_camPar());
+    ptImg->set_leftupcoor(_commonParam->leftUpCoor);
+    ptImg->set_sampleX(_commonParam->sampleRata);
+    ptImg->set_sampleY(_commonParam->sampleRata);
 
     ptImg->enable_vFlag();
     ptImg->enable_vWeight();

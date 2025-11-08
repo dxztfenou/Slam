@@ -8,10 +8,22 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
-# Set output directories
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+# --- Define dist output directory (distribution folder) ---
+set(DIST_OUTPUT_DIR ${CMAKE_SOURCE_DIR}/dist)
+set(DIST_BIN_DIR ${DIST_OUTPUT_DIR}/bin)
+set(DIST_LIB_DIR ${DIST_OUTPUT_DIR}/lib)
+set(DIST_INCLUDE_DIR ${DIST_OUTPUT_DIR}/include)
+
+# Set output directories to dist/
+set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${DIST_LIB_DIR})
+set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${DIST_LIB_DIR})
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR})
+
+message(STATUS "Slam Project Configuration:")
+message(STATUS "  Output directories:")
+message(STATUS "    - Archives: ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}")
+message(STATUS "    - Libraries: ${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
+message(STATUS "    - Binaries:  ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
 
 # --- Dependency Management ---
 if(DEFINED ENV{AIDITE_SLAM_THIRDPARTY})
@@ -40,154 +52,154 @@ if(NOT OpenMesh_INCLUDE_DIRS)
     set(OpenMesh_INCLUDE_DIRS "${THIRDPARTY}/OpenMesh/include")
 endif()
 
-# --- Source File Listing (Manual & Robust with CORRECTED paths) ---
+# --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
     # Core
-    Core/Cloud.cpp
-    Core/Cloud.h
-    Core/CloudForParallel.cpp
-    Core/CloudForParallel.h
-    Core/RigidMatrix.cpp
-    Core/RigidMatrix.h
-    Core/TeethSlam.cpp
-    Core/TeethSlam.h
+    src/Core/Cloud.cpp
+    src/Core/Cloud.h
+    src/Core/CloudForParallel.cpp
+  src/Core/CloudForParallel.h
+	src/Core/FusionAlgoManagerTeeth.cpp
+	src/Core/FusionAlgoManagerTeeth.h
+	src/Core/FusionTrackInterface.cpp
+	src/Core/FusionTrackInterface.h 
+    src/Core/RigidMatrix.cpp
+    src/Core/RigidMatrix.h
+    src/Core/TeethSlam.cpp
+    src/Core/TeethSlam.h
 
     # DataStructures
-    DataStructures/CloudWithWeight.h
-    DataStructures/PointImage.h
-    DataStructures/RebuildData.h
-    DataStructures/ReturnDataFusion.h
-    DataStructures/ReturnDataFusionTeeth.h
-    DataStructures/ReturnDataRebuild.h
-    DataStructures/ReturnDataRebuildTeeth.cpp
-    DataStructures/ReturnDataRebuildTeeth.h
-    DataStructures/ScanData.h
-    DataStructures/ScanResultData.h
-    DataStructures/ScanResultDataTeeth.h
-    DataStructures/Volume.h
+    src/DataStructures/CloudWithWeight.h
+    src/DataStructures/PointImage.h
+    src/DataStructures/RebuildData.h
+    src/DataStructures/ReturnDataFusion.h
+    src/DataStructures/ReturnDataFusionTeeth.h
+    src/DataStructures/ReturnDataRebuild.h
+    src/DataStructures/ReturnDataRebuildTeeth.cpp
+    src/DataStructures/ReturnDataRebuildTeeth.h
+    src/DataStructures/ScanData.h
+    src/DataStructures/ScanResultData.h
+  src/DataStructures/ScanResultDataTeeth.h
 
     # Fusion
-	Fusion/FusionAttach.hpp
-    Fusion/FusionparallelInputDataTeeth.hpp
-    Fusion/FusionParIScan.cpp
-    Fusion/FusionParIScan.h
-    Fusion/FusionTrackInterface.cpp
-    Fusion/FusionTrackInterface.h
-    Fusion/FusionTsdf.hpp
-	Fusion/Data/AddFrameData.h
-    Fusion/Data/FusionData.h
-    Fusion/Data/FusionDataTeeth.cpp
-    Fusion/Data/FusionDataTeeth.h
-    Fusion/Manager/FusionAlgoManagerTeeth.cpp
-    Fusion/Manager/FusionAlgoManagerTeeth.h
-    Fusion/Workers/AddFrameWorker.cpp
-    Fusion/Workers/AddFrameWorker.h
-    Fusion/Workers/FusionTrackWorker.cpp
-    Fusion/Workers/FusionTrackWorker.h
-    Fusion/Workers/PoseFusionWorker.cpp
-    Fusion/Workers/PoseFusionWorker.h
+	src/Fusion/FusionAttach.hpp
+    src/Fusion/FusionparallelInputDataTeeth.hpp
+    src/Fusion/FusionParIScan.cpp
+    src/Fusion/FusionParIScan.h
+    src/Fusion/FusionTsdf.hpp
+	src/Fusion/Volume.h
+	src/Fusion/Data/AddFrameData.h
+    src/Fusion/Data/FusionData.h
+    src/Fusion/Data/FusionDataTeeth.cpp
+    src/Fusion/Data/FusionDataTeeth.h
+ src/Fusion/Workers/AddFrameWorker.cpp
+    src/Fusion/Workers/AddFrameWorker.h
+    src/Fusion/Workers/FusionTrackWorker.cpp
+    src/Fusion/Workers/FusionTrackWorker.h
+    src/Fusion/Workers/PoseFusionWorker.cpp
+    src/Fusion/Workers/PoseFusionWorker.h
 
-    # Interface
-    Interface/SlamInterface.cpp
-    Interface/SlamInterface.h
+# Interface
+    src/Interface/SlamInterface.cpp
+    src/Interface/SlamInterface.h
 
     # IO
-    IO/LoadDataTeeth.cpp
-    IO/LoadDataTeeth.h
-    IO/MtBuffer.h
-    IO/RawDataQueue.cpp
-    IO/RawDataQueue.h
-    IO/Semaphore.h
-    IO/SlamBuffer.hpp
-    IO/SynchronizedQueue.hpp
+    src/IO/LoadDataTeeth.cpp
+    src/IO/LoadDataTeeth.h
+    src/IO/MtBuffer.h
+    src/IO/RawDataQueue.cpp
+    src/IO/RawDataQueue.h
+    src/IO/Semaphore.h
+  src/IO/SlamBuffer.hpp
+    src/IO/SynchronizedQueue.hpp
 
     # Octree
-    Octree/BottomTreeCoordShiftAndLeafShift.h
-    Octree/BottomTreeCoordShiftAndLeafShift8leaf.h
-    Octree/Leaf.hpp
-    Octree/leafPool.hpp
-    Octree/LeafTSDFTeeth.cpp
-    Octree/LeafTSDFTeeth.h
-    Octree/MCDataDefines.h
-    Octree/MiddelTree.cpp
-    Octree/MiddleNodeNeighbors.h
-    Octree/MiddleTree.h
-    Octree/Octree.hpp
-    Octree/RayCastCloud.h
-    Octree/RayCastNormal.h
-    Octree/RayCastPoint.h
-    Octree/RayDelete.h
-    Octree/TopTree.cpp
-    Octree/TopTree.h
+    src/Octree/BottomTreeCoordShiftAndLeafShift.h
+    src/Octree/BottomTreeCoordShiftAndLeafShift8leaf.h
+    src/Octree/Leaf.hpp
+    src/Octree/leafPool.hpp
+    src/Octree/LeafTSDFTeeth.cpp
+    src/Octree/LeafTSDFTeeth.h
+    src/Octree/MCDataDefines.h
+    src/Octree/MiddelTree.cpp
+    src/Octree/MiddleNodeNeighbors.h
+    src/Octree/MiddleTree.h
+    src/Octree/Octree.hpp
+    src/Octree/RayCastCloud.h
+    src/Octree/RayCastNormal.h
+    src/Octree/RayCastPoint.h
+    src/Octree/RayDelete.h
+    src/Octree/TopTree.cpp
+    src/Octree/TopTree.h
 
     # Parameters
-    Parameters/CommonParameter.cpp
-    Parameters/CommonParameter.h
-    Parameters/ParamsJson.cpp
-    Parameters/ParamsJson.h
-    Parameters/Camera/CameraInParam.cpp
-    Parameters/Camera/CameraInParam.h
-    Parameters/Fusion/ColorFusionPar.h
-    Parameters/Fusion/ColorFusionParAll.h
-    Parameters/Fusion/ColorFusionParam.h
-    Parameters/Fusion/DeleteIslandPar.h
-    Parameters/Fusion/FusionParameter.cpp
-    Parameters/Fusion/FusionParameter.h
-    Parameters/Tracking/ContinuousRegistration.h
-    Parameters/Tracking/RealtimeRegistPar.h
-    Parameters/Tracking/TrackParameter.cpp
-    Parameters/Tracking/TrackParameter.h
+    src/Parameters/CommonParameter.cpp
+    src/Parameters/CommonParameter.h
+    src/Parameters/ParamsJson.cpp
+    src/Parameters/ParamsJson.h
+    src/Parameters/Camera/CameraInParam.cpp
+    src/Parameters/Camera/CameraInParam.h
+    src/Parameters/Fusion/ColorFusionPar.h
+    src/Parameters/Fusion/ColorFusionParAll.h
+    src/Parameters/Fusion/ColorFusionParam.h
+    src/Parameters/Fusion/DeleteIslandPar.h
+    src/Parameters/Fusion/FusionParameter.cpp
+    src/Parameters/Fusion/FusionParameter.h
+    src/Parameters/Tracking/ContinuousRegistration.h
+    src/Parameters/Tracking/RealtimeRegistPar.h
+    src/Parameters/Tracking/TrackParameter.cpp
+    src/Parameters/Tracking/TrackParameter.h
 
     # ReLoc
-    ReLoc/ReLOC.cpp
-    ReLoc/ReLOC.h
-    ReLoc/ReLOC_Hough.cpp
-    ReLoc/ReLOC_Hough.h
-    ReLoc/ReLOC_LRF.cpp
-    ReLoc/ReLOC_LRF.h
-    ReLoc/ReLOC_RANSAC.cpp
-    ReLoc/ReLOC_RANSAC.h
-    ReLoc/ReLOC_utils.cpp
-    ReLoc/ReLOC_utils.h
+    src/ReLoc/ReLOC.cpp
+    src/ReLoc/ReLOC.h
+ src/ReLoc/ReLOC_Hough.cpp
+    src/ReLoc/ReLOC_Hough.h
+    src/ReLoc/ReLOC_LRF.cpp
+  src/ReLoc/ReLOC_LRF.h
+    src/ReLoc/ReLOC_RANSAC.cpp
+    src/ReLoc/ReLOC_RANSAC.h
+    src/ReLoc/ReLOC_utils.cpp
+    src/ReLoc/ReLOC_utils.h
 
     # Tracking
-    Tracking/Count_one_particle_tbb.cpp
-    Tracking/Count_one_particle_tbb.h
-    Tracking/getIcpMat.cpp
-    Tracking/getIcpMat.h
-    Tracking/IcpBaseOnCam.cpp
-    Tracking/IcpBaseOnCam.h
-    Tracking/ParticalTrack.cpp
-    Tracking/ParticleTrack.h
-    Tracking/RangeImageHalf.cpp
-    Tracking/RangeImageHalf.h
-    Tracking/RealtimeRegistWorker.cpp
-    Tracking/RealtimeRegistWorker.h
+    src/Tracking/Count_one_particle_tbb.cpp
+    src/Tracking/Count_one_particle_tbb.h
+    src/Tracking/getIcpMat.cpp
+    src/Tracking/getIcpMat.h
+    src/Tracking/IcpBaseOnCam.cpp
+    src/Tracking/IcpBaseOnCam.h
+    src/Tracking/ParticalTrack.cpp
+    src/Tracking/ParticleTrack.h
+    src/Tracking/RangeImageHalf.cpp
+    src/Tracking/RangeImageHalf.h
+    src/Tracking/RealtimeRegistWorker.cpp
+    src/Tracking/RealtimeRegistWorker.h
 
     # Utils
-    Utils/json.hpp
-    Utils/json_fwd.hpp
-    Utils/RealtimeMarchingCubes.h
-    Utils/RetVal.h
-    Utils/tbb_include_helper.hpp
+    src/Utils/json.hpp
+src/Utils/json_fwd.hpp
+ src/Utils/RealtimeMarchingCubes.h
+    src/Utils/RetVal.h
+    src/Utils/tbb_include_helper.hpp
 )
 
-# --- Visual Studio Filter Generation (Manual & Robust with CORRECTED paths) ---
-source_group("Core" FILES Core/Cloud.cpp Core/Cloud.h Core/CloudForParallel.cpp Core/CloudForParallel.h Core/RigidMatrix.cpp Core/RigidMatrix.h Core/TeethSlam.cpp Core/TeethSlam.h)
-source_group("DataStructures" FILES DataStructures/CloudWithWeight.h DataStructures/PointImage.h DataStructures/RebuildData.h DataStructures/ReturnDataFusion.h DataStructures/ReturnDataFusionTeeth.h DataStructures/ReturnDataRebuild.h DataStructures/ReturnDataRebuildTeeth.cpp DataStructures/ReturnDataReBuildTeeth.h DataStructures/ScanData.h DataStructures/ScanResultData.h DataStructures/ScanResultDataTeeth.h DataStructures/Volume.h)
-source_group("Fusion" FILES Fusion/AddFrameData.h Fusion/FusionAttach.hpp Fusion/FusionData.h Fusion/FusionDataTeeth.cpp Fusion/FusionDataTeeth.h Fusion/FusionparallelInputDataTeeth.hpp Fusion/FusionParIScan.cpp Fusion/FusionParIScan.h Fusion/FusionTrackInterface.cpp Fusion/FusionTrackInterface.h Fusion/FusionTsdf.hpp)
-source_group("Fusion\\Manager" FILES Fusion/Manager/FusionAlgoManagerTeeth.cpp Fusion/Manager/FusionAlgoManagerTeeth.h)
-source_group("Fusion\\Workers" FILES Fusion/Workers/AddFrameWorker.cpp Fusion/Workers/AddFrameWorker.h Fusion/Workers/FusionTrackWorker.cpp Fusion/Workers/FusionTrackWorker.h Fusion/Workers/PoseFusionWorker.cpp Fusion/Workers/PoseFusionWorker.h)
-source_group("Interface" FILES Interface/SlamInterface.cpp Interface/SlamInterface.h)
-source_group("IO" FILES IO/LoadDataTeeth.cpp IO/LoadDataTeeth.h IO/MtBuffer.h IO/RawDataQueue.cpp IO/RawDataQueue.h IO/Semaphore.h IO/SlamBuffer.hpp IO/SynchronizedQueue.hpp)
-source_group("Octree" FILES Octree/BottomTreeCoordShiftAndLeafShift.h Octree/BottomTreeCoordShiftAndLeafShift8leaf.h Octree/Leaf.hpp Octree/leafPool.hpp Octree/LeafTSDFTeeth.cpp Octree/LeafTSDFTeeth.h Octree/MCDataDefines.h Octree/MiddelTree.cpp Octree/MiddleNodeNeighbors.h Octree/MiddleTree.h Octree/Octree.hpp Octree/RayCastCloud.h Octree/RayCastNormal.h Octree/RayCastPoint.h Octree/RayDelete.h Octree/TopTree.cpp Octree/TopTree.h)
-source_group("Parameters" FILES Parameters/CommonParameter.cpp Parameters/CommonParameter.h Parameters/ParamsJson.cpp Parameters/ParamsJson.h)
-source_group("Parameters\\Camera" FILES Parameters/Camera/CameraInParam.cpp Parameters/Camera/CameraInParam.h)
-source_group("Parameters\\Fusion" FILES Parameters/Fusion/ColorFusionPar.h Parameters/Fusion/ColorFusionParAll.h Parameters/Fusion/ColorFusionParam.h Parameters/Fusion/DeleteIslandPar.h Parameters/Fusion/FusionParameter.cpp Parameters/Fusion/FusionParameter.h)
-source_group("Parameters\\Tracking" FILES Parameters/Tracking/ContinuousRegistration.h Parameters/Tracking/RealtimeRegistPar.h Parameters/Tracking/TrackParameter.cpp Parameters/Tracking/TrackParameter.h)
-source_group("ReLoc" FILES ReLoc/ReLOC.cpp ReLoc/ReLOC.h ReLoc/ReLOC_Hough.cpp ReLoc/ReLOC_Hough.h ReLoc/ReLOC_LRF.cpp ReLoc/ReLOC_LRF.h ReLoc/ReLOC_RANSAC.cpp ReLoc/ReLOC_RANSAC.h ReLoc/ReLOC_utils.cpp ReLoc/ReLOC_utils.h)
-source_group("Tracking" FILES Tracking/Count_one_particle_tbb.cpp Tracking/Count_one_particle_tbb.h Tracking/getIcpMat.cpp Tracking/getIcpMat.h Tracking/IcpBaseOnCam.cpp Tracking/IcpBaseOnCam.h Tracking/ParticalTrack.cpp Tracking/ParticleTrack.h Tracking/RangeImageHalf.cpp Tracking/RangeImageHalf.h Tracking/RealtimeRegistWorker.cpp Tracking/RealtimeRegistWorker.h)
-source_group("Utils" FILES Utils/json.hpp Utils/json_fwd.hpp Utils/RealtimeMarchingCubes.h Utils/RetVal.h Utils/tbb_include_helper.hpp)
+# --- Visual Studio Filter Generation (Manual & Robust with src/ paths) ---
+source_group("Core" FILES src/Core/Cloud.cpp src/Core/Cloud.h src/Core/CloudForParallel.cpp src/Core/CloudForParallel.h src/Core/FusionAlgoManagerTeeth.cpp src/Core/FusionAlgoManagerTeeth.h src/Core/FusionTrackInterface.cpp src/Core/FusionTrackInterface.h src/Core/RigidMatrix.cpp src/Core/RigidMatrix.h src/Core/TeethSlam.cpp src/Core/TeethSlam.h)
+source_group("DataStructures" FILES src/DataStructures/CloudWithWeight.h src/DataStructures/PointImage.h src/DataStructures/RebuildData.h src/DataStructures/ReturnDataFusion.h src/DataStructures/ReturnDataFusionTeeth.h src/DataStructures/ReturnDataRebuild.h src/DataStructures/ReturnDataRebuildTeeth.cpp src/DataStructures/ReturnDataReBuildTeeth.h src/DataStructures/ScanData.h src/DataStructures/ScanResultData.h src/DataStructures/ScanResultDataTeeth.h)
+source_group("Fusion" FILES src/Fusion/FusionAttach.hpp src/Fusion/FusionparallelInputDataTeeth.hpp src/Fusion/FusionParIScan.cpp src/Fusion/FusionParIScan.h src/Fusion/FusionTsdf.hpp src/Fusion/Volume.h)
+source_group("Fusion\\Workers" FILES src/Fusion/Workers/AddFrameWorker.cpp src/Fusion/Workers/AddFrameWorker.h src/Fusion/Workers/FusionTrackWorker.cpp src/Fusion/Workers/FusionTrackWorker.h src/Fusion/Workers/PoseFusionWorker.cpp src/Fusion/Workers/PoseFusionWorker.h)
+source_group("Fusion\\Data" FILES src/Fusion/Data/AddFrameData.h src/Fusion/Data/FusionData.h src/Fusion/Data/FusionDataTeeth.cpp src/Fusion/Data/FusionDataTeeth.h)
+source_group("Interface" FILES src/Interface/SlamInterface.cpp src/Interface/SlamInterface.h)
+source_group("IO" FILES src/IO/LoadDataTeeth.cpp src/IO/LoadDataTeeth.h src/IO/MtBuffer.h src/IO/RawDataQueue.cpp src/IO/RawDataQueue.h src/IO/Semaphore.h src/IO/SlamBuffer.hpp src/IO/SynchronizedQueue.hpp)
+source_group("Octree" FILES src/Octree/BottomTreeCoordShiftAndLeafShift.h src/Octree/BottomTreeCoordShiftAndLeafShift8leaf.h src/Octree/Leaf.hpp src/Octree/leafPool.hpp src/Octree/LeafTSDFTeeth.cpp src/Octree/LeafTSDFTeeth.h src/Octree/MCDataDefines.h src/Octree/MiddelTree.cpp src/Octree/MiddleNodeNeighbors.h src/Octree/MiddleTree.h src/Octree/Octree.hpp src/Octree/RayCastCloud.h src/Octree/RayCastNormal.h src/Octree/RayCastPoint.h src/Octree/RayDelete.h src/Octree/TopTree.cpp src/Octree/TopTree.h)
+source_group("Parameters" FILES src/Parameters/CommonParameter.cpp src/Parameters/CommonParameter.h src/Parameters/ParamsJson.cpp src/Parameters/ParamsJson.h)
+source_group("Parameters\\Camera" FILES src/Parameters/Camera/CameraInParam.cpp src/Parameters/Camera/CameraInParam.h)
+source_group("Parameters\\Fusion" FILES src/Parameters/Fusion/ColorFusionPar.h src/Parameters/Fusion/ColorFusionParAll.h src/Parameters/Fusion/ColorFusionParam.h src/Parameters/Fusion/DeleteIslandPar.h src/Parameters/Fusion/FusionParameter.cpp src/Parameters/Fusion/FusionParameter.h)
+source_group("Parameters\\Tracking" FILES src/Parameters/Tracking/ContinuousRegistration.h src/Parameters/Tracking/RealtimeRegistPar.h src/Parameters/Tracking/TrackParameter.cpp src/Parameters/Tracking/TrackParameter.h)
+source_group("ReLoc" FILES src/ReLoc/ReLOC.cpp src/ReLoc/ReLOC.h src/ReLoc/ReLOC_Hough.cpp src/ReLoc/ReLOC_Hough.h src/ReLoc/ReLOC_LRF.cpp src/ReLoc/ReLOC_LRF.h src/ReLoc/ReLOC_RANSAC.cpp src/ReLoc/ReLOC_RANSAC.h src/ReLoc/ReLOC_utils.cpp src/ReLoc/ReLOC_utils.h)
+source_group("Tracking" FILES src/Tracking/Count_one_particle_tbb.cpp src/Tracking/Count_one_particle_tbb.h src/Tracking/getIcpMat.cpp src/Tracking/getIcpMat.h src/Tracking/IcpBaseOnCam.cpp src/Tracking/IcpBaseOnCam.h src/Tracking/ParticalTrack.cpp src/Tracking/ParticleTrack.h src/Tracking/RangeImageHalf.cpp src/Tracking/RangeImageHalf.h src/Tracking/RealtimeRegistWorker.cpp src/Tracking/RealtimeRegistWorker.h)
+source_group("Utils" FILES src/Utils/json.hpp src/Utils/json_fwd.hpp src/Utils/RealtimeMarchingCubes.h src/Utils/RetVal.h src/Utils/tbb_include_helper.hpp)
 
 # --- Library Target ---
 add_library(${PROJECT_NAME} SHARED ${SOURCE_FILES})
@@ -199,26 +211,25 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 
 # --- Target Properties: Include Directories and Links ---
 target_include_directories(${PROJECT_NAME} PUBLIC
-    ${CMAKE_CURRENT_SOURCE_DIR}
-	${CMAKE_CURRENT_SOURCE_DIR}/Core
-    ${CMAKE_CURRENT_SOURCE_DIR}/DataStructures
-    ${CMAKE_CURRENT_SOURCE_DIR}/Fusion
-	${CMAKE_CURRENT_SOURCE_DIR}/Fusion/Data
-    ${CMAKE_CURRENT_SOURCE_DIR}/Fusion/Manager
-    ${CMAKE_CURRENT_SOURCE_DIR}/Fusion/Workers
-  ${CMAKE_CURRENT_SOURCE_DIR}/Interface
-    ${CMAKE_CURRENT_SOURCE_DIR}/IO
-    ${CMAKE_CURRENT_SOURCE_DIR}/Octree
-    ${CMAKE_CURRENT_SOURCE_DIR}/Parameters
-    ${CMAKE_CURRENT_SOURCE_DIR}/Parameters/Camera
-    ${CMAKE_CURRENT_SOURCE_DIR}/Parameters/Fusion
-	${CMAKE_CURRENT_SOURCE_DIR}/Parameters/Tracking
-	${CMAKE_CURRENT_SOURCE_DIR}/ReLoc
-    ${CMAKE_CURRENT_SOURCE_DIR}/Tracking
-    ${CMAKE_CURRENT_SOURCE_DIR}/Utils
+    ${CMAKE_SOURCE_DIR}/src
+	${CMAKE_SOURCE_DIR}/src/Core
+    ${CMAKE_SOURCE_DIR}/src/DataStructures
+    ${CMAKE_SOURCE_DIR}/src/Fusion
+	${CMAKE_SOURCE_DIR}/src/Fusion/Data
+    ${CMAKE_SOURCE_DIR}/src/Fusion/Workers
+	${CMAKE_SOURCE_DIR}/src/Interface
+    ${CMAKE_SOURCE_DIR}/src/IO
+    ${CMAKE_SOURCE_DIR}/src/Octree
+    ${CMAKE_SOURCE_DIR}/src/Parameters
+    ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
+    ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+	${CMAKE_SOURCE_DIR}/src/Parameters/Tracking
+	${CMAKE_SOURCE_DIR}/src/ReLoc
+    ${CMAKE_SOURCE_DIR}/src/Tracking
+    ${CMAKE_SOURCE_DIR}/src/Utils
     ${OpenCV_INCLUDE_DIRS}
 	${EIGEN3_INCLUDE_DIRS}
-    ${TBB_INCLUDE_DIRS}
+ ${TBB_INCLUDE_DIRS}
     ${OpenMesh_INCLUDE_DIRS}
     ${VTK_INCLUDE_DIRS}
 )
@@ -235,7 +246,18 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
 # --- Target Properties: Compile Definitions ---
 target_compile_definitions(${PROJECT_NAME} PRIVATE SLAMDLL_EXPORTS _USE_MATH_DEFINES)
 
-# --- Installation Rules (Optional) ---
+# --- Create dist directories and copy public header ---
+file(MAKE_DIRECTORY ${DIST_BIN_DIR} ${DIST_LIB_DIR} ${DIST_INCLUDE_DIR})
+
+# Copy public header to dist/include after build
+add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy
+    ${CMAKE_SOURCE_DIR}/src/Interface/SlamInterface.h
+    ${DIST_INCLUDE_DIR}/SlamInterface.h
+    COMMENT "Copying SlamInterface.h to dist/include"
+)
+
+# --- Installation Rules ---
 install(
   TARGETS ${PROJECT_NAME}
   ARCHIVE DESTINATION lib
@@ -244,7 +266,7 @@ install(
 )
 
 install(
-  FILES Interface/SlamInterface.h
+  FILES src/Interface/SlamInterface.h
   DESTINATION include/Slam
 )
 
@@ -254,7 +276,7 @@ install(
 
 # --- Find SlamSample Source Files ---
 file(GLOB_RECURSE SLAMSAMPLE_SOURCES 
-    "SlamSample/*.cpp"
+ "SlamSample/*.cpp"
  "SlamSample/*.h"
 )
 
@@ -271,15 +293,16 @@ if(SLAMSAMPLE_SOURCES)
     add_executable(SlamSample ${SLAMSAMPLE_SOURCES})
     
     # --- SlamSample Include Directories ---
+    # ? ONLY include the public API header from dist/include
+    # ? DO NOT include any internal Slam headers
     target_include_directories(SlamSample PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/SlamSample
-      ${CMAKE_CURRENT_SOURCE_DIR}/Interface
+   ${DIST_INCLUDE_DIR}
+        ${OpenCV_INCLUDE_DIRS}
     )
     
     # --- SlamSample Link Directories ---
     target_link_directories(SlamSample PRIVATE
-        ${CMAKE_BINARY_DIR}/bin
-        ${CMAKE_BINARY_DIR}/lib
+        ${DIST_LIB_DIR}
     )
     
     # --- SlamSample Link Libraries ---
@@ -290,18 +313,22 @@ if(SLAMSAMPLE_SOURCES)
     
     # --- SlamSample Output Settings ---
     set_target_properties(SlamSample PROPERTIES
-  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+      RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
         DEBUG_POSTFIX "d"
     )
 	
 	# --- SlamSample Compile Definitions ---
 	target_compile_definitions(SlamSample PRIVATE _USE_MATH_DEFINES)
     
-    # --- SlamSample Dependency ---
+  # --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})
-    
+
     # --- Visual Studio Folder Organization ---
     source_group("" FILES ${SLAMSAMPLE_SOURCES})
     
-    message(STATUS "SlamSample executable will be built as: SlamSample (Debug: SlamSampled.exe, Release: SlamSample.exe)")
+    message(STATUS "SlamSample executable configuration:")
+    message(STATUS "  - Include dirs: ${DIST_INCLUDE_DIR}")
+    message(STATUS "  - Link dirs:    ${DIST_LIB_DIR}")
+    message(STATUS "  - Output:       ${DIST_BIN_DIR}")
+    message(STATUS "  - Accessible headers: SlamInterface.h ONLY")
 endif()
