@@ -37,15 +37,32 @@ endif()
 set(OpenCV_DIR "${THIRDPARTY}/opencv453/x64/vc15/lib")
 set(Eigen3_DIR "${THIRDPARTY}/Eigen3/share/eigen3/cmake")
 set(TBB_DIR "${THIRDPARTY}/oneapi-tbb-2022.0.0/lib/cmake/tbb")
-set(VTK_DIR "${THIRDPARTY}/VTK-9.3.0/lib/cmake/vtk")
 set(OpenMesh_DIR "${THIRDPARTY}/OpenMesh/share/OpenMesh/cmake")
+set(VTK_DIR "${THIRDPARTY}/VTK-9.3.0/lib/cmake/vtk-9.3")  
 
-# Find the packages
+# Find the packages （except VTK）
 find_package(OpenCV 4.5.3 REQUIRED)
 find_package(Eigen3 REQUIRED)
 find_package(TBB REQUIRED)
-find_package(VTK 9.3 REQUIRED)
 find_package(OpenMesh REQUIRED)
+
+# Find the VTK package only needed
+find_package(VTK 9.3 REQUIRED COMPONENTS
+    CommonCore
+    CommonDataModel
+    FiltersPoints
+    FiltersCore
+    FiltersGeneral
+    FiltersGeometry
+    FiltersModeling
+    FiltersSources
+    InteractionStyle
+    RenderingCore
+    RenderingOpenGL2
+    IOGeometry
+    IOLegacy
+    IOPLY
+)
 
 # --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
