@@ -69,7 +69,8 @@ public:
     bool Pause();
     bool Stop();
 
-    // ===== 数据输入/输出 =====
+    // ===== 数据输入/输出,相机参数设置 =====
+    void SetCameraMatrix(cv::Mat& cameraparam);
     bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id);
     void OutputPointClouds(std::vector<Eigen::Vector3f>& points,
     std::vector<Eigen::Vector3f>& normals,

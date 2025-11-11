@@ -136,6 +136,19 @@ bool SlamInterface::Stop()
 }
 
 /*---------------------------------------
+ * 单独设置相机参数
+ ---------------------------------------*/
+void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {
+
+    CameraInParam camParam;
+    camParam.set_param(cameraparam.at<double>(2, 3), cameraparam.at<double>(2, 3),  // fx = fy
+        -cameraparam.at<double>(0, 3), -cameraparam.at<double>(1, 3));              // c_x'，// c_y'
+
+    _commonParam->set_cameraInparam(camParam);
+    return;
+}
+
+/*---------------------------------------
  * 添加帧（帧ID：外部调用者赋值）
  ---------------------------------------*/
 bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id)
