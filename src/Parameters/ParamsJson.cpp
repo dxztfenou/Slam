@@ -204,7 +204,13 @@ static void apply_to(CommonParameter& p, const json& j) {
         if (j.contains("edgePointWeight")) p.edgePointWeight = static_cast<float>(j["edgePointWeight"].get<double>());
         if (j.contains("cam2texRT")) p.cam2texRT = json_util::rigid_or(j, "cam2texRT", p.cam2texRT);
         if (j.contains("texSampleRata")) p.texSampleRata = j["texSampleRata"].get<int>();
-    } catch (...) {}
+        if (j.contains("camPar")) {
+            CameraInParam tmp = json_util::cam_or(j, "camPar", p.get_camPar());
+            p.set_cameraInparam(tmp);
+        }
+        if (j.contains("leftUpCoor")) p.leftUpCoor = json_util::to_vec2f(j["leftUpCoor"], p.leftUpCoor);
+    }
+    catch (...) {}
 }
 
 void from_json(const json& j, FusionParameter& p) { apply_to(p, j); }

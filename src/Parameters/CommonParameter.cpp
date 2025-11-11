@@ -2,27 +2,20 @@
 
 CommonParameter::CommonParameter()
 {
-    imageSize = Eigen::Vector2i(0, 0);
-    colorImageSize = Eigen::Vector2i(0, 0);
-    sampleRata = 1;
-    rawPointDis = 0.1f;
-    outputPath = " ";
-    camPar.set_param(0, 0, 0, 0);
-    edgePointWeight = 0.1f;
-    texSampleRata = 3;
+    set_default_parameter();
 }
 
 void CommonParameter::set_default_parameter()
 {
-    if (true)
-    {
-        imageSize = Eigen::Vector2i(1280, 1024);
-        colorImageSize = Eigen::Vector2i(1280, 1024);
-        sampleRata = 4;
-        rawPointDis = 0.6f;
-        outputPath = " ";
-        edgePointWeight = 0.1f;
-    }
+    imageSize = Eigen::Vector2i(424, 400);
+    colorImageSize = Eigen::Vector2i(1280, 1024);
+    sampleRata = 4;
+    rawPointDis = 0.6f;
+    outputPath = " ";
+    edgePointWeight = 0.1f;
+    camPar.set_param(0, 0, 0, 0);
+    leftUpCoor = Eigen::Vector2f(0.0f, 0.0f);
+    texSampleRata = 3;
 }
 
 std::ostream& CommonParameter::Print(std::ostream& o) const {
@@ -35,6 +28,8 @@ std::ostream& CommonParameter::Print(std::ostream& o) const {
     o << "rawPointDis = " << parSet.rawPointDis << std::endl;
     o << "outputPath = " << parSet.outputPath << std::endl;
     o << "campar = " << parSet.camPar.get_cx() << "\t" << parSet.camPar.get_cy() << "\t" << parSet.camPar.get_fx() << "\t" << parSet.camPar.get_fy() << std::endl;
+    o << "leftUpCoor = " << parSet.leftUpCoor(0) << "\t" << parSet.leftUpCoor(1) << std::endl;
+
     return o;
 }
 

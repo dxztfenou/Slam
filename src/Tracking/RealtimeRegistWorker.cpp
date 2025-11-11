@@ -27,26 +27,49 @@ RealtimeRegistWorker::RealtimeRegistWorker(void* parentPtr)
 
 RealtimeRegistWorker::~RealtimeRegistWorker()
 {
+	// 第一步：标记正在析构，阻止新的回调操作
+	_isDestroying.store(true, std::memory_order_release);
+
+	// 第二步：获取锁，确保任何进行中的回调完成
 	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+
+	// 第三步：清理资源
 	_realTimeReg = nullptr;
-	//cout << "Destruct m_reg END!!" << endl;
+	_fastReg = nullptr;
 	_parentPtr = nullptr;
+}
+
+// 新增：标记对象正在析构的方法
+void RealtimeRegistWorker::mark_as_destroying()
+{
+	_isDestroying.store(true, std::memory_order_release);
 }
 
 void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
 	std::vector<bool> needPersists)
 {
+	// 检查是否正在析构，如果是则直接返回
+	if (_isDestroying.load(std::memory_order_acquire))
+	{
+		return;
+	}
+
 	auto realTimeReg = _realTimeReg;
 	if (realTimeReg != nullptr)
 	{
 		std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+
+		// 二次检查：获取锁后再次验证
+		if (_isDestroying.load(std::memory_order_acquire))
+		{
+			return;
+		}
+
 		bool needUpdate = realTimeReg->need_update();
-		//cout << "realtimeRegistCallBack need update = " << needUpdate << endl;
 		if (needUpdate)
 		{
 			_deltaRTs_new = deltaRts;
 			create_fast_regist_object();
-			//cout << "开始后场切换函数" << endl;
 			bool updated = _parentPtr->get_poseFusionWorker_handle()->fusion_scan_backField_waitSwitch();
 			if (updated)
 			{

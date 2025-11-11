@@ -1,0 +1,101 @@
+﻿#pragma once
+/**********************************************************************
+ * 文件名: SlamInterface.h
+ * 功能:   新版牙科SLAM接口层
+ *         封装 FusionAlgoManagerTeeth + 各 Worker，提供外部统一调用
+ *
+ * 备注:
+ *   - 新版基于 Worker 架构 (AddFrame / FusionTrack / PoseFusion / RealtimeRegist)
+ *   - namespace mastercontrol 中 typedef 与回调接口为兼容旧版本而保留
+ *   - 使用前向声明，仅暴露公开接口
+ **********************************************************************/
+
+#ifdef SLAMDLL_EXPORTS
+#define SLAMDLL_API __declspec(dllexport)
+#else
+#define SLAMDLL_API __declspec(dllimport)
+#endif
+
+#include <memory>
+#include <string>
+#include <map>
+#include <functional>
+#include <vector>
+#include <opencv2/core.hpp>
+#include <Eigen/Dense>
+#include <OpenMesh/Core/Mesh/TriMesh_ArrayKernelT.hh>
+
+// ===== 前向声明 =====
+class FusionAlgoManagerTeeth;
+class AddFrameWorker;
+template<typename T> class SlamBuffer;
+struct ScanData;
+struct CommonParameter;
+
+// ===== 公开接口和兼容旧版本的定义 =====
+namespace mastercontrol
+{
+    typedef std::pair<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>> PairMat;
+    typedef OpenMesh::TriMesh_ArrayKernelT<> AdtMesh;
+
+    typedef std::function<void(std::vector<Eigen::Vector3f>&,
+        std::vector<Eigen::Vector3f>&,
+        Eigen::Matrix4f&)> PointCloudCallBackPtr;
+
+    typedef std::function<void(AdtMesh& mesh,
+        Eigen::Matrix4f&)> MarchingCubeMeshCallBack;
+
+    typedef std::function<void(std::map<int, AdtMesh>& mesh,
+        Eigen::Matrix4f&)> MarchingCubeChunkMeshCallBack;
+
+    typedef std::function<void(bool tracking)> TrackingStatusCallBack;
+}
+
+/**********************************************************************
+    * @class SlamInterface
+    * @brief 统一对外接口（DLL导出），兼容旧版与新版
+    * @note 所有内部实现通过前向声明隐藏，仅暴露公开方法
+    *       外部项目无法访问内部头文件或数据结构
+    **********************************************************************/
+class SLAMDLL_API SlamInterface
+{
+public:
+    SlamInterface();
+    ~SlamInterface();
+
+    // ===== 系统生命周期 =====
+    bool Init(const std::string& jsonConfig = "", bool print = false);
+    bool Start();
+    bool Pause();
+    bool Stop();
+
+    // ===== 数据输入/输出 =====
+    bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id);
+    void OutputPointClouds(std::vector<Eigen::Vector3f>& points,
+    std::vector<Eigen::Vector3f>& normals,
+        std::vector<Eigen::Vector3f>& colors);
+    bool SaveMesh(const std::string& path);
+
+    // ===== 回调注册（兼容旧版本） =====
+    void SetPointCloudCallback(mastercontrol::PointCloudCallBackPtr cb);
+    void SetMeshCallback(mastercontrol::MarchingCubeMeshCallBack cb);
+    void SetChunkMeshCallback(mastercontrol::MarchingCubeChunkMeshCallBack cb);
+    void SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb);
+
+private:
+    // ===== 私有成员（前向声明） =====
+    std::shared_ptr<FusionAlgoManagerTeeth> _fusionMgr;
+    std::shared_ptr<AddFrameWorker> _addFrameWorker;
+    SlamBuffer<ScanData>* pSlamBuffer = nullptr;
+    CommonParameter* _commonParam = nullptr;
+
+    // ===== 旧版兼容回调 =====
+    mastercontrol::PointCloudCallBackPtr _cloudCallback = nullptr;
+    mastercontrol::MarchingCubeMeshCallBack _meshCallback = nullptr;
+    mastercontrol::MarchingCubeChunkMeshCallBack _chunkMeshCallback = nullptr;
+    mastercontrol::TrackingStatusCallBack _trackingCallback = nullptr;
+
+    // ===== 内部状态 =====
+    bool _isRunning = false;
+};
+

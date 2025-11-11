@@ -100,7 +100,6 @@ RetVal fusion_and_track_parallel_teeth(void* pFusionTrack, ptrScanData data)
 		std::cout << "pFusionTrack NULL" << std::endl;
 		return RetVal_ILLEGAL_INPUT;
 	}
-
 	return static_cast<TeethSLAM*>(pFusionTrack)->fusion_and_track_parallel(data);
 }
 
