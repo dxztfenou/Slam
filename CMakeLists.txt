@@ -205,28 +205,28 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 )
 
 # --- Target Properties: Include Directories and Links ---
-target_include_directories(${PROJECT_NAME} PUBLIC
-    ${CMAKE_SOURCE_DIR}/src
+target_include_directories(${PROJECT_NAME} PRIVATE
+	${CMAKE_SOURCE_DIR}/src
 	${CMAKE_SOURCE_DIR}/src/Core
-    ${CMAKE_SOURCE_DIR}/src/DataStructures
-    ${CMAKE_SOURCE_DIR}/src/Fusion
+	${CMAKE_SOURCE_DIR}/src/DataStructures
+	${CMAKE_SOURCE_DIR}/src/Fusion
 	${CMAKE_SOURCE_DIR}/src/Fusion/Data
-    ${CMAKE_SOURCE_DIR}/src/Fusion/Workers
+	${CMAKE_SOURCE_DIR}/src/Fusion/Workers
 	${CMAKE_SOURCE_DIR}/src/Interface
-    ${CMAKE_SOURCE_DIR}/src/IO
-    ${CMAKE_SOURCE_DIR}/src/Octree
-    ${CMAKE_SOURCE_DIR}/src/Parameters
-    ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
-    ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+	${CMAKE_SOURCE_DIR}/src/IO
+	${CMAKE_SOURCE_DIR}/src/Octree
+	${CMAKE_SOURCE_DIR}/src/Parameters
+	${CMAKE_SOURCE_DIR}/src/Parameters/Camera
+	${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
 	${CMAKE_SOURCE_DIR}/src/Parameters/Tracking
 	${CMAKE_SOURCE_DIR}/src/ReLoc
-    ${CMAKE_SOURCE_DIR}/src/Tracking
-    ${CMAKE_SOURCE_DIR}/src/Utils
-    ${OpenCV_INCLUDE_DIRS}
+	${CMAKE_SOURCE_DIR}/src/Tracking
+	${CMAKE_SOURCE_DIR}/src/Utils
+	${OpenCV_INCLUDE_DIRS}
 	${EIGEN3_INCLUDE_DIRS}
-    ${TBB_INCLUDE_DIRS}
-    ${OpenMesh_INCLUDE_DIRS}
-    ${VTK_INCLUDE_DIRS}
+	${TBB_INCLUDE_DIRS}
+	${OpenMesh_INCLUDE_DIRS}
+	${VTK_INCLUDE_DIRS}
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
@@ -246,23 +246,23 @@ file(MAKE_DIRECTORY ${DIST_BIN_DIR} ${DIST_LIB_DIR} ${DIST_INCLUDE_DIR})
 
 # Copy public header to dist/include after build
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy
-    ${CMAKE_SOURCE_DIR}/src/Interface/SlamInterface.h
-    ${DIST_INCLUDE_DIR}/SlamInterface.h
-    COMMENT "Copying SlamInterface.h to dist/include"
+	COMMAND ${CMAKE_COMMAND} -E copy
+	${CMAKE_SOURCE_DIR}/src/Interface/SlamInterface.h
+	${DIST_INCLUDE_DIR}/SlamInterface.h
+	COMMENT "Copying SlamInterface.h to dist/include"
 )
 
 # --- Installation Rules ---
 install(
-  TARGETS ${PROJECT_NAME}
-  ARCHIVE DESTINATION lib
-  RUNTIME DESTINATION bin
-  LIBRARY DESTINATION lib
+	TARGETS ${PROJECT_NAME}
+	ARCHIVE DESTINATION lib
+	RUNTIME DESTINATION bin
+	LIBRARY DESTINATION lib
 )
 
 install(
-  FILES src/Interface/SlamInterface.h
-  DESTINATION include/Slam
+	FILES src/Interface/SlamInterface.h
+	DESTINATION include/Slam
 )
 
 # ============================================================================
@@ -271,15 +271,15 @@ install(
 
 # --- Find SlamSample Source Files ---
 file(GLOB_RECURSE SLAMSAMPLE_SOURCES 
- "SlamSample/*.cpp"
- "SlamSample/*.h"
+	"SlamSample/*.cpp"
+	"SlamSample/*.h"
 )
 
 # Display message if source files found
 if(SLAMSAMPLE_SOURCES)
-    message(STATUS "Found SlamSample source files: ${SLAMSAMPLE_SOURCES}")
+	message(STATUS "Found SlamSample source files: ${SLAMSAMPLE_SOURCES}")
 else()
-    message(WARNING "No SlamSample source files found. Skipping SlamSample build.")
+	message(WARNING "No SlamSample source files found. Skipping SlamSample build.")
 endif()
 
 # Only create SlamSample executable if source files exist
@@ -291,7 +291,7 @@ if(SLAMSAMPLE_SOURCES)
     # ? ONLY include the public API header from dist/include
     # ? DO NOT include any internal Slam headers
     target_include_directories(SlamSample PRIVATE
-   ${DIST_INCLUDE_DIR}
+	${DIST_INCLUDE_DIR}
         ${OpenCV_INCLUDE_DIRS}
     )
     
@@ -303,7 +303,7 @@ if(SLAMSAMPLE_SOURCES)
     # --- SlamSample Link Libraries ---
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}  # Link to Slam library
-  ${OpenCV_LIBS}   # Link to OpenCV libraries
+	${OpenCV_LIBS}   # Link to OpenCV libraries
     )
     
     # --- SlamSample Output Settings ---
@@ -313,17 +313,17 @@ if(SLAMSAMPLE_SOURCES)
     )
 	
 	# --- SlamSample Compile Definitions ---
-	target_compile_definitions(SlamSample PRIVATE _USE_MATH_DEFINES)
+	target_compile_definitions(SlamSample PRIVATE _USE_MATH_DEFINES _CONSOLE)
     
-  # --- SlamSample Dependency ---
+	# --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})
 
     # --- Visual Studio Folder Organization ---
     source_group("" FILES ${SLAMSAMPLE_SOURCES})
     
     message(STATUS "SlamSample executable configuration:")
-    message(STATUS "  - Include dirs: ${DIST_INCLUDE_DIR}")
-    message(STATUS "  - Link dirs:    ${DIST_LIB_DIR}")
-    message(STATUS "  - Output:       ${DIST_BIN_DIR}")
-    message(STATUS "  - Accessible headers: SlamInterface.h ONLY")
+    message(STATUS " - Include dirs: ${DIST_INCLUDE_DIR}")
+    message(STATUS " - Link dirs: ${DIST_LIB_DIR}")
+    message(STATUS " - Output: ${DIST_BIN_DIR}")
+    message(STATUS " - Accessible headers: SlamInterface.h ONLY")
 endif()
