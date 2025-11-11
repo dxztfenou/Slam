@@ -47,18 +47,13 @@ find_package(TBB REQUIRED)
 find_package(VTK 9.3 REQUIRED)
 find_package(OpenMesh REQUIRED)
 
-# Get OpenMesh include directories if not set by find_package
-if(NOT OpenMesh_INCLUDE_DIRS)
-    set(OpenMesh_INCLUDE_DIRS "${THIRDPARTY}/OpenMesh/include")
-endif()
-
 # --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
     # Core
     src/Core/Cloud.cpp
     src/Core/Cloud.h
     src/Core/CloudForParallel.cpp
-  src/Core/CloudForParallel.h
+    src/Core/CloudForParallel.h
 	src/Core/FusionAlgoManagerTeeth.cpp
 	src/Core/FusionAlgoManagerTeeth.h
 	src/Core/FusionTrackInterface.cpp
@@ -79,7 +74,7 @@ set(SOURCE_FILES
     src/DataStructures/ReturnDataRebuildTeeth.h
     src/DataStructures/ScanData.h
     src/DataStructures/ScanResultData.h
-  src/DataStructures/ScanResultDataTeeth.h
+    src/DataStructures/ScanResultDataTeeth.h
 
     # Fusion
 	src/Fusion/FusionAttach.hpp
@@ -92,7 +87,7 @@ set(SOURCE_FILES
     src/Fusion/Data/FusionData.h
     src/Fusion/Data/FusionDataTeeth.cpp
     src/Fusion/Data/FusionDataTeeth.h
- src/Fusion/Workers/AddFrameWorker.cpp
+    src/Fusion/Workers/AddFrameWorker.cpp
     src/Fusion/Workers/AddFrameWorker.h
     src/Fusion/Workers/FusionTrackWorker.cpp
     src/Fusion/Workers/FusionTrackWorker.h
@@ -110,7 +105,7 @@ set(SOURCE_FILES
     src/IO/RawDataQueue.cpp
     src/IO/RawDataQueue.h
     src/IO/Semaphore.h
-  src/IO/SlamBuffer.hpp
+    src/IO/SlamBuffer.hpp
     src/IO/SynchronizedQueue.hpp
 
     # Octree
@@ -153,10 +148,10 @@ set(SOURCE_FILES
     # ReLoc
     src/ReLoc/ReLOC.cpp
     src/ReLoc/ReLOC.h
- src/ReLoc/ReLOC_Hough.cpp
+    src/ReLoc/ReLOC_Hough.cpp
     src/ReLoc/ReLOC_Hough.h
     src/ReLoc/ReLOC_LRF.cpp
-  src/ReLoc/ReLOC_LRF.h
+    src/ReLoc/ReLOC_LRF.h
     src/ReLoc/ReLOC_RANSAC.cpp
     src/ReLoc/ReLOC_RANSAC.h
     src/ReLoc/ReLOC_utils.cpp
@@ -178,8 +173,8 @@ set(SOURCE_FILES
 
     # Utils
     src/Utils/json.hpp
-src/Utils/json_fwd.hpp
- src/Utils/RealtimeMarchingCubes.h
+    src/Utils/json_fwd.hpp
+    src/Utils/RealtimeMarchingCubes.h
     src/Utils/RetVal.h
     src/Utils/tbb_include_helper.hpp
 )
@@ -229,12 +224,12 @@ target_include_directories(${PROJECT_NAME} PUBLIC
     ${CMAKE_SOURCE_DIR}/src/Utils
     ${OpenCV_INCLUDE_DIRS}
 	${EIGEN3_INCLUDE_DIRS}
- ${TBB_INCLUDE_DIRS}
+    ${TBB_INCLUDE_DIRS}
     ${OpenMesh_INCLUDE_DIRS}
     ${VTK_INCLUDE_DIRS}
 )
 
-target_link_libraries(${PROJECT_NAME} PRIVATE
+target_link_libraries(${PROJECT_NAME} PUBLIC
 	${OpenCV_LIBS}
     Eigen3::Eigen
     TBB::tbb
