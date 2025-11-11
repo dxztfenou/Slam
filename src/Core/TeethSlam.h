@@ -25,9 +25,6 @@
 #include <condition_variable>
 #include <tbb/concurrent_vector.h>
 
-#include "SlamInterface.h"
-using namespace mastercontrol;
-
 //#define PART
 
 class TeethSLAM
