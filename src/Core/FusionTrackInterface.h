@@ -18,6 +18,7 @@
 void* fusion_and_track_ini_teeth(const CommonParameter& commomPar, const TrackParameter& trackPar, const FusionParameter& fusionPar);
 void set_fusion_success_call_back_teeth(void* pFusionTrack, std::function<void(ptrScanData)> cbFun);
 void set_fusion_fail_call_back_teeth(void* pFusionTrack, std::function<void(ptrScanData)> cbFun);
+void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, MCChunkColorMeshCallBack cbFun);
 
 // FusionAlgoManagerTeeth::reset_scan_i(), release()
 RetVal fusion_reset_parallel_teeth(void* pFusionTrack);

@@ -12,6 +12,8 @@
 #include <vector>
 #include <mutex>
 
+#include "SlamInterface.h"
+
 typedef void* pfusiontrack;
 typedef std::function<void(ptrScanData InputData)> SCAN_SUCCESS_CALLBACK;
 typedef std::function<void(ptrScanData InputData)> SCAN_FAIL_CALLBACK;
@@ -44,10 +46,12 @@ public:
     const FusionParameter get_fusionParam() { return _fusionParam; }
     bool get_scan_result(ScanResultDataTeeth* resultData);
 
+    //callbak
     void set_success_call_back(SCAN_SUCCESS_CALLBACK successCallBack) { _successCallBack = successCallBack; };
     SCAN_SUCCESS_CALLBACK get_success_callback() { return _successCallBack; }
     void set_fail_call_back(SCAN_FAIL_CALLBACK failCallBack) { _failCallBack = failCallBack; };
     SCAN_FAIL_CALLBACK get_fail_callback() { return _failCallBack; }
+    void set_chunk_mesh_call_back(mastercontrol::MCChunkColorMeshCallBack chunkColorMeshCallBack);
 
     SlamBuffer<ScanData>* get_fusion_buffer() const { return _fusionBuffer.get(); }
 

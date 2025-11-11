@@ -1071,16 +1071,16 @@ void TeethSLAM::clear_volume(bool isClearFront, bool isClearBehind)
 		_volumeBehind->reset_clean();
 }
 
-void	TeethSLAM::register_pointcloud_callback(PointCloudCallBack ptr, MarchingCubeMeshCallBack meshptr, MarchingCubeChunkMeshCallBack chunkmeshptr)
+void	TeethSLAM::register_pointcloud_callback(PointCloudCallBackPtr ptr, MarchingCubeMeshCallBack meshPtr, MarchingCubeChunkMeshCallBack chunkMeshPtr)
 {
 	if (_pointCloudcb == nullptr && ptr != nullptr)
 		_pointCloudcb = ptr;
 
-	if (_mcMeshcb == nullptr && meshptr != nullptr)
-		_mcMeshcb = meshptr;
+	if (_mcMeshcb == nullptr && meshPtr != nullptr)
+		_mcMeshcb = meshPtr;
 
-	if (_mcChunkMeshcb == nullptr && chunkmeshptr != nullptr)
-		_mcChunkMeshcb = chunkmeshptr;
+	if (_mcChunkMeshcb == nullptr && chunkMeshPtr != nullptr)
+		_mcChunkMeshcb = chunkMeshPtr;
 
 }
 
@@ -2432,7 +2432,7 @@ void TeethSLAM::get_show_thread_function()
 				//mesh_index++;
 			}
 
-			if (1)
+			if (0)
 			{
 				//MC 增量更新
 				//static ULONGLONG t_total = 0;
@@ -2460,6 +2460,19 @@ void TeethSLAM::get_show_thread_function()
 				//	std::string path = std::to_string(v.first) + "_output.obj";
 				//	OpenMesh::IO::write_mesh(v.second, path.c_str());
 				//}
+			}
+
+			if (1)
+			{//MC 颜色 增量更新
+				static int meshIndex = 0;
+				_realtimeMC.Reset();
+				_realtimeMC.GetShowDataChunkColorMesh(_volumeFront->_pFusion->get_fusion_tree(), *changeId);
+				RealtimeMarchingCubes<LeafTSDFTeeth>::MeshForParall meshBuilder(&_realtimeMC);
+				auto chunkMesh = meshBuilder.GetChunkColorMesh(true);
+
+				auto transform = _volumeFront->_rtRecord.back().matrixf();
+
+				if (_chunkColorMeshCallBack) _chunkColorMeshCallBack(chunkMesh, transform);
 			}
 
 			_isRunGetShow = false;
@@ -2565,5 +2578,10 @@ void TeethSLAM::switch_volume_reset_ini_mutual_data()
 	_rawDataQueue.clear();
 	_deleteVolume.clear();
 	_framePre.setZero();
+}
+
+void TeethSLAM::register_chunk_color_mesh_callback(MCChunkColorMeshCallBack cb)
+{
+	_chunkColorMeshCallBack = cb;
 }
 

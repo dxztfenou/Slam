@@ -424,3 +424,11 @@ std::vector<Eigen::Vector3f> FusionAlgoManagerTeeth::refine_ScanMesh_i(bool dele
     return std::vector<Eigen::Vector3f>();
 }
 
+void FusionAlgoManagerTeeth::set_chunk_mesh_call_back(mastercontrol::MCChunkColorMeshCallBack chunkColorMeshCallBack)
+{
+    if (_pFusionTrack)
+    {
+        set_fusion_color_mesh_call_back_teeth(_pFusionTrack, chunkColorMeshCallBack);
+    }
+}
+

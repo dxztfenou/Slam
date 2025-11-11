@@ -77,6 +77,8 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
         return false;
     }
 
+    _fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
+
     std::cout << "SlamInterface---> Init success." << std::endl;
 
     if (_trackingCallback)
@@ -153,6 +155,8 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
     ptImg->enable_vFlag();
     ptImg->enable_vWeight();
     ptImg->enable_vNormal();
+    ptImg->enable_vColor();
+
 
     std::vector<Eigen::Vector3f>& vNrvs = ptImg->get_vNrvs();
     std::vector<float>& vWeights = ptImg->get_vWeights();
@@ -162,6 +166,7 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
     
 	const cv::Vec3f* pDepth = imgDepth.ptr<cv::Vec3f>(0);
 	const cv::Vec3f* pNorm = imgNorm.ptr<cv::Vec3f>(0);
+    const cv::Vec3b* pColor = imgColor.ptr<cv::Vec3b>(0);
 
 	for (int v = 0; v < rows; ++v)
 	{
@@ -179,6 +184,9 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 			ptImg->get_vCoord(m) = Eigen::Vector3f(xyz[0], xyz[1], xyz[2]);
 			vNrvs[m] = Eigen::Vector3f(nxnynz[0], nxnynz[1], nxnynz[2]);
 			vWeights[m] = 1.0f;
+
+            Eigen::Vector3f color(pColor[m][2] / 255.0f, pColor[m][1] / 255.0f, pColor[m][0] / 255.0f);
+            ptImg->set_vColor(m, color);
 		}
 	}
 
@@ -278,4 +286,9 @@ void SlamInterface::SetChunkMeshCallback(mastercontrol::MarchingCubeChunkMeshCal
 void SlamInterface::SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb)
 {
     _trackingCallback = cb;
+}
+
+void SlamInterface::SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb)
+{
+    _chunkColorMeshCallback = cb;
 }
