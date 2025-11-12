@@ -225,10 +225,99 @@ void LeafTSDFTeeth::color_run(const Eigen::Vector3f& pointRGB, const float color
 	_forPara.unlock();
 }
 
-void LeafTSDFTeeth::color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow, bool isTeethFrame)
+void LeafTSDFTeeth::convert_rgb_hsv(const Eigen::Vector3f& rgb, Hsv& hsv)
+{
+	float r = rgb(0);
+	float g = rgb(1);
+	float b = rgb(2);
+
+	float maxc = std::max({ r, g, b });
+	float minc = std::min({ r, g, b });
+	float delta = maxc - minc;
+
+	// Value
+	hsv.v = maxc;
+
+	// Saturation
+	hsv.s = (maxc <= 0.0f) ? 0.0f : (delta / maxc);
+
+	// Hue
+	if (delta < 1e-6f) {
+		hsv.h = 0.0f;
+	}
+	else if (maxc == r) {
+		hsv.h = 60.0f * fmodf((g - b) / delta, 6.0f);
+	}
+	else if (maxc == g) {
+		hsv.h = 60.0f * ((b - r) / delta + 2.0f);
+	}
+	else {
+		hsv.h = 60.0f * ((r - g) / delta + 4.0f);
+	}
+
+	if (hsv.h < 0.0f || !std::isfinite(hsv.h))
+		hsv.h = fmodf(hsv.h + 360.0f, 360.0f);
+}
+
+void LeafTSDFTeeth::convert_hsv_rgb(const Hsv& hsv, Eigen::Vector3f& rgb)
+{
+	float h = hsv.h;
+	float s = hsv.s;
+	float v = hsv.v;
+
+	float c = v * s; // chroma
+	float x = c * (1.0f - fabsf(fmodf(h / 60.0f, 2.0f) - 1.0f));
+	float m = v - c;
+
+	float r1, g1, b1;
+	if (h < 60.0f) { r1 = c; g1 = x; b1 = 0.0f; }
+	else if (h < 120.0f) { r1 = x; g1 = c; b1 = 0.0f; }
+	else if (h < 180.0f) { r1 = 0.0f; g1 = c; b1 = x; }
+	else if (h < 240.0f) { r1 = 0.0f; g1 = x; b1 = c; }
+	else if (h < 300.0f) { r1 = x; g1 = 0.0f; b1 = c; }
+	else { r1 = c; g1 = 0.0f; b1 = x; }
+
+	rgb(0) = std::clamp(r1 + m, 0.0f, 1.0f);
+	rgb(1) = std::clamp(g1 + m, 0.0f, 1.0f);
+	rgb(2) = std::clamp(b1 + m, 0.0f, 1.0f);
+}
+
+float LeafTSDFTeeth::lerp_f(float a, float b, float t) {
+	return a + t * (b - a);
+}
+
+void LeafTSDFTeeth::color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow, bool isTeethFrame, float normalZ)
 {
 	_forPara.lock();
-	if (colorWeightNow < 1e-5 || (pointRGB(0) < 1e-6 && pointRGB(1) < 1e-6 && pointRGB(2) < 1e-6))
+
+	Eigen::Vector3f pointNewRGB = pointRGB;
+	auto newColorWeight = colorWeightNow;
+
+	Hsv hsv;
+	convert_rgb_hsv(pointNewRGB, hsv);
+	float cosine = std::max(0.0f, std::min(1.0f, -normalZ));
+	float amplitude = 0.45f; // 亮度变化强度
+	float gcor1 = (1.0f - amplitude) + amplitude * cosine;
+	float gcor2 = 0.65f; // 越小越亮
+	hsv.v = pow(hsv.v, gcor1 * gcor2);
+
+	auto toneMapACES = [](float x) {
+		return (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
+		};
+
+	if (hsv.v > 0.85f)
+	{
+		//曝光压制（ACES filmic）
+		float tone = toneMapACES(hsv.v);
+		float mixRatio = 0.6f;
+		hsv.v = lerp_f(hsv.v, tone, mixRatio);
+	}
+
+	// 防止数值过界
+	hsv.v = std::clamp(hsv.v, 0.0f, 1.0f);
+	convert_hsv_rgb(hsv, pointNewRGB);
+
+	if (colorWeightNow < (1e-5) || (pointNewRGB(0) < 1e-6 && pointNewRGB(1) < 1e-6 && pointNewRGB(2) < 1e-6))
 	{
 		_forPara.unlock();
 		return;
@@ -240,37 +329,37 @@ void LeafTSDFTeeth::color_run(const Eigen::Vector3f& pointRGB, const float color
 	}
 	else if (_leafFlag._isTeeth == 0 && (!isTeethFrame))
 	{// 无齿色，进来的印模直接赋值
-		_color(0) = (pointRGB(0) > 0 && pointRGB(0) < 1) ? 1 : pointRGB.cast<unsigned char>()(0);
-		_color(1) = pointRGB.cast<unsigned char>()(1);
-		_color(2) = pointRGB.cast<unsigned char>()(2);
+		_color(0) = static_cast<unsigned char>(std::lround(std::clamp(pointNewRGB(0), 0.f, 1.f) * 255.f));
+		_color(1) = static_cast<unsigned char>(std::lround(std::clamp(pointNewRGB(1), 0.f, 1.f) * 255.f));
+		_color(2) = static_cast<unsigned char>(std::lround(std::clamp(pointNewRGB(2), 0.f, 1.f) * 255.f));
 	}
 	else if (_leafFlag._isTeeth == 0 && isTeethFrame)
 	{// 无齿色，进来的齿色、权重直接赋值，齿色判断置为1
 		_leafFlag._isTeeth = 1;
-		_color(0) = (pointRGB(0) > 0 && pointRGB(0) < 1) ? 1 : pointRGB.cast<unsigned char>()(0);
-		_color(1) = pointRGB.cast<unsigned char>()(1);
-		_color(2) = pointRGB.cast<unsigned char>()(2);
-		_colorWeight = colorWeightNow;
+
+		_color(0) = static_cast<unsigned char>(std::lround(std::clamp(pointNewRGB(0), 0.f, 1.f) * 255.f));
+		_color(1) = static_cast<unsigned char>(std::lround(std::clamp(pointNewRGB(1), 0.f, 1.f) * 255.f));
+		_color(2) = static_cast<unsigned char>(std::lround(std::clamp(pointNewRGB(2), 0.f, 1.f) * 255.f));
+
+		_colorWeight = newColorWeight;
 	}
 	else
 	{// 有齿色，进来齿色，加权平均
-		const Eigen::Vector3f& colorTemp = _color.cast<float>();
-		const Eigen::Vector3f& result = (pointRGB * colorWeightNow + colorTemp * _colorWeight) / (_colorWeight + colorWeightNow);
-		///处理颜色3通道值在0-1之间的数,被转为0导致网格有洞
-		{
-			_color(0) = (result(0) > 0 && result(0) < 1) ? 1 : result.cast<unsigned char>()(0);
-			//_color(1) = (result(1) > 0 && result(1) < 1) ? 1 : result.cast<unsigned char>()(1);
-			//_color(2) = (result(2) > 0 && result(2) < 1) ? 1 : result.cast<unsigned char>()(2);
-			_color(1) = result.cast<unsigned char>()(1);
-			_color(2) = result.cast<unsigned char>()(2);
-		}
-		//_color = result.cast<unsigned char>();
-		_colorWeight += colorWeightNow;
-		if (_colorWeight > 20)
-		{
-			_colorWeight = 20;
-		}
+
+		Eigen::Vector3f colorTemp = _color.cast<float>() / 255.0f;
+
+		float denom = _colorWeight + newColorWeight;
+		if (denom < 1e-6f) denom = 1.0f;
+		Eigen::Vector3f result = (pointNewRGB * newColorWeight + colorTemp * _colorWeight) / denom;
+
+		_color(0) = static_cast<unsigned char>(std::lround(std::clamp(result(0), 0.f, 1.f) * 255.f));
+		_color(1) = static_cast<unsigned char>(std::lround(std::clamp(result(1), 0.f, 1.f) * 255.f));
+		_color(2) = static_cast<unsigned char>(std::lround(std::clamp(result(2), 0.f, 1.f) * 255.f));
+
+		_colorWeight = std::min(_colorWeight + newColorWeight, 20.0f);
+
 	}
+
 	_forPara.unlock();
 }
 

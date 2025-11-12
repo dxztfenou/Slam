@@ -536,7 +536,10 @@ inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth(const PointImage& 
 			//const Vector3f&tempDirect = forSpeed - _ShiftLT[vId];///<这行代码和forSpeed这两行代码构成了对上面两行代码的加速
 			////@@@@@@@@@@@@@@@@@@@颜色融合@@@@@@@@@@@@@@@@@@@@@@ see origin
 
-			nodeTemp->color_run(oneFrame.get_vColor(pointId), w * abs(normalTemp(2)), 1);
+			//nodeTemp->color_run(oneFrame.get_vColor(pointId), w * abs(normalTemp(2)), 1);
+			auto newNormalTemp = normalTemp;
+			newNormalTemp.normalize();
+			nodeTemp->color_run(oneFrame.get_vColor(pointId), w * abs(normalTemp(2)), 1, newNormalTemp(2));
 
 
 			//nodeTemp->for_updata_expand();

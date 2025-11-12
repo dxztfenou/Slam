@@ -20,6 +20,13 @@ public:
 		int             _triangularId[5];///<Mc算法三角面片ID 对每个体块来说最多五个
 	};
 
+	struct Hsv
+	{
+		float h; // Hue [0, 360)
+		float s; // Saturation [0, 1]
+		float v; // Value (brightness) [0, 1]
+	};
+
 public:
 	static void initCubeInfoPool();
 	static void set_isNonRigid(bool isnonRigid);
@@ -70,7 +77,7 @@ public:
 	void run_without_lock(const float& TSDFInput, const float& weightInput);
 
 	void color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow);
-	void color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow, bool isTeethFrame);
+	void color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow, bool isTeethFrame, float normalZ);
 	void color_run(const Eigen::Matrix<unsigned char, 3, 1>& pointRGB, const float colorWeightNow);
 	void color_run_without_lock(const Eigen::Vector3f& pointRGB, const float colorWeightNow);
 
@@ -96,6 +103,10 @@ public:
 	void set_isValid(bool isValid) { _leafFlag._isValid = isValid; }
 
 	bool get_isTeeth() const { return _leafFlag._isTeeth; }
+
+	void convert_rgb_hsv(const Eigen::Vector3f& rgb, Hsv& hsv);
+	void convert_hsv_rgb(const Hsv& hsv, Eigen::Vector3f& rgb);
+	float lerp_f(float a, float b, float t);
 
 private:
 	union LeafFlag

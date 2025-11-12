@@ -49,6 +49,14 @@ namespace mastercontrol
         Eigen::Matrix4f&)> MarchingCubeChunkMeshCallBack;
 
     typedef std::function<void(bool tracking)> TrackingStatusCallBack;
+
+    //0顶点  1颜色  2顶点法向  3面片索引
+    using	MeshData = std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>;
+    using   ScanChunkMesh = std::map<int, MeshData>;
+    using   MCChunkColorMeshCallBack = std::function<void(ScanChunkMesh& mesh, Eigen::Matrix4f&)>;
+
+    //0 depth 1 normal 2 color
+    using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>>;
 }
 
 /**********************************************************************
@@ -81,6 +89,7 @@ public:
     void SetMeshCallback(mastercontrol::MarchingCubeMeshCallBack cb);
     void SetChunkMeshCallback(mastercontrol::MarchingCubeChunkMeshCallBack cb);
     void SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb);
+    void SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb);
 
 private:
     // ===== 私有成员（前向声明） =====
@@ -94,6 +103,7 @@ private:
     mastercontrol::MarchingCubeMeshCallBack _meshCallback = nullptr;
     mastercontrol::MarchingCubeChunkMeshCallBack _chunkMeshCallback = nullptr;
     mastercontrol::TrackingStatusCallBack _trackingCallback = nullptr;
+    mastercontrol::MCChunkColorMeshCallBack _chunkColorMeshCallback = nullptr;
 
     // ===== 内部状态 =====
     bool _isRunning = false;

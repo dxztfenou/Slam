@@ -29,11 +29,6 @@
 
 class TeethSLAM
 {
-    typedef std::function<void(std::vector<Eigen::Vector3f>&, std::vector<Eigen::Vector3f>&, Eigen::Matrix4f&)> PointCloudCallBack;
-    typedef std::function<void(AdtMesh& mesh, Eigen::Matrix4f&)> MarchingCubeMeshCallBack;
-    typedef std::function<void(std::map<int, AdtMesh>& mesh, Eigen::Matrix4f&)> MarchingCubeChunkMeshCallBack;
-    typedef std::function<void(bool tracking)> TrackingStatusCallBack;
-
     typedef std::function<void(ptrScanData buildFusionData)> FUSION_SUCCESS_CALLBACK_TEETH;
     typedef std::function<void(ptrScanData buildFusionData)> FUSION_FAIL_CALLBACK_TEETH;
 
@@ -177,8 +172,9 @@ public:
     //  成员函数 组5. 回调注册
     void fusion_success_call_back_bundle(FUSION_SUCCESS_CALLBACK_TEETH successCallBack) { _successCallBack = successCallBack; }
     void fusion_fail_call_back_bundle(FUSION_FAIL_CALLBACK_TEETH failCallBack) { _failCallBack = failCallBack; }
-    void register_pointcloud_callback(PointCloudCallBack ptr, MarchingCubeMeshCallBack meshptr, MarchingCubeChunkMeshCallBack chunkmeshptr);
+    void register_pointcloud_callback(PointCloudCallBackPtr ptr, MarchingCubeMeshCallBack meshPtr, MarchingCubeChunkMeshCallBack chunkMeshPtr);
     void register_tracking_status_callback(TrackingStatusCallBack ptr);
+    void register_chunk_color_mesh_callback(MCChunkColorMeshCallBack cb);
 
     // 成员函数 组6. 特殊扫描相关：volume mode, range mode, plant
     void close_scan_range_mode();
@@ -341,12 +337,14 @@ protected:
     IcpBaseOnCam* _pIcpRough;//用于粗拼接的Icp指针
     IcpBaseOnCam* _pIcpFine;//用于精拼接的Icp指针
 
-    PointCloudCallBack _pointCloudcb = nullptr;
+    PointCloudCallBackPtr _pointCloudcb = nullptr;
     MarchingCubeMeshCallBack _mcMeshcb = nullptr;
     MarchingCubeChunkMeshCallBack _mcChunkMeshcb = nullptr;
     TrackingStatusCallBack _trackingStatuscb = nullptr;
     FUSION_SUCCESS_CALLBACK_TEETH _successCallBack;///<跟踪成功回调函数对象
     FUSION_FAIL_CALLBACK_TEETH _failCallBack;///<跟踪失败回调函数对象
+    MCChunkColorMeshCallBack  _chunkColorMeshCallBack = nullptr;
+
 
     CameraInParam _cameraInParam;//采集数据相机内参
     Eigen::Vector2i _fusionImageSize;//相机分辨率

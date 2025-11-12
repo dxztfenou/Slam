@@ -214,3 +214,13 @@ RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriDat
 
 	return static_cast<TeethSLAM*>(pFusionTrack)->delete_single_frame_through_distoIso(oneOriData, thisRt, disToIso, sampleRate);
 }
+
+void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, MCChunkColorMeshCallBack cbFun)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->register_chunk_color_mesh_callback(cbFun);
+}
