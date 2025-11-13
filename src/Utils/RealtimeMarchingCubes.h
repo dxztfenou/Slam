@@ -1334,7 +1334,7 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 						leafNode.leafCoor(2)
 					);
 
-					if (leafNode.leafData.get_weight() < 15)
+					if (leafNode.leafData.get_weight() < 50)
 					{
 						continue;
 					}
