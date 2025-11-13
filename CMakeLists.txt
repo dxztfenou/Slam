@@ -451,6 +451,7 @@ string(CONCAT COMMON_PATH
   "${THIRDPARTY}/opencv453/x64/vc15/bin;"
   "${THIRDPARTY}/OpenMesh;"
   "${THIRDPARTY}/Log/lib;"
+  "${THIRDPARTY}/VTK-9.3.0/bin;"
 )
 
 set_target_properties(${PROJECT_NAME} PROPERTIES

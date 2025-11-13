@@ -24,6 +24,7 @@
 #include <map>
 #include <condition_variable>
 #include <tbb/concurrent_vector.h>
+#include "log.h"
 
 //#define PART
 
