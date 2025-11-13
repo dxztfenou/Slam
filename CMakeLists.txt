@@ -8,6 +8,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
+add_compile_options(/wd4828)
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
+
 # --- Multi-processor Compilation for all configurations ---
 if(MSVC)
     # Enable multi-processor compilation globally (affects all targets)
@@ -422,6 +426,13 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${TBB_INCLUDE_DIRS}
     ${OpenMesh_INCLUDE_DIRS}
     ${VTK_INCLUDE_DIRS}
+    ${THIRDPARTY}/spdlog/include
+    ${THIRDPARTY}/Log/include
+)
+
+target_link_directories(${PROJECT_NAME} PUBLIC 
+    ${THIRDPARTY}/spdlog/lib
+    ${THIRDPARTY}/Log/lib
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
@@ -431,12 +442,26 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     OpenMeshCore
     OpenMeshTools
     ${VTK_LIBRARIES}
+    $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+    $<IF:$<CONFIG:Debug>,Log_d,Log>
+)
+
+string(CONCAT COMMON_PATH
+  "${THIRDPARTY}/oneapi-tbb-2022.0.0/redist/intel64/vc14;"
+  "${THIRDPARTY}/opencv453/x64/vc15/bin;"
+  "${THIRDPARTY}/OpenMesh;"
+  "${THIRDPARTY}/Log/lib;"
+)
+
+set_target_properties(${PROJECT_NAME} PROPERTIES
+    VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"
 )
 
 # --- Target Properties: Compile Definitions ---
 target_compile_definitions(${PROJECT_NAME} PRIVATE 
     SLAMDLL_EXPORTS 
     _USE_MATH_DEFINES
+    NOMINMAX
 )
 
 # --- Create dist directories and copy public header ---
@@ -507,7 +532,9 @@ if(SLAMSAMPLE_SOURCES)
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
     )
-    
+    set_target_properties(SlamSample PROPERTIES
+        VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"
+    )
     # --- SlamSample Output Settings ---
     set_target_properties(SlamSample PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
@@ -518,6 +545,7 @@ if(SLAMSAMPLE_SOURCES)
     target_compile_definitions(SlamSample PRIVATE 
         _USE_MATH_DEFINES 
         _CONSOLE
+        NOMINMAX
     )
     
     # --- SlamSample Dependency ---

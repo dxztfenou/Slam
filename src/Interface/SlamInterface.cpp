@@ -15,6 +15,7 @@
 #include "ReturnDataRebuildTeeth.h"
 #include "FusionDataTeeth.h"
 #include "ReturnDataFusionTeeth.h"
+#include "Log.h"
 
 static void DefaultMapCallback(void*, PointImage*, RigidMatrix) {}
 
@@ -97,6 +98,7 @@ bool SlamInterface::Start()
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
     pSlamBuffer = _fusionMgr->get_fusion_buffer();
     std::cout << "SlamInterface---> start." << std::endl;
+    //LogInfo("SlamInterface---> start.");
     return true;
 }
 

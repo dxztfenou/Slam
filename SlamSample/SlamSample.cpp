@@ -50,6 +50,10 @@ int main(int argc, char* argv[])
         std::cout << "Config file not found: " << jsonConfigPath << ", using default parameters." << std::endl;
     }
 
+    // 0.3 初始化LOG组件
+    std::filesystem::path log_dir = std::filesystem::current_path() / "log.log";
+    aftercure::Log::Init(log_dir.string().c_str(), "", true);
+
     // 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）
     SlamInterface slam;
     if (!slam.Init(jsonConfig, true)) {
