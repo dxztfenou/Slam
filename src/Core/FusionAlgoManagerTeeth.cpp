@@ -432,3 +432,11 @@ void FusionAlgoManagerTeeth::set_chunk_mesh_call_back(mastercontrol::MCChunkColo
     }
 }
 
+void FusionAlgoManagerTeeth::set_tracking_status_call_back(mastercontrol::TrackingStatusCallBack trackingStatusCallBack)
+{
+    if (_pFusionTrack)
+    {
+        set_tracking_status_call_back_teeth(_pFusionTrack, trackingStatusCallBack);
+    }
+}
+

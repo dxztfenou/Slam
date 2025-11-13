@@ -224,3 +224,13 @@ void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, MCChunkColorMeshC
 
 	static_cast<TeethSLAM*>(pFusionTrack)->register_chunk_color_mesh_callback(cbFun);
 }
+
+void set_tracking_status_call_back_teeth(void* pFusionTrack, TrackingStatusCallBack cbFun)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->register_tracking_status_callback(cbFun);
+}

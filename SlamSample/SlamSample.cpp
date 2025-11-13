@@ -80,6 +80,7 @@ int main(int argc, char* argv[])
         std::filesystem::path folder = std::filesystem::path(path) / std::to_string(i);
         std::filesystem::path fileDepth = folder / "0.exr";
         std::filesystem::path fileNorm = folder / "1.exr";
+        std::filesystem::path fileColor = folder / "2.png";
 
         if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
             std::cerr << "Skip frame " << i << ": missing files (" << fileDepth.string() << ", " << fileNorm.string() << ")" << std::endl;
@@ -88,13 +89,15 @@ int main(int argc, char* argv[])
 
         cv::Mat imgDepth = cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED);
         cv::Mat imgNorm = cv::imread(fileNorm.string(), cv::IMREAD_UNCHANGED);
+        cv::Mat imgColor = cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED);
+
         if (imgDepth.empty() || imgNorm.empty()) {
             std::cerr << "Skip frame " << i << ": failed to read EXR images." << std::endl;
             continue;
         }
 
         // 如果设备是否输出有彩色图像，可在此加载，但Slam算法并不依赖色彩信息。可以传递空的Mat。
-        cv::Mat imgColor; 
+        //cv::Mat imgColor; 
 
         // 序列中的ID从0开始
         int id = i - startIdx;

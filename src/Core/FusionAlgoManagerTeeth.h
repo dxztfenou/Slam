@@ -52,6 +52,7 @@ public:
     void set_fail_call_back(SCAN_FAIL_CALLBACK failCallBack) { _failCallBack = failCallBack; };
     SCAN_FAIL_CALLBACK get_fail_callback() { return _failCallBack; }
     void set_chunk_mesh_call_back(mastercontrol::MCChunkColorMeshCallBack chunkColorMeshCallBack);
+    void set_tracking_status_call_back(mastercontrol::TrackingStatusCallBack trackingStatusCallBack);
 
     SlamBuffer<ScanData>* get_fusion_buffer() const { return _fusionBuffer.get(); }
 

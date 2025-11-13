@@ -78,6 +78,7 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
     }
 
     _fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
+    _fusionMgr->set_tracking_status_call_back(_trackingCallback);
 
     std::cout << "SlamInterface---> Init success." << std::endl;
 
@@ -231,8 +232,8 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
         _cloudCallback(Coords, normals, pose);
     }
 
-    if (_trackingCallback)
-        _trackingCallback(true);
+    //if (_trackingCallback)
+    //    _trackingCallback(true);
 
     return true;
 }
