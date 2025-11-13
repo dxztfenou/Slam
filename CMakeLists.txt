@@ -520,17 +520,23 @@ if(SLAMSAMPLE_SOURCES)
     target_include_directories(SlamSample PRIVATE
         ${DIST_INCLUDE_DIR}
         ${OpenCV_INCLUDE_DIRS}
+        ${THIRDPARTY}/spdlog/include
+        ${THIRDPARTY}/Log/include
     )
     
     # --- SlamSample Link Directories ---
     target_link_directories(SlamSample PRIVATE
         ${DIST_LIB_DIR}
+        ${THIRDPARTY}/spdlog/lib
+        ${THIRDPARTY}/Log/lib
     )
     
     # --- SlamSample Link Libraries ---
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
+        $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+        $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
     set_target_properties(SlamSample PROPERTIES
         VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"

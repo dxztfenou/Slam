@@ -7,6 +7,9 @@
 #include <fstream>
 #include <sstream>
 #include <opencv2/opencv.hpp>
+#include "Log.h"
+
+using namespace mastercontrol;
 
 // 从文件读取JSON配置字符串
 std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
