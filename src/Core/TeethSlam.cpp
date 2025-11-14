@@ -1329,7 +1329,7 @@ void TeethSLAM::delete_frame_thread(int frameId, const RigidMatrix& posRT, Point
 		}
 		subResult = thisPointInRefCorr - refPoint;
 		disTemp = fabs(subResult.dot(refNormal));
-		if (disTemp > _corrDisThr || disTemp < _deleteDisIcpThread || subResult.norm() > _corrDisThr)///<如果两个对应点之间的距离过大很有可能是因为视角的问题导致对应点找错，所以距离过大的对应点不考虑
+		if (/*disTemp > _corrDisThr ||*/ disTemp < _deleteDisThread /*|| subResult.norm() > _corrDisThr*/)///<如果两个对应点之间的距离过大很有可能是因为视角的问题导致对应点找错，所以距离过大的对应点不考虑
 		{
 			//temp 降低残差较大点的权重
 			if (disTemp > _corrDisThr || disTemp > 0.1) {
@@ -1337,6 +1337,7 @@ void TeethSLAM::delete_frame_thread(int frameId, const RigidMatrix& posRT, Point
 			}
 			continue;
 		}
+		_rawDataQueue.voteValue_ini();
 		//如果发现是杂点，只把当前删除
 		thisPoint.setZero();  thisNormal.setZero();
 	}
@@ -2702,4 +2703,10 @@ void TeethSLAM::register_global_optimization_pointcloud_callback(mastercontrol::
 {
 	_globalOptimizationPointCloudCallback = cb;
 }
+
+void TeethSLAM::get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata)
+{
+	_realtimeMC.GetShowDataforSave(_volumeFront->_pFusion->get_fusion_tree(), meshdata);
+}
+
 

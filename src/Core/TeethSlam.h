@@ -192,6 +192,7 @@ public:
     mastercontrol::AdtMesh get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt);
 
     void get_fulljaw_meshdata(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
+    void get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
     void get_frame_meshdata(const PointImage& oneFrame, const RigidMatrix& rt, std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
 
     /**	\brief 获取当前全颌重建三维网格的节点数量
