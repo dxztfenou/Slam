@@ -16,17 +16,17 @@ namespace ReLOC
 		{
 		};
 
-		//ContinuousVote(double* _coordinate, int nDim, CodomainType _vote, int _id)
-		//{
+		ContinuousVote(double* _coordinate, int nDim, CodomainType _vote, int _id)
+		{
 
-		//	for (int i = 0; i < nDim; i++)
-		//		coordinate.push_back(_coordinate[i]);
-		//	vote = _vote;
-		//	id = _id;
-		//};
+			for (int i = 0; i < nDim; i++)
+				coordinate.push_back(_coordinate[i]);
+			vote = _vote;
+			id = _id;
+		};
 
-		//std::vector<double> coordinate;
-		//CodomainType vote;
+		std::vector<double> coordinate;
+		CodomainType vote;
 
 		int id;
 	};
@@ -892,6 +892,12 @@ namespace ReLOC
 				for(size_t si=0; si<vectorSize; si++)
 				{
 					currIndex = maxIndex + *ptrDispl;
+
+					if (!hough->m_ContinuousVoteSpace) {
+						std::cerr << "ERROR: m_ContinuousVoteSpace is null!" << std::endl;
+						ptrDispl++;
+						continue;
+					}
 
 					//find average coordinates
 					if (currIndex >= 0 && currIndex < hough->m_partialBinProducts[hough->m_nDim]) {

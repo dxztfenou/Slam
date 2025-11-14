@@ -26,6 +26,7 @@ struct MeshInfo
 struct VertFace
 {
 	std::vector<float> m_Vertexs;//顶点
+	std::vector<float> m_VertexsColor;//顶点颜色
 	std::vector<unsigned int> m_Indices;//面索引
 };
 
@@ -200,6 +201,7 @@ public:
 	{
 		block.mergedVF.m_Vertexs.clear();
 		block.mergedVF.m_Indices.clear();
+		block.mergedVF.m_VertexsColor.clear();
 
 		for (const auto& [gridCoord, chunkMesh] : block.chunkMap)
 		{
@@ -266,6 +268,7 @@ void RealtimeMarchingCubes<LeafData>::Reset() {
 
 	m_MeshVF.m_Vertexs.clear();
 	m_MeshVF.m_Indices.clear();
+	m_MeshVF.m_VertexsColor.clear();
 }
 
 template<class LeafData>
