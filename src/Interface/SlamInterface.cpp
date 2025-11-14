@@ -15,6 +15,7 @@
 #include "ReturnDataRebuildTeeth.h"
 #include "FusionDataTeeth.h"
 #include "ReturnDataFusionTeeth.h"
+#include "Log.h"
 
 static void DefaultMapCallback(void*, PointImage*, RigidMatrix) {}
 
@@ -45,17 +46,16 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
     std::string err;
         if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, &err)) {
             // 继续使用默认参数
-            std::cerr << "SlamInterface Init: Failed to load params from JSON: " << err << std::endl;
+            LogError("SlamInterface Init: Failed to load params from JSON: ");
         }
     }
 
     if (print) {
         // 打印当前配置参数到控制台
-        std::cout << "================ 当前配置参数 ================\n";
+        LogInfo("SlamInterface Init---> Current config parameters: ");
         commonPar.Print(std::cout);
         fusionPar.Print(std::cout);
         trackPar.Print(std::cout);
-        std::cout << "=============================================\n" << std::endl;
     }
 
     // 保存 CommonParameter 供 InputFrameMat 使用
@@ -69,21 +69,18 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 
     // 4) 初始化算法
     if (!_fusionMgr->ini(&allPar)) {
-        std::cerr << "SlamInterface Init---> manager ini() failed" << std::endl;
+        LogError("SlamInterface Init---> manager ini() failed");
         return false;
     }
     if (!_fusionMgr->is_algorithim_initialized()) {
-        std::cerr << "SlamInterface Init---> manager ini() failed" << std::endl;
+        LogError("SlamInterface Init---> manager ini() failed");
         return false;
     }
 
     _fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
     _fusionMgr->set_tracking_status_call_back(_trackingCallback);
 
-    std::cout << "SlamInterface---> Init success." << std::endl;
-
-    if (_trackingCallback)
-        _trackingCallback(false);  // 通知：初始化完成，但还未开始跟踪
+    LogInfo("SlamInterface---> Init success.");
 
     return true;
 }
@@ -96,7 +93,7 @@ bool SlamInterface::Start()
     _fusionMgr->fusion_start();
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
     pSlamBuffer = _fusionMgr->get_fusion_buffer();
-    std::cout << "SlamInterface---> start." << std::endl;
+    LogInfo("SlamInterface---> start.");
     return true;
 }
 
@@ -107,10 +104,7 @@ bool SlamInterface::Pause()
 {
     _fusionMgr->fusion_pause();
 
-    if (_trackingCallback)
-        _trackingCallback(false);  // 通知：跟踪已停止
-
-    std::cout << "SlamInterface---> start." << std::endl;
+    LogInfo("SlamInterface---> Pause.");
     return true;
 }
 
@@ -131,10 +125,7 @@ bool SlamInterface::Stop()
         _commonParam = nullptr;
     }
 
-    if (_trackingCallback)
-        _trackingCallback(false); // 通知：跟踪已停止
-
-    std::cout << "SlamInterface---> Stop." << std::endl;
+    LogInfo("SlamInterface---> Stop.");
     return true;
 }
 
@@ -231,9 +222,6 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
         Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
         _cloudCallback(Coords, normals, pose);
     }
-
-    //if (_trackingCallback)
-    //    _trackingCallback(true);
 
     return true;
 }

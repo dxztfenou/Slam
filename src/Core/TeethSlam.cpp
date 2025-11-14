@@ -2122,12 +2122,12 @@ void TeethSLAM::track_and_fusion_thread_function()
 						<< ", PF success\n Pos.R:\n" << _icpIniPosition.get_rotation()
 						<< "\nPos.T\n" << _icpIniPosition.get_translation() << endl << endl;*/
 
-			std::cout << "Frame ID: " << fusionData->get_frameId() << "\n"  << "PF: " << "\n" << _icpIniPosition.get_rotation()(0) << " " << _icpIniPosition.get_rotation()(1) << " " << _icpIniPosition.get_rotation()(2) << " " << _icpIniPosition.get_translation()(0) << "\n"
-					  << _icpIniPosition.get_rotation()(3) << " " << _icpIniPosition.get_rotation()(4) << " " << _icpIniPosition.get_rotation()(5) << " " << _icpIniPosition.get_translation()(1) << "\n"
-					  << _icpIniPosition.get_rotation()(6) << " " << _icpIniPosition.get_rotation()(7) << " " << _icpIniPosition.get_rotation()(8) << " " << _icpIniPosition.get_translation()(2) << "\n"
-					  << "0" << " " << "0" << " " << "0" << " " << "1" << endl;
+			//std::cout << "Frame ID: " << fusionData->get_frameId() << "\n"  << "PF: " << "\n" << _icpIniPosition.get_rotation()(0) << " " << _icpIniPosition.get_rotation()(1) << " " << _icpIniPosition.get_rotation()(2) << " " << _icpIniPosition.get_translation()(0) << "\n"
+			//		  << _icpIniPosition.get_rotation()(3) << " " << _icpIniPosition.get_rotation()(4) << " " << _icpIniPosition.get_rotation()(5) << " " << _icpIniPosition.get_translation()(1) << "\n"
+			//		  << _icpIniPosition.get_rotation()(6) << " " << _icpIniPosition.get_rotation()(7) << " " << _icpIniPosition.get_rotation()(8) << " " << _icpIniPosition.get_translation()(2) << "\n"
+			//		  << "0" << " " << "0" << " " << "0" << " " << "1" << endl;
 
-			//LogInfo("Frame ID:{}\nPF:\n{}", fusionData->get_frameId(), eigen_to_string(_icpIniPosition.matrixf()));
+			LogInfo("Frame ID:{}\nPF:\n{}", fusionData->get_frameId(), eigen_to_string(_icpIniPosition.matrixf()));
 
 			_currentTrackFrameid = fusionData->get_frameId();
 

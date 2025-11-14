@@ -8,46 +8,38 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
-# --- Multi-processor Compilation for all configurations ---
-if(MSVC)
-    # Enable multi-processor compilation globally (affects all targets)
-    add_compile_options(/MP)
-    
-    # Release configuration: Maximum speed optimization
-    add_compile_options(
-        "$<$<CONFIG:Release>:/O2>"      # Maximum optimization (speed)
-        "$<$<CONFIG:Release>:/Ob2>"     # Aggressive inlining
-        "$<$<CONFIG:Release>:/Ot>"      # Favor fast code
-        "$<$<CONFIG:Release>:/GL>"      # Whole program optimization
-    )
-    
-    # Debug configuration: Disable optimization
-    add_compile_options(
-        "$<$<CONFIG:Debug>:/Od>"        # Disable optimization
-        "$<$<CONFIG:Debug>:/RTC1>"      # Runtime error checking
-    )
-    
-    # Debug information format
-    add_compile_options(
-        "$<$<CONFIG:Debug>:/ZI>"        # Program Database (Edit and Continue)
-        "$<$<CONFIG:Release>:/Zi>"      # Program Database
-    )
-endif()
+add_compile_options(/wd4828)
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
+add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
 
-# For GCC/Clang compilers
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_compile_options(-pthread)
-    
-    # Release configuration optimization
+if(MSVC)
+    # Enable multi-processor compilation for faster build times
+    add_compile_options(/MP)
+
+    # ============================================
+    # RELEASE optimization settings (tuned for SLAM,
+    # Eigen, numerical computation, and your CPU)
+    # ============================================
     add_compile_options(
-        "$<$<CONFIG:Release>:-O3>"      # Highest optimization level
-        "$<$<CONFIG:Release>:-march=native>" # Native architecture optimization
+        "$<$<CONFIG:Release>:/O2>"          # Optimize for speed (more stable than /Ox)
+        "$<$<CONFIG:Release>:/Ob2>"         # Aggressive function inlining
+        "$<$<CONFIG:Release>:/Ot>"          # Favor fast code over small code
+        "$<$<CONFIG:Release>:/fp:fast>"     # Fast-math: allows FP reordering for performance
+        "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
     )
-    
-    # Debug configuration: Disable optimization
+
+    # IMPORTANT:
+    # Do NOT enable /GL (Whole Program Optimization) unless you also
+    # enable /LTCG. Using /GL alone reduces optimization quality,
+    # which is what caused your performance drop earlier.
+
+    # ============================================
+    # DEBUG settings
+    # ============================================
     add_compile_options(
-        "$<$<CONFIG:Debug>:-O0>"        # Disable optimization
-        "$<$<CONFIG:Debug>:-g3>"        # Debug information
+        "$<$<CONFIG:Debug>:/Od>"            # Disable optimizations
+        "$<$<CONFIG:Debug>:/RTC1>"          # Runtime error checks
+        "$<$<CONFIG:Debug>:/Zi>"            # Full debug information
     )
 endif()
 
@@ -422,6 +414,13 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${TBB_INCLUDE_DIRS}
     ${OpenMesh_INCLUDE_DIRS}
     ${VTK_INCLUDE_DIRS}
+    ${THIRDPARTY}/spdlog/include
+    ${THIRDPARTY}/Log/include
+)
+
+target_link_directories(${PROJECT_NAME} PUBLIC 
+    ${THIRDPARTY}/spdlog/lib
+    ${THIRDPARTY}/Log/lib
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
@@ -431,6 +430,20 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     OpenMeshCore
     OpenMeshTools
     ${VTK_LIBRARIES}
+    $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+    $<IF:$<CONFIG:Debug>,Log_d,Log>
+)
+
+string(CONCAT COMMON_PATH
+  "${THIRDPARTY}/oneapi-tbb-2022.0.0/redist/intel64/vc14;"
+  "${THIRDPARTY}/opencv453/x64/vc15/bin;"
+  "${THIRDPARTY}/OpenMesh;"
+  "${THIRDPARTY}/Log/lib;"
+  "${THIRDPARTY}/VTK-9.3.0/bin;"
+)
+
+set_target_properties(${PROJECT_NAME} PROPERTIES
+    VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"
 )
 
 # --- Target Properties: Compile Definitions ---
@@ -486,6 +499,15 @@ endif()
 
 # Only create SlamSample executable if source files exist
 if(SLAMSAMPLE_SOURCES)
+    # # --- Configure GoogleTest ---
+    # set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
+    # message(STATUS "GoogleTest directory: ${GTest_DIR}")
+    
+    # find_package(GTest REQUIRED)
+    # message(STATUS "GoogleTest found: ${GTest_FOUND}")
+    # message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
+    # message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
+    
     # --- Create SlamSample Executable ---
     add_executable(SlamSample ${SLAMSAMPLE_SOURCES})
     
@@ -495,17 +517,30 @@ if(SLAMSAMPLE_SOURCES)
     target_include_directories(SlamSample PRIVATE
         ${DIST_INCLUDE_DIR}
         ${OpenCV_INCLUDE_DIRS}
+        ${THIRDPARTY}/spdlog/include
+        ${THIRDPARTY}/Log/include
+        # ${GTEST_INCLUDE_DIRS}
     )
     
     # --- SlamSample Link Directories ---
     target_link_directories(SlamSample PRIVATE
         ${DIST_LIB_DIR}
+        ${THIRDPARTY}/spdlog/lib
+        ${THIRDPARTY}/Log/lib
     )
     
     # --- SlamSample Link Libraries ---
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
+        # GTest::gtest
+        # GTest::gtest_main
+        $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+        $<IF:$<CONFIG:Debug>,Log_d,Log>
+    )
+    
+    set_target_properties(SlamSample PROPERTIES
+        VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"
     )
     
     # --- SlamSample Output Settings ---

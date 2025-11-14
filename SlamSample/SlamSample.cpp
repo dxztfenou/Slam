@@ -7,6 +7,14 @@
 #include <fstream>
 #include <sstream>
 #include <opencv2/opencv.hpp>
+#include "Log.h"
+#ifdef _GTEST
+#include <gtest/gtest.h>
+#endif // _GTEST
+
+
+
+using namespace mastercontrol;
 
 // 从文件读取JSON配置字符串
 std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
@@ -22,21 +30,41 @@ std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
     return buffer.str();
 }
 
+
+#ifdef _GTEST
+TEST(SlamSampleTest, BasicTest) {
+    // 您的测试代码
+    EXPECT_TRUE(true);
+}
+#endif // _GTEST
+
+
+
 int main(int argc, char* argv[])
 {
-	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
-	std::string path = "D:\\Data\\output251023\\";
-	int startIdx = 0;
-	int count = 5;
-	std::string jsonConfigPath = "../SlamSample/algPara.json";
-	if (argc >= 4) {
-		path = argv[1];
-		startIdx = std::stoi(argv[2]);
-		count = std::stoi(argv[3]);
-	}
-	if (argc >= 5) {
-		jsonConfigPath = argv[4];
-	}
+#ifdef _GTEST //如果定义了_GTEST宏，则执行测试
+    // 初始化LOG组件
+    std::filesystem::path log_dir = std::filesystem::current_path() / "log.log";
+    aftercure::Log::Init(log_dir.string().c_str(), "", true);
+
+    // 执行测试
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+
+#else
+    // 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
+    std::string path = "D:\\Data\\output251023\\";
+    int startIdx = 0;
+    int count = 5;
+    std::string jsonConfigPath = "../SlamSample/algPara.json";
+    if (argc >= 4) {
+        path = argv[1];
+        startIdx = std::stoi(argv[2]);
+        count = std::stoi(argv[3]);
+    }
+    if (argc >= 5) {
+        jsonConfigPath = argv[4];
+    }
 
     // 0.2 读取JSON配置文件（如果存在）
     std::string jsonConfig;
@@ -45,10 +73,14 @@ int main(int argc, char* argv[])
         if (!jsonConfig.empty()) {
             std::cout << "Loaded config from: " << jsonConfigPath << std::endl;
         }
-    } 
+    }
     else {
         std::cout << "Config file not found: " << jsonConfigPath << ", using default parameters." << std::endl;
     }
+
+    // 0.3 初始化LOG组件
+    std::filesystem::path log_dir = std::filesystem::current_path() / "log.log";
+    aftercure::Log::Init(log_dir.string().c_str(), "", true);
 
     // 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）
     SlamInterface slam;
@@ -116,6 +148,8 @@ int main(int argc, char* argv[])
     std::cout << "Press Enter to exit..." << std::endl;
     std::cin.get();
 #endif // _CONSOLE
+#endif // _GTEST
+	
 
     return 0;
 }
