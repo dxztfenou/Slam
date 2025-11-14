@@ -66,8 +66,8 @@ namespace ReLOC
 	vtkPolyData* CreatePolyData(vtkPolyData* polyData, vtkIdType* pointIds, vtkIdType nPointIds, const bool insertNormals = true, const bool insertColors = true, const bool insertTriangles = true);
 
 
-	void ConvertOpenMeshToVTKPolyData(vtkPolyData* polyData, AdtMesh& mesh);//mesh to VTK接口
-	void ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, AdtMesh& mesh);//mesh to VTK接口-并行
+	void ConvertOpenMeshToVTKPolyData(vtkPolyData* polyData, mastercontrol::AdtMesh& mesh);//mesh to VTK接口
+	void ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, mastercontrol::AdtMesh& mesh);//mesh to VTK接口-并行
 	vtkPolyData* ConvertToVtkPolyData(const std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);//vector to VTK
 
 	void ConvertVTKTransformsToRigidMatrices(const std::vector<vtkTransform*>& vtkTransforms, std::vector<RigidMatrix>& rigidMatrices);// VTK to Rigid 接口

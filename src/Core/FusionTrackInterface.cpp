@@ -147,7 +147,7 @@ int fusion_without_track_with_middleNode_teeth_parallel(void* pFusionTrack, cons
 	return static_cast<TeethSLAM*>(pFusionTrack)->fusion_without_track_with_middleNode_parallel(vptImg, vRt, vImgColor, isIntegrate, codeNum);
 }
 
-const AdtMesh& get_show_data_teeth_mesh_with_middleNode(void* pFusionTrack, std::vector<float>*& pointsWeight, int& validVertexNum, int& validFaceNum,
+const mastercontrol::AdtMesh& get_show_data_teeth_mesh_with_middleNode(void* pFusionTrack, std::vector<float>*& pointsWeight, int& validVertexNum, int& validFaceNum,
 	const bool bDeleteIsland, const int nThread, std::vector<int>& vMeshFaceIds, std::vector<int>& vMeshVertexIds, int& timeCost, bool bUsevolumeFront)
 {
 	TeethSLAM* pFT = static_cast<TeethSLAM*>(pFusionTrack);
@@ -158,7 +158,7 @@ const AdtMesh& get_show_data_teeth_mesh_with_middleNode(void* pFusionTrack, std:
 	return pFT->get_show_data_Mesh_with_middleNode(pointsWeight, validVertexNum, validFaceNum, bDeleteIsland, nThread, vMeshFaceIds, vMeshVertexIds, timeCost, bUsevolumeFront);
 }
 
-RetVal get_mesh_after_switch_volume(void* pFusionTrack, bool isDelIsland, AdtMesh*& resultMesh,
+RetVal get_mesh_after_switch_volume(void* pFusionTrack, bool isDelIsland, mastercontrol::AdtMesh*& resultMesh,
 	std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag)
 {
 	if (!pFusionTrack) {
@@ -215,7 +215,7 @@ RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriDat
 	return static_cast<TeethSLAM*>(pFusionTrack)->delete_single_frame_through_distoIso(oneOriData, thisRt, disToIso, sampleRate);
 }
 
-void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, MCChunkColorMeshCallBack cbFun)
+void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, mastercontrol::MCChunkColorMeshCallBack cbFun)
 {
 	if (!pFusionTrack) {
 		std::cout << "pFusionTrack NULL" << std::endl;
@@ -225,7 +225,7 @@ void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, MCChunkColorMeshC
 	static_cast<TeethSLAM*>(pFusionTrack)->register_chunk_color_mesh_callback(cbFun);
 }
 
-void set_tracking_status_call_back_teeth(void* pFusionTrack, TrackingStatusCallBack cbFun)
+void set_tracking_status_call_back_teeth(void* pFusionTrack, mastercontrol::TrackingStatusCallBack cbFun)
 {
 	if (!pFusionTrack) {
 		std::cout << "pFusionTrack NULL" << std::endl;

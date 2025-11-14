@@ -156,10 +156,10 @@ public:
     int fusion_without_track_with_middleNode_parallel(const std::vector<PointImage*>& allsuccessPointImage,
         const std::vector<RigidMatrix>& allSuccessPos, std::vector<unsigned char*>* colorImageSet, const bool isIntergrate, const int codeNum);  // Luo:Temp
 
-    const AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
+    const mastercontrol::AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
         const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, bool isUsevolumeFront = true);
 
-    void get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);  // Luo:Temp
+    void get_mesh_after_switch_volume(bool isDelIsland, mastercontrol::AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);  // Luo:Temp
 
     RetVal switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const std::vector<unsigned char*>* colorImageSet, const int codeNum);
 
@@ -172,9 +172,9 @@ public:
     //  成员函数 组5. 回调注册
     void fusion_success_call_back_bundle(FUSION_SUCCESS_CALLBACK_TEETH successCallBack) { _successCallBack = successCallBack; }
     void fusion_fail_call_back_bundle(FUSION_FAIL_CALLBACK_TEETH failCallBack) { _failCallBack = failCallBack; }
-    void register_pointcloud_callback(PointCloudCallBackPtr ptr, MarchingCubeMeshCallBack meshPtr, MarchingCubeChunkMeshCallBack chunkMeshPtr);
-    void register_tracking_status_callback(TrackingStatusCallBack ptr);
-    void register_chunk_color_mesh_callback(MCChunkColorMeshCallBack cb);
+    void register_pointcloud_callback(mastercontrol::PointCloudCallBackPtr ptr, mastercontrol::MarchingCubeMeshCallBack meshPtr, mastercontrol::MarchingCubeChunkMeshCallBack chunkMeshPtr);
+    void register_tracking_status_callback(mastercontrol::TrackingStatusCallBack ptr);
+    void register_chunk_color_mesh_callback(mastercontrol::MCChunkColorMeshCallBack cb);
 
     // 成员函数 组6. 特殊扫描相关：volume mode, range mode, plant
     void close_scan_range_mode();
@@ -185,8 +185,8 @@ public:
     void enable_scan_plant(bool flag);
 
     // 成员函数 组7. mesh相关
-    AdtMesh	get_fulljaw_mesh();
-    AdtMesh get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt);
+    mastercontrol::AdtMesh	get_fulljaw_mesh();
+    mastercontrol::AdtMesh get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt);
 
     void get_fulljaw_meshdata(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
     void get_frame_meshdata(const PointImage& oneFrame, const RigidMatrix& rt, std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
@@ -224,7 +224,7 @@ public:
 
 protected:
     // 转发函数
-    const AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
+    const mastercontrol::AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
         const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront = true);  // Luo:Temp
 
     // 初始化函数
@@ -337,13 +337,13 @@ protected:
     IcpBaseOnCam* _pIcpRough;//用于粗拼接的Icp指针
     IcpBaseOnCam* _pIcpFine;//用于精拼接的Icp指针
 
-    PointCloudCallBackPtr _pointCloudcb = nullptr;
-    MarchingCubeMeshCallBack _mcMeshcb = nullptr;
-    MarchingCubeChunkMeshCallBack _mcChunkMeshcb = nullptr;
-    TrackingStatusCallBack _trackingStatuscb = nullptr;
+    mastercontrol::PointCloudCallBackPtr _pointCloudcb = nullptr;
+    mastercontrol::MarchingCubeMeshCallBack _mcMeshcb = nullptr;
+    mastercontrol::MarchingCubeChunkMeshCallBack _mcChunkMeshcb = nullptr;
+    mastercontrol::TrackingStatusCallBack _trackingStatuscb = nullptr;
     FUSION_SUCCESS_CALLBACK_TEETH _successCallBack;///<跟踪成功回调函数对象
     FUSION_FAIL_CALLBACK_TEETH _failCallBack;///<跟踪失败回调函数对象
-    MCChunkColorMeshCallBack  _chunkColorMeshCallBack = nullptr;
+    mastercontrol::MCChunkColorMeshCallBack  _chunkColorMeshCallBack = nullptr;
 
 
     CameraInParam _cameraInParam;//采集数据相机内参

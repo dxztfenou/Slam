@@ -154,7 +154,7 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 		int validFaceNum = 0;
 		int validVertexNum = 0;
 		std::vector<float>* pointWeight = nullptr;
-		AdtMesh* scanMesh = nullptr;
+		mastercontrol::AdtMesh* scanMesh = nullptr;
 		std::vector<int>* vertexAIFlag = nullptr;
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
 			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
@@ -170,7 +170,7 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 	int validFaceNum = 0;
 	int validVertexNum = 0;
 	vector<float>*pointWeight = nullptr;
-	Algorithm::AdtMesh *scanMesh = nullptr;
+	mastercontrol::AdtMesh *scanMesh = nullptr;
 	vector<int>* vertexAIFlag;
 	get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
 		scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
@@ -321,7 +321,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 		int validFaceNum = 0;
 		int validVertexNum = 0;
 		std::vector<float>* pointWeight = nullptr;
-		AdtMesh* scanMesh = nullptr;
+		mastercontrol::AdtMesh* scanMesh = nullptr;
 		std::vector<int>* vertexAIFlag = nullptr;
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
 			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
