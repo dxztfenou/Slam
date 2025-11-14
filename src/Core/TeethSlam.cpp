@@ -1,6 +1,7 @@
 ﻿#include "TeethSlam.h"
 #include "ReLOC_utils.h"
 #include "ReLOC.h"
+#include "Log.h"
 #include <cmath>
 
 #define Fusion_Track_Parallel 1
@@ -232,7 +233,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	{
 		//"The inputData used to fusion is NULL!!!"
 		//_failCallBack(inputData);
-		//LogInfo("The inputData used to fusion is NULL!!!");
+		LogInfo("The inputData used to fusion is NULL!!!");
 		return RetVal_ILLEGAL_INPUT;
 	}
 	ReturnDataRebuildTeeth* returnDataBuild = dynamic_cast<ReturnDataRebuildTeeth*>(inputData->get_rebuild_return_data());
@@ -1956,17 +1957,32 @@ bool TeethSLAM::feature_align(const ptrScanData thisFrameData, const Cloud* clou
 	RigidMatrix oriMat; oriMat.set_identity();
 	std::tuple < std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i >> meshdataFull;
 	std::tuple < std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i >> meshdataOne;
+
+	get_frame_meshdata(thisFrame, oriMat, meshdataOne);
+	if (std::get<0>(meshdataOne).size() == 0)
+	{
+		LogError("get_frame_meshdata mesh points 0");
+		return false;
+	}
+
+	get_fulljaw_meshdata(meshdataFull);
+	if (std::get<0>(meshdataFull).size() == 0)
+	{
+		LogError("get_fulljaw_meshdata mesh points 0");
+		return false;
+	}
+
 	vtkPolyDataCollection* cMeshes = vtkPolyDataCollection::New();
 
 	vtkPolyData* polyFull = vtkPolyData::New();
-	get_fulljaw_meshdata(meshdataFull);
+	//get_fulljaw_meshdata(meshdataFull);
 	polyFull = ReLOC::ConvertToVtkPolyData(meshdataFull);
 	cMeshes->AddItem(polyFull);
 	polyFull->Delete();
 	polyFull = nullptr;
 
 	vtkPolyData* polyOne = vtkPolyData::New();
-	get_frame_meshdata(thisFrame, oriMat, meshdataOne);
+	//get_frame_meshdata(thisFrame, oriMat, meshdataOne);
 	polyOne = ReLOC::ConvertToVtkPolyData(meshdataOne);
 	cMeshes->AddItem(polyOne);
 	polyOne->Delete();
@@ -2019,6 +2035,24 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 	while (_bufferCurrentFrame.PopFrontEv(currFrame))
 	{
+		//根据SLAM 控制加速消费，只留最新一帧
+		if (get_framequeue_clearflg())
+		{
+			int dummyFrameNum = 0;
+			while (_bufferCurrentFrame.Size() > 1)
+			{
+				ptrScanData dummy(NULL);
+				_bufferCurrentFrame.PopFrontEv(dummy); // 丢弃前面的帧
+
+				dummy = nullptr;
+				dummyFrameNum++;
+			}
+			LogWarn("******SLAM clear old {} frame******", dummyFrameNum);
+			// 取出最后一帧作为有效数据
+			_bufferCurrentFrame.PopFrontEv(currFrame);
+			set_framequeue_clearflg(false);
+		}
+
 		//"Single track fusion"
 		//<******获取带拼接单帧数据，并检查单帧数据和参考帧数据******
 		{
@@ -2062,16 +2096,30 @@ void TeethSLAM::track_and_fusion_thread_function()
 		const PointImage& referFrame = _dataForTrack._referFrame;
 		PointImage currentFrameCloud = *returnDataBuild->get_PointImage_ptr();
 
+		int ReLOC_threshold;
+		ReLOC_threshold = get_ReLOC_threshold(0);//[0]:mesh 块计数；[1]:leaf 点计数
+		if (ReLOC_threshold == -1)
+		{
+			LogWarn("fusion mesh has no leaf or mesh block!");
+			currFrame = nullptr;
+			continue;
+		}
+
 		bool isFeatureAlignSuccess;
+		bool isAlignProcess;
+
 		//拼接失败后lambda函数
 		auto trackFailedOperator = [&](bool isMust) //ismust 是否必须进行特征拼接
 			{
 				isFeatureAlignSuccess = false;
 
-				if ((isMust || icpFailTime > 1) && (currentFrameCloud.count_vaildNum() > 60000))
+				isAlignProcess = false;
+				auto frameCloudCoords = currentFrameCloud.count_vaildNum();
+				if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 60000))
 				{
 					deletePointsOfOutDepth(*returnDataBuild->get_PointImage_ptr()); //特征拼接删除井深以外的数据
 					isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
+					isAlignProcess = true;
 				}
 				///<需要回收当前 currFrame 指向的内存
 				if (isFeatureAlignSuccess)
@@ -2085,8 +2133,16 @@ void TeethSLAM::track_and_fusion_thread_function()
 				}
 				else
 				{
+					if (isAlignProcess)
+					{
+						_frameQueueClear = true;
+					}
 					isFeatureAlignSuccess = false;
 					_failCallBack(currFrame);
+					if (frameCloudCoords <= 60000)
+					{
+						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000");
+					}
 				}
 			};
 
@@ -2588,6 +2644,58 @@ void TeethSLAM::switch_volume_reset_ini_mutual_data()
 void TeethSLAM::register_chunk_color_mesh_callback(mastercontrol::MCChunkColorMeshCallBack cb)
 {
 	_chunkColorMeshCallBack = cb;
+}
+
+int TeethSLAM::get_fulljaw_leaf_num()
+{
+	auto& leafPool = _volumeFront->_pFusion->get_fusion_tree().get_leaf().leaf;
+	const int leafStartId = 0;
+	const int leafEndId = (int)leafPool.size();
+	int FullMeshValidLeaf = 0;
+	for (int leafId = leafStartId; leafId < leafEndId; ++leafId)
+	{
+		auto& leafNode = leafPool.get_LeafNode(leafId);
+
+		if (leafNode.leafCoor(0) < 0 ||
+			leafNode.leafCoor(1) < 0 ||
+			leafNode.leafCoor(2) < 0)
+			continue;
+		FullMeshValidLeaf++;
+	}
+
+	return FullMeshValidLeaf;
+}
+
+void TeethSLAM::get_StartReLOC_Threshold(int ThreadValidLeaf)
+{
+	int target_depth = 3;
+	float weight_threshold = 1.0;
+	ThreadValidLeaf = _realtimeMC.GetCountOfSparseVoxelAtDepth(_volumeFront->_pFusion->get_fusion_tree(), target_depth, weight_threshold);
+}
+
+int TeethSLAM::get_mesh_block_count()
+{
+	return _realtimeMC.GetMeshBlockCount();
+}
+
+int TeethSLAM::get_ReLOC_threshold(int mode)
+{
+	int ReLOC_threshold = -1;
+	if (mode == 0)
+	{
+		int meshcount;
+		meshcount = get_mesh_block_count();
+		ReLOC_threshold = (meshcount < 9) ? 10000 :
+			(meshcount < 17) ? 5 : 2;
+	}
+	else if (mode == 1)
+	{
+		int leafcount;
+		leafcount = get_fulljaw_leaf_num();
+		ReLOC_threshold = (leafcount < 150000) ? 10000 :
+			(leafcount < 300000) ? 5 : 2;
+	}
+	return ReLOC_threshold;
 }
 
 void TeethSLAM::register_global_optimization_pointcloud_callback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)

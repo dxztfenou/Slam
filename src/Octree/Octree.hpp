@@ -9,6 +9,19 @@ template<class LeafData>
 class Octree
 {
 public:
+	/** \brief 将叶子的Id转到long long中，xyz分别由低位到高位各占21位。
+			*   \param[in] leafId                   叶子的ID
+			*/
+	static long long leafId_to_longlong(const Eigen::Vector3i& leafId)
+	{
+		long long longlongId(0);
+		longlongId |= (long long)leafId(2) << 42;
+		longlongId |= (long long)leafId(1) << 21;
+		longlongId |= (long long)leafId(0);
+		return longlongId;
+	}
+
+public:
 	Octree() : _pointDis(1.0), _treeShift(0, 0, 0) {}
 	Octree& operator=(const Octree<LeafData>& other);
 	~Octree();

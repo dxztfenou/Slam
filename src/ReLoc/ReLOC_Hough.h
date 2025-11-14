@@ -894,7 +894,9 @@ namespace ReLOC
 					currIndex = maxIndex + *ptrDispl;
 
 					//find average coordinates
-					voteSum = hough->m_ContinuousVoteSpace[currIndex].size();
+					if (currIndex >= 0 && currIndex < hough->m_partialBinProducts[hough->m_nDim]) {
+						voteSum = hough->m_ContinuousVoteSpace[currIndex].size();
+					}
 					//for (unsigned int j = 0; j < hough->m_ContinuousVoteSpace[currIndex].size(); j++)
 					//{
 					//	for(int k=0; k < hough->m_nDim; k++)
@@ -909,8 +911,12 @@ namespace ReLOC
 
 					ptrDispl++;
 				}
-				for(int k=0; k < hough->m_nDim; k++)
-					maximum.coordinate[k] /= voteSum;
+				if (voteSum != 0)
+				{
+					for (int k = 0; k < hough->m_nDim; k++)
+						maximum.coordinate[k] /= voteSum;
+				}
+
 
 
 			}

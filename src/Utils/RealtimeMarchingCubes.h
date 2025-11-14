@@ -146,6 +146,8 @@ public:
 
 	void GetShowDataOctreeMeshData(Octree<LeafData>& octreeObject, std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
 
+	int GetCountOfSparseVoxelAtDepth(Octree<LeafData>& octreeObject, int target_depth, float weight_threshold);
+
 	VertFace GetMeshData() const
 	{
 		std::lock_guard<std::mutex> lock(*m_Mutex);
@@ -220,8 +222,12 @@ public:
 			}
 		}
 	}
+
+	int	GetMeshBlockCount() { return _meshBlocks.size(); }
+
 private:
 	VertFace			 m_MeshVF;
+	int _meshBlockNum = 0;
 
 	std::unique_ptr<std::mutex> m_Mutex;
 	std::unique_ptr<std::mutex> m_BlockMutex;
@@ -268,6 +274,7 @@ void RealtimeMarchingCubes<LeafData>::Clean() {
 	_meshBlocks.clear();
 	_allChunks.clear();
 	_gc_blockid_map.clear();
+	_meshBlockNum = 0;
 }
 
 template<class LeafData>
@@ -490,7 +497,7 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataMesh(Octree<LeafData>& octreeOb
 
 				for (int leafId = range.begin(); leafId < range.end(); ++leafId)
 				{
-					auto& leafNode = leafPool[leafId];
+					auto& leafNode = leafPool.get_LeafNode(leafId)/*leafPool[leafId]*/;
 
 					if (leafNode.leafCoor(0) < 0 ||
 						leafNode.leafCoor(1) < 0 ||
@@ -638,7 +645,7 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkMesh(Octree<LeafData>& oct
 
 				for (int leafId = range.begin(); leafId < range.end(); ++leafId)
 				{
-					auto& leafNode = leafPool[leafId];
+					auto& leafNode = leafPool.get_LeafNode(leafId)/*leafPool[leafId]*/;
 
 					if (leafNode.leafCoor(0) < 0 ||
 						leafNode.leafCoor(1) < 0 ||
@@ -1114,6 +1121,7 @@ mastercontrol::AdtMesh RealtimeMarchingCubes<LeafData>::GetShowDataOctreeMesh(Oc
 template<class LeafData>
 void RealtimeMarchingCubes<LeafData>::GetShowDataOctreeMeshData(Octree<LeafData>& octreeObject, std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata)
 {
+	const int SampleRate = 2;
 	const float voxelSize = octreeObject.get_pointDis();
 	const Eigen::Vector3f treeOrigin = octreeObject.get_treeShift();
 
@@ -1200,41 +1208,43 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataOctreeMeshData(Octree<LeafData>
 					}
 				}
 
-				ChunkMesh cm;
-				cm.gc = GridCoord(voxelCoord[0], voxelCoord[1], voxelCoord[2]);
+				if (voxelCoord[0] % SampleRate == 0 && voxelCoord[1] % SampleRate == 0 && voxelCoord[2] % SampleRate == 0) {
+					ChunkMesh cm;
+					cm.gc = GridCoord(voxelCoord[0], voxelCoord[1], voxelCoord[2]);
 
-				int triCount = 0;
-				while (m_TriTable[cubeIndex][triCount] != -1)
-				{
-					Eigen::Vector3f v1 = intersections[m_TriTable[cubeIndex][triCount]];
-					Eigen::Vector3f v2 = intersections[m_TriTable[cubeIndex][triCount + 1]];
-					Eigen::Vector3f v3 = intersections[m_TriTable[cubeIndex][triCount + 2]];
-					triCount += 3;
+					int triCount = 0;
+					while (m_TriTable[cubeIndex][triCount] != -1)
+					{
+						Eigen::Vector3f v1 = intersections[m_TriTable[cubeIndex][triCount]];
+						Eigen::Vector3f v2 = intersections[m_TriTable[cubeIndex][triCount + 1]];
+						Eigen::Vector3f v3 = intersections[m_TriTable[cubeIndex][triCount + 2]];
+						triCount += 3;
 
-					unsigned int baseIdx = static_cast<unsigned int>(cm.vf.m_Vertexs.size()) / 3;
+						unsigned int baseIdx = static_cast<unsigned int>(cm.vf.m_Vertexs.size()) / 3;
 
-					cm.vf.m_Vertexs.reserve(cm.vf.m_Vertexs.size() + 9);
-					cm.vf.m_Indices.reserve(cm.vf.m_Indices.size() + 3);
+						cm.vf.m_Vertexs.reserve(cm.vf.m_Vertexs.size() + 9);
+						cm.vf.m_Indices.reserve(cm.vf.m_Indices.size() + 3);
 
-					cm.vf.m_Vertexs.push_back(v1.x());
-					cm.vf.m_Vertexs.push_back(v1.y());
-					cm.vf.m_Vertexs.push_back(v1.z());
+						cm.vf.m_Vertexs.push_back(v1.x());
+						cm.vf.m_Vertexs.push_back(v1.y());
+						cm.vf.m_Vertexs.push_back(v1.z());
 
-					cm.vf.m_Vertexs.push_back(v2.x());
-					cm.vf.m_Vertexs.push_back(v2.y());
-					cm.vf.m_Vertexs.push_back(v2.z());
+						cm.vf.m_Vertexs.push_back(v2.x());
+						cm.vf.m_Vertexs.push_back(v2.y());
+						cm.vf.m_Vertexs.push_back(v2.z());
 
-					cm.vf.m_Vertexs.push_back(v3.x());
-					cm.vf.m_Vertexs.push_back(v3.y());
-					cm.vf.m_Vertexs.push_back(v3.z());
+						cm.vf.m_Vertexs.push_back(v3.x());
+						cm.vf.m_Vertexs.push_back(v3.y());
+						cm.vf.m_Vertexs.push_back(v3.z());
 
-					cm.vf.m_Indices.push_back(baseIdx);
-					cm.vf.m_Indices.push_back(baseIdx + 1);
-					cm.vf.m_Indices.push_back(baseIdx + 2);
+						cm.vf.m_Indices.push_back(baseIdx);
+						cm.vf.m_Indices.push_back(baseIdx + 1);
+						cm.vf.m_Indices.push_back(baseIdx + 2);
+					}
+
+					if (!cm.vf.m_Vertexs.empty())
+						myMeshes.push_back(std::move(cm));
 				}
-
-				if (!cm.vf.m_Vertexs.empty())
-					myMeshes.push_back(std::move(cm));
 			}
 		}
 	);
@@ -1807,4 +1817,33 @@ mastercontrol::ScanChunkMesh RealtimeMarchingCubes<LeafData>::MeshForParall::Get
 	}
 
 	return scanChunkMesh;
+}
+
+template<class LeafData>
+int RealtimeMarchingCubes<LeafData>::GetCountOfSparseVoxelAtDepth(Octree<LeafData>& octreeObject, int target_depth, float weight_threshold) {
+	std::unordered_set<long long> occupied_coords;
+
+	for (int i = 0; i < octreeObject.get_leaf().leaf.size(); ++i) {
+		const auto& leaf_node = octreeObject.get_leaf().leaf[i];
+
+		if ((int)leaf_node.leafCoor(0) < 0) continue;
+
+		const LeafData* leaf_data = octreeObject.get_node_without_create(leaf_node.leafCoor.cast<int>());
+		if (!leaf_data) continue;
+
+		if (leaf_data->get_weight() > weight_threshold && leaf_data->get_isValid()) {
+
+			Eigen::Vector3i coarse_coord = leaf_node.leafCoor.cast<int>();
+
+			int shift_bits = octreeObject.get_tree_depth() - target_depth;
+			for (int j = 0; j < 3; ++j) {
+				coarse_coord[j] = coarse_coord[j] >> shift_bits;
+			}
+
+			long long coord_key = octreeObject.leafId_to_longlong(coarse_coord);
+			occupied_coords.insert(coord_key);
+		}
+	}
+
+	return occupied_coords.size();
 }
