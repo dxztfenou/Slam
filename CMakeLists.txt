@@ -12,46 +12,34 @@ add_compile_options(/wd4828)
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
 
-# --- Multi-processor Compilation for all configurations ---
 if(MSVC)
-    # Enable multi-processor compilation globally (affects all targets)
+    # Enable multi-processor compilation for faster build times
     add_compile_options(/MP)
-    
-    # Release configuration: Maximum speed optimization
-    add_compile_options(
-        "$<$<CONFIG:Release>:/O2>"      # Maximum optimization (speed)
-        "$<$<CONFIG:Release>:/Ob2>"     # Aggressive inlining
-        "$<$<CONFIG:Release>:/Ot>"      # Favor fast code
-        "$<$<CONFIG:Release>:/GL>"      # Whole program optimization
-    )
-    
-    # Debug configuration: Disable optimization
-    add_compile_options(
-        "$<$<CONFIG:Debug>:/Od>"        # Disable optimization
-        "$<$<CONFIG:Debug>:/RTC1>"      # Runtime error checking
-    )
-    
-    # Debug information format
-    add_compile_options(
-        "$<$<CONFIG:Debug>:/ZI>"        # Program Database (Edit and Continue)
-        "$<$<CONFIG:Release>:/Zi>"      # Program Database
-    )
-endif()
 
-# For GCC/Clang compilers
-if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    add_compile_options(-pthread)
-    
-    # Release configuration optimization
+    # ============================================
+    # RELEASE optimization settings (tuned for SLAM,
+    # Eigen, numerical computation, and your CPU)
+    # ============================================
     add_compile_options(
-        "$<$<CONFIG:Release>:-O3>"      # Highest optimization level
-        "$<$<CONFIG:Release>:-march=native>" # Native architecture optimization
+        "$<$<CONFIG:Release>:/O2>"          # Optimize for speed (more stable than /Ox)
+        "$<$<CONFIG:Release>:/Ob2>"         # Aggressive function inlining
+        "$<$<CONFIG:Release>:/Ot>"          # Favor fast code over small code
+        "$<$<CONFIG:Release>:/fp:fast>"     # Fast-math: allows FP reordering for performance
+        "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
     )
-    
-    # Debug configuration: Disable optimization
+
+    # IMPORTANT:
+    # Do NOT enable /GL (Whole Program Optimization) unless you also
+    # enable /LTCG. Using /GL alone reduces optimization quality,
+    # which is what caused your performance drop earlier.
+
+    # ============================================
+    # DEBUG settings
+    # ============================================
     add_compile_options(
-        "$<$<CONFIG:Debug>:-O0>"        # Disable optimization
-        "$<$<CONFIG:Debug>:-g3>"        # Debug information
+        "$<$<CONFIG:Debug>:/Od>"            # Disable optimizations
+        "$<$<CONFIG:Debug>:/RTC1>"          # Runtime error checks
+        "$<$<CONFIG:Debug>:/Zi>"            # Full debug information
     )
 endif()
 
@@ -511,14 +499,14 @@ endif()
 
 # Only create SlamSample executable if source files exist
 if(SLAMSAMPLE_SOURCES)
-    # --- Configure GoogleTest ---
-    set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
-    message(STATUS "GoogleTest directory: ${GTest_DIR}")
+    # # --- Configure GoogleTest ---
+    # set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
+    # message(STATUS "GoogleTest directory: ${GTest_DIR}")
     
-    find_package(GTest REQUIRED)
-    message(STATUS "GoogleTest found: ${GTest_FOUND}")
-    message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
-    message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
+    # find_package(GTest REQUIRED)
+    # message(STATUS "GoogleTest found: ${GTest_FOUND}")
+    # message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
+    # message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
     
     # --- Create SlamSample Executable ---
     add_executable(SlamSample ${SLAMSAMPLE_SOURCES})
@@ -531,7 +519,7 @@ if(SLAMSAMPLE_SOURCES)
         ${OpenCV_INCLUDE_DIRS}
         ${THIRDPARTY}/spdlog/include
         ${THIRDPARTY}/Log/include
-        ${GTEST_INCLUDE_DIRS}
+        # ${GTEST_INCLUDE_DIRS}
     )
     
     # --- SlamSample Link Directories ---
@@ -545,8 +533,8 @@ if(SLAMSAMPLE_SOURCES)
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
-        GTest::gtest
-        GTest::gtest_main
+        # GTest::gtest
+        # GTest::gtest_main
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
         $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
@@ -578,5 +566,4 @@ if(SLAMSAMPLE_SOURCES)
     message(STATUS " - Link dirs: ${DIST_LIB_DIR}")
     message(STATUS " - Output: ${DIST_BIN_DIR}")
     message(STATUS " - Accessible headers: SlamInterface.h ONLY")
-    message(STATUS " - GoogleTest: ENABLED")
 endif()
