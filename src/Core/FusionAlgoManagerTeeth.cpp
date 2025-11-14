@@ -440,3 +440,11 @@ void FusionAlgoManagerTeeth::set_tracking_status_call_back(mastercontrol::Tracki
     }
 }
 
+void FusionAlgoManagerTeeth::set_global_optimization_pointcloud_call_back(mastercontrol::GlobalOptimizationPointCloudCallbackPtr globalOptimizationPointCloudCallBack)
+{
+    if (_pFusionTrack)
+    {
+        set_global_optimization_pointcloud_call_back_teeth(_pFusionTrack, globalOptimizationPointCloudCallBack);
+    }
+}
+

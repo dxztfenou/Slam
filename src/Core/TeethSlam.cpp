@@ -1100,7 +1100,12 @@ bool TeethSLAM::kill_all_thread_and_buffer()
 	//if (_bufferCurrentFrame) _bufferCurrentFrame->put(emptyPtr);
 	_bufferCurrentFrame.PushBackEv(emptyPtr);
 
-
+	if (_bufferForFusion)
+	{
+		auto points = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+		auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+		if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
+	}
 
 	if (_trackThread)
 	{
@@ -2583,5 +2588,10 @@ void TeethSLAM::switch_volume_reset_ini_mutual_data()
 void TeethSLAM::register_chunk_color_mesh_callback(mastercontrol::MCChunkColorMeshCallBack cb)
 {
 	_chunkColorMeshCallBack = cb;
+}
+
+void TeethSLAM::register_global_optimization_pointcloud_callback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)
+{
+	_globalOptimizationPointCloudCallback = cb;
 }
 

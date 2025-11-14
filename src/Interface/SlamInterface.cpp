@@ -79,6 +79,7 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 
     _fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
     _fusionMgr->set_tracking_status_call_back(_trackingCallback);
+    _fusionMgr->set_global_optimization_pointcloud_call_back(_globalOptimizationPointCloudCallback);
 
     LogInfo("SlamInterface---> Init success.");
 
@@ -293,4 +294,9 @@ void SlamInterface::SetTrackingStatusCallback(mastercontrol::TrackingStatusCallB
 void SlamInterface::SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb)
 {
     _chunkColorMeshCallback = cb;
+}
+
+void SlamInterface::SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)
+{
+    _globalOptimizationPointCloudCallback = cb;
 }
