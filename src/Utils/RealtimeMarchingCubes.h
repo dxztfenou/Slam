@@ -12,9 +12,6 @@
 #include <unordered_set>
 #include <fstream>
 #include "SlamInterface.h"
-using namespace mastercontrol;
-
-typedef OpenMesh::TriMesh_ArrayKernelT<> AdtMesh;
 
 struct MeshInfo
 {
@@ -86,7 +83,7 @@ struct ChunkMesh
 
 struct ChunkAdtMesh
 {
-	AdtMesh mesh;
+	mastercontrol::AdtMesh mesh;
 	int     index = -1;
 };
 
@@ -119,11 +116,11 @@ public:
 	public:
 		MeshForParall(RealtimeMarchingCubes<LeafData>* parent) : m_Parent(parent) {}
 
-		AdtMesh GetMesh();
-		std::map<int, AdtMesh> GetChunkMesh(); //获取的增量更新，键值是meshblock id
-		AdtMesh GetOctreeChunkMesh();
+		mastercontrol::AdtMesh GetMesh();
+		std::map<int, mastercontrol::AdtMesh> GetChunkMesh(); //获取的增量更新，键值是meshblock id
+		mastercontrol::AdtMesh GetOctreeChunkMesh();
 
-		ScanChunkMesh GetChunkColorMesh(bool mergeVertices = false);
+		mastercontrol::ScanChunkMesh GetChunkColorMesh(bool mergeVertices = false);
 
 	private:
 		RealtimeMarchingCubes<LeafData>* m_Parent;
@@ -145,7 +142,7 @@ public:
 	void GetShowDataChunkColorMesh(Octree<LeafData>& octreeObject, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& leafParentChanged, bool isDebug = 0);
 
 
-	AdtMesh GetShowDataOctreeMesh(Octree<LeafData>& octreeObject, bool isDebug = 0);
+	mastercontrol::AdtMesh GetShowDataOctreeMesh(Octree<LeafData>& octreeObject, bool isDebug = 0);
 
 	void GetShowDataOctreeMeshData(Octree<LeafData>& octreeObject, std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
 
@@ -281,9 +278,9 @@ void RealtimeMarchingCubes<LeafData>::ResetChunkBlock()
 }
 
 template<class LeafData>
-AdtMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetMesh()
+mastercontrol::AdtMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetMesh()
 {
-	AdtMesh mesh;
+	mastercontrol::AdtMesh mesh;
 	if (!m_Parent) return mesh;
 
 	VertFace vf = m_Parent->GetMeshData();
@@ -291,11 +288,11 @@ AdtMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetMesh()
 	const std::vector<float>& verts = vf.m_Vertexs;
 	const std::vector<unsigned int>& indices = vf.m_Indices;
 
-	std::vector<AdtMesh::VertexHandle> handles;
+	std::vector<mastercontrol::AdtMesh::VertexHandle> handles;
 
 	for (size_t i = 0; i + 2 < verts.size(); i += 3)
 	{
-		auto vh = mesh.add_vertex(AdtMesh::Point(verts[i], verts[i + 1], verts[i + 2]));
+		auto vh = mesh.add_vertex(mastercontrol::AdtMesh::Point(verts[i], verts[i + 1], verts[i + 2]));
 		handles.emplace_back(vh);
 	}
 
@@ -319,9 +316,9 @@ AdtMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetMesh()
 }
 
 template<class LeafData>
-std::map<int, AdtMesh> RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkMesh()
+std::map<int, mastercontrol::AdtMesh> RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkMesh()
 {
-	std::map<int, AdtMesh> mesh_map;
+	std::map<int, mastercontrol::AdtMesh> mesh_map;
 	if (!m_Parent) return mesh_map;
 
 	std::lock_guard<std::mutex> lock(*m_Parent->m_BlockMutex);
@@ -336,16 +333,16 @@ std::map<int, AdtMesh> RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkM
 
 		if (meshBlock.needRefresh == true)
 		{
-			AdtMesh mesh;
+			mastercontrol::AdtMesh mesh;
 
 			for (auto& [gc, chunk] : meshBlock.chunkMap)
 			{
-				std::vector<AdtMesh::VertexHandle> localHandles;
+				std::vector<mastercontrol::AdtMesh::VertexHandle> localHandles;
 				localHandles.reserve(chunk.vf.m_Vertexs.size() / 3);
 
 				for (size_t i = 0; i + 2 < chunk.vf.m_Vertexs.size(); i += 3)
 				{
-					auto vh = mesh.add_vertex(AdtMesh::Point(
+					auto vh = mesh.add_vertex(mastercontrol::AdtMesh::Point(
 						chunk.vf.m_Vertexs[i],
 						chunk.vf.m_Vertexs[i + 1],
 						chunk.vf.m_Vertexs[i + 2]
@@ -380,21 +377,21 @@ std::map<int, AdtMesh> RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkM
 		blocks.emplace_back((int)kv.first, &kv.second);
 	}
 
-	tbb::concurrent_unordered_map<int, AdtMesh> parallel_map;
+	tbb::concurrent_unordered_map<int, mastercontrol::AdtMesh> parallel_map;
 
 	tbb::parallel_for(size_t(0), blocks.size(), [&](size_t i) {
 		auto [blockId, meshBlock] = blocks[i];
 		if (!meshBlock || meshBlock->chunkMap.empty()) return;
 
 		if (meshBlock->needRefresh) {
-			AdtMesh mesh;
+			mastercontrol::AdtMesh mesh;
 
 			for (auto& [gc, chunk] : meshBlock->chunkMap) {
-				std::vector<AdtMesh::VertexHandle> localHandles;
+				std::vector<mastercontrol::AdtMesh::VertexHandle> localHandles;
 				localHandles.reserve(chunk.vf.m_Vertexs.size() / 3);
 
 				for (size_t j = 0; j + 2 < chunk.vf.m_Vertexs.size(); j += 3) {
-					auto vh = mesh.add_vertex(AdtMesh::Point(
+					auto vh = mesh.add_vertex(mastercontrol::AdtMesh::Point(
 						chunk.vf.m_Vertexs[j],
 						chunk.vf.m_Vertexs[j + 1],
 						chunk.vf.m_Vertexs[j + 2]
@@ -430,18 +427,18 @@ std::map<int, AdtMesh> RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkM
 }
 
 template<class LeafData>
-AdtMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetOctreeChunkMesh()
+mastercontrol::AdtMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetOctreeChunkMesh()
 {
 	std::lock_guard<std::mutex> lock(*m_Parent->m_BlockMutex);
-	AdtMesh mesh;
+	mastercontrol::AdtMesh mesh;
 
 	for (auto& [gc, chunk] : m_Parent->_meshBlocks[0].chunkMap)
 	{
-		std::vector<AdtMesh::VertexHandle> localHandles;
+		std::vector<mastercontrol::AdtMesh::VertexHandle> localHandles;
 		localHandles.reserve(chunk.vf.m_Vertexs.size() / 3);
 
 		for (size_t j = 0; j + 2 < chunk.vf.m_Vertexs.size(); j += 3) {
-			auto vh = mesh.add_vertex(AdtMesh::Point(
+			auto vh = mesh.add_vertex(mastercontrol::AdtMesh::Point(
 				chunk.vf.m_Vertexs[j],
 				chunk.vf.m_Vertexs[j + 1],
 				chunk.vf.m_Vertexs[j + 2]
@@ -957,7 +954,7 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataOctreeChunkMesh(Octree<LeafData
 }
 
 template<class LeafData>
-AdtMesh RealtimeMarchingCubes<LeafData>::GetShowDataOctreeMesh(Octree<LeafData>& octreeObject, bool isDebug)
+mastercontrol::AdtMesh RealtimeMarchingCubes<LeafData>::GetShowDataOctreeMesh(Octree<LeafData>& octreeObject, bool isDebug)
 {
 	const float voxelSize = octreeObject.get_pointDis();
 	const Eigen::Vector3f treeOrigin = octreeObject.get_treeShift();
@@ -1084,7 +1081,7 @@ AdtMesh RealtimeMarchingCubes<LeafData>::GetShowDataOctreeMesh(Octree<LeafData>&
 		}
 	);
 
-	AdtMesh mesh;
+	mastercontrol::AdtMesh mesh;
 	for (auto& threadMeshes : localMeshes)
 	{
 		for (auto& chunk : threadMeshes)
@@ -1672,9 +1669,9 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 }
 
 template<class LeafData>
-ScanChunkMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkColorMesh(bool mergeVertices)
+mastercontrol::ScanChunkMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkColorMesh(bool mergeVertices)
 {
-	ScanChunkMesh scanChunkMesh;
+	mastercontrol::ScanChunkMesh scanChunkMesh;
 	if (!m_Parent) return scanChunkMesh;
 	std::lock_guard<std::mutex> lock(*m_Parent->m_BlockMutex);
 

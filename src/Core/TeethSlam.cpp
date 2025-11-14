@@ -602,17 +602,17 @@ int TeethSLAM::fusion_without_track_with_middleNode_parallel(const std::vector<P
 	return 0;
 }
 
-const AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland, const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, bool isUsevolumeFront)
+const mastercontrol::AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland, const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, bool isUsevolumeFront)
 {
 	std::vector<int>* AIFlag = NULL;
 	return get_show_data_Mesh_with_middleNode(istable, vaildNum, validFaces, isDeleteIsland, numThread, changeFaceId, changeVid, timeCost, AIFlag, isUsevolumeFront);
 }
 
-const AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
+const mastercontrol::AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,
 	const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront)
 {
 	volumePointer volumePtr = isUsevolumeFront ? _volumeFront : _volumeBehind;
-	return AdtMesh();
+	return mastercontrol::AdtMesh();
 }
 
 RetVal TeethSLAM::switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt,
@@ -650,7 +650,7 @@ RetVal TeethSLAM::switch_volume_only_fusion_frames(std::vector<PointImage*>& poi
 	return ret;
 }
 
-void TeethSLAM::get_mesh_after_switch_volume(bool isDelIsland, AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag)
+void TeethSLAM::get_mesh_after_switch_volume(bool isDelIsland, mastercontrol::AdtMesh*& resultMesh, std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag)
 {
 	return;
 }
@@ -1071,7 +1071,7 @@ void TeethSLAM::clear_volume(bool isClearFront, bool isClearBehind)
 		_volumeBehind->reset_clean();
 }
 
-void	TeethSLAM::register_pointcloud_callback(PointCloudCallBackPtr ptr, MarchingCubeMeshCallBack meshPtr, MarchingCubeChunkMeshCallBack chunkMeshPtr)
+void	TeethSLAM::register_pointcloud_callback(mastercontrol::PointCloudCallBackPtr ptr, mastercontrol::MarchingCubeMeshCallBack meshPtr, mastercontrol::MarchingCubeChunkMeshCallBack chunkMeshPtr)
 {
 	if (_pointCloudcb == nullptr && ptr != nullptr)
 		_pointCloudcb = ptr;
@@ -1084,7 +1084,7 @@ void	TeethSLAM::register_pointcloud_callback(PointCloudCallBackPtr ptr, Marching
 
 }
 
-void	TeethSLAM::register_tracking_status_callback(TrackingStatusCallBack ptr)
+void	TeethSLAM::register_tracking_status_callback(mastercontrol::TrackingStatusCallBack ptr)
 {
 	if (_trackingStatuscb == nullptr && ptr != nullptr)
 		_trackingStatuscb = ptr;
@@ -1130,15 +1130,15 @@ bool TeethSLAM::kill_all_thread_and_buffer()
 	return true;
 }
 
-AdtMesh	TeethSLAM::get_fulljaw_mesh()
+mastercontrol::AdtMesh	TeethSLAM::get_fulljaw_mesh()
 {
 	auto mesh = _realtimeMC.GetShowDataOctreeMesh(_volumeFront->_pFusion->get_fusion_tree());
 	return mesh;
 }
 
-AdtMesh TeethSLAM::get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt)
+mastercontrol::AdtMesh TeethSLAM::get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt)
 {
-	AdtMesh mesh;
+	mastercontrol::AdtMesh mesh;
 
 	if (_pFusionOneFrame)
 	{
@@ -2580,7 +2580,7 @@ void TeethSLAM::switch_volume_reset_ini_mutual_data()
 	_framePre.setZero();
 }
 
-void TeethSLAM::register_chunk_color_mesh_callback(MCChunkColorMeshCallBack cb)
+void TeethSLAM::register_chunk_color_mesh_callback(mastercontrol::MCChunkColorMeshCallBack cb)
 {
 	_chunkColorMeshCallBack = cb;
 }

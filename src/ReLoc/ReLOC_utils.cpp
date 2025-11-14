@@ -1677,19 +1677,19 @@ void ReLOC::RemoveNotPolysCells(vtkPolyData *polyData)
 }
 
 //mesh to VTK接口-并行
-void ReLOC::ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, AdtMesh& mesh)
+void ReLOC::ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, mastercontrol::AdtMesh& mesh)
 {
 	if (!polyData) {
 		return;
 	}
 
-	std::vector<AdtMesh::VertexHandle> validVertices;
-	std::vector<AdtMesh::FaceHandle> validFaces;
+	std::vector<mastercontrol::AdtMesh::VertexHandle> validVertices;
+	std::vector<mastercontrol::AdtMesh::FaceHandle> validFaces;
 
-	for (AdtMesh::VertexIter v_it = mesh.vertices_begin(); v_it != mesh.vertices_end(); ++v_it) {
+	for (mastercontrol::AdtMesh::VertexIter v_it = mesh.vertices_begin(); v_it != mesh.vertices_end(); ++v_it) {
 		validVertices.push_back(*v_it);
 	}
-	for (AdtMesh::FaceIter f_it = mesh.faces_begin(); f_it != mesh.faces_end(); ++f_it) {
+	for (mastercontrol::AdtMesh::FaceIter f_it = mesh.faces_begin(); f_it != mesh.faces_end(); ++f_it) {
 		validFaces.push_back(*f_it);
 	}
 
@@ -1705,10 +1705,10 @@ void ReLOC::ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, AdtMesh& mes
 	tbb::parallel_for(tbb::blocked_range<size_t>(0, validVertices.size()),
 		[&](const tbb::blocked_range<size_t>& r) {
 			for (size_t i = r.begin(); i < r.end(); ++i) {
-				AdtMesh::VertexHandle vh = validVertices[i];
+				mastercontrol::AdtMesh::VertexHandle vh = validVertices[i];
 
 				try {
-					AdtMesh::Point point = mesh.point(vh);
+					mastercontrol::AdtMesh::Point point = mesh.point(vh);
 
 					if (std::isfinite(point[0]) && std::isfinite(point[1]) && std::isfinite(point[2]) &&
 						!std::isnan(point[0]) && !std::isnan(point[1]) && !std::isnan(point[2])) {
@@ -1754,7 +1754,7 @@ void ReLOC::ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, AdtMesh& mes
 	tbb::parallel_for(tbb::blocked_range<size_t>(0, validFaces.size()),
 		[&](const tbb::blocked_range<size_t>& r) {
 			for (size_t i = r.begin(); i < r.end(); ++i) {
-				AdtMesh::FaceHandle fh = validFaces[i];
+				mastercontrol::AdtMesh::FaceHandle fh = validFaces[i];
 
 				TriangleInfo triangle;
 				triangle.valid = false;
@@ -1762,7 +1762,7 @@ void ReLOC::ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, AdtMesh& mes
 				bool validTriangle = true;
 
 				try {
-					for (AdtMesh::FaceVertexIter fv_it = mesh.fv_begin(fh);
+					for (mastercontrol::AdtMesh::FaceVertexIter fv_it = mesh.fv_begin(fh);
 						fv_it != mesh.fv_end(fh) && vertexIndex < 3; ++fv_it) {
 
 						int openMeshIndex = fv_it->idx();
@@ -1802,7 +1802,7 @@ void ReLOC::ConvertOpenMeshToVTKPolyData_tbb(vtkPolyData* polyData, AdtMesh& mes
 }
 
 //mesh to VTK接口
-void ReLOC::ConvertOpenMeshToVTKPolyData(vtkPolyData* polyData, AdtMesh& mesh)
+void ReLOC::ConvertOpenMeshToVTKPolyData(vtkPolyData* polyData, mastercontrol::AdtMesh& mesh)
 {
 	// 创建顶点数组
 	vtkPoints* points = vtkPoints::New();
@@ -1813,9 +1813,9 @@ void ReLOC::ConvertOpenMeshToVTKPolyData(vtkPolyData* polyData, AdtMesh& mesh)
 	vtkIdType vtkVertexIndex = 0;
 
 	// 首先收集所有顶点并建立映射关系
-	for (AdtMesh::VertexIter v_it = mesh.vertices_begin(); v_it != mesh.vertices_end(); ++v_it)
+	for (mastercontrol::AdtMesh::VertexIter v_it = mesh.vertices_begin(); v_it != mesh.vertices_end(); ++v_it)
 	{
-		AdtMesh::Point point = mesh.point(*v_it);
+		mastercontrol::AdtMesh::Point point = mesh.point(*v_it);
 		points->InsertNextPoint(point[0], point[1], point[2]);
 		vertexIndexMap[v_it->idx()] = vtkVertexIndex++;
 	}
@@ -1827,13 +1827,13 @@ void ReLOC::ConvertOpenMeshToVTKPolyData(vtkPolyData* polyData, AdtMesh& mesh)
 	vtkCellArray* triangles = vtkCellArray::New();
 
 	// 遍历所有面片
-	for (AdtMesh::FaceIter f_it = mesh.faces_begin(); f_it != mesh.faces_end(); ++f_it)
+	for (mastercontrol::AdtMesh::FaceIter f_it = mesh.faces_begin(); f_it != mesh.faces_end(); ++f_it)
 	{
 		vtkIdType triangle[3];
 		int vertexIndex = 0;
 
 		// 遍历面的所有顶点
-		for (AdtMesh::FaceVertexIter fv_it = mesh.fv_begin(*f_it); fv_it != mesh.fv_end(*f_it); ++fv_it)
+		for (mastercontrol::AdtMesh::FaceVertexIter fv_it = mesh.fv_begin(*f_it); fv_it != mesh.fv_end(*f_it); ++fv_it)
 		{
 			if (vertexIndex < 3) {
 				// 使用映射表将OpenMesh顶点索引转换为VTK顶点索引
