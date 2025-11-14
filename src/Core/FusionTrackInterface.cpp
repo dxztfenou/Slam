@@ -234,3 +234,13 @@ void set_tracking_status_call_back_teeth(void* pFusionTrack, mastercontrol::Trac
 
 	static_cast<TeethSLAM*>(pFusionTrack)->register_tracking_status_callback(cbFun);
 }
+
+void set_global_optimization_pointcloud_call_back_teeth(void* pFusionTrack, mastercontrol::GlobalOptimizationPointCloudCallbackPtr cbFun)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->register_global_optimization_pointcloud_callback(cbFun);
+}

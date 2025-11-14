@@ -57,6 +57,7 @@ namespace mastercontrol
 
     //0 depth 1 normal 2 color
     using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>>;
+    using   GlobalOptimizationPointCloudCallbackPtr = std::function<void(std::vector<Eigen::Vector3f>& vertices, std::vector<Eigen::Vector3f>& normals)>;
 }
 
 /**********************************************************************
@@ -91,6 +92,7 @@ public:
     void SetChunkMeshCallback(mastercontrol::MarchingCubeChunkMeshCallBack cb);
     void SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb);
     void SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb);
+    void SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
 
 private:
     // ===== 私有成员（前向声明） =====
@@ -105,6 +107,7 @@ private:
     mastercontrol::MarchingCubeChunkMeshCallBack _chunkMeshCallback = nullptr;
     mastercontrol::TrackingStatusCallBack _trackingCallback = nullptr;
     mastercontrol::MCChunkColorMeshCallBack _chunkColorMeshCallback = nullptr;
+    mastercontrol::GlobalOptimizationPointCloudCallbackPtr _globalOptimizationPointCloudCallback = nullptr;
 
     // ===== 内部状态 =====
     bool _isRunning = false;

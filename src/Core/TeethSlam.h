@@ -176,6 +176,7 @@ public:
     void register_pointcloud_callback(mastercontrol::PointCloudCallBackPtr ptr, mastercontrol::MarchingCubeMeshCallBack meshPtr, mastercontrol::MarchingCubeChunkMeshCallBack chunkMeshPtr);
     void register_tracking_status_callback(mastercontrol::TrackingStatusCallBack ptr);
     void register_chunk_color_mesh_callback(mastercontrol::MCChunkColorMeshCallBack cb);
+    void register_global_optimization_pointcloud_callback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
 
     // 成员函数 组6. 特殊扫描相关：volume mode, range mode, plant
     void close_scan_range_mode();
@@ -345,6 +346,7 @@ protected:
     FUSION_SUCCESS_CALLBACK_TEETH _successCallBack;///<跟踪成功回调函数对象
     FUSION_FAIL_CALLBACK_TEETH _failCallBack;///<跟踪失败回调函数对象
     mastercontrol::MCChunkColorMeshCallBack  _chunkColorMeshCallBack = nullptr;
+    mastercontrol::GlobalOptimizationPointCloudCallbackPtr _globalOptimizationPointCloudCallback = nullptr;
 
 
     CameraInParam _cameraInParam;//采集数据相机内参
