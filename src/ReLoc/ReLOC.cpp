@@ -77,7 +77,7 @@ void ReLOC::ReLOC::deallocate()
 
 
 
-bool ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const double meanMeshRes, const std::vector< std::pair<int,int> > &vViewPairs)
+void ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const double meanMeshRes, const std::vector< std::pair<int,int> > &vViewPairs)
 {
 	deallocate();
 
@@ -154,11 +154,7 @@ bool ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const dou
 		{
 			cout << "N feats: " << numFeats << endl;
 		}
-		if (numFeats == 0)
-		{
-			cout << "ReLOC fail because N feats = 0 " << endl;
-			return false;
-		}
+
 	}
 
 
@@ -216,34 +212,29 @@ bool ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const dou
 	//ransac
 	m_RANSAC.Allocate(m_meanMeshRes);
 
-    return true;
 }
 
 std::vector<vtkTransform*> &ReLOC::ReLOC::Align(vtkPolyDataCollection* cMeshes, const double meanMeshRes, const std::vector< std::pair<int,int> > &vViewPairs)
 {
 
-	bool isPrepareSuccess = PrepareRegistration(cMeshes, meanMeshRes, vViewPairs);
+	PrepareRegistration(cMeshes, meanMeshRes, vViewPairs);
 
-	if (isPrepareSuccess)
+
+
+	for(size_t pa=0; pa<m_vViewPairs.size(); pa++)
 	{
-		for (size_t pa = 0; pa < m_vViewPairs.size(); pa++)
-		{
-			int idx_trg = m_vViewPairs[pa].first;
-			int idx_ref = m_vViewPairs[pa].second;
-
-			if (m_verbose)
-				cout << "Align pair: " << pa << " / " << m_vViewPairs.size() << "\ttrg: " << idx_trg << "\tref: " << idx_ref << " ... ";
-
-			m_vPairwiseTransforms[pa] = Align(idx_trg, idx_ref, cMeshes);
-		}
-		DestroyHoughSpace(m_houghSpace);
-		return m_vPairwiseTransforms;
+		int idx_trg = m_vViewPairs[pa].first;
+		int idx_ref = m_vViewPairs[pa].second;
+		
+		if(m_verbose)
+			cout << "Align pair: " << pa << " / " <<  m_vViewPairs.size() << "\ttrg: " << idx_trg << "\tref: " << idx_ref << " ... ";
+		
+		m_vPairwiseTransforms[pa] = Align(idx_trg, idx_ref, cMeshes);
 	}
-	else
-	{
-		DestroyHoughSpace(m_houghSpace);
-		return m_vPairwiseTransforms;
-	}
+
+	DestroyHoughSpace(m_houghSpace);
+
+	return m_vPairwiseTransforms;
 }
 
 

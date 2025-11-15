@@ -16,17 +16,17 @@ namespace ReLOC
 		{
 		};
 
-		ContinuousVote(double* _coordinate, int nDim, CodomainType _vote, int _id)
-		{
+		//ContinuousVote(double* _coordinate, int nDim, CodomainType _vote, int _id)
+		//{
 
-			for (int i = 0; i < nDim; i++)
-				coordinate.push_back(_coordinate[i]);
-			vote = _vote;
-			id = _id;
-		};
+		//	for (int i = 0; i < nDim; i++)
+		//		coordinate.push_back(_coordinate[i]);
+		//	vote = _vote;
+		//	id = _id;
+		//};
 
-		std::vector<double> coordinate;
-		CodomainType vote;
+		//std::vector<double> coordinate;
+		//CodomainType vote;
 
 		int id;
 	};
@@ -893,16 +893,8 @@ namespace ReLOC
 				{
 					currIndex = maxIndex + *ptrDispl;
 
-					if (!hough->m_ContinuousVoteSpace) {
-						std::cerr << "ERROR: m_ContinuousVoteSpace is null!" << std::endl;
-						ptrDispl++;
-						continue;
-					}
-
 					//find average coordinates
-					if (currIndex >= 0 && currIndex < hough->m_partialBinProducts[hough->m_nDim]) {
-						voteSum = hough->m_ContinuousVoteSpace[currIndex].size();
-					}
+					voteSum = hough->m_ContinuousVoteSpace[currIndex].size();
 					//for (unsigned int j = 0; j < hough->m_ContinuousVoteSpace[currIndex].size(); j++)
 					//{
 					//	for(int k=0; k < hough->m_nDim; k++)
@@ -917,12 +909,8 @@ namespace ReLOC
 
 					ptrDispl++;
 				}
-				if (voteSum != 0)
-				{
-					for (int k = 0; k < hough->m_nDim; k++)
-						maximum.coordinate[k] /= voteSum;
-				}
-
+				for(int k=0; k < hough->m_nDim; k++)
+					maximum.coordinate[k] /= voteSum;
 
 
 			}

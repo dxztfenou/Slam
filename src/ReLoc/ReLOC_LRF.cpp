@@ -655,7 +655,6 @@ public:
 
 					flatness = meanCosine / static_cast<float>(nNeighbors_detRadius);
 					m_featureScores[pointId] = flatness;
-					neighbors->Delete();
 				}
 				if (flatness > bestFlatness && flatness >= 0.0f) {
 					bestFlatness = flatness;
@@ -2787,9 +2786,7 @@ int ReLOC::getLocalRF_FLARdE_tbb(vtkPolyData* cloud, KdTree& kdTree, const int i
 		rfc[0] = std::numeric_limits<float>::quiet_NaN();
 		desc = std::numeric_limits<float>::max();
 
-		NNpoints->Delete();
-
-		return 1;
+		return 0;
 	}
 
 	float shapeScore;
@@ -2850,7 +2847,7 @@ int ReLOC::getLocalRF_FLARdE_tbb(vtkPolyData* cloud, KdTree& kdTree, const int i
 
 	NNpoints->Delete();
 
-	return 1;
+	return 0;
 }
 
 
