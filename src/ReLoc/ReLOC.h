@@ -44,7 +44,7 @@ namespace ReLOC
 		* \param meanMeshRes The mean mesh resolution of cMeshes. If not provided, the method computes the mean mesh resolution of cMeshes.
 		* \param vViewPairs indices of the pairs of views the algorithm attempts to align. If not provided the algorithm attempts to align each pair af views.
 		*/
-		void PrepareRegistration(vtkPolyDataCollection* cMeshes, const double meanMeshRes = -1.0, const std::vector< std::pair<int,int> > &vViewPairs = std::vector< std::pair<int,int> >());
+		bool PrepareRegistration(vtkPolyDataCollection* cMeshes, const double meanMeshRes = -1.0, const std::vector< std::pair<int,int> > &vViewPairs = std::vector< std::pair<int,int> >());
 
 		/** \brief Return the rigid motion that moves views idx_ref against idx_trg.
 		*
