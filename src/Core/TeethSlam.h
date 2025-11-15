@@ -24,7 +24,6 @@
 #include <map>
 #include <condition_variable>
 #include <tbb/concurrent_vector.h>
-#include <atomic>
 #include "log.h"
 
 //#define PART
@@ -192,27 +191,7 @@ public:
     mastercontrol::AdtMesh get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt);
 
     void get_fulljaw_meshdata(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
-    void get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
     void get_frame_meshdata(const PointImage& oneFrame, const RigidMatrix& rt, std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
-
-    /**	\brief 获取当前全颌重建三维网格的节点数量
-            */
-    int get_fulljaw_leaf_num();
-
-    /**	\brief 获取当前全颌在稀疏体素网格中已占据的数量
-    */
-    void TeethSLAM::get_StartReLOC_Threshold(int ThreadValidLeaf);
-
-    /**	\brief 清理帧队列标志
-    */
-    bool	get_framequeue_clearflg() { return _frameQueueClear; };
-    void	set_framequeue_clearflg(bool flag) { _frameQueueClear = flag; };
-
-    /**	\brief 获取当前扫描颌位网格空间块数量
-    */
-    int		get_mesh_block_count();
-
-    int get_ReLOC_threshold(int mode);
 
     // deprecated
     [[deprecated]] int get_current_track_frameid() { return _currentTrackFrameid; }
@@ -422,8 +401,6 @@ protected:
     //单帧的有效区域
     Eigen::Vector2i _limitWidth; //像素X的有效起始坐标和结束坐标
     Eigen::Vector2i _limitHeight;//像素Y的有效起始坐标和结束坐标
-
-    std::atomic<bool> _frameQueueClear{ false };
 
     bool _isSwitching; //是否正在进行后场切换
     tbb::concurrent_vector<MiddleTree::middleTreeNode*> _ChangeIdDuringSwitching; //switch 期间fusion产生的changid
