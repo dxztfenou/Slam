@@ -408,6 +408,9 @@ namespace ReLOC
 	//可视化mesh
 	void VisualizeMesh(vtkPolyDataCollection* originalMeshes);
 	void VisualizeRegistrationResults(vtkPolyDataCollection* originalMeshes, const std::vector<vtkTransform*>& vPairwiseRigidMotions);
+
+	void SavePolyDataToPLY(vtkPolyData* polyData, const std::string& outputPath, bool useBinary);
+
 }
 
 #endif

@@ -53,6 +53,7 @@ using namespace std;
 #include <vtkActor.h>
 #include <vtkProperty.h>       
 #include <vtkTransformFilter.h>
+#include <vtkPLYWriter.h>
 
 //#include <vtkPoissonReconstruction.h>
 
@@ -2065,5 +2066,27 @@ void ReLOC::VisualizeRegistrationResults(vtkPolyDataCollection* originalMeshes, 
 	renderer->ResetCamera();
 	renderWindow->Render();
 	interactor->Start();
+}
+
+void ReLOC::SavePolyDataToPLY(vtkPolyData* polyData, const std::string& outputPath, bool useBinary = true) {
+	if (!polyData) {
+		std::cerr << "Error: Input vtkPolyData is null!" << std::endl;
+		return;
+	}
+
+	vtkSmartPointer<vtkPLYWriter> plyWriter = vtkSmartPointer<vtkPLYWriter>::New();
+	plyWriter->SetInputData(polyData);
+	plyWriter->SetFileName(outputPath.c_str());
+
+	if (useBinary) {
+		plyWriter->SetFileTypeToBinary();
+	}
+	else {
+		plyWriter->SetFileTypeToASCII();
+	}
+
+	plyWriter->Write();
+
+	std::cout << "Saved to: " << outputPath << std::endl;
 }
 
