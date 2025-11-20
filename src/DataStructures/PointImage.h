@@ -179,6 +179,9 @@ public:
         for (auto& coord : _vCoords) {
             coord = rt * coord;
         }
+        for (auto& nrv : _vNrvs) {
+            nrv = rt.transform_normal(nrv);
+        }
     }
 
     inline const RigidMatrix& get_rt() const { return _rtGlobal; }
