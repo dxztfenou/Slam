@@ -664,13 +664,7 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed, const Poi
 			tbb::parallel_for(tbb::blocked_range<size_t>(0, particleNum), roughtPosition, tbb::auto_partitioner());
 		});
 
-	// 挑出排名靠前的粒子，以_disAvgRecord作为标准，以及位置的变化量作为阈值
-	for (int i = 0; i < particleNum; ++i) {
-		if ((_particleResultSet[i].get_translation() - _particleSet[i].get_translation()).norm() > 2 * _particleDis.norm()) {
-			_disAvgRecord[i] = 1e6;
-		}
-    }
-
+	///<跳出排名前4的粒子，以距离作为阈值
 	std::vector<float> disAvgRecordCopy = _disAvgRecord;
 	int newSize = 1;
 	if (particleNum >= _patricleSecondFlow)
