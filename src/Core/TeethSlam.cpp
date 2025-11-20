@@ -88,7 +88,7 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	//	return; 
 	//}
 
-	Eigen::Vector3i particleCube = Eigen::Vector3i(/*19, 19*//*13,13*/5, 5, 3);
+	Eigen::Vector3i particleCube = Eigen::Vector3i(/*19, 19*//*13,13*/7, 7, 3);
 	Eigen::Vector3f particleDis = Eigen::Vector3f(/*particleSize,particleSize*//*1.0,1.0*/2, 2, 0.1);
 	//Vector3i particleCube = Vector3i(/*19, 19*//*13,13*/0.7, 0.7, 0.1);
 	_particleTrackRough = new ParticleTrack(icpDis(1), 4, outputPath, particleSample,
@@ -495,8 +495,7 @@ void TeethSLAM::find_points_of_inconsistent_depth(PointImage& oneFrame, RigidMat
 						}
 						subResult = thisPointInRefCorr - refPoint;
 						disTemp = fabs(subResult.dot(refNormal));
-						//if (disTemp > _corrDisThr || disTemp < _deleteDisThread || subResult.norm() > _corrDisThr)///<如果两个对应点之间的距离过大很有可能是因为视角的问题导致对应点找错，所以距离过大的对应点不考虑
-						if (disTemp < _deleteDisThread)///<如果两个对应点之间的距离过大很有可能是因为视角的问题导致对应点找错，所以距离过大的对应点不考虑
+						if (disTemp > _corrDisThr || disTemp < _deleteDisThread || subResult.norm() > _corrDisThr)///<如果两个对应点之间的距离过大很有可能是因为视角的问题导致对应点找错，所以距离过大的对应点不考虑
 						{
 							continue;
 						}
