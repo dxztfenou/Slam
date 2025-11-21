@@ -6,6 +6,7 @@
 #include <Eigen/Eigenvalues>
 #include <iostream>
 #include <fstream>
+#include <execution>
 class PointImage : public Cloud
 {
 public:
@@ -176,12 +177,25 @@ public:
     }
 
     virtual void rigid_transformation(const RigidMatrix& rt) {
-        for (auto& coord : _vCoords) {
-            coord = rt * coord;
-        }
-        for (auto& nrv : _vNrvs) {
-            nrv = rt.transform_normal(nrv);
-        }
+        //for (auto& coord : _vCoords) {
+        //    coord = rt * coord;
+        //}
+        //for (auto& nrv : _vNrvs) {
+        //    nrv = rt.transform_normal(nrv);
+        //}
+        // 并行处理坐标变换
+        std::for_each(std::execution::par_unseq,
+            _vCoords.begin(), _vCoords.end(),
+            [&rt](auto& coord) {
+                coord = rt * coord;
+            });
+
+        // 并行处理法向量变换
+        std::for_each(std::execution::par_unseq,
+            _vNrvs.begin(), _vNrvs.end(),
+            [&rt](auto& nrv) {
+                nrv = rt.transform_normal(nrv);
+            });
     }
 
     inline const RigidMatrix& get_rt() const { return _rtGlobal; }
