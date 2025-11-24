@@ -8,7 +8,7 @@
 #include <cstring>
 #include <sstream>
 
-namespace Sn3DAlgorithm
+namespace Algorithm
 {
 	/////////////////////////////////////////构造函数和析构函数
 	RangeData::RangeData()
@@ -196,7 +196,7 @@ namespace Sn3DAlgorithm
 			enable_vFlag();
 		}
 
-		Sn_Ensure(map.rows() == _height && map.cols() == _width);
+		Ad_Ensure(map.rows() == _height && map.cols() == _width);
 
 		// 标记所有顶点为删除
 		auto& flags = get_vFlags();
@@ -297,7 +297,7 @@ namespace Sn3DAlgorithm
 			return;
 		}
 
-		Sn_Ensure(map.rows() == _height && map.cols() == _width);
+		Ad_Ensure(map.rows() == _height && map.cols() == _width);
 
 		for (size_t idx = 0; idx < vn; ++idx)
 		{
@@ -332,7 +332,7 @@ namespace Sn3DAlgorithm
 
 	void RangeData::create_vertices_index_map(Eigen::MatrixXi& map) const
 	{
-		Sn_Ensure(_height > 0 && _width > 0);
+		Ad_Ensure(_height > 0 && _width > 0);
 		map = Eigen::MatrixXi::Constant(_height, _width, -1);
 
 		if (_vUVs.size() != get_vn())
@@ -368,7 +368,7 @@ namespace Sn3DAlgorithm
 			return;
 		}
 
-		Sn_Ensure(uv_map.rows() == _height && uv_map.cols() == _width);
+		Ad_Ensure(uv_map.rows() == _height && uv_map.cols() == _width);
 
 		for (size_t idx = 0; idx < vn; ++idx)
 		{
@@ -414,7 +414,7 @@ namespace Sn3DAlgorithm
 			return;
 		}
 
-		Sn_Ensure(map.rows() == _height && map.cols() == _width);
+		Ad_Ensure(map.rows() == _height && map.cols() == _width);
 
 		for (int u = 0; u < _height - 1; ++u)
 		{
@@ -451,7 +451,7 @@ namespace Sn3DAlgorithm
 			return;
 		}
 
-		Sn_Ensure(map.rows() == _height && map.cols() == _width);
+		Ad_Ensure(map.rows() == _height && map.cols() == _width);
 
 		const int cellRows = _height - 1;
 		const int cellCols = _width - 1;
@@ -534,7 +534,7 @@ namespace Sn3DAlgorithm
 	{
 		vNrvs.assign(get_vn(), Eigen::Vector3f::Zero());
 
-		Sn_Ensure(map.rows() == _height && map.cols() == _width);
+		Ad_Ensure(map.rows() == _height && map.cols() == _width);
 
 		// 对每个有效点，计算其邻域点的法向
 		for (int u = 0; u < _height; ++u)
@@ -622,7 +622,7 @@ namespace Sn3DAlgorithm
 			return;
 		}
 
-		Sn_Ensure(map.rows() == _height && map.cols() == _width);
+		Ad_Ensure(map.rows() == _height && map.cols() == _width);
 
 		// 对每个 cell，计算其法向
 		for (int u = 0; u < _height - 1; ++u)
