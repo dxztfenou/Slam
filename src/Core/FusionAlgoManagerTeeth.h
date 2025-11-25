@@ -4,9 +4,9 @@
 #include "ScanResultDataTeeth.h"
 #include "RangeImageHalf.h"
 
-#include "AddFrameWorker.h"
-#include "FusionTrackWorker.h"
-#include "PoseFusionWorker.h"
+#include "Workers/AddFrameWorker.h"
+#include "Workers/FusionTrackWorker.h"
+#include "Workers/PoseFusionWorker.h"
 
 #include <Eigen/Core>
 #include <vector>

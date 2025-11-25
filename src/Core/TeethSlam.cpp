@@ -432,7 +432,7 @@ void TeethSLAM::find_points_of_inconsistent_depth(PointImage& oneFrame, RigidMat
 		{
 			//Error("_deleteRefFrameId < 0 || _deleteRefFrameId >= _frameNumForFilter");
 		}
-		//_rawDataQueue.voteValue_ini();
+		_rawDataQueue.voteValue_ini();
 		std::atomic<int> zeroTemp; zeroTemp = 0;
 		_rawDataQueue.voteValue.resize(oneFrame.get_image_width() * oneFrame.get_image_height(), zeroTemp);
 		auto fun = [&](const tbb::blocked_range<size_t>& br)
@@ -1337,7 +1337,6 @@ void TeethSLAM::delete_frame_thread(int frameId, const RigidMatrix& posRT, Point
 			}
 			continue;
 		}
-		_rawDataQueue.voteValue_ini();
 		//如果发现是杂点，只把当前删除
 		thisPoint.setZero();  thisNormal.setZero();
 	}

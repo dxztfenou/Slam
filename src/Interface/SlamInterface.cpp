@@ -6,7 +6,7 @@
 #include "ParamsJson.h"
 #include "ContinuousRegistration.h"
 #include "FusionAlgoManagerTeeth.h"
-#include "AddFrameWorker.h"
+#include "Workers/AddFrameWorker.h"
 #include "SlamBuffer.hpp"
 #include "ScanData.h"
 #include "CommonParameter.h"

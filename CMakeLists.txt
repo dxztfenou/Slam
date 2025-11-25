@@ -105,20 +105,29 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
 # --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
     # Core
-    src/Core/Cloud.cpp
-    src/Core/Cloud.h
-    src/Core/CloudForParallel.cpp
-    src/Core/CloudForParallel.h
+	src/Core/Workers/RealtimeRegistWorker.cpp
+    src/Core/Workers/RealtimeRegistWorker.h
+    src/Core/Workers/AddFrameWorker.cpp
+    src/Core/Workers/AddFrameWorker.h
+    src/Core/Workers/FusionTrackWorker.cpp
+    src/Core/Workers/FusionTrackWorker.h
+    src/Core/Workers/PoseFusionWorker.cpp
+    src/Core/Workers/PoseFusionWorker.h
     src/Core/FusionAlgoManagerTeeth.cpp
     src/Core/FusionAlgoManagerTeeth.h
     src/Core/FusionTrackInterface.cpp
     src/Core/FusionTrackInterface.h 
-    src/Core/RigidMatrix.cpp
-    src/Core/RigidMatrix.h
     src/Core/TeethSlam.cpp
     src/Core/TeethSlam.h
 
     # DataStructures
+	src/DataStructures/AddFrameData.h
+	src/DataStructures/CloudForParallel.cpp
+    src/DataStructures/CloudForParallel.h
+	src/DataStructures/Cloud.cpp
+    src/DataStructures/Cloud.h
+	src/DataStructures/RigidMatrix.cpp
+    src/DataStructures/RigidMatrix.h
     src/DataStructures/CloudWithWeight.h
     src/DataStructures/PointImage.h
     src/DataStructures/RebuildData.h
@@ -130,6 +139,9 @@ set(SOURCE_FILES
     src/DataStructures/ScanData.h
     src/DataStructures/ScanResultData.h
     src/DataStructures/ScanResultDataTeeth.h
+	src/DataStructures/FusionData.h
+    src/DataStructures/FusionDataTeeth.cpp
+    src/DataStructures/FusionDataTeeth.h
 
     # Fusion
     src/Fusion/FusionAttach.hpp
@@ -138,16 +150,7 @@ set(SOURCE_FILES
     src/Fusion/FusionParIScan.h
     src/Fusion/FusionTsdf.hpp
     src/Fusion/Volume.h
-    src/Fusion/Data/AddFrameData.h
-    src/Fusion/Data/FusionData.h
-    src/Fusion/Data/FusionDataTeeth.cpp
-    src/Fusion/Data/FusionDataTeeth.h
-    src/Fusion/Workers/AddFrameWorker.cpp
-    src/Fusion/Workers/AddFrameWorker.h
-    src/Fusion/Workers/FusionTrackWorker.cpp
-    src/Fusion/Workers/FusionTrackWorker.h
-    src/Fusion/Workers/PoseFusionWorker.cpp
-    src/Fusion/Workers/PoseFusionWorker.h
+
 
     # Interface
     src/Interface/SlamInterface.cpp
@@ -223,8 +226,7 @@ set(SOURCE_FILES
     src/Tracking/ParticleTrack.h
     src/Tracking/RangeImageHalf.cpp
     src/Tracking/RangeImageHalf.h
-    src/Tracking/RealtimeRegistWorker.cpp
-    src/Tracking/RealtimeRegistWorker.h
+
 
     # Utils
     src/Utils/json.hpp
@@ -234,153 +236,12 @@ set(SOURCE_FILES
     src/Utils/tbb_include_helper.hpp
 )
 
-# --- Visual Studio Filter Generation (Manual & Robust with src/ paths) ---
-source_group("Core" FILES 
-    src/Core/Cloud.cpp src/Core/Cloud.h 
-    src/Core/CloudForParallel.cpp src/Core/CloudForParallel.h 
-    src/Core/FusionAlgoManagerTeeth.cpp src/Core/FusionAlgoManagerTeeth.h 
-    src/Core/FusionTrackInterface.cpp src/Core/FusionTrackInterface.h 
-    src/Core/RigidMatrix.cpp src/Core/RigidMatrix.h 
-    src/Core/TeethSlam.cpp src/Core/TeethSlam.h
-)
-
-source_group("DataStructures" FILES 
-    src/DataStructures/CloudWithWeight.h 
-    src/DataStructures/PointImage.h 
-    src/DataStructures/RebuildData.h 
-    src/DataStructures/ReturnDataFusion.h 
-    src/DataStructures/ReturnDataFusionTeeth.h 
-    src/DataStructures/ReturnDataRebuild.h 
-    src/DataStructures/ReturnDataRebuildTeeth.cpp 
-    src/DataStructures/ReturnDataRebuildTeeth.h 
-    src/DataStructures/ScanData.h 
-    src/DataStructures/ScanResultData.h 
-    src/DataStructures/ScanResultDataTeeth.h
-)
-
-source_group("Fusion" FILES 
-    src/Fusion/FusionAttach.hpp 
-    src/Fusion/FusionparallelInputDataTeeth.hpp 
-    src/Fusion/FusionParIScan.cpp 
-    src/Fusion/FusionParIScan.h 
-    src/Fusion/FusionTsdf.hpp 
-    src/Fusion/Volume.h
-)
-
-source_group("Fusion\\Workers" FILES 
-    src/Fusion/Workers/AddFrameWorker.cpp 
-    src/Fusion/Workers/AddFrameWorker.h 
-    src/Fusion/Workers/FusionTrackWorker.cpp 
-    src/Fusion/Workers/FusionTrackWorker.h 
-    src/Fusion/Workers/PoseFusionWorker.cpp 
-    src/Fusion/Workers/PoseFusionWorker.h
-)
-
-source_group("Fusion\\Data" FILES 
-    src/Fusion/Data/AddFrameData.h 
-    src/Fusion/Data/FusionData.h 
-    src/Fusion/Data/FusionDataTeeth.cpp 
-    src/Fusion/Data/FusionDataTeeth.h
-)
-
-source_group("Interface" FILES 
-    src/Interface/SlamInterface.cpp 
-    src/Interface/SlamInterface.h
-)
-
-source_group("IO" FILES 
-    src/IO/LoadDataTeeth.cpp 
-    src/IO/LoadDataTeeth.h 
-    src/IO/MtBuffer.h 
-    src/IO/RawDataQueue.cpp 
-    src/IO/RawDataQueue.h 
-    src/IO/Semaphore.h 
-    src/IO/SlamBuffer.hpp 
-    src/IO/SynchronizedQueue.hpp
-)
-
-source_group("Octree" FILES 
-    src/Octree/BottomTreeCoordShiftAndLeafShift.h 
-    src/Octree/BottomTreeCoordShiftAndLeafShift8leaf.h 
-    src/Octree/Leaf.hpp 
-    src/Octree/leafPool.hpp 
-    src/Octree/LeafTSDFTeeth.cpp 
-    src/Octree/LeafTSDFTeeth.h 
-    src/Octree/MCDataDefines.h 
-    src/Octree/MiddelTree.cpp 
-    src/Octree/MiddleNodeNeighbors.h 
-    src/Octree/MiddleTree.h 
-    src/Octree/Octree.hpp 
-    src/Octree/RayCastCloud.h 
-    src/Octree/RayCastNormal.h 
-    src/Octree/RayCastPoint.h 
-    src/Octree/RayDelete.h 
-    src/Octree/TopTree.cpp 
-    src/Octree/TopTree.h
-)
-
-source_group("Parameters" FILES 
-    src/Parameters/CommonParameter.cpp 
-    src/Parameters/CommonParameter.h 
-    src/Parameters/ParamsJson.cpp 
-    src/Parameters/ParamsJson.h
-)
-
-source_group("Parameters\\Camera" FILES 
-    src/Parameters/Camera/CameraInParam.cpp 
-    src/Parameters/Camera/CameraInParam.h
-)
-
-source_group("Parameters\\Fusion" FILES 
-    src/Parameters/Fusion/ColorFusionPar.h 
-    src/Parameters/Fusion/ColorFusionParAll.h 
-    src/Parameters/Fusion/ColorFusionParam.h 
-    src/Parameters/Fusion/DeleteIslandPar.h 
-    src/Parameters/Fusion/FusionParameter.cpp 
-    src/Parameters/Fusion/FusionParameter.h
-)
-
-source_group("Parameters\\Tracking" FILES 
-    src/Parameters/Tracking/ContinuousRegistration.h 
-    src/Parameters/Tracking/RealtimeRegistPar.h 
-    src/Parameters/Tracking/TrackParameter.cpp 
-    src/Parameters/Tracking/TrackParameter.h
-)
-
-source_group("ReLoc" FILES 
-    src/ReLoc/ReLOC.cpp 
-    src/ReLoc/ReLOC.h 
-    src/ReLoc/ReLOC_Hough.cpp 
-    src/ReLoc/ReLOC_Hough.h 
-    src/ReLoc/ReLOC_LRF.cpp 
-    src/ReLoc/ReLOC_LRF.h 
-    src/ReLoc/ReLOC_RANSAC.cpp 
-    src/ReLoc/ReLOC_RANSAC.h 
-    src/ReLoc/ReLOC_utils.cpp 
-    src/ReLoc/ReLOC_utils.h
-)
-
-source_group("Tracking" FILES 
-    src/Tracking/Count_one_particle_tbb.cpp 
-    src/Tracking/Count_one_particle_tbb.h 
-    src/Tracking/getIcpMat.cpp 
-    src/Tracking/getIcpMat.h 
-    src/Tracking/IcpBaseOnCam.cpp 
-    src/Tracking/IcpBaseOnCam.h 
-    src/Tracking/ParticalTrack.cpp 
-    src/Tracking/ParticleTrack.h 
-    src/Tracking/RangeImageHalf.cpp 
-    src/Tracking/RangeImageHalf.h 
-    src/Tracking/RealtimeRegistWorker.cpp 
-    src/Tracking/RealtimeRegistWorker.h
-)
-
-source_group("Utils" FILES 
-    src/Utils/json.hpp 
-    src/Utils/json_fwd.hpp 
-    src/Utils/RealtimeMarchingCubes.h 
-    src/Utils/RetVal.h 
-    src/Utils/tbb_include_helper.hpp
+# --- Visual Studio Filter Generation ---
+# Automatically mirror the folder layout under src/ so we never have
+# to hand-maintain filter lists when files move.
+source_group(
+    TREE ${CMAKE_SOURCE_DIR}/src
+    FILES ${SOURCE_FILES}
 )
 
 # --- Library Target ---
