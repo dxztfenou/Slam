@@ -785,7 +785,7 @@ Eigen::Vector3f RangeData::get_slave_carama_position() const
 {
 	// 从相机到主相机的变换 = host_camera_matrix * slave_camera_matrix^(-1)
 	RigidMatrix slaveToHost = _host_camera_matrix * _slave_camera_matrix.inverse();
-	Eigen::Vector3d origin(0, 0, 0);
+	Eigen::Vector3f origin(0, 0, 0);
 	return slaveToHost * origin;
 }
 
