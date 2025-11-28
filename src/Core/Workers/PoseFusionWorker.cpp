@@ -6,8 +6,8 @@
 #include "RealtimeMarchingCubes.h"
 #include "RangeImageHalf.h"
 #include "RigidMatrix.h"
+#include "Log.h"
 #include <utility>
-
 
 PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 {
@@ -121,7 +121,6 @@ RealtimeRegistWorker* PoseFusionWorker::get_real_reg_safe()
 	return _pRealReg.get();
 }
 
-
 void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFusionSuccess)
 {
 	add_frame_to_buffer(buildFusionData, isFusionSuccess);  //先把当前帧（含成败标志）塞进 _newAddFrameBuffer。
@@ -222,7 +221,6 @@ int PoseFusionWorker::add_frames_from_buffer()
 	return addFramesCount;
 }
 
-
 //加载一帧数据
 void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isFusionSuccess)
 {
@@ -262,6 +260,7 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	_parentPtr->get_fusionTrackWorker_handle()->enable_reSynchDeltaInfo();
 
 	_needSwitch = false;
+	LogInfo("Switched scan back field. New frame number: {}", newFrameNum);
 	return true;
 }
 
@@ -313,7 +312,6 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 		_needSwitch = true;
 		_mtxForUpdata.unlock();
 
-
 		_switchSemaphore.wait();//等待完成前后场切换
 
 		_mtxForGetMesh.lock();
@@ -325,7 +323,6 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 		std::vector<int>* vertexAIFlag = nullptr;
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
 			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
-
 
 		//goto 更新fusion线程中的整体点云
 

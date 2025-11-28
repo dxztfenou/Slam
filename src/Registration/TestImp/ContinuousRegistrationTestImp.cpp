@@ -2,6 +2,7 @@
 #include "RegistrationInclude.h"
 #include <chrono>
 #include <thread>
+#include "Log.h"
 
 namespace
 {
@@ -272,6 +273,7 @@ bool RegContinousInfoTestImp::need_update()
 
 void RegContinousInfoTestImp::done_update(const std::vector<RigidMatrix>& rts, const std::vector<bool>& isDel)
 {
+	LogInfo("Global optimization done_update called. Updated frames: {}", rts.size());
 	// 测试实现中不做任何处理
 }
 
