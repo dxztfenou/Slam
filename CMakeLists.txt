@@ -124,12 +124,17 @@ set(SOURCE_FILES
 	src/DataStructures/AddFrameData.h
 	src/DataStructures/CloudForParallel.cpp
     src/DataStructures/CloudForParallel.h
+    src/DataStructures/BaseData.h
+    src/DataStructures/BaseData.cpp
 	src/DataStructures/Cloud.cpp
     src/DataStructures/Cloud.h
 	src/DataStructures/RigidMatrix.cpp
     src/DataStructures/RigidMatrix.h
     src/DataStructures/CloudWithWeight.h
+    #src/DataStructures/Image.h
+    #src/DataStructures/Image.cpp
     src/DataStructures/PointImage.h
+    src/DataStructures/PointImage.cpp
     src/DataStructures/RebuildData.h
     src/DataStructures/ReturnDataFusion.h
     src/DataStructures/ReturnDataFusionTeeth.h
@@ -234,6 +239,8 @@ set(SOURCE_FILES
     src/Utils/RealtimeMarchingCubes.h
     src/Utils/RetVal.h
     src/Utils/tbb_include_helper.hpp
+	src/Utils/Traits.h
+    src/Utils/GetSet.h
 )
 
 # --- Visual Studio Filter Generation ---

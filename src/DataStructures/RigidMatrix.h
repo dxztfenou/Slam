@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <Eigen/Core>
+#include <Eigen/Eigenvalues>
 
 void rodrigures(const Eigen::Matrix3d& rot, Eigen::Vector3d& rVec);
 void rodrigures(const Eigen::Vector3d& rVec, Eigen::Matrix3d& rot);

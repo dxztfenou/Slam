@@ -1,6 +1,6 @@
 #include "Cloud.h"
-#include "RigidMatrixOperator.h"
-#include "printError.h"
+#include "RigidMatrix.h"
+//#include "printError.h"
 #include "Traits.h"
 #include <algorithm>
 #include <cmath>

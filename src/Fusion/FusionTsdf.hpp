@@ -1,5 +1,6 @@
 ﻿#pragma once
-#include "RetVal.h"
+//#include "RetVal.h"
+#include "Traits.h"
 #include "Octree.hpp"
 #include "MiddleTree.h"
 #include "ColorFusionPar.h"

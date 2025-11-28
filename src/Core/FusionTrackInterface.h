@@ -7,7 +7,8 @@
 #include "PointImage.h"
 #include "RigidMatrix.h"
 #include "RangeImageHalf.h"
-#include "RetVal.h"
+//#include "RetVal.h"
+#include "Traits.h"
 #include "RealtimeMarchingCubes.h"
 #include <functional>
 #include <vector>

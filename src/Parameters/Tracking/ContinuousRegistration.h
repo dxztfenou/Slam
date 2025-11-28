@@ -1,5 +1,6 @@
 ﻿#pragma once
-#include "RetVal.h"
+//#include "RetVal.h"
+#include "Traits.h"
 #include "RigidMatrix.h"
 #include "PointImage.h"
 #include "RangeImageHalf.h"
