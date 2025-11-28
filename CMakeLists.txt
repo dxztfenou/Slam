@@ -11,22 +11,37 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 add_compile_options(/wd4828)
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
+# Option: keep debug info in Release builds
+option(RELEASE_WITH_DEBUG "Generate debug info in Release builds (keeps symbols)" OFF)
 
 if(MSVC)
     # Enable multi-processor compilation for faster build times
     add_compile_options(/MP)
+    if(RELEASE_WITH_DEBUG)
+        # ============================================
+        # RELEASE with debug symbols
+        # (optimized but debuggable)
+        # ============================================
+        add_compile_options(
+            "$<$<CONFIG:Release>:/Zi>"
+            "$<$<CONFIG:Release>:/Od>"
+            "$<$<CONFIG:Release>:/Ob2>"
+        )
+        add_link_options("$<$<CONFIG:Release>:/DEBUG:FULL>")
+    else()
+        # ============================================
+        # RELEASE optimization settings
+        # (tuned for SLAM, Eigen, numerical computation, and your CPU)
+        # ============================================
+        add_compile_options(
+            "$<$<CONFIG:Release>:/O2>"          # Optimize for speed (more stable than /Ox)
+            "$<$<CONFIG:Release>:/Ob2>"         # Aggressive function inlining
+            "$<$<CONFIG:Release>:/Ot>"          # Favor fast code over small code
+            "$<$<CONFIG:Release>:/fp:fast>"     # Fast-math: allows FP reordering for performance
+            "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
+        )
+    endif()
 
-    # ============================================
-    # RELEASE optimization settings (tuned for SLAM,
-    # Eigen, numerical computation, and your CPU)
-    # ============================================
-    add_compile_options(
-        "$<$<CONFIG:Release>:/O2>"          # Optimize for speed (more stable than /Ox)
-        "$<$<CONFIG:Release>:/Ob2>"         # Aggressive function inlining
-        "$<$<CONFIG:Release>:/Ot>"          # Favor fast code over small code
-        "$<$<CONFIG:Release>:/fp:fast>"     # Fast-math: allows FP reordering for performance
-        "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
-    )
 
     # IMPORTANT:
     # Do NOT enable /GL (Whole Program Optimization) unless you also
@@ -122,31 +137,34 @@ set(SOURCE_FILES
 
     # DataStructures
 	src/DataStructures/AddFrameData.h
-	src/DataStructures/CloudForParallel.cpp
-    src/DataStructures/CloudForParallel.h
     src/DataStructures/BaseData.h
     src/DataStructures/BaseData.cpp
 	src/DataStructures/Cloud.cpp
     src/DataStructures/Cloud.h
+    src/DataStructures/CloudForParallel.cpp
+    src/DataStructures/CloudForParallel.h
+    src/DataStructures/CloudWithWeight.h
 	src/DataStructures/RigidMatrix.cpp
     src/DataStructures/RigidMatrix.h
-    src/DataStructures/CloudWithWeight.h
-    #src/DataStructures/Image.h
-    #src/DataStructures/Image.cpp
+    src/DataStructures/FusionData.h
+    src/DataStructures/FusionDataTeeth.cpp
+    src/DataStructures/FusionDataTeeth.h
     src/DataStructures/PointImage.h
     src/DataStructures/PointImage.cpp
+    src/DataStructures/RangeData.h
+    src/DataStructures/RangeData.cpp
+    src/DataStructures/RangeImage.h
+    src/DataStructures/RangeImage.cpp
     src/DataStructures/RebuildData.h
     src/DataStructures/ReturnDataFusion.h
     src/DataStructures/ReturnDataFusionTeeth.h
     src/DataStructures/ReturnDataRebuild.h
     src/DataStructures/ReturnDataRebuildTeeth.cpp
     src/DataStructures/ReturnDataRebuildTeeth.h
+    src/DataStructures/RigidMatrix.h
     src/DataStructures/ScanData.h
     src/DataStructures/ScanResultData.h
     src/DataStructures/ScanResultDataTeeth.h
-	src/DataStructures/FusionData.h
-    src/DataStructures/FusionDataTeeth.cpp
-    src/DataStructures/FusionDataTeeth.h
 
     # Fusion
     src/Fusion/FusionAttach.hpp
@@ -155,7 +173,6 @@ set(SOURCE_FILES
     src/Fusion/FusionParIScan.h
     src/Fusion/FusionTsdf.hpp
     src/Fusion/Volume.h
-
 
     # Interface
     src/Interface/SlamInterface.cpp
@@ -207,6 +224,14 @@ set(SOURCE_FILES
     src/Parameters/Tracking/RealtimeRegistPar.h
     src/Parameters/Tracking/TrackParameter.cpp
     src/Parameters/Tracking/TrackParameter.h
+	src/Parameters/GlobalRegistration/GlobalRegistPar.h
+
+    # Registration
+    src/Registration/TestImp/ContinuousRegistrationTestFactory.cpp
+    src/Registration/TestImp/ContinuousRegistrationTestImp.cpp
+    src/Registration/TestImp/ContinuousRegistrationTestImp.h
+    src/Registration/TestImp/RegistrationInclude.cpp
+    src/Registration/TestImp/RegistrationInclude.h
 
     # ReLoc
     src/ReLoc/ReLOC.cpp
@@ -232,15 +257,15 @@ set(SOURCE_FILES
     src/Tracking/RangeImageHalf.cpp
     src/Tracking/RangeImageHalf.h
 
-
     # Utils
+    src/Utils/geometryTool.h
+    src/Utils/GetSet.h
     src/Utils/json.hpp
     src/Utils/json_fwd.hpp
     src/Utils/RealtimeMarchingCubes.h
     src/Utils/RetVal.h
     src/Utils/tbb_include_helper.hpp
 	src/Utils/Traits.h
-    src/Utils/GetSet.h
 )
 
 # --- Visual Studio Filter Generation ---
@@ -273,7 +298,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/src/Parameters
     ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
     ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+	${CMAKE_SOURCE_DIR}/src/Parameters/GlobalRegistration
     ${CMAKE_SOURCE_DIR}/src/Parameters/Tracking
+    ${CMAKE_SOURCE_DIR}/src/Registration/
+    ${CMAKE_SOURCE_DIR}/src/Registration/TestImp
     ${CMAKE_SOURCE_DIR}/src/ReLoc
     ${CMAKE_SOURCE_DIR}/src/Tracking
     ${CMAKE_SOURCE_DIR}/src/Utils
