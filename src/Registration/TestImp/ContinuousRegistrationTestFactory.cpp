@@ -1,4 +1,4 @@
-#include "RegistrationInclude.h"
+#include "ContinuousRegistration.h"
 #include "ContinuousRegistrationTestImp.h"
 
 ContinuousRegistration::Instance ContinuousRegistration::create_test(

@@ -1,5 +1,5 @@
 #include "ContinuousRegistrationTestImp.h"
-#include "RegistrationInclude.h"
+#include "ContinuousRegistration.h"
 #include <chrono>
 #include <thread>
 #include "Log.h"
@@ -18,7 +18,7 @@ RegContinousInfoTestImp::TestFastRegObject::TestFastRegObject(int frameSize)
 	: m_frameSize(frameSize) {
 }
 
-RetVal RegContinousInfoTestImp::TestFastRegObject::fast_reg(
+int RegContinousInfoTestImp::TestFastRegObject::fast_reg(
 	const std::vector<const RangeImage*>& datas,
 	std::vector<RigidMatrix>& deltaRTs,
 	const std::vector<RigidMatrix>& lastDeltaRts,
@@ -35,7 +35,7 @@ RetVal RegContinousInfoTestImp::TestFastRegObject::fast_reg(
 		else
 			deltaRTs.push_back(RigidMatrix());
 	}
-	return RetVal_OK;
+	return (int)RetVal_OK;
 }
 
 int RegContinousInfoTestImp::TestFastRegObject::frame_size()
@@ -53,13 +53,13 @@ RegContinousInfoTestImp::~RegContinousInfoTestImp()
 	stop();
 }
 
-RetVal RegContinousInfoTestImp::init_frames(
+int RegContinousInfoTestImp::init_frames(
 	const std::vector<const RangeImage*>& datas,
 	const std::vector<int>& correspondingIds,
 	CallBackEx initCB)
 {
 	if (datas.size() != correspondingIds.size())
-		return RetVal_FATAL_ERROR;
+		return (int)RetVal_FATAL_ERROR;
 
 	std::lock_guard<std::mutex> lock(m_mtx);
 
@@ -101,7 +101,7 @@ RetVal RegContinousInfoTestImp::init_frames(
 		initCB(cbInfo);
 	}
 
-	return RetVal_OK;
+	return (int)RetVal_OK;
 }
 
 ContinuousRegistration::FastRegObject RegContinousInfoTestImp::create_fast_reg_object(int idx0)

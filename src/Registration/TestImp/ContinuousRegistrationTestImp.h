@@ -1,7 +1,7 @@
 #ifndef CONTINUOUSREGISTRATIONTESTIMP_H
 #define CONTINUOUSREGISTRATIONTESTIMP_H
 
-#include "RegistrationInclude.h"
+#include "ContinuousRegistration.h"
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -22,7 +22,7 @@ public:
 	public:
 		TestFastRegObject(int frameSize);
 
-		virtual RetVal fast_reg(
+		virtual int fast_reg(
 			const std::vector<const RangeImage*>& datas,
 			std::vector<RigidMatrix>& deltaRTs,
 			const std::vector<RigidMatrix>& lastDeltaRts,
@@ -39,7 +39,7 @@ public:
 	RegContinousInfoTestImp(CallBackEx callBack);
 	virtual ~RegContinousInfoTestImp();
 
-	virtual RetVal init_frames(
+	virtual int init_frames(
 		const std::vector<const RangeImage*>& datas,
 		const std::vector<int>& correspondingIds,
 		CallBackEx initCB) override;

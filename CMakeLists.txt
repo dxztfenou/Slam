@@ -118,47 +118,46 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
 # --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
     # Core
-	src/Core/Workers/RealtimeRegistWorker.cpp
-    src/Core/Workers/RealtimeRegistWorker.h
-    src/Core/Workers/AddFrameWorker.cpp
-    src/Core/Workers/AddFrameWorker.h
-    src/Core/Workers/FusionTrackWorker.cpp
-    src/Core/Workers/FusionTrackWorker.h
-    src/Core/Workers/PoseFusionWorker.cpp
-    src/Core/Workers/PoseFusionWorker.h
     src/Core/FusionAlgoManagerTeeth.cpp
     src/Core/FusionAlgoManagerTeeth.h
     src/Core/FusionTrackInterface.cpp
     src/Core/FusionTrackInterface.h
     src/Core/TeethSlam.cpp
     src/Core/TeethSlam.h
+    src/Core/Workers/AddFrameWorker.cpp
+    src/Core/Workers/AddFrameWorker.h
+    src/Core/Workers/FusionTrackWorker.cpp
+    src/Core/Workers/FusionTrackWorker.h
+    src/Core/Workers/PoseFusionWorker.cpp
+    src/Core/Workers/PoseFusionWorker.h
+    src/Core/Workers/RealtimeRegistWorker.cpp
+    src/Core/Workers/RealtimeRegistWorker.h
 
     # DataStructures
-	src/DataStructures/AddFrameData.h
-    src/DataStructures/BaseData.h
+    src/DataStructures/AddFrameData.h
     src/DataStructures/BaseData.cpp
-	src/DataStructures/Cloud.cpp
+    src/DataStructures/BaseData.h
+    src/DataStructures/Cloud.cpp
     src/DataStructures/Cloud.h
     src/DataStructures/CloudForParallel.cpp
     src/DataStructures/CloudForParallel.h
     src/DataStructures/CloudWithWeight.h
-	src/DataStructures/RigidMatrix.cpp
-    src/DataStructures/RigidMatrix.h
     src/DataStructures/FusionData.h
     src/DataStructures/FusionDataTeeth.cpp
     src/DataStructures/FusionDataTeeth.h
-    src/DataStructures/PointImage.h
     src/DataStructures/PointImage.cpp
-    src/DataStructures/RangeData.h
+    src/DataStructures/PointImage.h
     src/DataStructures/RangeData.cpp
-    src/DataStructures/RangeImage.h
+    src/DataStructures/RangeData.h
     src/DataStructures/RangeImage.cpp
+    src/DataStructures/RangeImage.h
     src/DataStructures/RebuildData.h
     src/DataStructures/ReturnDataFusion.h
     src/DataStructures/ReturnDataFusionTeeth.h
     src/DataStructures/ReturnDataRebuild.h
     src/DataStructures/ReturnDataRebuildTeeth.cpp
     src/DataStructures/ReturnDataRebuildTeeth.h
+    src/DataStructures/RigidMatrix.cpp
     src/DataStructures/RigidMatrix.h
     src/DataStructures/ScanData.h
     src/DataStructures/ScanResultData.h
@@ -166,10 +165,10 @@ set(SOURCE_FILES
 
     # Fusion
     src/Fusion/FusionAttach.hpp
-    src/Fusion/FusionparallelInputDataTeeth.hpp
     src/Fusion/FusionParIScan.cpp
     src/Fusion/FusionParIScan.h
     src/Fusion/FusionTsdf.hpp
+    src/Fusion/FusionparallelInputDataTeeth.hpp
     src/Fusion/Volume.h
 
     # Interface
@@ -190,7 +189,6 @@ set(SOURCE_FILES
     src/Octree/BottomTreeCoordShiftAndLeafShift.h
     src/Octree/BottomTreeCoordShiftAndLeafShift8leaf.h
     src/Octree/Leaf.hpp
-    src/Octree/leafPool.hpp
     src/Octree/LeafTSDFTeeth.cpp
     src/Octree/LeafTSDFTeeth.h
     src/Octree/MCDataDefines.h
@@ -204,32 +202,31 @@ set(SOURCE_FILES
     src/Octree/RayDelete.h
     src/Octree/TopTree.cpp
     src/Octree/TopTree.h
+    src/Octree/leafPool.hpp
 
     # Parameters
-    src/Parameters/CommonParameter.cpp
-    src/Parameters/CommonParameter.h
-    src/Parameters/ParamsJson.cpp
-    src/Parameters/ParamsJson.h
     src/Parameters/Camera/CameraInParam.cpp
     src/Parameters/Camera/CameraInParam.h
+    src/Parameters/CommonParameter.cpp
+    src/Parameters/CommonParameter.h
     src/Parameters/Fusion/ColorFusionPar.h
     src/Parameters/Fusion/ColorFusionParAll.h
     src/Parameters/Fusion/ColorFusionParam.h
     src/Parameters/Fusion/DeleteIslandPar.h
     src/Parameters/Fusion/FusionParameter.cpp
     src/Parameters/Fusion/FusionParameter.h
-    src/Parameters/Tracking/ContinuousRegistration.h
-    src/Parameters/Tracking/RealtimeRegistPar.h
+    src/Parameters/GlobalRegistration/GlobalRegistPar.h
+    src/Parameters/ParamsJson.cpp
+    src/Parameters/ParamsJson.h
     src/Parameters/Tracking/TrackParameter.cpp
     src/Parameters/Tracking/TrackParameter.h
-	src/Parameters/GlobalRegistration/GlobalRegistPar.h
 
     # Registration
+    src/Registration/TestImp/ContinuousRegistration.cpp
+    src/Registration/TestImp/ContinuousRegistration.h
     src/Registration/TestImp/ContinuousRegistrationTestFactory.cpp
     src/Registration/TestImp/ContinuousRegistrationTestImp.cpp
     src/Registration/TestImp/ContinuousRegistrationTestImp.h
-    src/Registration/TestImp/RegistrationInclude.cpp
-    src/Registration/TestImp/RegistrationInclude.h
 
     # ReLoc
     src/ReLoc/ReLOC.cpp
@@ -246,22 +243,22 @@ set(SOURCE_FILES
     # Tracking
     src/Tracking/Count_one_particle_tbb.cpp
     src/Tracking/Count_one_particle_tbb.h
-    src/Tracking/getIcpMat.cpp
-    src/Tracking/getIcpMat.h
     src/Tracking/IcpBaseOnCam.cpp
     src/Tracking/IcpBaseOnCam.h
     src/Tracking/ParticalTrack.cpp
     src/Tracking/ParticleTrack.h
+    src/Tracking/getIcpMat.cpp
+    src/Tracking/getIcpMat.h
 
     # Utils
-    src/Utils/geometryTool.h
     src/Utils/GetSet.h
-    src/Utils/json.hpp
-    src/Utils/json_fwd.hpp
     src/Utils/RealtimeMarchingCubes.h
     src/Utils/RetVal.h
+    src/Utils/Traits.h
+    src/Utils/geometryTool.h
+    src/Utils/json.hpp
+    src/Utils/json_fwd.hpp
     src/Utils/tbb_include_helper.hpp
-	src/Utils/Traits.h
 )
 
 # --- Visual Studio Filter Generation ---

@@ -1,4 +1,4 @@
-#include "RegistrationInclude.h"
+#include "ContinuousRegistration.h"
 
 using namespace std;
 

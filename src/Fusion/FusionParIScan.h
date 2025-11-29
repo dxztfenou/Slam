@@ -2,7 +2,7 @@
 #include "FusionParameter.h"
 #include "TrackParameter.h"
 #include "CommonParameter.h"
-#include "RealtimeRegistPar.h"
+#include "GlobalRegistPar.h"
 #include "DeleteIslandPar.h"
 #include "PointImage.h"
 #include "RigidMatrix.h"
