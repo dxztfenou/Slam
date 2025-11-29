@@ -48,7 +48,7 @@ void RealtimeRegistWorker::mark_as_destroying()
 void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
 	std::vector<bool> needPersists)
 {
-	LogInfo("Entering realtime_regist_callBack");
+	LogDebug("Entering realtime_regist_callBack");
 	// 检查是否正在析构，如果是则直接返回
 	if (_isDestroying.load(std::memory_order_acquire))
 	{
