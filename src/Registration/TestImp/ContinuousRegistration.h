@@ -214,7 +214,7 @@ public:
 	// 创建实例
 	//*@thread		无线程安全
 	static Instance create(CallBackEx callBack, Version_e version, Option opt);  // Luo:Todo
-	static Instance create(CallBack callBack, Version_e version, Option opt) { return nullptr; };
+	static Instance create(CallBack callBack, Version_e version, Option opt);
 
 	/** @brief		创建实例
 	 *  @param[in]	callBack		回调通知函数

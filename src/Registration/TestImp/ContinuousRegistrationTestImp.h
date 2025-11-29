@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <vector>
+#include "log.h"
 
 // 测试实现类：原封不动返回帧，所有位姿调整皆为单位变换
 class RegContinousInfoTestImp : public ContinuousRegistration

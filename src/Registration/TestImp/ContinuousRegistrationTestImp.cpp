@@ -45,8 +45,10 @@ int RegContinousInfoTestImp::TestFastRegObject::frame_size()
 
 // RegContinousInfoTestImp 实现
 RegContinousInfoTestImp::RegContinousInfoTestImp(CallBackEx callBack)
-	: m_callBack(callBack), m_alive(true), m_needUpdate(false), m_idx(0) {
+	: m_callBack(callBack), m_alive(true), m_needUpdate(false), m_idx(0) { 
+	LogInfo("RegContinousInfoTestImp created"); 
 }
+
 
 RegContinousInfoTestImp::~RegContinousInfoTestImp()
 {
