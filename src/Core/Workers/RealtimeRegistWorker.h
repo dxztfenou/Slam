@@ -6,6 +6,7 @@
 #include <vector>
 #include <mutex>
 #include <atomic>
+#include "Log.h"
 
 class FusionAlgoManagerTeeth;
 class RealtimeRegistWorker
@@ -38,10 +39,10 @@ private:
 		std::vector<bool> needPersists);
 
 private:
-    //std::vector<RigidMatrix> _deltaRts;
+	//std::vector<RigidMatrix> _deltaRts;
 	///实时优化对象锁
 	std::recursive_mutex m_regMtx;
-	std::atomic<bool> _isDestroying{false};  // 标记是否正在析构
+	std::atomic<bool> _isDestroying{ false };  // 标记是否正在析构
 
 	//获得与当前frameID匹配的单帧id
 	int get_corresponding_frameId(int frameID);

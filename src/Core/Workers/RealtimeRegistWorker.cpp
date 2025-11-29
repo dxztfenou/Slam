@@ -48,6 +48,7 @@ void RealtimeRegistWorker::mark_as_destroying()
 void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
 	std::vector<bool> needPersists)
 {
+	LogInfo("Entering realtime_regist_callBack");
 	// 检查是否正在析构，如果是则直接返回
 	if (_isDestroying.load(std::memory_order_acquire))
 	{
@@ -80,8 +81,6 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 		}
 	}
 }
-
-
 
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
 {
@@ -116,7 +115,6 @@ bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidM
 	return true;
 }
 
-
 //批量续扫时，一次性给所有历史帧做重心跳变检查、找边、标成败，然后整包塞进图优化器，失败帧 ID 记下来留给外层删除。
 void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrames, const std::vector<RigidMatrix>& rtSet, std::vector<int>& needDeltFramesId)
 {
@@ -145,7 +143,6 @@ void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrame
 			vCorrIds.push_back(corrFrameId);
 			continue;
 		}
-
 
 		auto cogFrame = _vFrameCogs[index];
 		auto cogFrame_cor = _vFrameCogs[corrFrameId];
@@ -190,7 +187,6 @@ const std::vector<RigidMatrix>& RealtimeRegistWorker::get_current_deltaRts()
 	return _deltaRTs_new;
 }
 
-
 //如果某帧点云在后续处理（洗片、去噪）后被改了，就通知实时优化器用新数据替换旧帧，否则把它标记为空帧
 bool RealtimeRegistWorker::updata_frame_data(int idx, const RangeImage& rangeImage)
 {
@@ -213,7 +209,6 @@ bool RealtimeRegistWorker::updata_frame_data(int idx, const RangeImage& rangeIma
 		return false;
 	}
 }
-
 
 //重心最近邻搜索，给丢帧（相较于前一帧重心跳变）去连接一个新的边，防止图优化断边。
 int RealtimeRegistWorker::get_corresponding_frameId(int frameId)
@@ -268,7 +263,6 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 	if (allRgImgs.size() <= _deltaRTs_new.size())        //只处理 “新增” 的帧，旧的不重复算。
 		return;
 	std::vector<RigidMatrix> bufDelta;
-
 
 	if (_fastReg && _deltaRTs_new.size() > 0)
 	{
