@@ -1,67 +1,67 @@
 /*************************************************
-* \brief ¸ÃÎÄ¼ş¶¨ÒåÁËÈ«¾ÖÓÅ»¯µÄ²ÎÊı
+* \brief è¯¥æ–‡ä»¶å®šä¹‰äº†å…¨å±€ä¼˜åŒ–çš„å‚æ•°
 **************************************************/
 
 #pragma once
 
 struct LargeScaleKeyframeOpt
 {
-	float sampleRate = 1.0;		//< ×ª»»3DImageµÄÊ±ºò£¬Õâ¸ö²ÎÊıÓÃÀ´¿ØÖÆsampleRate
+	float sampleRate = 1.0;		//< è½¬æ¢3DImageçš„æ—¶å€™ï¼Œè¿™ä¸ªå‚æ•°ç”¨æ¥æ§åˆ¶sampleRate
 	
-	float maxRadius = 2.0f;		//< µã¶ÔËÑË÷°ë¾¶
-	int simpleRate = 8;			//< ÕÒµã¼ä¸ô£¬¿ÉÒÔ¼õÉÙµã¶ÔÊıÁ¿ [1,2,3...]
-	double dotThre = 0.7;		//< µã¶Ô·¨ÏòÔ¼Êø [0-1]
-	double percentage = 90;		//< È¡×îºÃµÄ°Ù·Ö±È [0-100]
+	float maxRadius = 2.0f;		//< ç‚¹å¯¹æœç´¢åŠå¾„
+	int simpleRate = 8;			//< æ‰¾ç‚¹é—´éš”ï¼Œå¯ä»¥å‡å°‘ç‚¹å¯¹æ•°é‡ [1,2,3...]
+	double dotThre = 0.7;		//< ç‚¹å¯¹æ³•å‘çº¦æŸ [0-1]
+	double percentage = 90;		//< å–æœ€å¥½çš„ç™¾åˆ†æ¯” [0-100]
 
-	int iterNum = 50;			//< ×î´óµü´ú´ÎÊı
-	double converge = 1.0e-6;	//< ÊÕÁ²ãĞÖµ
+	int iterNum = 50;			//< æœ€å¤§è¿­ä»£æ¬¡æ•°
+	double converge = 1.0e-6;	//< æ”¶æ•›é˜ˆå€¼
 
-	bool useAIInfo = true;		//< ÊÇ·ñÊ¹ÓÃAIĞÅÏ¢
+	bool useAIInfo = true;		//< æ˜¯å¦ä½¿ç”¨AIä¿¡æ¯
 	
-	int maxThreadNum = -1;		//< ×î´óÏß³ÌÊı£¬<0Ê±×Ô¶¯·ÖÅä
+	int maxThreadNum = -1;		//< æœ€å¤§çº¿ç¨‹æ•°ï¼Œ<0æ—¶è‡ªåŠ¨åˆ†é…
 
-	bool useBalanceWeight = false;	//< ÊÇ·ñÊ¹ÓÃÈ¨ÖØ¾ùºâ¡£´ı¿ª·¢
+	bool useBalanceWeight = false;	//< æ˜¯å¦ä½¿ç”¨æƒé‡å‡è¡¡ã€‚å¾…å¼€å‘
 
-	bool supportEdit = false;	//< ÊÇ·ñÖ§³Ö±à¼­£¬´ı¿ª·¢
+	bool supportEdit = false;	//< æ˜¯å¦æ”¯æŒç¼–è¾‘ï¼Œå¾…å¼€å‘
 
-	bool refineRt = true;		//< ÊÇ·ñÓÅ»¯RT¾«¶ÈÎÊÌâ¡£ÉèÖÃ²ÎÊıµÄÄ¿µÄÊÇ·½±ãºÍ¾É°æ±¾¶Ô±È¡££¨¾É°æ±¾ÊÇfalse£© //×¢ÒâÒ»ÏÂÕâÀï
-	float minRadius = 0.1f;		//< ËÑË÷×îĞ¡°ë¾¶£¬»áËæ×Åµü´úÂıÂı±äĞ¡
+	bool refineRt = true;		//< æ˜¯å¦ä¼˜åŒ–RTç²¾åº¦é—®é¢˜ã€‚è®¾ç½®å‚æ•°çš„ç›®çš„æ˜¯æ–¹ä¾¿å’Œæ—§ç‰ˆæœ¬å¯¹æ¯”ã€‚ï¼ˆæ—§ç‰ˆæœ¬æ˜¯falseï¼‰ //æ³¨æ„ä¸€ä¸‹è¿™é‡Œ
+	float minRadius = 0.1f;		//< æœç´¢æœ€å°åŠå¾„ï¼Œä¼šéšç€è¿­ä»£æ…¢æ…¢å˜å°
 };
 
 struct TeethslamRegistrationOpt
 {
-	int simplification = 5;			//< ÕÒ¶ÔÓ¦µãµÄ¼ò»¯±ÈÀı : 2, 3, 4, 5, ...µÈ
-	float maxDistance = 5.0;		//< ÕÒ¶ÔÓ¦µãµÄ×î´ó¾àÀë
-	int repeat = 50;				//< ×î´óµü´ú´ÎÊı
-	double centerDiffThr = 90.0;	//< ·Ö×éĞèÒªµÄµãÔÆÖØĞÄ±ä»¯ãĞÖµ
-	double adjMeanDisThr = 0.5;		//< ·Ö×éĞèÒªµÄÏàÁÚÖ¡Æ½¾ùµã¾àãĞÖµ
-	double deleteThr = 10.0;		//< É¾³ıµÄÖ¡Êı²»ÄÜ³¬¹ı°Ù·ÖÖ®deleteThr
-	int minNumOfExtreme = 1000;		//< Êı¾İÁ¿ºÜ´óµÄÇé¿öÏÂ£¬APIÄÚ²¿ÓĞÌØ¶¨ÓÅ»¯¡£Ö¡Êı³¬¹ıÕâ¸ö²ÎÊıµÄÊı¾İ»áÊ¹ÓÃÕâ¸öÓÅ»¯¡£
+	int simplification = 5;			//< æ‰¾å¯¹åº”ç‚¹çš„ç®€åŒ–æ¯”ä¾‹ : 2, 3, 4, 5, ...ç­‰
+	float maxDistance = 5.0;		//< æ‰¾å¯¹åº”ç‚¹çš„æœ€å¤§è·ç¦»
+	int repeat = 50;				//< æœ€å¤§è¿­ä»£æ¬¡æ•°
+	double centerDiffThr = 90.0;	//< åˆ†ç»„éœ€è¦çš„ç‚¹äº‘é‡å¿ƒå˜åŒ–é˜ˆå€¼
+	double adjMeanDisThr = 0.5;		//< åˆ†ç»„éœ€è¦çš„ç›¸é‚»å¸§å¹³å‡ç‚¹è·é˜ˆå€¼
+	double deleteThr = 10.0;		//< åˆ é™¤çš„å¸§æ•°ä¸èƒ½è¶…è¿‡ç™¾åˆ†ä¹‹deleteThr
+	int minNumOfExtreme = 1000;		//< æ•°æ®é‡å¾ˆå¤§çš„æƒ…å†µä¸‹ï¼ŒAPIå†…éƒ¨æœ‰ç‰¹å®šä¼˜åŒ–ã€‚å¸§æ•°è¶…è¿‡è¿™ä¸ªå‚æ•°çš„æ•°æ®ä¼šä½¿ç”¨è¿™ä¸ªä¼˜åŒ–ã€‚
 
-	bool accurateMode = false;		//< Ê¹ÓÃ¸ü¾«È·µÄÕÒµã·½Ê½£¬´ı¿ª·¢
-	int leastIterationNum = 0;		//< ÖÁÉÙµü´ú´ÎÊı
+	bool accurateMode = false;		//< ä½¿ç”¨æ›´ç²¾ç¡®çš„æ‰¾ç‚¹æ–¹å¼ï¼Œå¾…å¼€å‘
+	int leastIterationNum = 0;		//< è‡³å°‘è¿­ä»£æ¬¡æ•°
 
-	bool useLenThre = false;			//< ÊÇ·ñÆôÓÃ¾àÀë³Í·£
-	double lenThreDis = 0.5;			//< ¾àÀë³Í·£ãĞÖµ
+	bool useLenThre = false;			//< æ˜¯å¦å¯ç”¨è·ç¦»æƒ©ç½š
+	double lenThreDis = 0.5;			//< è·ç¦»æƒ©ç½šé˜ˆå€¼
 };
 
 struct GlobalFramePointRegOpt
 {
-	double thre = 0.5;		//< [warning:Ä¬ÈÏÖµ¿ÉÄÜÎŞ·¨¹¤×÷£¬Õâ¸öÖµ½¨Òé¸ù¾İÊµ¼Ê²âÊÔºóÔÙÉèÖÃ]¡£ÌØÕ÷Æ¥ÅäãĞÖµ¡£µ¥Î»ºÁÃ×£¬ÎïÀíÒâÒåÊÇÍ¬ÑùÈı¸öµãÔÚÁ½Ö¡ÖĞµÄÀÛ¼ÆÎó²î×ÛºÏ¡£
-	int leastIterNum = 10;	//< ÖÁÉÙµü´ú´ÎÊı£¬ÊÓ×ÜÊı¾İÁ¿¶ø¶¨£¬Êı¾İÁ¿ÉÙÊ±(<100)½¨ÒéÉèÖÃ½Ï´óÖµ(50)¡£²»¿É´óÓÚ maxIterTime
-	int maxIterTime = 50;	//< ×î´óµü´ú´ÎÊı
-	double maxLineLen = 100.0;	//< µ¥Î»mm¡£Á½¸öµãµÄ¾àÀë³¬¹ıÕâ¸öÖµµÄ£¬²»¼ÆËãÌØÕ÷¡£×¢Òâ£¬ÏÖÔÚÄÚ²¿Ê¹ÓÃÕ¤¸ñ»¯¼ÓËÙÕÒÌØÕ÷£¬Õâ¸öÖµ²»¿É¹ı´ó¡£500·â¶¥¡£
-	int connectionMinNum = 5;	//< ±ØĞëµÈÓÚ3¡£Á½Ö¡ÓĞ³¬¹ıÕâ¸öÊıÁ¿µÄµãÆ´ÉÏÔòÈÏÎªÁ½Ö¡Æ´½ÓÕıÈ·¡£½¨ÒéÊÓ¾ßÌåÇé¿öµ÷¸ß´Î²ÎÊı¡£
+	double thre = 0.5;		//< [warning:é»˜è®¤å€¼å¯èƒ½æ— æ³•å·¥ä½œï¼Œè¿™ä¸ªå€¼å»ºè®®æ ¹æ®å®é™…æµ‹è¯•åå†è®¾ç½®]ã€‚ç‰¹å¾åŒ¹é…é˜ˆå€¼ã€‚å•ä½æ¯«ç±³ï¼Œç‰©ç†æ„ä¹‰æ˜¯åŒæ ·ä¸‰ä¸ªç‚¹åœ¨ä¸¤å¸§ä¸­çš„ç´¯è®¡è¯¯å·®ç»¼åˆã€‚
+	int leastIterNum = 10;	//< è‡³å°‘è¿­ä»£æ¬¡æ•°ï¼Œè§†æ€»æ•°æ®é‡è€Œå®šï¼Œæ•°æ®é‡å°‘æ—¶(<100)å»ºè®®è®¾ç½®è¾ƒå¤§å€¼(50)ã€‚ä¸å¯å¤§äº maxIterTime
+	int maxIterTime = 50;	//< æœ€å¤§è¿­ä»£æ¬¡æ•°
+	double maxLineLen = 100.0;	//< å•ä½mmã€‚ä¸¤ä¸ªç‚¹çš„è·ç¦»è¶…è¿‡è¿™ä¸ªå€¼çš„ï¼Œä¸è®¡ç®—ç‰¹å¾ã€‚æ³¨æ„ï¼Œç°åœ¨å†…éƒ¨ä½¿ç”¨æ …æ ¼åŒ–åŠ é€Ÿæ‰¾ç‰¹å¾ï¼Œè¿™ä¸ªå€¼ä¸å¯è¿‡å¤§ã€‚500å°é¡¶ã€‚
+	int connectionMinNum = 5;	//< å¿…é¡»ç­‰äº3ã€‚ä¸¤å¸§æœ‰è¶…è¿‡è¿™ä¸ªæ•°é‡çš„ç‚¹æ‹¼ä¸Šåˆ™è®¤ä¸ºä¸¤å¸§æ‹¼æ¥æ­£ç¡®ã€‚å»ºè®®è§†å…·ä½“æƒ…å†µè°ƒé«˜æ¬¡å‚æ•°ã€‚
 };
 
 struct CloudRegistrationOpt
 {
-	int        seedNum = 2000;//<ICPÖÖ×Óµã¸öÊı
-	int        maxIteNum = 50;//<ICP×î´óµü´ú´ÎÊı
-	double     maxNormalAngle = 3.141592653589793 / 4;//<ICP¶ÔÓ¦µã·¨ÏòÁ¿µÄ×î´óÆ«²î
-	double     maxRadius = 1.5;//<ICPÑ°ÕÒ¶ÔÓ¦µãÊ±×î´óµÄËÑË÷°ë¾¶
-	double     retainRatio = 1.0;//<ICP±£ÁôÇ°icpRetainRatio_¶ÔÓ¦µãµÄ±ÈÀı
-	double     stopDiff = double(1e-3);//<ICPÎó²îÅĞ¶ÏµÄãĞÖµ
+	int        seedNum = 2000;//<ICPç§å­ç‚¹ä¸ªæ•°
+	int        maxIteNum = 50;//<ICPæœ€å¤§è¿­ä»£æ¬¡æ•°
+	double     maxNormalAngle = 3.141592653589793 / 4;//<ICPå¯¹åº”ç‚¹æ³•å‘é‡çš„æœ€å¤§åå·®
+	double     maxRadius = 1.5;//<ICPå¯»æ‰¾å¯¹åº”ç‚¹æ—¶æœ€å¤§çš„æœç´¢åŠå¾„
+	double     retainRatio = 1.0;//<ICPä¿ç•™å‰icpRetainRatio_å¯¹åº”ç‚¹çš„æ¯”ä¾‹
+	double     stopDiff = double(1e-3);//<ICPè¯¯å·®åˆ¤æ–­çš„é˜ˆå€¼
 };
 
 struct RegistrationCheckOption
@@ -70,5 +70,29 @@ struct RegistrationCheckOption
 
 	double fineDis = 0.5;
 
+};
+
+struct ContinuousRegistrationOption
+{
+	double combineDistance = 0.02;	//< åˆ†ç»„é—´è·ï¼Œå»ºè®®ä½¿ç”¨é»˜è®¤å€¼ã€‚å¾…å®é™…æµ‹è¯•åä¿®æ”¹é»˜è®¤å€¼
+	bool threadSafe = false;		//< æ˜¯å¦æä¾›å¤šçº¿ç¨‹è®¿é—®ä¿æŠ¤ã€‚trueä¼šå½±å“æ€§èƒ½
+	int simpleRate = 4;				//< ç®€åŒ–æ¯”ä¾‹
+	double updateDis = 0.3;			//< å®šä½è¯¯å·®æç¤ºæ›´æ–°é˜ˆå€¼ï¼Œæ”¹å‚æ•°è¶Šå°ï¼Œè¶Šå®¹æ˜“æç¤ºæ›´æ–°ã€‚
+	unsigned int leastUpdateThre = 80;	//< å¤šå°‘æ¬¡ä»¥å†…ä¸å†é‡å¤æç¤ºæ›´æ–°ï¼Œè°ƒç”¨done_update()ä¼šé‡ç½®
+	unsigned int maxUpdateThre = 500;	//< æ¯è¶…è¿‡è¿™ä¸ªæ¬¡æ•°ä¸€å®šä¼šæç¤ºæ›´æ–°ï¼Œè°ƒç”¨done_update()ä¼šé‡ç½®
+	bool isIntraoral = false;		//< æ˜¯å¦å£å†…ç¯å¢ƒã€‚å£å†…å™ªå£°å¤šï¼Œåå°ä¼šå°½å¯èƒ½ä½œä¼˜åŒ–
+	bool reduceShift = true;	    //< æ˜¯å¦é™ä½å…¨å±€æŠ–åŠ¨ã€‚å¼€å¯åï¼Œç¬¬0å¸§å°†ä¸æ˜¯å•ä½çŸ©é˜µ
+	bool useGInfo = false;			//< æ˜¯å¦å¯¹å…³é”®è¿›è¡Œåˆ†ç»„ã€‚æ—§ç‰ˆæœ¬æ²¡æœ‰
+	bool selectFirstIfFramesTooMuch = true;		//< å¸§æ•°è¿‡å¤šæ—¶ï¼Œä¼˜åŒ–æµç¨‹ï¼Œå…ˆé€‰å…³é”®å¸§ã€‚
+	static ContinuousRegistrationOption defaul() { return ContinuousRegistrationOption(); }
+};
+
+struct RealtimeRegistPar
+{
+	bool bEnable; //æ˜¯å¦å¼€å¯å®æ—¶ä¼˜åŒ–
+	ContinuousRegistrationOption opt;
+	//æ˜¯å¦åº”ç”¨å®æ—¶ä¼˜åŒ–ç»“æœï¼Œå¦‚æœä¸ºfalse,ä»è¿›è¡Œååœºèåˆï¼Œä¸è¿›è¡Œååœºåˆ‡æ¢
+	bool isApplayRealtimeReg;
+	bool setFlag = false;
 };
 

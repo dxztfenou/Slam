@@ -1,10 +1,19 @@
-﻿#pragma once
-//#include "RetVal.h"
-#include "Traits.h"
+#ifndef ALGORITHM_REGISTRATION_REGISTRATION_INCLUDE_H
+#define ALGORITHM_REGISTRATION_REGISTRATION_INCLUDE_H
+
+#include "RangeImage.h"
+#include "GlobalRegistPar.h"
 #include "RigidMatrix.h"
-#include "RangeImage.h"
-#include "RangeImage.h"
 #include <memory>
+#include <vector>
+#include <functional>
+
+/** 设置拼接接口使用的核心数
+	*	@param[in]	num				核心数，>0表示指定核心数，=0表示使用所有核心，<0表示让API自己选择（现在是默认最大核心数-2）
+	*	@note		这是全局开关，影响一些拼接接口（但不是全部，一些以前的代码默认使用了全部cpu）。
+	*/
+void set_parallel_core_num_for_registration(int num);
+
 /** @brief		后台持续优化
 	 *	@warning	如果数据传入有误，内部将会停止功能
 	 *	@warning	目前所有API都不是线程安全的，如有需要后续修改
@@ -14,20 +23,7 @@
 class ContinuousRegistration
 {
 public:
-	struct Option
-	{
-		double combineDistance = 0.02;	//< 分组间距，建议使用默认值。待实际测试后修改默认值
-		bool threadSafe = false;		//< 是否提供多线程访问保护。true会影响性能
-		int simpleRate = 4;				//< 简化比例
-		double updateDis = 0.3;			//< 定位误差提示更新阈值，改参数越小，越容易提示更新。
-		unsigned int leastUpdateThre = 80;	//< 多少次以内不再重复提示更新，调用done_update()会重置
-		unsigned int maxUpdateThre = 500;	//< 每超过这个次数一定会提示更新，调用done_update()会重置
-		bool isIntraoral = false;		//< 是否口内环境。口内噪声多，后台会尽可能作优化
-		bool reduceShift = true;	    //< 是否降低全局抖动。开启后，第0帧将不是单位矩阵
-		bool useGInfo = false;			//< 是否对关键进行分组。旧版本没有
-		bool selectFirstIfFramesTooMuch = true;		//< 帧数过多时，优化流程，先选关键帧。
-		static Option defaul() { return Option(); }
-	};
+	using Option = ContinuousRegistrationOption;
 
 	typedef enum
 	{
@@ -231,6 +227,20 @@ public:
 	 */
 	static Instance create(CallBackEx callBack, Version_e version, Option opt, const std::vector<const RangeImage*>& fixFrames);
 
+	/** @brief		创建测试实现实例（原封不动返回帧，所有位姿调整皆为单位变换）
+	*  @param[in]	callBack		回调通知函数（简化版）
+	*  @param[in]	version			版本号（保持与正式接口一致）
+	*  @param[in]	opt				参数选项
+	*  @thread		无线程安全
+	*	@ret		Instance		返回测试实例
+	*	@note		用于测试整个slam流程，所有位姿变换均为单位矩阵
+	*/
+	static Instance create_test(CallBack callBack, Version_e version, Option opt)
+	{
+		return create_test(_cb_trans(callBack), version, opt);
+	}
+	static Instance create_test(CallBackEx callBack, Version_e version, Option opt);
+
 private:
 	static CallBackEx _cb_trans(CallBack callBack)
 	{
@@ -256,3 +266,5 @@ private:
 		return func;
 	}
 };
+
+#endif //ALGORITHM_REGISTRATION_REGISTRATION_INCLUDE_H
