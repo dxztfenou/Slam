@@ -1,7 +1,7 @@
 ﻿#pragma once
 #include "ContinuousRegistration.h"
 #include "PointImage.h"
-#include "RangeImageHalf.h"
+#include "RangeImage.h"
 #include "RigidMatrix.h"
 #include <vector>
 #include <mutex>

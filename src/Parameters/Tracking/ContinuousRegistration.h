@@ -2,14 +2,14 @@
 //#include "RetVal.h"
 #include "Traits.h"
 #include "RigidMatrix.h"
-#include "PointImage.h"
-#include "RangeImageHalf.h"
+#include "RangeImage.h"
+#include "RangeImage.h"
 #include <memory>
 /** @brief		后台持续优化
 	 *	@warning	如果数据传入有误，内部将会停止功能
 	 *	@warning	目前所有API都不是线程安全的，如有需要后续修改
 	 *	@note		内部id由调用add_frame、add_frames时决定，并始终不变。即使某个id帧被删除了，这个id也预留着
-	 *	@note		所有pointImage的点云不可为空，必须携带法向
+	 *	@note		所有RangeImage的点云不可为空，必须携带法向
 	 */
 class ContinuousRegistration
 {
@@ -130,7 +130,7 @@ public:
 	 *	@ret		RetVal			 如果返回的不是RetVal_OK,则其他函数全部失效，请注意这个函数的返回值
 	 */
 	virtual int init_frames(
-		const std::vector<const PointImage*>& datas,
+		const std::vector<const RangeImage*>& datas,
 		const std::vector<int>& correspondingIds,
 		CallBackEx initCB) = 0;
 
@@ -143,7 +143,7 @@ public:
 	 *	@ret		RetVal
 	 */
 	virtual RetVal add_frame(
-		const PointImage* data,
+		const RangeImage* data,
 		int correspondingId) = 0;
 
 	/** 添加帧到后台
@@ -155,7 +155,7 @@ public:
 	 *	@ret		RetVal
 	 */
 	virtual RetVal add_frames(
-		const std::vector<const PointImage*>& datas,
+		const std::vector<const RangeImage*>& datas,
 		const std::vector<int>& correspondingIds) = 0;
 
 	/** 更新帧数据
@@ -168,7 +168,7 @@ public:
 	 */
 	virtual RetVal update_frame(
 		int frameId,
-		const PointImage* data) = 0;
+		const RangeImage* data) = 0;
 
 	/**
 	 *  @param[in]  rts				通知后台使用这些rt更新了前台数据

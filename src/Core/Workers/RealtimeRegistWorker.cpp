@@ -85,7 +85,7 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
 {
 	RangeImage pRangeImage;
-	PointImage_convert_to_RangeImage(*fusionFrame, pRangeImage);   //以后需要数据类型转换，现在暂时不用，统一用Pointimage
+	PointImage_convert_to_RangeImage(*fusionFrame, pRangeImage);
 	//pRangeImage = *fusionFrame;
 	pRangeImage.set_rigidMatrix(toGlobalRt);
 
@@ -129,8 +129,7 @@ void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrame
 	for (int i = 0; i < ptImgSize; ++i)                              //此循环对每一帧做重心跳变检测：
 	{
 		RangeImage& pRangeImage = pRangeImgObjs[i];
-		//这里本来要有个pointimage转rangeimage的操作
-		pRangeImage = *fusionFrames[i];
+		PointImage_convert_to_RangeImage(*fusionFrames[i], pRangeImage);
 		pRangeImage.set_rigidMatrix(rtSet[i]);
 
 		const Eigen::Vector3f& gGravity = rtSet[i] * get_genter_of_gravity(pRangeImage.get_vCoords());
@@ -160,7 +159,7 @@ void RealtimeRegistWorker::addFrames(const std::vector<PointImage*>& fusionFrame
 			vCorrIds.push_back(corrFrameId);
 		}
 	}
-	std::vector<const PointImage*> pRangeImgPtrObjs;
+	std::vector<const RangeImage*> pRangeImgPtrObjs;
 	for (const auto& rgImg : pRangeImgObjs)
 		pRangeImgPtrObjs.push_back(&rgImg);
 	auto ret = _realTimeReg->add_frames(pRangeImgPtrObjs, vCorrIds);    //全部塞进图优化器
@@ -280,7 +279,7 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 			{
 				RangeImage* rangeImage = new RangeImage();
 				//转换
-				*rangeImage = *allRgImgs[i];
+				PointImage_convert_to_RangeImage(*allRgImgs[i], *rangeImage);
 				buf.push_back(rangeImage);
 				if (i < 1)
 				{

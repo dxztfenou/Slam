@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstring>
 #include <sstream>
+#include "PointImage.h"
+#include "RangeImage.h"
 
 /////////////////////////////////////////构造函数和析构函数
 RangeData::RangeData()
@@ -967,3 +969,90 @@ void RefPtsData::write_archive(WriteAble& os) const
 	// TODO: 序列化相关功能暂不实现
 }
 */
+
+int PointImage_convert_to_RangeData(const PointImage& i, RangeData& rge)
+{
+	rge.clear();
+	rge.set_size(i.get_image_height(), i.get_image_width());
+
+	// Copy Cloud data
+	rge.set_vCoords(i.get_vCoords());
+	if (i.is_enable_vNormal()) {
+		rge.enable_vNormal();
+		rge.set_vNrvs(i.get_vNrvs());
+	}
+	if (i.is_enable_vColor()) {
+		rge.enable_vColor();
+		rge.set_vColors(i.get_vColors());
+	}
+	if (i.is_enable_vFlag()) {
+		rge.enable_vFlag();
+		rge.set_vFlags(i.get_vFlags());
+	}
+
+	// Copy UVs
+	std::vector<RangeData::UVCoord> uvs;
+	uvs.reserve(i.get_vn());
+	for (int y = 0; y < i.get_image_height(); ++y) {
+		for (int x = 0; x < i.get_image_width(); ++x) {
+			uvs.emplace_back(y, x);
+		}
+	}
+	rge.set_vUVs(uvs);
+
+	// Copy RigidMatrix
+	rge.set_rigidMatrix(i.get_rt());
+
+	// Copy Camera Params
+	auto cam = i.get_camPar();
+	rge.set_camera_param(cam.get_fx(), cam.get_fy(), cam.get_cx(), cam.get_cy());
+
+	// Sample distance
+	rge.set_sampleDist(i.get_sampleX());
+
+	return 1;
+}
+
+int RangeImage_convert_to_RangeData(const RangeImage& i, RangeData& rge)
+{
+	rge.clear();
+	rge.set_size(i.get_height(), i.get_width());
+
+	// Copy Cloud data
+	rge.set_vCoords(i.get_vCoords());
+	if (i.is_enable_vNormal()) {
+		rge.enable_vNormal();
+		rge.set_vNrvs(i.get_vNrvs());
+	}
+	if (i.is_enable_vColor()) {
+		rge.enable_vColor();
+		rge.set_vColors(i.get_vColors());
+	}
+	if (i.is_enable_vFlag()) {
+		rge.enable_vFlag();
+		rge.set_vFlags(i.get_vFlags());
+	}
+
+	// Copy UVs
+	const auto& srcUVs = i.get_vUVs();
+	std::vector<RangeData::UVCoord> dstUVs;
+	dstUVs.reserve(srcUVs.size());
+	for (const auto& uv : srcUVs) {
+		dstUVs.emplace_back(uv.u, uv.v);
+	}
+	rge.set_vUVs(dstUVs);
+
+	// Copy RigidMatrix
+	rge.set_rigidMatrix(i.get_rigidMatrix());
+
+	// Copy Camera Params
+	auto cam = i.get_cameraInParam();
+	rge.set_camera_param(cam.get_fx(), cam.get_fy(), cam.get_cx(), cam.get_cy());
+
+	// Copy RefPts
+	if (i.is_has_refPts()) {
+		rge.set_refPts(i.get_refPts());
+	}
+
+	return 1;
+}

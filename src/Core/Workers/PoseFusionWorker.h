@@ -50,11 +50,11 @@ private:
 	bool switch_scan_back_field(int newFrameNum);
 
 	//根据融合场洗单片,rtSet乘以oriDataSet的toGlobal为调整后的转全局坐标系的rt
-	bool delete_frames_parallel(std::vector<RangeImageHalf*>& oriDataSet, const std::vector<RigidMatrix>& deltaRts,
+	bool delete_frames_parallel(std::vector<RangeImage*>& oriDataSet, const std::vector<RigidMatrix>& deltaRts,
 		int parallelNum = -1, const float disToIso = 0.15);
 
 	//从resource中得到数据，用于后场融合
-	void get_frame_and_rt(int framesNum, std::vector<RangeImageHalf*>& rangeImages, std::vector<RigidMatrix>& deltaRts);
+	void get_frame_and_rt(int framesNum, std::vector<RangeImage*>& rangeImages, std::vector<RigidMatrix>& deltaRts);
 
 	//获取在buffer中的单帧数
 	int get_frame_number_in_buffer();

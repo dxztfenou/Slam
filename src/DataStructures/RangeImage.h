@@ -8,6 +8,7 @@
 #include "RangeData.h"
 #include "PointImage.h"
 #include "CameraInParam.h"
+#include "Log.h"
 
 // 序列化相关前向声明（已排除，但保留注释）
 // class ReadAble;
@@ -533,5 +534,7 @@ inline float RangeImage::get_point_weight(int idx) const
 	}
 	return 1.0;
 }
+
+int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range);
 
 #endif //ALGORITHM_COMMON_RANGE_IMAGE_H

@@ -25,7 +25,6 @@ if(MSVC)
         add_compile_options(
             "$<$<CONFIG:Release>:/Zi>"
             "$<$<CONFIG:Release>:/Od>"
-            "$<$<CONFIG:Release>:/Ob2>"
         )
         add_link_options("$<$<CONFIG:Release>:/DEBUG:FULL>")
     else()
@@ -41,7 +40,6 @@ if(MSVC)
             "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
         )
     endif()
-
 
     # IMPORTANT:
     # Do NOT enable /GL (Whole Program Optimization) unless you also
@@ -91,7 +89,7 @@ set(OpenCV_DIR "${THIRDPARTY}/opencv453/x64/vc15/lib")
 set(Eigen3_DIR "${THIRDPARTY}/Eigen3/share/eigen3/cmake")
 set(TBB_DIR "${THIRDPARTY}/oneapi-tbb-2022.0.0/lib/cmake/tbb")
 set(OpenMesh_DIR "${THIRDPARTY}/OpenMesh/share/OpenMesh/cmake")
-set(VTK_DIR "${THIRDPARTY}/VTK-9.3.0/lib/cmake/vtk-9.3")  
+set(VTK_DIR "${THIRDPARTY}/VTK-9.3.0/lib/cmake/vtk-9.3")
 
 # Find the packages (except VTK)
 find_package(OpenCV 4.5.3 REQUIRED)
@@ -131,7 +129,7 @@ set(SOURCE_FILES
     src/Core/FusionAlgoManagerTeeth.cpp
     src/Core/FusionAlgoManagerTeeth.h
     src/Core/FusionTrackInterface.cpp
-    src/Core/FusionTrackInterface.h 
+    src/Core/FusionTrackInterface.h
     src/Core/TeethSlam.cpp
     src/Core/TeethSlam.h
 
@@ -254,8 +252,6 @@ set(SOURCE_FILES
     src/Tracking/IcpBaseOnCam.h
     src/Tracking/ParticalTrack.cpp
     src/Tracking/ParticleTrack.h
-    src/Tracking/RangeImageHalf.cpp
-    src/Tracking/RangeImageHalf.h
 
     # Utils
     src/Utils/geometryTool.h
@@ -314,7 +310,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${THIRDPARTY}/Log/include
 )
 
-target_link_directories(${PROJECT_NAME} PUBLIC 
+target_link_directories(${PROJECT_NAME} PUBLIC
     ${THIRDPARTY}/spdlog/lib
     ${THIRDPARTY}/Log/lib
 )
@@ -343,15 +339,15 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 )
 
 # --- Target Properties: Compile Definitions ---
-target_compile_definitions(${PROJECT_NAME} PRIVATE 
-    SLAMDLL_EXPORTS 
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    SLAMDLL_EXPORTS
     _USE_MATH_DEFINES
 )
 
 # --- Create dist directories and copy public header ---
-file(MAKE_DIRECTORY 
-    ${DIST_BIN_DIR} 
-    ${DIST_LIB_DIR} 
+file(MAKE_DIRECTORY
+    ${DIST_BIN_DIR}
+    ${DIST_LIB_DIR}
     ${DIST_INCLUDE_DIR}
 )
 
@@ -381,7 +377,7 @@ install(
 # ============================================================================
 
 # --- Find SlamSample Source Files ---
-file(GLOB_RECURSE SLAMSAMPLE_SOURCES 
+file(GLOB_RECURSE SLAMSAMPLE_SOURCES
     "SlamSample/*.cpp"
     "SlamSample/*.h"
 )
@@ -398,15 +394,15 @@ if(SLAMSAMPLE_SOURCES)
     # # --- Configure GoogleTest ---
     # set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
     # message(STATUS "GoogleTest directory: ${GTest_DIR}")
-    
+
     # find_package(GTest REQUIRED)
     # message(STATUS "GoogleTest found: ${GTest_FOUND}")
     # message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
     # message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
-    
+
     # --- Create SlamSample Executable ---
     add_executable(SlamSample ${SLAMSAMPLE_SOURCES})
-    
+
     # --- SlamSample Include Directories ---
     # ONLY include the public API header from dist/include
     # DO NOT include any internal Slam headers
@@ -417,14 +413,14 @@ if(SLAMSAMPLE_SOURCES)
         ${THIRDPARTY}/Log/include
         # ${GTEST_INCLUDE_DIRS}
     )
-    
+
     # --- SlamSample Link Directories ---
     target_link_directories(SlamSample PRIVATE
         ${DIST_LIB_DIR}
         ${THIRDPARTY}/spdlog/lib
         ${THIRDPARTY}/Log/lib
     )
-    
+
     # --- SlamSample Link Libraries ---
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
@@ -434,29 +430,29 @@ if(SLAMSAMPLE_SOURCES)
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
         $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
-    
+
     set_target_properties(SlamSample PROPERTIES
         VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"
     )
-    
+
     # --- SlamSample Output Settings ---
     set_target_properties(SlamSample PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
         DEBUG_POSTFIX "d"
     )
-    
+
     # --- SlamSample Compile Definitions ---
-    target_compile_definitions(SlamSample PRIVATE 
-        _USE_MATH_DEFINES 
+    target_compile_definitions(SlamSample PRIVATE
+        _USE_MATH_DEFINES
         _CONSOLE
     )
-    
+
     # --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})
 
     # --- Visual Studio Folder Organization ---
     source_group("" FILES ${SLAMSAMPLE_SOURCES})
-    
+
     message(STATUS "SlamSample executable configuration:")
     message(STATUS " - Include dirs: ${DIST_INCLUDE_DIR}")
     message(STATUS " - Link dirs: ${DIST_LIB_DIR}")

@@ -6,7 +6,7 @@
 
 #include "PointImage.h"
 #include "RigidMatrix.h"
-#include "RangeImageHalf.h"
+#include "RangeImage.h"
 //#include "RetVal.h"
 #include "Traits.h"
 #include "RealtimeMarchingCubes.h"
@@ -49,20 +49,20 @@ RetVal set_frequency_of_delete_island_teeth(void* pFusionTrack, int nFreq);
 // PoseFusionWorker::load_frames_From_Group()
 int fusion_without_track_with_middleNode_teeth_parallel(void* pFusionTrack, const std::vector<PointImage*>& vptImg, const std::vector<RigidMatrix>& vRt, std::vector<unsigned char*>* vImgColor = nullptr, bool isIntegrate = true, const int codeNum = std::thread::hardware_concurrency());
 const mastercontrol::AdtMesh& get_show_data_teeth_mesh_with_middleNode(void* pFusionTrack, std::vector<float>*& pointsWeight, int& validVertexNum, int& validFaceNum,
-    const bool bDeleteIsland, const int nThread, std::vector<int>& vMeshFaceIds, std::vector<int>& vMeshVertexIds, int& timeCost, bool bUsevolumeFront);
+	const bool bDeleteIsland, const int nThread, std::vector<int>& vMeshFaceIds, std::vector<int>& vMeshVertexIds, int& timeCost, bool bUsevolumeFront);
 
 // PoseFusionWorker::switch_scan_fields_ifNeeded(), PoseFusionWorker::fusion_scan_backField_waitSwitch()
 RetVal reset_code_num_teeth(void* pFusionTrack, int n);
 RetVal get_mesh_after_switch_volume(void* pFusionTrack, bool isDelIsland, mastercontrol::AdtMesh*& resultMesh,
-    std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);
+	std::vector<float>*& pointWeight, int& validNum, int& validFaces, const std::vector<int>* AIFlag);
 
 // PoseFusionWorker::switch_scan_back_field()
 RetVal switch_volume_only_fusion_frames(void* pFusionTrack, std::vector<PointImage*>& pointImageSet,
-    const std::vector<RigidMatrix>& rt, const int codeNum, std::vector<unsigned char*>* colorImageSet = nullptr);
+	const std::vector<RigidMatrix>& rt, const int codeNum, std::vector<unsigned char*>* colorImageSet = nullptr);
 
 // PoseFusionWorker::fusion_scan_backField_waitSwitch()
 RetVal ini_volume_and_fusion_all_frame_teeth(void* pFusionTrack, std::vector<PointImage*>& pointImageSet,
-    const std::vector<RigidMatrix>& rt, const int codeNum, int& fusionTimeCost, std::vector<unsigned char*>* colorImageSet = nullptr);
+	const std::vector<RigidMatrix>& rt, const int codeNum, int& fusionTimeCost, std::vector<unsigned char*>* colorImageSet = nullptr);
 
 // PoseFusionWorker::delete_frames_parallel()
 RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate = 1);

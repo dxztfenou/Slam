@@ -4,7 +4,7 @@
 #include "ReturnDataFusionTeeth.h"
 #include "ReturnDataRebuildTeeth.h"
 #include "RealtimeMarchingCubes.h"
-#include "RangeImageHalf.h"
+#include "RangeImage.h"
 #include "RigidMatrix.h"
 #include "Log.h"
 #include <utility>
@@ -239,7 +239,7 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 {
 	fastReg_and_deleteNoise(newFrameNum, -1);
-	std::vector<RangeImageHalf*> newRangeImages;
+	std::vector<RangeImage*> newRangeImages;
 	std::vector<PointImage*> newRangeImages_dummy;  // Todo:Luo
 	std::vector<RigidMatrix> deltaRTs;
 	get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs);
@@ -279,7 +279,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 		int frameNum = -1;
 		fastReg_and_deleteNoise(frameNum, parallelNum);
 
-		std::vector<RangeImageHalf*> allPointImages;
+		std::vector<RangeImage*> allPointImages;
 		std::vector<PointImage*> allPointImages_dummy;  //Luo:Todo
 		std::vector<RigidMatrix> DeltaRTs;
 		get_frame_and_rt(-1, allPointImages, DeltaRTs);
@@ -297,7 +297,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 			fastReg_and_deleteNoise(newAddedNum, parallelNum);
 
 			//获取新扫的数据
-			std::vector<RangeImageHalf*> newRangeImages;
+			std::vector<RangeImage*> newRangeImages;
 			std::vector<PointImage*> newRangeImages_dummy;  //Luo:Todo
 			std::vector<RigidMatrix> newDeltaRTs;
 			get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
@@ -341,7 +341,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallelNum)
 {
 	{
-		std::vector<RangeImageHalf*> resourceRangeImages;
+		std::vector<RangeImage*> resourceRangeImages;
 		_parentPtr->get_record_track_result(resourceRangeImages);
 
 		RealtimeRegistWorker* pRealReg = get_real_reg_safe();
@@ -362,7 +362,7 @@ void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallel
 
 bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int parallelNum)
 {
-	std::vector<RangeImageHalf*> rangeImages;
+	std::vector<RangeImage*> rangeImages;
 	_parentPtr->get_record_track_result(rangeImages);
 
 	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
@@ -376,7 +376,7 @@ bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int paralle
 	else
 		startIdx = updataFrameNum > (int)rangeImages.size() ? 0 : ((int)rangeImages.size() - updataFrameNum);
 
-	std::vector<RangeImageHalf*> RangeImages2DelPoints(rangeImages.begin() + startIdx, rangeImages.end());
+	std::vector<RangeImage*> RangeImages2DelPoints(rangeImages.begin() + startIdx, rangeImages.end());
 	std::vector<RigidMatrix> deltaRts;
 	int pointImageSize = (int)rangeImages.size() - startIdx;
 	deltaRts.reserve(pointImageSize);
@@ -408,7 +408,7 @@ bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int paralle
 	return true;
 }
 
-bool PoseFusionWorker::delete_frames_parallel(std::vector<RangeImageHalf*>& oriDataSet, const std::vector<RigidMatrix>& deltaRts,
+bool PoseFusionWorker::delete_frames_parallel(std::vector<RangeImage*>& oriDataSet, const std::vector<RigidMatrix>& deltaRts,
 	int parallelNum, const float disToIso)
 {
 	if (oriDataSet.size() != deltaRts.size())
@@ -435,7 +435,10 @@ bool PoseFusionWorker::delete_frames_parallel(std::vector<RangeImageHalf*>& oriD
 #else
 	for (int idx = 0; idx < oriDataSet.size(); idx++) {
 		if (oriDataSet[idx]->get_vn() > 0) {
-			if (delete_single_frame_point_teeth(_parentPtr->get_fusiontrack_handle(), *oriDataSet[idx], deltaRts[idx], disToIso) == 0) {
+			PointImage ptImg;
+			RangeImage_convert_to_PointImage(*oriDataSet[idx], ptImg);
+			if (delete_single_frame_point_teeth(_parentPtr->get_fusiontrack_handle(), ptImg, deltaRts[idx], disToIso) == 0) {
+				PointImage_convert_to_RangeImage(ptImg, *oriDataSet[idx]);
 				oriDataSet[idx]->squeeze(false);
 			}
 		}
@@ -445,9 +448,9 @@ bool PoseFusionWorker::delete_frames_parallel(std::vector<RangeImageHalf*>& oriD
 	return true;
 }
 
-void PoseFusionWorker::get_frame_and_rt(int framesNum, std::vector<RangeImageHalf*>& rangeImages, std::vector<RigidMatrix>& deltaRts)
+void PoseFusionWorker::get_frame_and_rt(int framesNum, std::vector<RangeImage*>& rangeImages, std::vector<RigidMatrix>& deltaRts)
 {
-	std::vector<RangeImageHalf*> allRangeImages;
+	std::vector<RangeImage*> allRangeImages;
 	_parentPtr->get_record_track_result(allRangeImages);
 
 	int pImagSize = (int)allRangeImages.size();

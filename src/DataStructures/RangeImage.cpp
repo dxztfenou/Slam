@@ -1071,3 +1071,91 @@ void RangeImage::enable_vWeight(bool enable)
 		}
 	}
 }
+
+int RangeImage_convert_to_PointImage(const RangeImage& range, PointImage& point)
+{
+	point.clear();
+	point.set_rt(range.get_rigidMatrix());
+	point.set_camPar(range.get_cameraInParam());
+	point.set_sampleX(range.point_sample_X());
+	point.set_sampleY(range.point_sample_Y());
+	// point.set_leftupcoor(range.get_leftUpCoor()); // RangeImage doesn't have get_leftUpCoor?
+	// Assuming default or calculating from offset
+	// RangeImage has _offsetX, _offsetY.
+	// PointImage leftUpCoor default is (-0.5, -0.5).
+	// Let's leave it as default or set if possible.
+	point.ini(range.get_width(), range.get_height());
+
+	std::vector<Eigen::Vector3f> vCoords;
+	range.get_vCoords(vCoords);
+	point.set_vCoords(vCoords);
+
+	if (range.is_enable_vNormal())
+	{
+		std::vector<Eigen::Vector3f> vNrvs;
+		range.get_vNrvs(vNrvs);
+		point.set_vNrvs(vNrvs);
+	}
+
+	if (range.is_enable_vColor())
+	{
+		std::vector<Eigen::Vector3f> vColors;
+		range.get_vColors(vColors);
+		point.set_vColors(vColors);
+	}
+
+	if (range.has_vWeight())
+	{
+		point.enable_vWeight();
+		for (size_t i = 0; i < range.get_vn(); ++i)
+		{
+			point.set_vWeight(i, range.get_point_weight(i));
+		}
+	}
+
+	return 0;
+}
+
+int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
+{
+	LogDebug("Entering PointImage_convert_to_RangeImage");
+	range.clear();
+	range.set_rigidMatrix(point.get_rt());
+	range.set_cameraInParam(point.get_camPar());
+	range.set_size(point.get_image_height(), point.get_image_width());
+	range.set_offset(0.0f, 0.0f);
+
+	std::vector<Eigen::Vector3f> vCoords;
+	point.get_vCoords(vCoords);
+	range.set_vCoords(vCoords);
+
+	if (point.is_enable_vNormal())
+	{
+		std::vector<Eigen::Vector3f> vNrvs;
+		point.get_vNrvs(vNrvs);
+		range.set_vNrvs(vNrvs);
+	}
+
+	if (point.is_enable_vColor())
+	{
+		std::vector<Eigen::Vector3f> vColors;
+		point.get_vColors(vColors);
+		range.set_vColors(vColors);
+	}
+
+	int width = point.get_image_width();
+	int height = point.get_image_height();
+	std::vector<RangeImage::UVCoord> vUVs;
+	vUVs.reserve(point.get_vn());
+
+	for (int y = 0; y < height; ++y)
+	{
+		for (int x = 0; x < width; ++x)
+		{
+			vUVs.emplace_back(y, x);
+		}
+	}
+	range.set_vUVs(vUVs);
+
+	return 0;
+}
