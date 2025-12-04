@@ -170,10 +170,10 @@ int main(int argc, char* argv[])
 
 #else
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
-	std::string path = "D:\\Data\\output251023\\";
-	int startIdx = 0;
-	int count = 170;
-	std::string jsonConfigPath = "../SlamSample/algPara.json";
+	std::string path = "D:\\code\\slam_frame\\build\\output\\";
+	int startIdx = 10;
+	int count = 20;
+	std::string jsonConfigPath = "D:\\code\\slam_frame\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
 		startIdx = std::stoi(argv[2]);
@@ -208,9 +208,10 @@ int main(int argc, char* argv[])
 		return -1;
 	}
 	// 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
-	cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) << 1., 0., 0., -199.63, 0., 1., 0.,
-		-259.62, 0., 0., 0., 3114.5987, 0.,
-		0., -5.5676623064496326e-02, 2.8598656566419432e+01); // 来源于相机标定的4*4 Q矩阵
+	cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) <<
+		1., 0., 0., -1.8486478805541992e+02, 0., 1., 0.,
+		-2.1491562461853027e+02, 0., 0., 0., 2.9533773364010653e+03, 0.,
+		0., -5.4867004763840349e-02, 3.0748767847560458e+01); // 来源于相机标定的4*4 Q矩阵
 	slam.SetCameraMatrix(cameraParamsQ);
 
 	// 2. 启动SLAM系统

@@ -2071,7 +2071,10 @@ void TeethSLAM::track_and_fusion_thread_function()
 		}
 		else
 		{
-			rayCast(_framePre, globalPos);
+			if (_volumeFront->_pFusion->get_vaild_leaf_num() > 0) // 非首帧才进行 rayCast//ZhouDev1204：这里改成了非首帧才进行 rayCast
+			{
+				rayCast(_framePre, globalPos);
+			}
 
 			_dataForTrack._globalPos = globalPos;
 			_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
@@ -2160,6 +2163,8 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 		//<***********track***********
 		int deletedFrameNum;
+		bool isFirstFrame = (_volumeFront->_pFusion->get_vaild_leaf_num() == 0);
+		if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
 		{
 			//"Rough track"
 			_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, currentFrameCloud, _icpIniPosition, fusionData->get_frameId());
@@ -2198,7 +2203,13 @@ void TeethSLAM::track_and_fusion_thread_function()
 			_groudIcpResult = _icpIniPosition;
 #endif
 		}
-
+		else
+		{
+			// 首帧直接设置默认值
+			deletedFrameNum = currentFrameCloud.count_vaildNum();
+			_icpIniPosition.set_identity();
+			LogInfo("First frame detected, skipping rough track.");
+		}
 		//LogInfo("track_and_fusion_thread_function start");
 
 		///<进行精拼接
@@ -2206,10 +2217,21 @@ void TeethSLAM::track_and_fusion_thread_function()
 		float residual;
 		bool isTrackWithPreFrame(false);
 		bool icpFineResult(false);
-		if (!_isScanPlant || 0)
-			icpFineResult = fine_regist(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+		if (!isFirstFrame) // 非首帧才进行精拼接
+		{
+			if (!_isScanPlant || 0)
+				icpFineResult = fine_regist(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+			else
+				icpFineResult = fine_regist_nonRigid(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+		}
 		else
-			icpFineResult = fine_regist_nonRigid(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+		{
+			// 首帧直接认为成功
+			icpFineResult = true;
+			_rtTwoFrame.set_identity();
+			LogInfo("First frame detected, skipping fine track and forcing success.");
+		}
+
 		if (icpFineResult)
 		{
 			if (_trackingStatuscb) _trackingStatuscb(true);
