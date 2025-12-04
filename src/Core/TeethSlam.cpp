@@ -1731,8 +1731,13 @@ void TeethSLAM::rayCast(const PointImage& currFrame, const RigidMatrix& currRt)
 	}
 	else
 	{
+		bool ifGuide = _projectGuid.get_vn() > 0; //<是否有引导点来决定使用引导帧还是全图raycast
+		if (!ifGuide)
+		{
+			LogWarn("Raycast without guide point");
+		}
 		_fusionAttach->raycast_teeth(_volumeFront->_pFusion->get_fusion_tree(), _projectGuid, currRt,
-			_dataForTrack._referFrame, true, _viewBox, _normalRange, _disThread, _rayCastDis, false);
+			_dataForTrack._referFrame, ifGuide, _viewBox, _normalRange, _disThread, _rayCastDis, false);
 	}
 	_lockForRayCast.unlock();
 	_lockForChangeMesh.unlock();
@@ -2094,9 +2099,13 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 				isAlignProcess = false;
 				auto frameCloudCoords = currentFrameCloud.count_vaildNum();
-				if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 60000))
+				if (frameCloudCoords <= 60000)
 				{
-					deletePointsOfOutDepth(*returnDataBuild->get_PointImage_ptr()); //特征拼接删除井深以外的数据
+					LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000");
+				}
+				if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 6000)) //ZhouDev1204：之前是60000，改为6000，强行让它先过去进行特征拼接
+				{
+					deletePointsOfOutDepth(*returnDataBuild->get_PointImage_ptr()); //特征拼接删除景深以外的数据
 					isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
 					isAlignProcess = true;
 				}

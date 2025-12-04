@@ -6,6 +6,9 @@
 #include <iostream>
 #include <fstream>
 #include <sstream>
+#include <chrono>
+#include <ctime>
+#include <algorithm>
 #include <opencv2/opencv.hpp>
 #include "Log.h"
 #ifdef _GTEST
@@ -13,6 +16,126 @@
 #endif // _GTEST
 
 using namespace mastercontrol;
+
+// 日志等级枚举
+enum class LogLevel {
+	Trace,   ///< 最详细的日志级别
+	Debug,   ///< 调试信息
+	Info,    ///< 常规信息（默认）
+	Warning, ///< 警告信息
+	Error,   ///< 错误信息
+	Critical ///< 严重错误
+};
+
+/// @brief 初始化日志系统，包含文件轮转功能
+/// @param logLevel 日志级别，默认为 Info
+/// @param maxLogFiles 保留的最大日志文件数，也是最大天数，默认为 10
+/// @return 成功返回 true，失败返回 false
+bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10)
+{
+	try {
+		// 获取当前日期作为日志文件名
+		auto now = std::chrono::system_clock::now();
+		auto time = std::chrono::system_clock::to_time_t(now);
+		struct tm timeinfo;
+		localtime_s(&timeinfo, &time);
+
+		// 格式化日期字符串: log_YYYY-MM-DD.log
+		char dateBuffer[32];
+		strftime(dateBuffer, sizeof(dateBuffer), "log_%Y-%m-%d.log", &timeinfo);
+
+		// 获取当前工作目录
+		std::filesystem::path log_dir = std::filesystem::current_path() / dateBuffer;
+
+		// 日志文件轮转逻辑：检查并删除超过指定数量的最老文件
+		{
+			std::filesystem::path current_dir = std::filesystem::current_path();
+			std::vector<std::filesystem::path> log_files;
+
+			// 收集所有 log_*.log 格式的文件
+			try {
+				for (const auto& entry : std::filesystem::directory_iterator(current_dir)) {
+					if (entry.is_regular_file()) {
+						std::string filename = entry.path().filename().string();
+						// 匹配 log_YYYY-MM-DD.log 的格式
+						if (filename.find("log_") == 0 && filename.find(".log") != std::string::npos) {
+							log_files.push_back(entry.path());
+						}
+					}
+				}
+			}
+			catch (const std::exception& e) {
+				std::cerr << "Warning: Failed to enumerate log files: " << e.what() << std::endl;
+			}
+
+			// 如果日志文件超过指定数量，删除最老的文件
+			if (log_files.size() > maxLogFiles) {
+				// 按文件修改时间排序
+				std::sort(log_files.begin(), log_files.end(),
+					[](const std::filesystem::path& a, const std::filesystem::path& b) {
+						return std::filesystem::last_write_time(a) < std::filesystem::last_write_time(b);
+					});
+
+				// 删除最老的文件，保留最新的 maxLogFiles 个
+				size_t files_to_delete = log_files.size() - maxLogFiles;
+				for (size_t i = 0; i < files_to_delete; ++i) {
+					try {
+						std::filesystem::remove(log_files[i]);
+						std::cout << "Deleted old log file: " << log_files[i].filename().string() << std::endl;
+					}
+					catch (const std::exception& e) {
+						std::cerr << "Warning: Failed to delete log file " << log_files[i].filename().string()
+							<< ": " << e.what() << std::endl;
+					}
+				}
+			}
+		}
+
+		// 初始化 Log 组件
+		aftercure::Log::Init(log_dir.string().c_str(), "", true);
+
+		// 设置日志级别
+		spdlog::logger* logger = aftercure::Log::GetLog();
+		if (logger) {
+			switch (logLevel) {
+			case LogLevel::Trace:
+				logger->set_level(spdlog::level::trace);
+				std::cout << "Log level set to: TRACE" << std::endl;
+				break;
+			case LogLevel::Debug:
+				logger->set_level(spdlog::level::debug);
+				std::cout << "Log level set to: DEBUG" << std::endl;
+				break;
+			case LogLevel::Info:
+				logger->set_level(spdlog::level::info);
+				std::cout << "Log level set to: INFO" << std::endl;
+				break;
+			case LogLevel::Warning:
+				logger->set_level(spdlog::level::warn);
+				std::cout << "Log level set to: WARNING" << std::endl;
+				break;
+			case LogLevel::Error:
+				logger->set_level(spdlog::level::err);
+				std::cout << "Log level set to: ERROR" << std::endl;
+				break;
+			case LogLevel::Critical:
+				logger->set_level(spdlog::level::critical);
+				std::cout << "Log level set to: CRITICAL" << std::endl;
+				break;
+			default:
+				logger->set_level(spdlog::level::info);
+				break;
+			}
+		}
+
+		std::cout << "Log initialized at: " << log_dir.string() << std::endl;
+		return true;
+	}
+	catch (const std::exception& e) {
+		std::cerr << "Error: Failed to initialize log: " << e.what() << std::endl;
+		return false;
+	}
+}
 
 // 从文件读取JSON配置字符串
 std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
@@ -39,8 +162,7 @@ int main(int argc, char* argv[])
 {
 #ifdef _GTEST //如果定义了_GTEST宏，则执行测试
 	// 初始化LOG组件
-	std::filesystem::path log_dir = std::filesystem::current_path() / "log.log";
-	aftercure::Log::Init(log_dir.string().c_str(), "", true);
+	InitializeLog(LogLevel::Info);
 
 	// 执行测试
 	::testing::InitGoogleTest(&argc, argv);
@@ -50,7 +172,7 @@ int main(int argc, char* argv[])
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
 	std::string path = "D:\\Data\\output251023\\";
 	int startIdx = 0;
-	int count = 100;
+	int count = 170;
 	std::string jsonConfigPath = "../SlamSample/algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
@@ -73,9 +195,11 @@ int main(int argc, char* argv[])
 		std::cout << "Config file not found: " << jsonConfigPath << ", using default parameters." << std::endl;
 	}
 
-	// 0.3 初始化LOG组件
-	std::filesystem::path log_dir = std::filesystem::current_path() / "log.log";
-	aftercure::Log::Init(log_dir.string().c_str(), "", true);
+	// 0.3 初始化LOG组件，调试阶段的日志级别为Debug，正式发布建议改为Info
+	if (!InitializeLog(LogLevel::Debug)) {
+		std::cerr << "Failed to initialize log." << std::endl;
+		return -1;
+	}
 
 	// 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）
 	SlamInterface slam;

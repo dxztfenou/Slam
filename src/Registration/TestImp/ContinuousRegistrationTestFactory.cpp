@@ -2,12 +2,12 @@
 #include "ContinuousRegistrationTestImp.h"
 
 ContinuousRegistration::Instance ContinuousRegistration::create_test(
-	ContinuousRegistration::CallBackEx callBack, ContinuousRegistration::Version_e /*version*/, ContinuousRegistration::Option /*opt*/)
+	ContinuousRegistration::CallBackEx callBack, ContinuousRegistration::Version_e /*version*/, ContinuousRegistration::Option opt)
 {
-	return Instance(new RegContinousInfoTestImp(callBack));
+	return Instance(new RegContinousInfoTestImp(callBack, opt));
 }
 
-// 这是对 ContinuousRegistration::create 的重载，用于创建临时测试实例。
+// 瀵逛簬 ContinuousRegistration::create 鐨勫疄鐜帮紝鏆傛椂浣跨敤娴嬭瘯瀹炵幇
 ContinuousRegistration::Instance ContinuousRegistration::create(
 	ContinuousRegistration::CallBack callBack, ContinuousRegistration::Version_e version, ContinuousRegistration::Option opt)
 {

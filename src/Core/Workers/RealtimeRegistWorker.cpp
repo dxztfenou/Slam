@@ -84,9 +84,11 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
 {
+	LogInfo("[DEBUG] RealtimeRegistWorker::add_frame called: bFusionSuccess={}, _realTimeReg={}",
+		bFusionSuccess, _realTimeReg ? "valid" : "null");
+
 	RangeImage pRangeImage;
 	PointImage_convert_to_RangeImage(*fusionFrame, pRangeImage);
-	//pRangeImage = *fusionFrame;
 	pRangeImage.set_rigidMatrix(toGlobalRt);
 
 	const Eigen::Vector3f& gGravity = toGlobalRt * get_genter_of_gravity(pRangeImage.get_vCoords());

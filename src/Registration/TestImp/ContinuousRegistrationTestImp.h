@@ -37,7 +37,7 @@ public:
 	};
 
 public:
-	RegContinousInfoTestImp(CallBackEx callBack);
+	RegContinousInfoTestImp(CallBackEx callBack, const ContinuousRegistrationOption& option);
 	virtual ~RegContinousInfoTestImp();
 
 	virtual int init_frames(
@@ -83,6 +83,14 @@ private:
 	bool m_alive;
 	bool m_needUpdate;
 	int m_idx;
+
+	// 触发逻辑相关成员变量
+	ContinuousRegistrationOption m_option;
+	int m_framesSinceLastUpdate;
+
+	// 触发逻辑辅助方法
+	bool should_trigger_optimization();
+	void reset_trigger_counter();
 };
 
 #endif // CONTINUOUSREGISTRATIONTESTIMP_H

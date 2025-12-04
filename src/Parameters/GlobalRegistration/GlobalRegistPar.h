@@ -7,7 +7,7 @@
 struct LargeScaleKeyframeOpt
 {
 	float sampleRate = 1.0;		//< 转换3DImage的时候，这个参数用来控制sampleRate
-	
+
 	float maxRadius = 2.0f;		//< 点对搜索半径
 	int simpleRate = 8;			//< 找点间隔，可以减少点对数量 [1,2,3...]
 	double dotThre = 0.7;		//< 点对法向约束 [0-1]
@@ -17,7 +17,7 @@ struct LargeScaleKeyframeOpt
 	double converge = 1.0e-6;	//< 收敛阈值
 
 	bool useAIInfo = true;		//< 是否使用AI信息
-	
+
 	int maxThreadNum = -1;		//< 最大线程数，<0时自动分配
 
 	bool useBalanceWeight = false;	//< 是否使用权重均衡。待开发
@@ -69,7 +69,6 @@ struct RegistrationCheckOption
 	bool enable = false;
 
 	double fineDis = 0.5;
-
 };
 
 struct ContinuousRegistrationOption
@@ -89,10 +88,9 @@ struct ContinuousRegistrationOption
 
 struct RealtimeRegistPar
 {
-	bool bEnable; //是否开启实时优化
+	bool bEnable = true; //是否开启实时优化
 	ContinuousRegistrationOption opt;
 	//是否应用实时优化结果，如果为false,仍进行后场融合，不进行后场切换
-	bool isApplayRealtimeReg;
+	bool isApplayRealtimeReg = true;
 	bool setFlag = false;
 };
-

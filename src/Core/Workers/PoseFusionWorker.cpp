@@ -21,6 +21,8 @@ PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 	//初始化_pRealReg
 	if (_parentPtr->get_realTimeRegParam().bEnable)
 		_pRealReg = std::make_unique<RealtimeRegistWorker>(parentPtr);
+	LogDebug("PoseFusionWorker created. bEnable={}, _pRealReg={}", 
+		_parentPtr->get_realTimeRegParam().bEnable, _pRealReg ? "created" : "null");
 }
 
 PoseFusionWorker::~PoseFusionWorker()
@@ -125,10 +127,15 @@ void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFu
 {
 	add_frame_to_buffer(buildFusionData, isFusionSuccess);  //先把当前帧（含成败标志）塞进 _newAddFrameBuffer。
 
+	LogDebug("[DEBUG] add_frame_to_group called. isFusionSuccess={}", isFusionSuccess);
+
 	//非阻塞抢锁：
 	//成功 → updating=true → 表示当前没有人在做“切换场”或“squeeze”；
 	//失败 → updating=false → 直接返回，帧只留在缓存里。
 	bool updating = _mtxForUpdata.try_lock();//如果获取失败，表示被其他占用;如果获取成功，bUpdating == true;
+	
+	LogDebug("[DEBUG] try_lock result: {}", updating);
+
 	int frameNumInBuffer = 0; //get new frame number in buffer
 	//获取成功表示线程没有正在后台场更新，直接从buffer中把数据加入优化池及DataManager;
 	//如果在更新，数据暂时积累在buffer中
@@ -196,6 +203,8 @@ int PoseFusionWorker::add_frames_from_buffer()
 	int addFramesCount = 0;
 
 	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
+	LogDebug("PoseFusionWorker::add_frames_from_buffer called: pRealReg={}, buffer_size={}",
+		pRealReg ? "valid" : "null", _newAddFrameBuffer.size());
 
 	for (auto& frameData : _newAddFrameBuffer)
 	{
@@ -204,6 +213,7 @@ int PoseFusionWorker::add_frames_from_buffer()
 
 		if (pRealReg)
 		{
+			LogDebug("Calling pRealReg->add_frame");
 			if (pRealReg->add_frame(
 				frameData.currentFrame, frameData.currentPose, frameData.fusionSuccess))
 			{

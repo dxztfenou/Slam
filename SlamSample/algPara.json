@@ -109,5 +109,14 @@
 			0.0,
 			0.0
 		]
+	},
+	"realTimeReg": {
+		"bEnable": true,
+		"isApplayRealtimeReg": true,
+		"leastUpdateThre": 80,
+		"maxUpdateThre": 500,
+		"updateDis": 0.3,
+		"combineDistance": 0.02,
+		"simpleRate": 4
 	}
 }
