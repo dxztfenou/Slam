@@ -126,7 +126,8 @@ bool FusionTrackWorker::fusion_operator()
 
 		bool isRayCastDeleteNoise = false;
 		const int rayCastDeleteNoiseFreq = _parentPtr->get_deleteIsLandParam().rayCastDeleteNoiseFreq;
-		if (_fusionSuccessNum > rayCastDeleteNoiseFreq &&
+		if (rayCastDeleteNoiseFreq > 0 && //当设置了删除噪声频率，且当前帧是删除噪声帧
+			_fusionSuccessNum > rayCastDeleteNoiseFreq &&
 			(_fusionSuccessNum % rayCastDeleteNoiseFreq == 0) &&
 			_isDelIsland) {
 			isRayCastDeleteNoise = true;
@@ -336,7 +337,7 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 			}
 			else
 			{
-				LogDebug("[DEBUG] Blocked! currentFrameFusionSuccess={}, isValidFrameWhenLockData={}",
+				LogDebug("Blocked! currentFrameFusionSuccess={}, isValidFrameWhenLockData={}",
 					currentFrameFusionSuccess, isValidFrameWhenLockData);
 			}
 		}

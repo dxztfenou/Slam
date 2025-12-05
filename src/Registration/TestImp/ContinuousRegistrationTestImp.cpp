@@ -127,7 +127,7 @@ RetVal RegContinousInfoTestImp::add_frame(
 {
 	std::lock_guard<std::mutex> lock(m_mtx);
 
-	LogInfo("[DEBUG] RegContinousInfoTestImp::add_frame called: data={}, m_idx={}, m_framesSinceLastUpdate={}",
+	LogDebug("RegContinousInfoTestImp::add_frame called: data={}, m_idx={}, m_framesSinceLastUpdate={}",
 		data ? "valid" : "null", m_idx, m_framesSinceLastUpdate);
 
 	if (data)
@@ -391,7 +391,7 @@ bool RegContinousInfoTestImp::get_interal_frames(
 // 新增方法: 判断是否触发优化
 bool RegContinousInfoTestImp::should_trigger_optimization()
 {
-	LogDebug("[DEBUG] should_trigger_optimization: m_framesSinceLastUpdate={}, m_idx={}, leastUpdateThre={}, maxUpdateThre={}",
+	LogDebug("should_trigger_optimization: m_framesSinceLastUpdate={}, m_idx={}, leastUpdateThre={}, maxUpdateThre={}",
 		m_framesSinceLastUpdate, m_idx, m_option.leastUpdateThre, m_option.maxUpdateThre);
 
 	// 当前实现: 仅基于帧数触发

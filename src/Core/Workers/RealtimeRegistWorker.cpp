@@ -84,7 +84,7 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
 {
-	LogInfo("[DEBUG] RealtimeRegistWorker::add_frame called: bFusionSuccess={}, _realTimeReg={}",
+	LogDebug("RealtimeRegistWorker::add_frame called: bFusionSuccess={}, _realTimeReg={}",
 		bFusionSuccess, _realTimeReg ? "valid" : "null");
 
 	RangeImage pRangeImage;

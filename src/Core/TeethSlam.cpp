@@ -353,6 +353,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 
 		_framePre = currFrame;
 		_rtToGlobalOfFramePre = oriMat;
+		_projectGuid = currFrame;// ZhouDev1204:  初始化 _projectGuid，确保下一帧 RayCast 有引导点
 		_isUpdateWholeCloud = true;///<更新了整体点云，如果进行特征拼接需要更新整体点云
 		return RetVal_OK;
 	}
@@ -1506,6 +1507,7 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 	RetVal icpFailResult = _pIcpFine->realTime_icp_and_check_teeth(referFrame, currentFrameCloud, _rtTwoFrame, _groudIcpResult, frameId, _viewBox, 0, 1, 0);
 	bool isStable = _pIcpFine->get_isStable_icp();
 	residual = _pIcpFine->get_residual();
+	LogDebug("FineRegist Debug: frameId={}, result={}, isStable={}, residual={}", frameId, (int)icpFailResult, isStable, residual);
 
 	if (RetVal_OK != icpFailResult)
 	{
@@ -2061,7 +2063,19 @@ void TeethSLAM::track_and_fusion_thread_function()
 		FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(currFrame->get_fusion_data());
 		ReturnDataFusionTeeth* retFusionData = dynamic_cast<ReturnDataFusionTeeth*>(currFrame->get_fusion_return_data());
 		ReturnDataRebuildTeeth* returnDataBuild = dynamic_cast<ReturnDataRebuildTeeth*>(currFrame->get_rebuild_return_data());
-		const RigidMatrix& globalPos = _volumeFront->_rtRecord.back();
+		//const RigidMatrix& globalPos = _volumeFront->_rtRecord.back(); //ZhouDev1204删除，采用下述方式获取全局位姿，目的是为了防止出现globalPos为空的情况
+
+		bool isFirstFrame = _volumeFront->_rtRecord.empty();//ZhouDev1204, 首帧判断逻辑，不去看kdtree是否为空，直接看rtRecord是否为空
+
+		RigidMatrix globalPos;
+		if (!isFirstFrame)
+		{
+			globalPos = _volumeFront->_rtRecord.back();
+		}
+		else
+		{
+			globalPos.set_identity();
+		}
 
 		//如果上一帧是特征拼接成功，则当前帧isNeed置为true
 		if (isLastFrameFuncTrackSucc)
@@ -2071,7 +2085,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 		}
 		else
 		{
-			if (_volumeFront->_pFusion->get_vaild_leaf_num() > 0) // 非首帧才进行 rayCast//ZhouDev1204：这里改成了非首帧才进行 rayCast
+			if (!isFirstFrame) //ZhouDev1204：这里改成了非首帧才进行 rayCast
 			{
 				rayCast(_framePre, globalPos);
 			}
@@ -2163,7 +2177,6 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 		//<***********track***********
 		int deletedFrameNum;
-		bool isFirstFrame = (_volumeFront->_pFusion->get_vaild_leaf_num() == 0);
 		if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
 		{
 			//"Rough track"
@@ -2243,12 +2256,13 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 			_framePre = currentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
 			_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
-			std::cout << "_rtTwoFrame:\n" << _rtTwoFrame.get_rotation()(0) << " " << _rtTwoFrame.get_rotation()(1) << " " << _rtTwoFrame.get_rotation()(2) << " " << _rtTwoFrame.get_translation()(0) << "\n"
-				<< _rtTwoFrame.get_rotation()(3) << " " << _rtTwoFrame.get_rotation()(4) << " " << _rtTwoFrame.get_rotation()(5) << " " << _rtTwoFrame.get_translation()(1) << "\n"
-				<< _rtTwoFrame.get_rotation()(6) << " " << _rtTwoFrame.get_rotation()(7) << " " << _rtTwoFrame.get_rotation()(8) << " " << _rtTwoFrame.get_translation()(2) << "\n"
-				<< "0" << " " << "0" << " " << "0" << " " << "1" << std::endl;
+			//std::cout << "_rtTwoFrame:\n" << _rtTwoFrame.get_rotation()(0) << " " << _rtTwoFrame.get_rotation()(1) << " " << _rtTwoFrame.get_rotation()(2) << " " << _rtTwoFrame.get_translation()(0) << "\n"
+			//	<< _rtTwoFrame.get_rotation()(3) << " " << _rtTwoFrame.get_rotation()(4) << " " << _rtTwoFrame.get_rotation()(5) << " " << _rtTwoFrame.get_translation()(1) << "\n"
+			//	<< _rtTwoFrame.get_rotation()(6) << " " << _rtTwoFrame.get_rotation()(7) << " " << _rtTwoFrame.get_rotation()(8) << " " << _rtTwoFrame.get_translation()(2) << "\n"
+			//	<< "0" << " " << "0" << " " << "0" << " " << "1" << std::endl;
 
-			//LogInfo("_rtTwoFrame:\n{}", eigen_to_string(_rtTwoFrame.matrixf()));
+			//LogDebug("_rtTwoFrame:\n{}", eigen_to_string(_rtTwoFrame.matrixf()));
+			_successCallBack(currFrame);// ZhouDev1204: 关键修复：调用成功回调，通知外部跟踪成功
 		}
 		else
 		{

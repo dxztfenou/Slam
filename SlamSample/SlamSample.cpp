@@ -171,8 +171,8 @@ int main(int argc, char* argv[])
 #else
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
 	std::string path = "D:\\code\\slam_frame\\build\\output\\";
-	int startIdx = 10;
-	int count = 20;
+	int startIdx = 0;
+	int count = 180;
 	std::string jsonConfigPath = "D:\\code\\slam_frame\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
