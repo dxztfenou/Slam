@@ -1,21 +1,16 @@
 #include "ContinuousRegistrationTestImp.h"
-#include "ContinuousRegistration.h"
-#include <chrono>
 #include <thread>
-#include "Log.h"
+#include <chrono>
 
-namespace
+// æ¨¡æ‹Ÿå¤„ç†å»¶æ—¶
+void simulate_processing_delay()
 {
-	inline void simulate_processing_delay()
-	{
-		using namespace std::chrono_literals;
-		std::this_thread::sleep_for(50ms);
-	}
+	// std::this_thread::sleep_for(std::chrono::milliseconds(10));
 }
 
-// TestFastRegObject å®ç°
 RegContinousInfoTestImp::TestFastRegObject::TestFastRegObject(int frameSize)
-	: m_frameSize(frameSize) {
+	: m_frameSize(frameSize)
+{
 }
 
 int RegContinousInfoTestImp::TestFastRegObject::fast_reg(
@@ -25,15 +20,13 @@ int RegContinousInfoTestImp::TestFastRegObject::fast_reg(
 	const std::vector<int>& correspondingId,
 	bool parallel)
 {
-	// ç›´æ¥å›ä¼ è¾“å…¥å¸§æºå¸¦çš„å§¿æ€ï¼ˆè‹¥å¸§ä¸ºç©ºåˆ™é€€åŒ–ä¸ºå•ä½çŸ©é˜µï¼?
+	// æµ‹è¯•å®ç°ï¼šä¸åšä»»ä½•å®é™…é…å‡†ï¼Œåªè¿”å›å•ä½çŸ©é˜µ
 	deltaRTs.clear();
-	deltaRTs.reserve(datas.size());
-	for (const auto* frame : datas)
+	for (size_t i = 0; i < datas.size(); ++i)
 	{
-		if (frame)
-			deltaRTs.push_back(frame->get_rigidMatrix());
-		else
-			deltaRTs.push_back(RigidMatrix());
+		RigidMatrix rt;
+		rt.set_identity();
+		deltaRTs.push_back(rt);
 	}
 	return (int)RetVal_OK;
 }
@@ -44,15 +37,8 @@ int RegContinousInfoTestImp::TestFastRegObject::frame_size()
 }
 
 RegContinousInfoTestImp::RegContinousInfoTestImp(CallBackEx callBack, const ContinuousRegistrationOption& option)
-	: m_callBack(callBack),
-	m_alive(true),
-	m_needUpdate(false),
-	m_idx(0),
-	m_option(option),
-	m_framesSinceLastUpdate(0)
+	: m_callBack(callBack), m_option(option), m_alive(true), m_needUpdate(false), m_idx(0), m_framesSinceLastUpdate(0)
 {
-	LogDebug("RegContinousInfoTestImp created with leastUpdateThre={}, maxUpdateThre={}",
-		m_option.leastUpdateThre, m_option.maxUpdateThre);
 }
 
 RegContinousInfoTestImp::~RegContinousInfoTestImp()
@@ -65,12 +51,8 @@ int RegContinousInfoTestImp::init_frames(
 	const std::vector<int>& correspondingIds,
 	CallBackEx initCB)
 {
-	if (datas.size() != correspondingIds.size())
-		return (int)RetVal_FATAL_ERROR;
-
 	std::lock_guard<std::mutex> lock(m_mtx);
 
-	// ä¿å­˜å¸§æ•°æ?
 	m_imgs.clear();
 	m_correspondings.clear();
 	m_frameInfos.clear();
@@ -79,11 +61,9 @@ int RegContinousInfoTestImp::init_frames(
 	{
 		if (datas[i])
 		{
-			// åˆ›å»ºå¸§çš„æ‹·è´
 			m_imgs.push_back(std::shared_ptr<RangeImage>(new RangeImage(*datas[i])));
 			m_correspondings.push_back(correspondingIds[i]);
 
-			// åˆ›å»ºFrameInfoï¼Œrtä¸ºå•ä½çŸ©é˜?
 			FrameInfo_t info;
 			info.isDel = false;
 			info.needKeep = true;
@@ -98,7 +78,7 @@ int RegContinousInfoTestImp::init_frames(
 
 	m_idx = static_cast<int>(datas.size());
 
-	// è°ƒç”¨åˆå§‹åŒ–å›è°?
+	// è°ƒç”¨åˆå§‹åŒ–å›?
 	if (initCB)
 	{
 		simulate_processing_delay();
@@ -125,69 +105,77 @@ RetVal RegContinousInfoTestImp::add_frame(
 	const RangeImage* data,
 	int correspondingId)
 {
-	std::lock_guard<std::mutex> lock(m_mtx);
+	CallBackEx cbToCall = nullptr;
+	CallBackInfo cbInfo;
 
-	LogDebug("RegContinousInfoTestImp::add_frame called: data={}, m_idx={}, m_framesSinceLastUpdate={}",
-		data ? "valid" : "null", m_idx, m_framesSinceLastUpdate);
-
-	if (data)
 	{
-		// ä¿å­˜å¸§æ•°æ?
-		m_imgs.push_back(std::shared_ptr<RangeImage>(new RangeImage(*data)));
-		m_correspondings.push_back(correspondingId);
+		std::lock_guard<std::mutex> lock(m_mtx);
 
-		// åˆ›å»ºFrameInfoï¼Œä½¿ç”¨å¤–éƒ¨å§¿æ€?
-		FrameInfo_t info;
-		info.isDel = false;
-		info.needKeep = true;
-		info.isKey = false;
-		info.isNormal = true;
-		info.unDealed = false;
-		info.dstKeyFrameid = 0;
-		info.rt = data->get_rigidMatrix();
-		m_frameInfos.push_back(info);
-	}
-	else
-	{
-		// ç©ºæ•°æ®è¡¨ç¤ºåˆ é™¤ï¼Œä½†æµ‹è¯•å®ç°ä¸­æˆ‘ä»¬ä»ç„¶æ·»åŠ ä¸€ä¸ªæ ‡è®?
-		m_imgs.push_back(nullptr);
-		m_correspondings.push_back(correspondingId);
+		LogDebug("RegContinousInfoTestImp::add_frame called: data={}, m_idx={}, m_framesSinceLastUpdate={}",
+			data ? "valid" : "null", m_idx, m_framesSinceLastUpdate);
 
-		FrameInfo_t info;
-		info.isDel = true;
-		info.needKeep = false;
-		info.isKey = false;
-		info.isNormal = false;
-		info.unDealed = false;
-		info.dstKeyFrameid = -1;
-		info.rt = RigidMatrix();
-		m_frameInfos.push_back(info);
-	}
+		if (data)
+		{
+			// ä¿å­˜å¸§æ•°?
+			m_imgs.push_back(std::shared_ptr<RangeImage>(new RangeImage(*data)));
+			m_correspondings.push_back(correspondingId);
 
-	m_idx++;
+			// åˆ›å»ºFrameInfoï¼Œä½¿ç”¨å¤–éƒ¨å§¿?
+			FrameInfo_t info;
+			info.isDel = false;
+			info.needKeep = true;
+			info.isKey = false;
+			info.isNormal = true;
+			info.unDealed = false;
+			info.dstKeyFrameid = 0;
+			info.rt = data->get_rigidMatrix();
+			m_frameInfos.push_back(info);
+		}
+		else
+		{
+			// ç©ºæ•°æ®è¡¨ç¤ºåˆ é™¤ï¼Œä½†æµ‹è¯•å®ç°ä¸­æˆ‘ä»¬ä»ç„¶æ·»åŠ ä¸€ä¸ªæ ‡?
+			m_imgs.push_back(nullptr);
+			m_correspondings.push_back(correspondingId);
 
-	// ´¥·¢Âß¼­: Ö»¶ÔÓĞĞ§Ö¡¼ÆÊı
-	if (data) {
-		m_framesSinceLastUpdate++;
+			FrameInfo_t info;
+			info.isDel = true;
+			info.needKeep = false;
+			info.isKey = false;
+			info.isNormal = false;
+			info.unDealed = false;
+			info.dstKeyFrameid = -1;
+			info.rt = RigidMatrix();
+			m_frameInfos.push_back(info);
+		}
 
-		// ¼ì²éÊÇ·ñĞèÒª´¥·¢È«¾ÖÓÅ»¯
-		if (should_trigger_optimization()) {
-			std::lock_guard<std::mutex> updateLock(m_updateMtx);
-			m_needUpdate = true;
+		m_idx++;
 
-			LogInfo("Triggered global optimization: totalFrames={}, validFramesSinceLastUpdate={}",
-				m_idx, m_framesSinceLastUpdate);
+		// ß¼: Ö»Ğ§Ö¡
+		if (data) {
+			m_framesSinceLastUpdate++;
+
+			// Ç·ÒªÈ«Å»
+			if (should_trigger_optimization()) {
+				std::lock_guard<std::mutex> updateLock(m_updateMtx);
+				m_needUpdate = true;
+
+				LogInfo("Triggered global optimization: totalFrames={}, validFramesSinceLastUpdate={}",
+					m_idx, m_framesSinceLastUpdate);
+			}
+		}
+
+		if (m_callBack) {
+			cbToCall = m_callBack;
+			cbInfo.frameInfo = m_frameInfos;
+			cbInfo.keyFrameGroup.clear();
 		}
 	}
 
-	// è§¦å‘å›è°ƒ
-	if (m_callBack)
+	// è§¦å‘å›è°ƒ (Lock released)
+	if (cbToCall)
 	{
 		simulate_processing_delay();
-		CallBackInfo cbInfo;
-		cbInfo.frameInfo = m_frameInfos;
-		cbInfo.keyFrameGroup.clear();
-		m_callBack(cbInfo);
+		cbToCall(cbInfo);
 	}
 
 	return RetVal_OK;
@@ -200,67 +188,75 @@ RetVal RegContinousInfoTestImp::add_frames(
 	if (datas.size() != correspondingIds.size())
 		return RetVal_FATAL_ERROR;
 
-	std::lock_guard<std::mutex> lock(m_mtx);
+	CallBackEx cbToCall = nullptr;
+	CallBackInfo cbInfo;
 
-	int validFramesAdded = 0;  // Í³¼Æ±¾Åú´ÎÓĞĞ§Ö¡Êı
-
-	for (size_t i = 0; i < datas.size(); ++i)
 	{
-		if (datas[i])
-		{
-			m_imgs.push_back(std::shared_ptr<RangeImage>(new RangeImage(*datas[i])));
-			m_correspondings.push_back(correspondingIds[i]);
+		std::lock_guard<std::mutex> lock(m_mtx);
 
-			FrameInfo_t info;
-			info.isDel = false;
-			info.needKeep = true;
-			info.isKey = false;
-			info.isNormal = true;
-			info.unDealed = false;
-			info.dstKeyFrameid = 0;
-			info.rt = datas[i]->get_rigidMatrix();
-			m_frameInfos.push_back(info);
-		}
-		else
-		{
-			m_imgs.push_back(nullptr);
-			m_correspondings.push_back(correspondingIds[i]);
+		int validFramesAdded = 0;  // Í³Æ±Ğ§Ö¡
 
-			FrameInfo_t info;
-			info.isDel = true;
-			info.needKeep = false;
-			info.isKey = false;
-			info.isNormal = false;
-			info.unDealed = false;
-			info.dstKeyFrameid = -1;
-			info.rt = RigidMatrix();
-			m_frameInfos.push_back(info);
+		for (size_t i = 0; i < datas.size(); ++i)
+		{
+			if (datas[i])
+			{
+				m_imgs.push_back(std::shared_ptr<RangeImage>(new RangeImage(*datas[i])));
+				m_correspondings.push_back(correspondingIds[i]);
+
+				FrameInfo_t info;
+				info.isDel = false;
+				info.needKeep = true;
+				info.isKey = false;
+				info.isNormal = true;
+				info.unDealed = false;
+				info.dstKeyFrameid = 0;
+				info.rt = datas[i]->get_rigidMatrix();
+				m_frameInfos.push_back(info);
+			}
+			else
+			{
+				m_imgs.push_back(nullptr);
+				m_correspondings.push_back(correspondingIds[i]);
+
+				FrameInfo_t info;
+				info.isDel = true;
+				info.needKeep = false;
+				info.isKey = false;
+				info.isNormal = false;
+				info.unDealed = false;
+				info.dstKeyFrameid = -1;
+				info.rt = RigidMatrix();
+				m_frameInfos.push_back(info);
+			}
+			m_idx++;
 		}
-		m_idx++;
+
+		// ß¼: Ö¡
+		if (validFramesAdded > 0) {
+			m_framesSinceLastUpdate += validFramesAdded;
+
+			// Ç·ÒªÈ«Å»
+			if (should_trigger_optimization()) {
+				std::lock_guard<std::mutex> updateLock(m_updateMtx);
+				m_needUpdate = true;
+
+				LogInfo("Triggered global optimization: totalFrames={}, validFramesSinceLastUpdate={}, batchSize={}",
+					m_idx, m_framesSinceLastUpdate, validFramesAdded);
+			}
+		}
+
+		if (m_callBack) {
+			cbToCall = m_callBack;
+			cbInfo.frameInfo = m_frameInfos;
+			cbInfo.keyFrameGroup.clear();
+		}
 	}
 
-	// ´¥·¢Âß¼­: ÅúÁ¿Ìí¼ÓÖ¡ºó¼ì²é
-	if (validFramesAdded > 0) {
-		m_framesSinceLastUpdate += validFramesAdded;
-
-		// ¼ì²éÊÇ·ñĞèÒª´¥·¢È«¾ÖÓÅ»¯
-		if (should_trigger_optimization()) {
-			std::lock_guard<std::mutex> updateLock(m_updateMtx);
-			m_needUpdate = true;
-
-			LogInfo("Triggered global optimization: totalFrames={}, validFramesSinceLastUpdate={}, batchSize={}",
-				m_idx, m_framesSinceLastUpdate, validFramesAdded);
-		}
-	}
-
-	// è§¦å‘å›è°ƒ
-	if (m_callBack)
+	// è§¦å‘å›è°ƒ (Lock released)
+	if (cbToCall)
 	{
 		simulate_processing_delay();
-		CallBackInfo cbInfo;
-		cbInfo.frameInfo = m_frameInfos;
-		cbInfo.keyFrameGroup.clear();
-		m_callBack(cbInfo);
+		cbToCall(cbInfo);
 	}
 
 	return RetVal_OK;
@@ -270,34 +266,42 @@ RetVal RegContinousInfoTestImp::update_frame(
 	int frameId,
 	const RangeImage* data)
 {
-	std::lock_guard<std::mutex> lock(m_mtx);
+	CallBackEx cbToCall = nullptr;
+	CallBackInfo cbInfo;
 
-	if (frameId < 0 || frameId >= static_cast<int>(m_imgs.size()))
-		return RetVal_FATAL_ERROR;
-
-	if (data)
 	{
-		// æ›´æ–°å¸§æ•°æ?
-		m_imgs[frameId] = std::shared_ptr<RangeImage>(new RangeImage(*data));
-		m_frameInfos[frameId].isDel = false;
-		m_frameInfos[frameId].rt = data->get_rigidMatrix();
-	}
-	else
-	{
-		// åˆ é™¤å¸?
-		m_imgs[frameId] = nullptr;
-		m_frameInfos[frameId].isDel = true;
-		m_frameInfos[frameId].rt = RigidMatrix();
+		std::lock_guard<std::mutex> lock(m_mtx);
+
+		if (frameId < 0 || frameId >= static_cast<int>(m_imgs.size()))
+			return RetVal_FATAL_ERROR;
+
+		if (data)
+		{
+			// æ›´æ–°å¸§æ•°?
+			m_imgs[frameId] = std::shared_ptr<RangeImage>(new RangeImage(*data));
+			m_frameInfos[frameId].isDel = false;
+			m_frameInfos[frameId].rt = data->get_rigidMatrix();
+		}
+		else
+		{
+			// åˆ é™¤?
+			m_imgs[frameId] = nullptr;
+			m_frameInfos[frameId].isDel = true;
+			m_frameInfos[frameId].rt = RigidMatrix();
+		}
+
+		if (m_callBack) {
+			cbToCall = m_callBack;
+			cbInfo.frameInfo = m_frameInfos;
+			cbInfo.keyFrameGroup.clear();
+		}
 	}
 
-	// è§¦å‘å›è°ƒ
-	if (m_callBack)
+	// è§¦å‘å›è°ƒ (Lock released)
+	if (cbToCall)
 	{
 		simulate_processing_delay();
-		CallBackInfo cbInfo;
-		cbInfo.frameInfo = m_frameInfos;
-		cbInfo.keyFrameGroup.clear();
-		m_callBack(cbInfo);
+		cbToCall(cbInfo);
 	}
 
 	return RetVal_OK;
@@ -317,7 +321,7 @@ void RegContinousInfoTestImp::done_update(const std::vector<RigidMatrix>& rts, c
 
 	LogInfo("Global optimization done_update called. Updated frames: {}", rts.size());
 
-	// Ó¦ÓÃÓÅ»¯½á¹û
+	// Ó¦Å»
 	if (rts.size() == m_frameInfos.size()) {
 		for (size_t i = 0; i < rts.size(); ++i) {
 			m_frameInfos[i].rt = rts[i];
@@ -330,10 +334,10 @@ void RegContinousInfoTestImp::done_update(const std::vector<RigidMatrix>& rts, c
 			rts.size(), m_frameInfos.size());
 	}
 
-	// ÖØÖÃ´¥·¢¼ÆÊıÆ÷
+	// Ã´
 	reset_trigger_counter();
 
-	// ÖØÖÃ¸üĞÂ±êÖ¾
+	// Ã¸Â±Ö¾
 	{
 		std::lock_guard<std::mutex> updateLock(m_updateMtx);
 		m_needUpdate = false;
@@ -388,22 +392,22 @@ bool RegContinousInfoTestImp::get_interal_frames(
 	return true;
 }
 
-// ĞÂÔö·½·¨: ÅĞ¶ÏÊÇ·ñ´¥·¢ÓÅ»¯
+// : Ğ¶Ç·ñ´¥·Å»
 bool RegContinousInfoTestImp::should_trigger_optimization()
 {
 	LogDebug("should_trigger_optimization: m_framesSinceLastUpdate={}, m_idx={}, leastUpdateThre={}, maxUpdateThre={}",
 		m_framesSinceLastUpdate, m_idx, m_option.leastUpdateThre, m_option.maxUpdateThre);
 
-	// µ±Ç°ÊµÏÖ: ½ö»ùÓÚÖ¡Êı´¥·¢
+	// Ç°Êµ: Ö¡
 
-	// Ìõ¼ş1: ´ïµ½×îĞ¡´¥·¢¼ä¸ô
+	// 1: ïµ½Ğ¡
 	if (m_framesSinceLastUpdate >= static_cast<int>(m_option.leastUpdateThre)) {
 		LogDebug("Trigger condition met: framesSinceLastUpdate({}) >= leastUpdateThre({})",
 			m_framesSinceLastUpdate, m_option.leastUpdateThre);
 		return true;
 	}
 
-	// Ìõ¼ş2: ³¬¹ıÇ¿ÖÆ´¥·¢ãĞÖµ
+	// 2: Ç¿Æ´Öµ
 	if (m_idx >= static_cast<int>(m_option.maxUpdateThre)) {
 		LogWarn("Force trigger: totalFrames({}) >= maxUpdateThre({})",
 			m_idx, m_option.maxUpdateThre);
@@ -413,12 +417,12 @@ bool RegContinousInfoTestImp::should_trigger_optimization()
 	return false;
 }
 
-// ĞÂÔö·½·¨: ÖØÖÃ´¥·¢¼ÆÊıÆ÷
+// : Ã´
 void RegContinousInfoTestImp::reset_trigger_counter()
 {
 	LogDebug("Resetting trigger counter: framesSinceLastUpdate was {}",
 		m_framesSinceLastUpdate);
 
 	m_framesSinceLastUpdate = 0;
-	// ×¢Òâ: m_idx ²»ÖØÖÃ,ËüÊÇÀÛ¼ÆµÄ×ÜÖ¡Ë÷Òı
+	// ×¢: m_idx ,Û¼ÆµÖ¡
 }

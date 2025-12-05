@@ -1,6 +1,7 @@
 ﻿#include "RealtimeRegistWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "Eigen/Core"
+#include <exception>
 
 static Eigen::Vector3f get_genter_of_gravity(const std::vector<Eigen::Vector3f>& vCoords)
 {
@@ -45,40 +46,53 @@ void RealtimeRegistWorker::mark_as_destroying()
 	_isDestroying.store(true, std::memory_order_release);
 }
 
+void RealtimeRegistWorker::cleanup_fast_reg()
+{
+	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+	if (_fastReg) _fastReg = nullptr;
+}
+
 void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
 	std::vector<bool> needPersists)
 {
-	LogDebug("Entering realtime_regist_callBack");
-	// 检查是否正在析构，如果是则直接返回
-	if (_isDestroying.load(std::memory_order_acquire))
-	{
-		return;
-	}
-
-	auto realTimeReg = _realTimeReg;
-	if (realTimeReg != nullptr)
-	{
-		std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-
-		// 二次检查：获取锁后再次验证
+	try {
+		// 检查是否正在析构，如果是则直接返回
 		if (_isDestroying.load(std::memory_order_acquire))
 		{
 			return;
 		}
 
-		bool needUpdate = realTimeReg->need_update();
-		if (needUpdate)
+		auto realTimeReg = _realTimeReg;
+		if (realTimeReg != nullptr)
 		{
-			_deltaRTs_new = deltaRts;
-			create_fast_regist_object();
-			bool updated = _parentPtr->get_poseFusionWorker_handle()->fusion_scan_backField_waitSwitch();
-			if (updated)
+			std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+
+			// 二次检查：获取锁后再次验证
+			if (_isDestroying.load(std::memory_order_acquire))
 			{
-				_deltaRTs = _deltaRTs_new;
-				realTimeReg->done_update(deltaRts, needPersists);
+				return;
 			}
-			delete_fast_regist_object();
+
+			bool needUpdate = realTimeReg->need_update();
+			if (needUpdate)
+			{
+				_deltaRTs_new = deltaRts;
+				create_fast_regist_object();
+				bool updated = _parentPtr->get_poseFusionWorker_handle()->fusion_scan_backField_waitSwitch();
+				if (updated)
+				{
+					_deltaRTs = _deltaRTs_new;
+					realTimeReg->done_update(deltaRts, needPersists);
+				}
+				// delete_fast_regist_object(); // 移至 PoseFusionWorker::switch_scan_back_field 中调用
+			}
 		}
+	}
+	catch (const std::exception& e) {
+		LogError("Exception in realTime_regist_callBack: {}", e.what());
+	}
+	catch (...) {
+		LogError("Unknown exception in realTime_regist_callBack");
 	}
 }
 
@@ -177,14 +191,16 @@ const std::vector<RigidMatrix>& RealtimeRegistWorker::get_last_deltaRts(bool isT
 	return _deltaRTs;
 }
 
-const std::vector<RigidMatrix>& RealtimeRegistWorker::get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs)
+std::vector<RigidMatrix> RealtimeRegistWorker::get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs)
 {
+	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
 	fast_regist_new_frames(allRgImgs);
 	return _deltaRTs_new;
 }
 
-const std::vector<RigidMatrix>& RealtimeRegistWorker::get_current_deltaRts()
+std::vector<RigidMatrix> RealtimeRegistWorker::get_current_deltaRts()
 {
+	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
 	return _deltaRTs_new;
 }
 

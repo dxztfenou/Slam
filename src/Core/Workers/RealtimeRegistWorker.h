@@ -24,14 +24,17 @@ public:
 	//获取上一轮优化后优化池中单帧的RT
 	const std::vector<RigidMatrix>& get_last_deltaRts(bool isToLock = false);
 	///最新优化返回RT，包括快速注册
-	const std::vector<RigidMatrix>& get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs);
-	const std::vector<RigidMatrix>& get_current_deltaRts();
+	std::vector<RigidMatrix> get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs);
+	std::vector<RigidMatrix> get_current_deltaRts();
 
 	//更新优化池的RangeImage
 	bool updata_frame_data(int idx, const RangeImage& rgImage);
 
 	// 标记对象正在析构，用于阻止新的回调操作
 	void mark_as_destroying();
+
+	// 清理快速注册对象
+	void cleanup_fast_reg();
 
 private:
 	//优化池的实时callback，这里的设置是在m_reg通知需要update的时候 去进行后场融合

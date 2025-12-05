@@ -219,9 +219,9 @@ void FusionTrackWorker::success_fusion_callBack(ptrScanData buildFusionData)
 	bool thisIsNeed = fusionData->_isNeed;
 
 	//等待上一帧添加完成
-	while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	}
+	// while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
+	// 	std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	// }
 
 	ReturnDataFusionTeeth* returnDataFusion = dynamic_cast<ReturnDataFusionTeeth*>(buildFusionData->get_fusion_return_data());
 
@@ -277,7 +277,7 @@ bool FusionTrackWorker::check_lockArea_exist()
 	// pfusiontrack pFusionTrackHandle = _parentPtr->get_fusiontrack_handle();
 	// if (pFusionTrackHandle == nullptr)
 	// {
-		// return false;
+	// 	return false;
 	// }
 	// is_lock_volume_teeth(pFusionTrackHandle, _isExistLock);
 	// return _isExistLock;
@@ -395,7 +395,7 @@ bool FusionTrackWorker::get_scan_mesh(void*, std::vector<float>& pointsWeight, b
 	// bool ret = get_scan_mesh_from_field(scanMesh, pointsWeight, isDelIsland);
 	// if (scanMesh.get_vn() == 0 && scanMesh.get_fn() == 0)
 	// {
-		//没有网格
+	// 	//没有网格
 	// }
 	// return ret;
 // }
@@ -440,15 +440,15 @@ void FusionTrackWorker::set_whether_delete_island(bool isDelIsland)
 	// pfusiontrack pFusionTrackHandle = _parentPtr->get_fusiontrack_handle();
 	// if (pFusionTrackHandle == nullptr)
 	// {
-		// cout << "Get the fusion handle failed!!" << endl;
-		// return false;
+	// 	cout << "Get the fusion handle failed!!" << endl;
+	// 	return false;
 	// }
 	// int validFaceNum;
 	// int validVertexNum;
 	// vector<int> aiFlag;
 	// int numThreshold = _parentPtr->get_deleteIsLandParam().showDataDeleteIslandNumTH;
 	// get_mesh_from_volume_teeth(pFusionTrackHandle, isDelIsland, numThreshold,
-		// scanMesh, pointsWeight, validVertexNum, validFaceNum, aiFlag);
+	// 	scanMesh, pointsWeight, validVertexNum, validFaceNum, aiFlag);
 
 	// scanMesh.resize_fn(validFaceNum);
 	// scanMesh.resize_vn(validVertexNum);

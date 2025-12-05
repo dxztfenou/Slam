@@ -164,49 +164,50 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 		std::vector<int>* vertexAIFlag = nullptr;
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
 			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+		
+		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
+		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
+		
 		_mtxForGetMesh.unlock();
-		_switchSemaphore.post();
+		// _switchSemaphore.post();
 	}
 	_mtxForUpdata.unlock();
 
-	//等待网格获取完成
-	//这里调用get_mesh_after_switch_volume后，fusion_scan_backField_waitSwitch 在调用get_mesh_after_switch_volume导致崩溃
-	/*_mtxForGetMesh.lock();
-	//获取切换完场后的网格
-	int validFaceNum = 0;
-	int validVertexNum = 0;
-	vector<float>*pointWeight = nullptr;
-	mastercontrol::AdtMesh *scanMesh = nullptr;
-	vector<int>* vertexAIFlag;
-	get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-		scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
-	_mtxForGetMesh.unlock();*/
 	return true;
 }
 
 bool PoseFusionWorker::switch_fields()
 {
+	std::lock_guard<std::recursive_mutex> lock(_mtxForUpdata);
 	//新拼接逻辑下，switchFields与addFrameToGroup在不同线程调用，可能导致此时frameNumInBuffer不等于实际switch时需要传入的帧数，
 	//在switchScanBackField中根据实际的Fast的帧数进行Switch;
 	int frameNumInBuffer = add_frames_from_buffer();
 
 	switch_scan_back_field(frameNumInBuffer);
 
+	_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
+	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
+
 	//通知优化线程完成前后场切换
-	_switchSemaphore.post();
+	// _switchSemaphore.post();
 	return true;
 }
 
 int PoseFusionWorker::add_frames_from_buffer()
 {
-	std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
+	std::vector<AddFrameData> tempBuffer;
+	{
+		std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
+		tempBuffer.swap(_newAddFrameBuffer);
+	}
+
 	int addFramesCount = 0;
 
 	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
 	LogDebug("PoseFusionWorker::add_frames_from_buffer called: pRealReg={}, buffer_size={}",
-		pRealReg ? "valid" : "null", _newAddFrameBuffer.size());
+		pRealReg ? "valid" : "null", tempBuffer.size());
 
-	for (auto& frameData : _newAddFrameBuffer)
+	for (auto& frameData : tempBuffer)
 	{
 		if (!frameData.currentFrame)
 			continue;
@@ -227,7 +228,7 @@ int PoseFusionWorker::add_frames_from_buffer()
 			_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose);
 		}
 	}
-	_newAddFrameBuffer.clear();
+	// _newAddFrameBuffer.clear();
 	return addFramesCount;
 }
 
@@ -248,20 +249,37 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 
 bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 {
-	fastReg_and_deleteNoise(newFrameNum, -1);
-	std::vector<RangeImage*> newRangeImages;
-	std::vector<PointImage*> newRangeImages_dummy;  // Todo:Luo
-	std::vector<RigidMatrix> deltaRTs;
-	get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs);
+	// 这里执行真正的后场融合和切换逻辑，由 FusionTrackWorker 线程调用（此时 fusion 已暂停）
+	
+	// 1. 准备数据
+	//降低前场融合的并行核数
+	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
+	int parallelNum = 3;
+	int frameNum = -1; // 全局优化，使用所有帧
+	
+	fastReg_and_deleteNoise(frameNum, parallelNum);
 
-	int validFaceNum = 0;
-	int validVertexNum = 0;
-	std::vector<float>* pointWeight = nullptr;
-	int timeCost = 0;
+	std::vector<RangeImage*> allPointImages;
+	std::vector<PointImage*> allPointImages_dummy;  //Luo:Todo
+	std::vector<RigidMatrix> DeltaRTs;
+	get_frame_and_rt(-1, allPointImages, DeltaRTs);
+
+	// 2. 重建后场 volume (ini_volume_and_fusion_all_frame_teeth)
+	int time = 0;
+	if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_dummy, DeltaRTs, parallelNum, time))
+	{
+		return false;
+	}
+
+	// 3. 切换 volume
+	std::vector<RangeImage*> newRangeImages;
+	std::vector<PointImage*> newRangeImages_dummy;
+	std::vector<RigidMatrix> deltaRTs_dummy;
+	// get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs); // 不需要了，因为我们做了全量更新
+
 	int ret = switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(),
-		newRangeImages_dummy, deltaRTs, 8);
-	/*if (RetVal_OK != switch_front_behind_volume_parallel_teeth(_parentPtr->get_fusiontrack_handle(),
-		newPointImages, newRTs, 8, scanMesh, pointWeight, validVertexNum, validFaceNum, timeCost))*/
+		newRangeImages_dummy, deltaRTs_dummy, 8);
+
 	if (ret != 0)
 	{
 		return false;
@@ -269,8 +287,14 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 
 	_parentPtr->get_fusionTrackWorker_handle()->enable_reSynchDeltaInfo();
 
+	// 清理快速注册对象 (防止 race condition)
+	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		pRealReg->cleanup_fast_reg();
+	}
+
 	_needSwitch = false;
-	LogInfo("Switched scan back field. New frame number: {}", newFrameNum);
+	LogInfo("Switched scan back field. Full update done.");
 	return true;
 }
 
@@ -279,66 +303,9 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 	_mtxForUpdata.lock();
 	if (_enableBackFieldFusion && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
-		//防止在后场融合期间前场删除杂数据，导致前后场切换后数据不一致
-		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(false);
-
-		//降低前场融合的并行核数
-		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
-		//int parallelNum = omp_get_max_threads() > 10 ? 4 : 3;
-		int parallelNum = 3;
-		int frameNum = -1;
-		fastReg_and_deleteNoise(frameNum, parallelNum);
-
-		std::vector<RangeImage*> allPointImages;
-		std::vector<PointImage*> allPointImages_dummy;  //Luo:Todo
-		std::vector<RigidMatrix> DeltaRTs;
-		get_frame_and_rt(-1, allPointImages, DeltaRTs);
-
-		int time = 0;
-		if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_dummy, DeltaRTs, parallelNum, time))
-		{
-			_mtxForUpdata.unlock();
-			return false;
-		}
-		int frameNumInBuffer = get_frame_number_in_buffer();
-		while (frameNumInBuffer > 10) //如果当前核数大于10帧，只进行后场融合。小于10帧时才进行切换
-		{
-			int newAddedNum = add_frames_from_buffer();
-			fastReg_and_deleteNoise(newAddedNum, parallelNum);
-
-			//获取新扫的数据
-			std::vector<RangeImage*> newRangeImages;
-			std::vector<PointImage*> newRangeImages_dummy;  //Luo:Todo
-			std::vector<RigidMatrix> newDeltaRTs;
-			get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
-
-			if (0 != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), newRangeImages_dummy, newDeltaRTs, parallelNum, time))
-			{
-				_mtxForUpdata.unlock();
-				return false;
-			}
-			frameNumInBuffer = get_frame_number_in_buffer();
-		}
+		// 仅仅设置标志位，立即返回。繁重的重建工作移交到 switch_fields (FusionTrackWorker 线程)
 		_needSwitch = true;
 		_mtxForUpdata.unlock();
-
-		_switchSemaphore.wait();//等待完成前后场切换
-
-		_mtxForGetMesh.lock();
-		//获取切换完场后的网格
-		int validFaceNum = 0;
-		int validVertexNum = 0;
-		std::vector<float>* pointWeight = nullptr;
-		mastercontrol::AdtMesh* scanMesh = nullptr;
-		std::vector<int>* vertexAIFlag = nullptr;
-		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
-
-		//goto 更新fusion线程中的整体点云
-
-		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
-		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
-		_mtxForGetMesh.unlock();
 		return true;
 	}
 	else

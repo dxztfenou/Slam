@@ -73,7 +73,7 @@ private:
 	std::vector<AddFrameData> _newAddFrameBuffer;
 	std::mutex _mtxForFrameBuffer;//locker for _newAddFrameBuffer
 
-	std::mutex _mtxForUpdata;//  增量网格的读写锁
+	std::recursive_mutex _mtxForUpdata;//  增量网格的读写锁
 
 	volatile bool _enableBackFieldFusion;
 	volatile bool _needSwitch;
