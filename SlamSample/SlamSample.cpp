@@ -100,27 +100,27 @@ bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10)
 			switch (logLevel) {
 			case LogLevel::Trace:
 				logger->set_level(spdlog::level::trace);
-				std::cout << "Log level set to: TRACE" << std::endl;
+				LogInfo("Log level set to: TRACE");
 				break;
 			case LogLevel::Debug:
 				logger->set_level(spdlog::level::debug);
-				std::cout << "Log level set to: DEBUG" << std::endl;
+				LogInfo("Log level set to: DEBUG");
 				break;
 			case LogLevel::Info:
 				logger->set_level(spdlog::level::info);
-				std::cout << "Log level set to: INFO" << std::endl;
+				LogInfo("Log level set to: INFO");
 				break;
 			case LogLevel::Warning:
 				logger->set_level(spdlog::level::warn);
-				std::cout << "Log level set to: WARNING" << std::endl;
+				LogInfo("Log level set to: WARNING");
 				break;
 			case LogLevel::Error:
 				logger->set_level(spdlog::level::err);
-				std::cout << "Log level set to: ERROR" << std::endl;
+				LogInfo("Log level set to: ERROR");
 				break;
 			case LogLevel::Critical:
 				logger->set_level(spdlog::level::critical);
-				std::cout << "Log level set to: CRITICAL" << std::endl;
+				LogInfo("Log level set to: CRITICAL");
 				break;
 			default:
 				logger->set_level(spdlog::level::info);
@@ -128,7 +128,7 @@ bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10)
 			}
 		}
 
-		std::cout << "Log initialized at: " << log_dir.string() << std::endl;
+		LogInfo("Log initialized at: {}", log_dir.string());
 		return true;
 	}
 	catch (const std::exception& e) {
@@ -204,7 +204,7 @@ int main(int argc, char* argv[])
 	// 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）
 	SlamInterface slam;
 	if (!slam.Init(jsonConfig, true)) {
-		std::cerr << "Failed to init SlamInterface." << std::endl;
+		LogError("Failed to init SlamInterface.");
 		return -1;
 	}
 	// 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
@@ -216,14 +216,14 @@ int main(int argc, char* argv[])
 
 	// 2. 启动SLAM系统
 	if (!slam.Start()) {
-		std::cerr << "Failed to start SlamInterface." << std::endl;
+		LogError("Failed to start SlamInterface.");
 		return -1;
 	}
 
 #ifdef _CONSOLE
 	// 可选：注册简单的回调函数
 	slam.SetTrackingStatusCallback([](bool tracking) {
-		std::cout << "[DefaultCallback] Tracking: " << (tracking ? "ON" : "OFF") << std::endl;
+		LogInfo("[DefaultCallback] Tracking: {}", (tracking ? "ON" : "OFF"));
 		});
 #endif // _CONSOLE
 
@@ -235,7 +235,7 @@ int main(int argc, char* argv[])
 		std::filesystem::path fileColor = folder / "2.png";
 
 		if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
-			std::cerr << "Skip frame " << i << ": missing files (" << fileDepth.string() << ", " << fileNorm.string() << ")" << std::endl;
+			LogError("Skip frame {}: missing files ({}, {})", i, fileDepth.string(), fileNorm.string());
 			continue;
 		}
 
@@ -244,7 +244,7 @@ int main(int argc, char* argv[])
 		cv::Mat imgColor = cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED);
 
 		if (imgDepth.empty() || imgNorm.empty()) {
-			std::cerr << "Skip frame " << i << ": failed to read EXR images." << std::endl;
+			LogError("Skip frame {}: failed to read EXR images.", i);
 			continue;
 		}
 
@@ -252,7 +252,7 @@ int main(int argc, char* argv[])
 		int id = i - startIdx;
 		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);
 
-		std::cout << "Fed frame id=" << id << std::endl;
+		LogInfo("Fed frame id={}", id);
 	}
 
 	// 4. 停止SLAM系统（可选暂停）

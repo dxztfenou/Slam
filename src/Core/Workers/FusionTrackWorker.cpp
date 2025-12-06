@@ -40,6 +40,7 @@ void FusionTrackWorker::initialize()
 	_isLastFrameFeatureAlignSuccess = false;
 
 	_countConsecutiveTrackFail = 0;
+	_countFramesSubmitted = 0;
 }
 
 bool FusionTrackWorker::fusion_operator()
@@ -143,6 +144,7 @@ bool FusionTrackWorker::fusion_operator()
 
 		//设置好 fusion参数
 		//这里需要打开 fusionData->set_fusion_param();
+		_countFramesSubmitted++; //提交前计数
 		fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
 
 		_nextIsNeed = !_nextIsNeed;
@@ -166,8 +168,17 @@ bool FusionTrackWorker::check_fusionAlgo_Pause()
 		return true;
 	bool isPaused = false;
 	get_fusion_scan_state_teeth(_parentPtr->get_fusiontrack_handle(), isPaused);   //定义一下，或者先赋值也行
-	if (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk() || !isPaused)
+
+	// 双重检查：
+	// 1. 确保发给 TeethSLAM 的都收回来了 (解决死锁)
+	int totalProcessed = _fusionSuccessNum + _fusionFailedNum;
+	bool isAlgoEmpty = (_countFramesSubmitted == totalProcessed);
+
+	// 2. 确保 AddFrameWorker 手里的活也干完了 (保留原有逻辑)
+	bool isAFWorkerIdle = _parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk();
+	if (!isAFWorkerIdle || !isAlgoEmpty || !isPaused)
 		return false;
+
 	return true;
 }
 
