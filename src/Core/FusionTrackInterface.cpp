@@ -215,6 +215,16 @@ RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriDat
 	return static_cast<TeethSLAM*>(pFusionTrack)->delete_single_frame_through_distoIso(oneOriData, thisRt, disToIso, sampleRate);
 }
 
+RetVal delete_single_frame_point_teeth(void* pFusionTrack, RangeImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->delete_single_frame_through_distoIso(oneOriData, thisRt, disToIso, sampleRate);
+}
+
 void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, mastercontrol::MCChunkColorMeshCallBack cbFun)
 {
 	if (!pFusionTrack) {

@@ -66,3 +66,6 @@ RetVal ini_volume_and_fusion_all_frame_teeth(void* pFusionTrack, std::vector<Poi
 
 // PoseFusionWorker::delete_frames_parallel()
 RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate = 1);
+
+// PoseFusionWorker::delete_frames_parallel()  RangeImage overload
+RetVal delete_single_frame_point_teeth(void* pFusionTrack, RangeImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate = 1);

@@ -1079,11 +1079,8 @@ int RangeImage_convert_to_PointImage(const RangeImage& range, PointImage& point)
 	point.set_camPar(range.get_cameraInParam());
 	point.set_sampleX(range.point_sample_X());
 	point.set_sampleY(range.point_sample_Y());
-	// point.set_leftupcoor(range.get_leftUpCoor()); // RangeImage doesn't have get_leftUpCoor?
-	// Assuming default or calculating from offset
-	// RangeImage has _offsetX, _offsetY.
-	// PointImage leftUpCoor default is (-0.5, -0.5).
-	// Let's leave it as default or set if possible.
+	point.set_leftupcoor(Eigen::Vector2f(0.0f, 0.0f));//左上角坐标取值（0，0），不取默认值
+
 	point.ini(range.get_width(), range.get_height());
 
 	std::vector<Eigen::Vector3f> vCoords;

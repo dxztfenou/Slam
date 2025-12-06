@@ -722,6 +722,20 @@ RetVal TeethSLAM::delete_single_frame_through_distoIso(PointImage& oriData, cons
 	return RetVal_OK;
 }
 
+RetVal TeethSLAM::delete_single_frame_through_distoIso(RangeImage& oriData, const RigidMatrix& rtSet, const float disToIso, int sampleRate, bool isUseVolumeBehind)
+{
+	// 保持与 PointImage 版本一致的逻辑（目前为空）
+	int pointNum = oriData.get_vn();
+	if (pointNum <= 0)
+	{
+		return RetVal_ILLEGAL_INPUT;
+	}
+	// oriData.enable_vFlag(); // RangeImage 也有 enable_vFlag
+
+	// volumePointer volumePtr = isUseVolumeBehind ? _volumeBehind : _volumeFront;
+	return RetVal_OK;
+}
+
 void TeethSLAM::close_scan_range_mode()
 {
 	_isLocalRange = false;

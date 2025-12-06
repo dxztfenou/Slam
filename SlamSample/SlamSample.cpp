@@ -248,9 +248,6 @@ int main(int argc, char* argv[])
 			continue;
 		}
 
-		// 如果设备是否输出有彩色图像，可在此加载，但Slam算法并不依赖色彩信息。可以传递空的Mat。
-		//cv::Mat imgColor;
-
 		// 序列中的ID从0开始
 		int id = i - startIdx;
 		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);

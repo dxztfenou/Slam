@@ -164,10 +164,10 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 		std::vector<int>* vertexAIFlag = nullptr;
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
 			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
-		
+
 		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
 		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
-		
+
 		_mtxForGetMesh.unlock();
 		// _switchSemaphore.post();
 	}
@@ -243,6 +243,7 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 	frameData.currentFrame = returnDataBuild->get_PointImage_ptr();
 	frameData.currentPose = returnDataFusion->_currentFramRT;
 	frameData.fusionSuccess = isFusionSuccess;
+	frameData.scanData = buildFusionData;
 	_newAddFrameBuffer.push_back(frameData);
 	_mtxForFrameBuffer.unlock();
 }
@@ -250,13 +251,13 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 {
 	// 这里执行真正的后场融合和切换逻辑，由 FusionTrackWorker 线程调用（此时 fusion 已暂停）
-	
+
 	// 1. 准备数据
 	//降低前场融合的并行核数
 	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
 	int parallelNum = 3;
 	int frameNum = -1; // 全局优化，使用所有帧
-	
+
 	fastReg_and_deleteNoise(frameNum, parallelNum);
 
 	std::vector<RangeImage*> allPointImages;
@@ -412,10 +413,8 @@ bool PoseFusionWorker::delete_frames_parallel(std::vector<RangeImage*>& oriDataS
 #else
 	for (int idx = 0; idx < oriDataSet.size(); idx++) {
 		if (oriDataSet[idx]->get_vn() > 0) {
-			PointImage ptImg;
-			RangeImage_convert_to_PointImage(*oriDataSet[idx], ptImg);
-			if (delete_single_frame_point_teeth(_parentPtr->get_fusiontrack_handle(), ptImg, deltaRts[idx], disToIso) == 0) {
-				PointImage_convert_to_RangeImage(ptImg, *oriDataSet[idx]);
+			// 直接调用 RangeImage 重载版本，无需转换
+			if (delete_single_frame_point_teeth(_parentPtr->get_fusiontrack_handle(), *oriDataSet[idx], deltaRts[idx], disToIso) == 0) {
 				oriDataSet[idx]->squeeze(false);
 			}
 		}
