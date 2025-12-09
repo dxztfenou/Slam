@@ -18,6 +18,8 @@ public:
 	void set_successFlag(bool flag) { _isSuccess = flag; }
 	//判断上一帧是否Add完成
 	bool is_lastFrame_AddOk() { return _isLastAddOK; }
+	//判断buffer是否为空
+	bool is_buffer_empty();
 	//启动下一次AddFrame
 	void addNextFrame(ptrScanData buildFusionData);
 	//针对map当前帧失败，为了不导致卡住，强制修改这一帧标志位

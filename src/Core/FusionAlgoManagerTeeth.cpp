@@ -1,6 +1,7 @@
 ﻿#include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
 #include "RangeImage.h"
+#include "Log.h"
 #include <functional>
 #include <vector>
 #include <set>
@@ -136,6 +137,27 @@ bool FusionAlgoManagerTeeth::release()
 	return true;
 }
 
+bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
+{
+	if (!_addFrameWorker) return true;
+
+	auto start = std::chrono::steady_clock::now();
+	while (true) {
+		if (_addFrameWorker->is_buffer_empty()) {
+			return true;
+		}
+
+		if (timeout_ms >= 0) {
+			auto now = std::chrono::steady_clock::now();
+			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() > timeout_ms) {
+				return false;
+			}
+		}
+
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	}
+}
+
 void FusionAlgoManagerTeeth::fusion_start()
 {
 	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
@@ -269,32 +291,43 @@ void FusionAlgoManagerTeeth::restart_scan_i()
 
 void FusionAlgoManagerTeeth::stop_scan_i()
 {
+	LogInfo("FusionAlgoManagerTeeth::stop_scan_i called");
 	if (_poseFusionWorker || _fusionTrackWorker || _addFrameWorker ||
 		_fusionTrackThread || _addFrameThread) {
 		// 仅在有东西可停时再走后续逻辑
 		if (_poseFusionWorker) {
+			LogInfo("Calling pause_scan_i...");
 			pause_scan_i();
+			LogInfo("pause_scan_i returned");
 		}
 		if (_fusionTrackWorker) {
+			LogInfo("Calling _fusionTrackWorker->end_fusion(true)...");
 			_fusionTrackWorker->end_fusion(true);
+			LogInfo("_fusionTrackWorker->end_fusion(true) returned");
 		}
 		if (_addFrameWorker) {
+			LogInfo("Calling _addFrameWorker->set_stop(true)...");
 			_addFrameWorker->set_stop(true);
+			LogInfo("_addFrameWorker->set_stop(true) returned");
 		}
 	}
 
 	if (_fusionTrackThread)
 	{
+		LogInfo("Joining _fusionTrackThread...");
 		_fusionTrackThread->join();
 		delete _fusionTrackThread;
 		_fusionTrackThread = nullptr;
+		LogInfo("_fusionTrackThread joined");
 	}
 
 	if (_addFrameThread)
 	{
+		LogInfo("Joining _addFrameThread...");
 		_addFrameThread->join();
 		delete _addFrameThread;
 		_addFrameThread = nullptr;
+		LogInfo("_addFrameThread joined");
 	}
 
 	//线程已退出，读取一次最终数据避免并发
@@ -306,6 +339,7 @@ void FusionAlgoManagerTeeth::stop_scan_i()
 		delete _poseFusionWorker;
 		_poseFusionWorker = nullptr;
 	}
+	LogInfo("FusionAlgoManagerTeeth::stop_scan_i finished");
 }
 
 void FusionAlgoManagerTeeth::update_scanMesh_i(bool isDelIsland)

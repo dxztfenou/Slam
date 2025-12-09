@@ -196,7 +196,7 @@ int main(int argc, char* argv[])
 	}
 
 	// 0.3 初始化LOG组件，调试阶段的日志级别为Debug，正式发布建议改为Info
-	if (!InitializeLog(LogLevel::Debug)) {
+	if (!InitializeLog(LogLevel::Info)) {
 		std::cerr << "Failed to initialize log." << std::endl;
 		return -1;
 	}
@@ -256,6 +256,7 @@ int main(int argc, char* argv[])
 	}
 
 	// 4. 停止SLAM系统（可选暂停）
+	//slam.Finish(5000);
 	slam.Stop();
 
 	// 5. 获取输出

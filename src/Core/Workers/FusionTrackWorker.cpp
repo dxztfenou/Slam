@@ -5,6 +5,9 @@
 
 #include "FusionDataTeeth.h"
 #include "FusionTrackInterface.h"
+#include "Log.h"
+#include <cstdio>
+#include <chrono>
 
 FusionTrackWorker::FusionTrackWorker(void* parentPtr)
 {
@@ -52,16 +55,65 @@ bool FusionTrackWorker::fusion_operator()
 	initialize();
 	while (true) {
 		ptrScanData buildFusionData = _parentPtr->get_fusion_buffer()->get();
+		
 		if (_toStop) {
+			// [FIX] Phase 1: Drain pending frames (keep algorithm running)
+			auto drainStart = std::chrono::steady_clock::now();
+			while (true) {
+				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
+				int submitted = _countFramesSubmitted.load();
+				if (submitted == totalProcessed) {
+					break;
+				}
+				
+				// [FIX] Timeout to prevent infinite hang if a frame is lost
+				auto now = std::chrono::steady_clock::now();
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
+					LogWarn("FusionTrackWorker: Shutdown drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
+					_fusionFailedNum++; // Fake failure to balance counts
+					break;
+				}
+
+				// Ensure algorithm is running so callbacks can return
+				bool isPaused = false;
+				get_fusion_scan_state_teeth(_parentPtr->get_fusiontrack_handle(), isPaused);
+				if (isPaused) {
+					set_fusionAlgo_pause(false);
+				}
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+
+			// [FIX] Phase 2: Pause algorithm and wait for full idle
 			while (!check_fusionAlgo_Pause()) {
 				set_fusionAlgo_pause(true);
 				std::this_thread::sleep_for(std::chrono::milliseconds(5));
 			}
+			
 			_parentPtr->get_fail_callback()(buildFusionData);
-			break;
+			break; // Exit the main loop
 		}
 
 		if (!buildFusionData) {
+			// [FIX] Drain pending frames BEFORE pausing the algorithm
+			auto drainStart = std::chrono::steady_clock::now();
+			while (true) {
+				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
+				int submitted = _countFramesSubmitted.load();
+				if (submitted == totalProcessed) {
+					break;
+				}
+
+				// [FIX] Timeout to prevent infinite hang if a frame is lost
+				auto now = std::chrono::steady_clock::now();
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
+					LogWarn("FusionTrackWorker: Pause drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
+					_fusionFailedNum++;
+					break;
+				}
+
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+
 			bool ret = set_fusionAlgo_pause(true);
 			if (!ret) {
 				while (!ret) {
@@ -79,50 +131,71 @@ bool FusionTrackWorker::fusion_operator()
 		}
 
 		if (_isPaused) {
-			//如果送图进来，默认开始扫描
-			//_isPaused = false;
-			//set_fusionAlgo_pause(false);
-			//不打开注释，则一直暂停，指导手动开始。
+			if (_toStop) {
+				break;
+			}
 			_parentPtr->get_fail_callback()(buildFusionData);
 			continue;
 		}
 
 		ReturnDataRebuildTeeth* buildReturnData = dynamic_cast<ReturnDataRebuildTeeth*>(buildFusionData->get_rebuild_return_data());
+		if (!buildReturnData) {
+			_isPaused = true; 
+			continue;
+		}
 		PointImage* currentFrame = buildReturnData->get_PointImage_ptr();
 
 		if (!_scanStable) {
 			//检查拼接是否稳定，这期间的数据不会融入场中
-			RigidMatrix rt;
-			RetVal scanStable = check_track_is_stable_teeth(_parentPtr->get_fusiontrack_handle(), *currentFrame, rt);
-			if (scanStable == RetVal_OK) {
-				_scanStable = true;
-			}
-
-			//数据移交给业务端用于文件映射
-			FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
-			fusionData->set_isNeed(false);
-			_parentPtr->get_success_callback()(buildFusionData);
-			continue;
-		}
-
-		//当后台实时优化已经算出一组更准的全局位姿后，
-		//把“后台 TSDF 场”瞬间切换成“前台正在显示/继续融合的场”，消除漂移
-		//检查是否进行前后场切换工作
-		// ———————————————————应用全局位姿优化结果—————————————————————————//
-		if (_parentPtr->get_poseFusionWorker_handle()->check_need_switch() &&
-			_parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
-		{
-			//切换后场
-			bool ret = set_fusionAlgo_pause(true);  //暂停一下融合过程
-			if (ret)
 			{
 				while (!check_fusionAlgo_Pause())
-					//Sleep(5);
 					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				
 				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
+				
 				set_fusionAlgo_pause(false);
 			}
 		}
+
+		// [FIX] Check if PoseFusionWorker requested a switch
+        bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+        
+		if (need) {
+            // [FIX] Drain pending frames BEFORE pausing
+            // Otherwise, pausing might prevent the current frame from completing
+            auto drainStart = std::chrono::steady_clock::now();
+            while (true) {
+				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
+                int submitted = _countFramesSubmitted.load();
+				if (submitted == totalProcessed) {
+					break;
+				}
+                
+                // [FIX] Timeout to prevent infinite hang if a frame is lost
+                auto now = std::chrono::steady_clock::now();
+                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
+                    LogWarn("FusionTrackWorker: Switch drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
+                    _fusionFailedNum++; // Fake failure to balance counts
+                    break;
+                }
+                
+				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			}
+
+			bool ret = set_fusionAlgo_pause(true);
+
+			if (ret) {
+				while (!check_fusionAlgo_Pause())
+					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
+
+				set_fusionAlgo_pause(false);
+			} else {
+				LogWarn("FusionTrackWorker: Failed to pause for switch! Retrying next loop.");
+			}
+		}
+
 		// ———————————————————应用全局位姿优化结果—————————————————————————//
 
 		bool isRayCastDeleteNoise = false;
@@ -136,6 +209,7 @@ bool FusionTrackWorker::fusion_operator()
 
 		//这里正式开始fusion_and_track_parallel
 		_mtxFusion.lock();
+
 		if (_parentPtr->get_isScanPlant()) {
 			_nextIsNeed = true;
 		}
@@ -171,11 +245,13 @@ bool FusionTrackWorker::check_fusionAlgo_Pause()
 
 	// 双重检查：
 	// 1. 确保发给 TeethSLAM 的都收回来了 (解决死锁)
-	int totalProcessed = _fusionSuccessNum + _fusionFailedNum;
-	bool isAlgoEmpty = (_countFramesSubmitted == totalProcessed);
+	int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
+    // [FIX] Relax check to allow totalProcessed > submitted (in case of timeout recovery)
+	bool isAlgoEmpty = (_countFramesSubmitted.load() <= totalProcessed);
 
 	// 2. 确保 AddFrameWorker 手里的活也干完了 (保留原有逻辑)
 	bool isAFWorkerIdle = _parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk();
+
 	if (!isAFWorkerIdle || !isAlgoEmpty || !isPaused)
 		return false;
 
@@ -227,6 +303,13 @@ void FusionTrackWorker::success_fusion_callBack(ptrScanData buildFusionData)
 
 	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
 	++_fusionSuccessNum;
+
+	// [FIX] If stopping, do not try to push to AddFrameWorker (which might be full/stopped).
+	// Just increment the counter (done above) so the Drain Loop can finish.
+	if (_toStop) {
+		return;
+	}
+
 	bool thisIsNeed = fusionData->_isNeed;
 
 	//等待上一帧添加完成
@@ -247,6 +330,14 @@ void FusionTrackWorker::success_fusion_callBack(ptrScanData buildFusionData)
 void FusionTrackWorker::fail_fusion_callBack(ptrScanData buildFusionData)
 {
 	if (!buildFusionData) {
+		return;
+	}
+
+    // [FIX] Increment failed counter so totalProcessed is correct
+    ++_fusionFailedNum;
+
+	// [FIX] If stopping, do not try to push to AddFrameWorker
+	if (_toStop) {
 		return;
 	}
 
@@ -299,8 +390,6 @@ bool FusionTrackWorker::check_lockArea_exist()
 void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 	bool isSucccess)
 {
-	LogDebug("FusionTrackWorker::add_frame_after_fusion called. isSucccess={}", isSucccess);
-
 	if (buildFusionData)
 	{
 		FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(buildFusionData->get_fusion_data());
@@ -317,12 +406,12 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 			// 处理锁定区域
 			// if (_isExistLock)
 			// {
-				// vector<int> delPtIds;
-				// get_lock_volume_pointId(_parentPtr->get_fusiontrack_handle(), delPtIds);
-				// if (delPtIds.size() > 0)
-				// {
-					//判断锁定模式下，当前帧是否有效
-				// }
+			// 	vector<int> delPtIds;
+			// 	get_lock_volume_pointId(_parentPtr->get_fusiontrack_handle(), delPtIds);
+			// 	if (delPtIds.size() > 0)
+			// 	{
+			// 		//判断锁定模式下，当前帧是否有效
+			// 	}
 			// }
 		}
 
@@ -331,8 +420,6 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 		if (isFeatureAlign)
 			isThisNeed = false; //特征拼接成功的帧丢弃，不添加到后场
 
-		LogDebug("add_frame_after_fusion Flags: isThisNeed={}, isSucccess={}, isFeatureAlign={}, isValidFrameWhenLockData={}",
-			isThisNeed, isSucccess, isFeatureAlign, isValidFrameWhenLockData);
 		if (isThisNeed)
 		{
 			//前一帧为特征拼接成功，且下一帧拼接成功时，将当前帧fusionSuccess置为 false。
@@ -348,13 +435,10 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 			}
 			else
 			{
-				LogDebug("Blocked! currentFrameFusionSuccess={}, isValidFrameWhenLockData={}",
-					currentFrameFusionSuccess, isValidFrameWhenLockData);
 			}
 		}
 		else //need to mapFusionResult to notify the change of RT
 		{
-			LogDebug("Blocked! isThisNeed is false");
 			if (isSucccess)
 			{
 				//mapFusionResult(SUCCESS);
@@ -372,7 +456,6 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 	}
 	else
 	{
-		LogDebug("buildFusionData is null");
 		RigidMatrix rtTmp; rtTmp.set_identity();
 		//mapFusionResult
 		_parentPtr->get_fail_callback()(buildFusionData);

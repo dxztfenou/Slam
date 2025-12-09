@@ -21,8 +21,6 @@ PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 	//初始化_pRealReg
 	if (_parentPtr->get_realTimeRegParam().bEnable)
 		_pRealReg = std::make_unique<RealtimeRegistWorker>(parentPtr);
-	LogDebug("PoseFusionWorker created. bEnable={}, _pRealReg={}",
-		_parentPtr->get_realTimeRegParam().bEnable, _pRealReg ? "created" : "null");
 }
 
 PoseFusionWorker::~PoseFusionWorker()
@@ -127,14 +125,10 @@ void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFu
 {
 	add_frame_to_buffer(buildFusionData, isFusionSuccess);  //先把当前帧（含成败标志）塞进 _newAddFrameBuffer。
 
-	LogDebug("PoseFusionWorker::add_frame_to_group called. isFusionSuccess={}", isFusionSuccess);
-
 	//非阻塞抢锁：
 	//成功 → updating=true → 表示当前没有人在做“切换场”或“squeeze”；
 	//失败 → updating=false → 直接返回，帧只留在缓存里。
 	bool updating = _mtxForUpdata.try_lock();//如果获取失败，表示被其他占用;如果获取成功，bUpdating == true;
-
-	LogDebug("PoseFusionWorker::add_frame_to_group try_lock result: {}", updating);
 
 	int frameNumInBuffer = 0; //get new frame number in buffer
 	//获取成功表示线程没有正在后台场更新，直接从buffer中把数据加入优化池及DataManager;
@@ -151,7 +145,8 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 {
 	_enableBackFieldFusion = false;
 	_mtxForUpdata.lock(); //后场融合完毕，该锁释放，m_bNeedSwith = true
-	if (_needSwitch && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
+	
+	if (_needSwitch.load() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
 		int frameNumInBuffer = add_frames_from_buffer();
 		switch_scan_back_field(frameNumInBuffer);
@@ -178,18 +173,23 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 
 bool PoseFusionWorker::switch_fields()
 {
+	LogInfo("PoseFusionWorker: switch_fields called");
 	std::lock_guard<std::recursive_mutex> lock(_mtxForUpdata);
+	LogInfo("PoseFusionWorker: switch_fields acquired lock");
 	//新拼接逻辑下，switchFields与addFrameToGroup在不同线程调用，可能导致此时frameNumInBuffer不等于实际switch时需要传入的帧数，
 	//在switchScanBackField中根据实际的Fast的帧数进行Switch;
 	int frameNumInBuffer = add_frames_from_buffer();
 
-	switch_scan_back_field(frameNumInBuffer);
+	LogInfo("PoseFusionWorker: Calling switch_scan_back_field...");
+	bool ret = switch_scan_back_field(frameNumInBuffer);
+	LogInfo("PoseFusionWorker: switch_scan_back_field returned {}", ret);
 
 	_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
 	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
 
 	//通知优化线程完成前后场切换
 	// _switchSemaphore.post();
+	LogInfo("PoseFusionWorker: switch_fields finished");
 	return true;
 }
 
@@ -204,8 +204,6 @@ int PoseFusionWorker::add_frames_from_buffer()
 	int addFramesCount = 0;
 
 	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
-	LogDebug("PoseFusionWorker::add_frames_from_buffer called: pRealReg={}, buffer_size={}",
-		pRealReg ? "valid" : "null", tempBuffer.size());
 
 	for (auto& frameData : tempBuffer)
 	{
@@ -214,7 +212,6 @@ int PoseFusionWorker::add_frames_from_buffer()
 
 		if (pRealReg)
 		{
-			LogDebug("Calling pRealReg->add_frame");
 			if (pRealReg->add_frame(
 				frameData.currentFrame, frameData.currentPose, frameData.fusionSuccess))
 			{
@@ -250,6 +247,7 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 
 bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 {
+	LogInfo("PoseFusionWorker: switch_scan_back_field called");
 	// 这里执行真正的后场融合和切换逻辑，由 FusionTrackWorker 线程调用（此时 fusion 已暂停）
 
 	// 1. 准备数据
@@ -258,7 +256,9 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	int parallelNum = 3;
 	int frameNum = -1; // 全局优化，使用所有帧
 
+	LogInfo("PoseFusionWorker: Calling fastReg_and_deleteNoise...");
 	fastReg_and_deleteNoise(frameNum, parallelNum);
+	LogInfo("PoseFusionWorker: fastReg_and_deleteNoise finished");
 
 	std::vector<RangeImage*> allPointImages;
 	std::vector<PointImage*> allPointImages_dummy;  //Luo:Todo
@@ -267,10 +267,13 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 
 	// 2. 重建后场 volume (ini_volume_and_fusion_all_frame_teeth)
 	int time = 0;
+	LogInfo("PoseFusionWorker: Calling ini_volume_and_fusion_all_frame_teeth...");
 	if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_dummy, DeltaRTs, parallelNum, time))
 	{
+		LogWarn("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth failed");
 		return false;
 	}
+	LogInfo("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth finished");
 
 	// 3. 切换 volume
 	std::vector<RangeImage*> newRangeImages;
@@ -278,8 +281,10 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	std::vector<RigidMatrix> deltaRTs_dummy;
 	// get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs); // 不需要了，因为我们做了全量更新
 
+	LogInfo("PoseFusionWorker: Calling switch_volume_only_fusion_frames...");
 	int ret = switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(),
 		newRangeImages_dummy, deltaRTs_dummy, 8);
+	LogInfo("PoseFusionWorker: switch_volume_only_fusion_frames returned {}", ret);
 
 	if (ret != 0)
 	{
@@ -292,26 +297,24 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
 	if (pRealReg) {
 		pRealReg->cleanup_fast_reg();
+		// [FIX] Apply the pending optimization update now that the switch is complete
+		pRealReg->apply_optimization_update();
 	}
 
 	_needSwitch = false;
-	LogInfo("Switched scan back field. Full update done.");
 	return true;
 }
 
 bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 {
-	_mtxForUpdata.lock();
-	if (_enableBackFieldFusion && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
+	if (_enableBackFieldFusion.load() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
 		// 仅仅设置标志位，立即返回。繁重的重建工作移交到 switch_fields (FusionTrackWorker 线程)
-		_needSwitch = true;
-		_mtxForUpdata.unlock();
+		_needSwitch.store(true);
 		return true;
 	}
 	else
 	{
-		_mtxForUpdata.unlock();
 		return false;
 	}
 }

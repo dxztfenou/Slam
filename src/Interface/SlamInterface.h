@@ -76,6 +76,7 @@ public:
     bool Init(const std::string& jsonConfig = "", bool print = false);
     bool Start();
     bool Pause();
+    bool Finish(int timeout_ms = -1);
     bool Stop();
 
     // ===== 数据输入/输出,相机参数设置 =====

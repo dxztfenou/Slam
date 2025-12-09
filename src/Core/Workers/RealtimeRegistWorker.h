@@ -36,6 +36,9 @@ public:
 	// 清理快速注册对象
 	void cleanup_fast_reg();
 
+	// 应用挂起的优化更新 (由 PoseFusionWorker 在切换场完成后调用)
+	void apply_optimization_update();
+
 private:
 	//优化池的实时callback，这里的设置是在m_reg通知需要update的时候 去进行后场融合
 	void realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
@@ -67,4 +70,9 @@ private:
 	std::vector<Eigen::Vector3f> _vFrameCogs;
 	//每帧融合成功标志
 	std::vector<bool> _vFusionSuccess;
+
+	// 挂起的优化数据
+	std::vector<RigidMatrix> _pendingDeltaRts;
+	std::vector<bool> _pendingNeedPersists;
+	bool _hasPendingUpdate{ false };
 };

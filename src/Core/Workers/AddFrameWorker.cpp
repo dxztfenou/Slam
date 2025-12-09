@@ -1,5 +1,7 @@
 ﻿#include "AddFrameWorker.h"
 #include "FusionAlgoManagerTeeth.h"
+#include "Log.h"
+
 AddFrameWorker::AddFrameWorker(void* parentPrt)
 {
 	_parentPtr = (FusionAlgoManagerTeeth*)parentPrt;
@@ -23,6 +25,7 @@ AddFrameWorker::~AddFrameWorker()
 
 void AddFrameWorker::addFrame_operator()
 {
+	LogInfo("AddFrameWorker: Started addFrame_operator");
 	_isLastAddOK = true;
 	_isStoped = false;
 	//while (!_toStop)
@@ -36,12 +39,20 @@ void AddFrameWorker::addFrame_operator()
 	// zhouDev1204：修改退出逻辑，循环直到吃到毒丸
 	while (true)
 	{
+		LogInfo("AddFrameWorker: Waiting for frame...");
 		ptrScanData buildFusionData = _buildFusionForAddFrameBuffer->get();
+		LogInfo("AddFrameWorker: Got frame");
 
 		// 1. 检查毒丸 (上游已结束)
 		if (!buildFusionData) {
-			if (_toStop) break; // 收到停止信号且上游已停 -> 真正退出
-			else continue;
+			if (_toStop) {
+				LogInfo("AddFrameWorker: Received poison pill and _toStop is true. Breaking.");
+				break; // 收到停止信号且上游已停 -> 真正退出
+			}
+			else {
+				LogInfo("AddFrameWorker: Received poison pill but _toStop is false. Continuing.");
+				continue;
+			}
 		}
 
 		// 2. 检查 Stop 信号
@@ -53,16 +64,20 @@ void AddFrameWorker::addFrame_operator()
 		}
 
 		// 3. 正常模式：处理数据
+		LogInfo("AddFrameWorker: Processing frame...");
 		_parentPtr->get_fusionTrackWorker_handle()->add_frame_after_fusion(buildFusionData, _isSuccess);
+		LogInfo("AddFrameWorker: Frame processed.");
 		_isLastAddOK = true;
 	}
 
 	_isLastAddOK = true;
 	_isStoped = true;
+	LogInfo("AddFrameWorker: Exiting addFrame_operator");
 }
 
 void AddFrameWorker::set_stop(bool toStop)
 {
+	LogInfo("AddFrameWorker: set_stop({})", toStop);
 	if (toStop) {
 		std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
 		_toStop = true;
@@ -77,10 +92,18 @@ void AddFrameWorker::set_stop(bool toStop)
 	else {
 		_toStop = false;
 	}
+	LogInfo("AddFrameWorker: set_stop finished");
 }
 
 void AddFrameWorker::addNextFrame(ptrScanData buildFusionData)
 {
 	_isLastAddOK = false;
 	_buildFusionForAddFrameBuffer->put(buildFusionData);
+}
+
+bool AddFrameWorker::is_buffer_empty()
+{
+	if (_buildFusionForAddFrameBuffer)
+		return _buildFusionForAddFrameBuffer->get_data_size() == 0;
+	return true;
 }

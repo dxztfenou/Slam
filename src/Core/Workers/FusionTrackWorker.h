@@ -2,6 +2,7 @@
 #include "ScanData.h"
 #include "Cloud.h"
 #include <mutex>
+#include <atomic>
 class FusionAlgoManagerTeeth;
 
 class FusionTrackWorker
@@ -62,9 +63,9 @@ private:
 	FusionAlgoManagerTeeth* _parentPtr;  //一个管理算法的指针，数据，句柄等都在里面找
 
 	//fusion 成功的数目
-	int _fusionSuccessNum;
+	std::atomic<int> _fusionSuccessNum;
 	//fusion 失败的数目
-	int _fusionFailedNum;
+	std::atomic<int> _fusionFailedNum;
 	//addFrame 成功的数目
 	int _addFrameNum;
 
@@ -78,11 +79,11 @@ private:
 	bool _isDelIsland;
 
 	//fusion 线程要停止的标志位
-	bool _toStop;
+	std::atomic<bool> _toStop;
 	//fusion 线程是否停止的标志位
-	bool _isStopped;
+	std::atomic<bool> _isStopped;
 	//fusion 线程是否暂停的标志位
-	bool _isPaused;
+	std::atomic<bool> _isPaused;
 	//是否有锁定区域
 	bool _isExistLock;
 
@@ -102,5 +103,5 @@ private:
 	int _countConsecutiveTrackFail;
 
 	//记录提交给 TeethSLAM 的帧数，用于防止提前退出
-	int _countFramesSubmitted;
+	std::atomic<int> _countFramesSubmitted;
 };

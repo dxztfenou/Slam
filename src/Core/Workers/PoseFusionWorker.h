@@ -75,8 +75,8 @@ private:
 
 	std::recursive_mutex _mtxForUpdata;//  增量网格的读写锁
 
-	volatile bool _enableBackFieldFusion;
-	volatile bool _needSwitch;
+	std::atomic<bool> _enableBackFieldFusion;
+	std::atomic<bool> _needSwitch;
 	Semaphore _switchSemaphore;
 	std::mutex _mtxForGetMesh;//暂停时，如果需要switch需要等待获取完网格
 };

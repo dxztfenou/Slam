@@ -28,6 +28,9 @@ public:
 	bool ini(FusionParIScan* fusionPar);
 	bool release();
 
+	//等待处理完成
+	bool wait_for_processing(int timeout_ms);
+
 	void fusion_start();
 	void fusion_pause();
 	void fusion_end();

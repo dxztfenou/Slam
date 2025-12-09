@@ -109,6 +109,19 @@ bool SlamInterface::Pause()
 	return true;
 }
 
+bool SlamInterface::Finish(int timeout_ms)
+{
+	if (!_fusionMgr) return false;
+	bool ret = _fusionMgr->wait_for_processing(timeout_ms);
+	if (ret) {
+		LogInfo("SlamInterface---> Finish: All frames processed.");
+	}
+	else {
+		LogInfo("SlamInterface---> Finish: Timeout reached.");
+	}
+	return ret;
+}
+
 /*---------------------------------------
  * 停止
  ---------------------------------------*/
