@@ -2132,7 +2132,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 				auto frameCloudCoords = currentFrameCloud.count_vaildNum();
 				if (frameCloudCoords <= 60000)
 				{
-					LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000");
+					LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
 				}
 				if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 6000)) //ZhouDev1204：之前是60000，改为6000，强行让它先过去进行特征拼接
 				{

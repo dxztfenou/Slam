@@ -172,7 +172,7 @@ int main(int argc, char* argv[])
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
 	std::string path = "D:\\code\\slam_frame\\build\\output\\";
 	int startIdx = 0;
-	int count = 180;
+	int count = 680;
 	std::string jsonConfigPath = "D:\\code\\slam_frame\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
@@ -256,7 +256,7 @@ int main(int argc, char* argv[])
 	}
 
 	// 4. 停止SLAM系统（可选暂停）
-	//slam.Finish(5000);
+	slam.Finish(5000);
 	slam.Stop();
 
 	// 5. 获取输出

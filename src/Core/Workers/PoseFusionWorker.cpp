@@ -145,7 +145,7 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 {
 	_enableBackFieldFusion = false;
 	_mtxForUpdata.lock(); //后场融合完毕，该锁释放，m_bNeedSwith = true
-	
+
 	if (_needSwitch.load() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
 		int frameNumInBuffer = add_frames_from_buffer();
@@ -261,16 +261,30 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	LogInfo("PoseFusionWorker: fastReg_and_deleteNoise finished");
 
 	std::vector<RangeImage*> allPointImages;
-	std::vector<PointImage*> allPointImages_dummy;  //Luo:Todo
 	std::vector<RigidMatrix> DeltaRTs;
 	get_frame_and_rt(-1, allPointImages, DeltaRTs);
 
+	// [FIX] Convert RangeImage* to PointImage* for ini_volume_and_fusion_all_frame_teeth
+	std::vector<PointImage> tempPointImages(allPointImages.size());
+	std::vector<PointImage*> allPointImages_dummy;
+	allPointImages_dummy.reserve(allPointImages.size());
+
+	for (size_t i = 0; i < allPointImages.size(); ++i) {
+		if (allPointImages[i]) {
+			RangeImage_convert_to_PointImage(*allPointImages[i], tempPointImages[i]);
+			// Ensure the converted PointImage has the correct RT
+			tempPointImages[i].set_rt(allPointImages[i]->get_rigidMatrix());
+			allPointImages_dummy.push_back(&tempPointImages[i]);
+		}
+	}
+
 	// 2. 重建后场 volume (ini_volume_and_fusion_all_frame_teeth)
 	int time = 0;
-	LogInfo("PoseFusionWorker: Calling ini_volume_and_fusion_all_frame_teeth...");
+	LogInfo("PoseFusionWorker: Calling ini_volume_and_fusion_all_frame_teeth with {} frames...", allPointImages_dummy.size());
 	if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_dummy, DeltaRTs, parallelNum, time))
 	{
 		LogWarn("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth failed");
+		_needSwitch = false; // [FIX] Clear flag to prevent infinite retry loop
 		return false;
 	}
 	LogInfo("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth finished");
@@ -288,6 +302,7 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 
 	if (ret != 0)
 	{
+		_needSwitch = false; // [FIX] Clear flag on failure
 		return false;
 	}
 

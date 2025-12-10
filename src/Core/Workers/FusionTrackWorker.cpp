@@ -70,7 +70,7 @@ bool FusionTrackWorker::fusion_operator()
 				auto now = std::chrono::steady_clock::now();
 				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
 					LogWarn("FusionTrackWorker: Shutdown drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
-					_fusionFailedNum++; // Fake failure to balance counts
+					_fusionFailedNum += (submitted - totalProcessed); // Fake failure to balance counts
 					break;
 				}
 
@@ -107,7 +107,7 @@ bool FusionTrackWorker::fusion_operator()
 				auto now = std::chrono::steady_clock::now();
 				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
 					LogWarn("FusionTrackWorker: Pause drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
-					_fusionFailedNum++;
+					_fusionFailedNum += (submitted - totalProcessed);
 					break;
 				}
 
@@ -175,7 +175,7 @@ bool FusionTrackWorker::fusion_operator()
                 auto now = std::chrono::steady_clock::now();
                 if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
                     LogWarn("FusionTrackWorker: Switch drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
-                    _fusionFailedNum++; // Fake failure to balance counts
+                    _fusionFailedNum += (submitted - totalProcessed); // Fake failure to balance counts
                     break;
                 }
                 

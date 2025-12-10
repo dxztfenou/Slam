@@ -78,7 +78,7 @@ int RegContinousInfoTestImp::init_frames(
 
 	m_idx = static_cast<int>(datas.size());
 
-	// 调用初始化回?
+	// 调用初始化回调
 	if (initCB)
 	{
 		simulate_processing_delay();
@@ -116,11 +116,11 @@ RetVal RegContinousInfoTestImp::add_frame(
 
 		if (data)
 		{
-			// 保存帧数?
+			// 保存帧数据
 			m_imgs.push_back(std::shared_ptr<RangeImage>(new RangeImage(*data)));
 			m_correspondings.push_back(correspondingId);
 
-			// 创建FrameInfo，使用外部姿?
+			// 创建 FrameInfo，使用外部位姿
 			FrameInfo_t info;
 			info.isDel = false;
 			info.needKeep = true;
@@ -133,7 +133,7 @@ RetVal RegContinousInfoTestImp::add_frame(
 		}
 		else
 		{
-			// 空数据表示删除，但测试实现中我们仍然添加一个标?
+			// 空数据表示删除，但测试实现中我们仍然添加一个标记
 			m_imgs.push_back(nullptr);
 			m_correspondings.push_back(correspondingId);
 
@@ -150,11 +150,11 @@ RetVal RegContinousInfoTestImp::add_frame(
 
 		m_idx++;
 
-		// ߼: ֻЧ֡
+		//统计：有效帧计数
 		if (data) {
 			m_framesSinceLastUpdate++;
 
-			// ǷҪȫŻ
+			// 是否需要触发全局优化
 			if (should_trigger_optimization()) {
 				std::lock_guard<std::mutex> updateLock(m_updateMtx);
 				m_needUpdate = true;
@@ -194,7 +194,7 @@ RetVal RegContinousInfoTestImp::add_frames(
 	{
 		std::lock_guard<std::mutex> lock(m_mtx);
 
-		int validFramesAdded = 0;  // ͳƱЧ֡
+		int validFramesAdded = 0; //统计有效帧数量
 
 		for (size_t i = 0; i < datas.size(); ++i)
 		{
@@ -212,6 +212,7 @@ RetVal RegContinousInfoTestImp::add_frames(
 				info.dstKeyFrameid = 0;
 				info.rt = datas[i]->get_rigidMatrix();
 				m_frameInfos.push_back(info);
+				validFramesAdded++;
 			}
 			else
 			{
@@ -231,11 +232,10 @@ RetVal RegContinousInfoTestImp::add_frames(
 			m_idx++;
 		}
 
-		// ߼: ֡
 		if (validFramesAdded > 0) {
 			m_framesSinceLastUpdate += validFramesAdded;
 
-			// ǷҪȫŻ
+			// 是否需要触发全局优化
 			if (should_trigger_optimization()) {
 				std::lock_guard<std::mutex> updateLock(m_updateMtx);
 				m_needUpdate = true;
@@ -277,14 +277,14 @@ RetVal RegContinousInfoTestImp::update_frame(
 
 		if (data)
 		{
-			// 更新帧数?
+			// 更新帧数据
 			m_imgs[frameId] = std::shared_ptr<RangeImage>(new RangeImage(*data));
 			m_frameInfos[frameId].isDel = false;
 			m_frameInfos[frameId].rt = data->get_rigidMatrix();
 		}
 		else
 		{
-			// 删除?
+			// 删除帧
 			m_imgs[frameId] = nullptr;
 			m_frameInfos[frameId].isDel = true;
 			m_frameInfos[frameId].rt = RigidMatrix();
@@ -321,7 +321,7 @@ void RegContinousInfoTestImp::done_update(const std::vector<RigidMatrix>& rts, c
 
 	LogInfo("Global optimization done_update called. Updated frames: {}", rts.size());
 
-	// ӦŻ
+	// 应用优化结果
 	if (rts.size() == m_frameInfos.size()) {
 		for (size_t i = 0; i < rts.size(); ++i) {
 			m_frameInfos[i].rt = rts[i];
@@ -334,10 +334,10 @@ void RegContinousInfoTestImp::done_update(const std::vector<RigidMatrix>& rts, c
 			rts.size(), m_frameInfos.size());
 	}
 
-	// ô
+	// 重置触发计数
 	reset_trigger_counter();
 
-	// ø±־
+	// 清除更新标志
 	{
 		std::lock_guard<std::mutex> updateLock(m_updateMtx);
 		m_needUpdate = false;
@@ -392,22 +392,22 @@ bool RegContinousInfoTestImp::get_interal_frames(
 	return true;
 }
 
-// : жǷ񴥷Ż
+//触发逻辑：判断是否需要触发全局优化
 bool RegContinousInfoTestImp::should_trigger_optimization()
 {
 	LogDebug("should_trigger_optimization: m_framesSinceLastUpdate={}, m_idx={}, leastUpdateThre={}, maxUpdateThre={}",
 		m_framesSinceLastUpdate, m_idx, m_option.leastUpdateThre, m_option.maxUpdateThre);
 
-	// ǰʵ: ֡
+	// 策略：基于新增有效帧数与总帧数的阈值触发
 
-	// 1: ﵽС
+	// 条件1：达到最小有效帧数阈值
 	if (m_framesSinceLastUpdate >= static_cast<int>(m_option.leastUpdateThre)) {
 		LogDebug("Trigger condition met: framesSinceLastUpdate({}) >= leastUpdateThre({})",
 			m_framesSinceLastUpdate, m_option.leastUpdateThre);
 		return true;
 	}
 
-	// 2: ǿƴֵ
+	// 条件2：达到总帧数强制阈值
 	if (m_idx >= static_cast<int>(m_option.maxUpdateThre)) {
 		LogWarn("Force trigger: totalFrames({}) >= maxUpdateThre({})",
 			m_idx, m_option.maxUpdateThre);
@@ -417,12 +417,12 @@ bool RegContinousInfoTestImp::should_trigger_optimization()
 	return false;
 }
 
-// : ô
+// 重置触发计数
 void RegContinousInfoTestImp::reset_trigger_counter()
 {
 	LogDebug("Resetting trigger counter: framesSinceLastUpdate was {}",
 		m_framesSinceLastUpdate);
 
 	m_framesSinceLastUpdate = 0;
-	// ע: m_idx ,ۼƵ֡
+	// 注：m_idx 为累计的总帧数，不重置
 }
