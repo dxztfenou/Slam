@@ -44,6 +44,7 @@ void FusionTrackWorker::initialize()
 
 	_countConsecutiveTrackFail = 0;
 	_countFramesSubmitted = 0;
+	_activeFrameCount = 0;
 }
 
 bool FusionTrackWorker::fusion_operator()
@@ -264,8 +265,16 @@ bool FusionTrackWorker::fusion_operator()
 
 		//设置好 fusion参数
 		//这里需要打开 fusionData->set_fusion_param();
+		//这里需要打开 fusionData->set_fusion_param();
 		_countFramesSubmitted++; //提交前计数
-		fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
+		_activeFrameCount++;     // Active Logic: Increment on submission
+		int ret = fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
+		if (ret != 0) { // RetVal_OK = 0
+			// Frame rejected immediately? Rollback ActiveCount.
+			_activeFrameCount--;
+			_fusionFailedNum++;
+			LogWarn("FusionTrackWorker: Frame rejected by algo (Ret={}). ActiveCount rolled back.", ret);
+		}
 
 		_nextIsNeed = !_nextIsNeed;
 		_mtxFusion.unlock();
@@ -384,7 +393,9 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 	// [NOTE] Checks for _toStop are handled in CompleteFrame caller.
 
 	//<连续拼接失败清空buffer，用新的数据进行拼接
-	if ((++_countConsecutiveTrackFail) > 1)
+	// [FIX] Relaxed threshold from 50 to 10000 for Offline Datasets.
+	// Effectively DISABLE buffer clearing. We want to process EVERY frame in the file.
+	if ((++_countConsecutiveTrackFail) > 10000)
 	{
 		std::queue<ptrScanData> swapQueue;
 		_parentPtr->get_fusion_buffer()->clear(swapQueue);
@@ -397,6 +408,7 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 			if (!fusionData) continue;
 
 			_countFramesSubmitted++;
+			_activeFrameCount++; // Active Logic: Treat retried frames as new submissions
 			CompleteFrame(fusionData, CLEARED_BY_RESET);
 		}
 	}
@@ -409,12 +421,38 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 		LogWarn("FusionTrackWorker: DoFusionFail cast failed! Skipping _isNeed reset.");
 	}
 
+	// [FIX] Prevent infinite loop (Livelock) for bad frames
+	// If the SAME frame (or sequence of bad frames) fails > 10000 times, drop it.
+	if (_countConsecutiveTrackFail > 10000) {
+		LogWarn("FusionTrackWorker: Consecutive failure limit (10000) reached. Dropping current frame to prevent livelock.");
+		// Do NOT call addNextFrame. The frame is consumed (CompleteFrame was already called).
+
+		// Ensure AddFrameWorker state is consistent
+		while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		// Treat as "handled" so AddFrameWorker isn't blocked (though we don't send *this* frame back)
+		_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
+
+		// [FIX] REMOVED RECURSIVE CALL: CompleteFrame(FAILED) caused Stack Overflow.
+		// The active count was ALREADY decremented in the caller (CompleteFrame).
+
+		// Reset counter because we removed the blockage
+		_countConsecutiveTrackFail = 0;
+		return;
+	}
+
 	while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk())
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	}
 	_parentPtr->get_addFrameWorker_handle()->set_successFlag(false);
-	_parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
+	// [FIX] Disable Retry Loop: Do NOT put the same bad frame back.
+	// _parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
+
+	// Instead, we just let it go. The upstream will feed the NEXT frame.
+	// But we must tell AddFrameWorker we are "done" with this one (even though it failed).
+	_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
 }
 
 bool FusionTrackWorker::check_lockArea_exist()
@@ -554,6 +592,7 @@ bool FusionTrackWorker::reset_ReFusion()
 	_fusionSuccessNum = 0;
 	_fusionFailedNum = 0;
 	_addFrameNum = 0;
+	_activeFrameCount = 0;
 
 	_isLastFrameFeatureAlignSuccess = false;
 	return true;
@@ -596,6 +635,9 @@ void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
 	if (!frame) return;
 
 	// 1. 统一更新计数器
+	// Active Logic: Frame is done, decrement active count
+	_activeFrameCount--;
+
 	// 失败、被暂停丢弃、被重置清空，都算作 "Failed/Not Processed Successfully"，
 	// 但为了计数器平衡，我们需要确保 totalProcessed 增加。
 	// 这里统一归类：

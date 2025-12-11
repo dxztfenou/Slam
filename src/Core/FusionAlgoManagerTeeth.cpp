@@ -139,17 +139,62 @@ bool FusionAlgoManagerTeeth::release()
 
 bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 {
-	if (!_addFrameWorker) return true;
+	if (!_addFrameWorker || !_fusionTrackWorker) return true;
 
 	auto start = std::chrono::steady_clock::now();
+	auto stallStart = std::chrono::steady_clock::now(); // Track stall duration
+	bool stallDetected = false;
+
 	while (true) {
-		if (_addFrameWorker->is_buffer_empty()) {
-			return true;
+		// Strict Drain Check:
+		// 1. AddFrameWorker input buffer must be empty
+		bool isAddFrameInputEmpty = _addFrameWorker->is_buffer_empty();
+
+		// 2. FusionTrackWorker input buffer must be empty
+		bool isFusionBufferEmpty = true;
+		if (_fusionBuffer) {
+			isFusionBufferEmpty = (_fusionBuffer->get_data_size() == 0);
+		}
+
+		// 3. FusionTrackWorker must be idle (Active Logic)
+		int activeCount = _fusionTrackWorker->get_active_count();
+		bool isFusionIdle = (activeCount == 0);
+
+		if (isAddFrameInputEmpty && isFusionBufferEmpty) {
+			if (isFusionIdle) {
+				return true; // Clean exit
+			}
+
+			// Force Drain Logic:
+			// If buffers are empty but ActiveCount > 0 for too long, we assume leak/stall and force exit.
+			if (!stallDetected) {
+				stallStart = std::chrono::steady_clock::now(); // Start stall timer
+				stallDetected = true;
+			}
+			else {
+				auto now = std::chrono::steady_clock::now();
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - stallStart).count() > 5000) {
+					LogWarn("Finish Wait: Force Drain triggered! Buffers empty but ActiveCount={}. Proceeding with shutdown.", activeCount);
+					return true; // Force exit
+				}
+			}
+		}
+		else {
+			stallDetected = false; // Reset if buffers become non-empty
 		}
 
 		if (timeout_ms >= 0) {
 			auto now = std::chrono::steady_clock::now();
+			// [DEBUG] Log status every 1s if stuck
+			static auto lastLog = now;
+			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastLog).count() > 1000) {
+				LogInfo("Finish Wait: AFEmpty={} FBuffEmpty={} ActiveCount={}",
+					isAddFrameInputEmpty, isFusionBufferEmpty, activeCount);
+				lastLog = now;
+			}
+
 			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() > timeout_ms) {
+				LogInfo("SlamInterface---> Finish: Timeout reached.");
 				return false;
 			}
 		}

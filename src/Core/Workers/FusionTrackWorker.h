@@ -48,6 +48,11 @@ public:
 	void fail_fusion_callBack(ptrScanData buildFusionData);
 
 	bool check_lockArea_exist();
+	
+	// Getters for status monitoring
+	int get_fusionSuccessNum() const { return _fusionSuccessNum; }
+	int get_fusionFailedNum() const { return _fusionFailedNum; }
+	int get_countFramesSubmitted() const { return _countFramesSubmitted; }
 
 private:
 	// 统一的帧生命周期结束处理函数
@@ -113,4 +118,10 @@ private:
 
 	//记录提交给 TeethSLAM 的帧数，用于防止提前退出
 	std::atomic<int> _countFramesSubmitted;
+
+	// [Active Logic] Number of frames currently in processing pipeline (Submitted - Completed)
+	std::atomic<int> _activeFrameCount{ 0 };
+
+public:
+	int get_active_count() { return _activeFrameCount.load(); }
 };

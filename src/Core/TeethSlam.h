@@ -91,6 +91,7 @@ public:
 		//UniformVoxel<typename AdOctree::Leaf<LeafTSDFTeeth>::LeafNode>* _currentUniformVoxel;	///<融合当前帧使用的UniformVoxel
 
 		bool _isUse;								//<当前数据正在被使用
+		bool _isTrackingSuccess{ true };			//< Result of tracking stage
 	};
 
 	struct MiddleDataForFusion//里面放的是当前帧数据，以及经过拼接当前帧数据在世界坐标系下的坐标。
