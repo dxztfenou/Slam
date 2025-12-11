@@ -5,7 +5,7 @@
 AddFrameWorker::AddFrameWorker(void* parentPrt)
 {
 	_parentPtr = (FusionAlgoManagerTeeth*)parentPrt;
-	_buildFusionForAddFrameBuffer = new SlamBuffer<ScanData>();
+	_buildFusionForAddFrameBuffer = new SlamBuffer<ScanData>(100);
 
 	_toStop = false;
 	_isStoped = true;
@@ -39,9 +39,9 @@ void AddFrameWorker::addFrame_operator()
 	// zhouDev1204：修改退出逻辑，循环直到吃到毒丸
 	while (true)
 	{
-		LogInfo("AddFrameWorker: Waiting for frame...");
+		LogDebug("AddFrameWorker: Waiting for frame...");
 		ptrScanData buildFusionData = _buildFusionForAddFrameBuffer->get();
-		LogInfo("AddFrameWorker: Got frame");
+		LogDebug("AddFrameWorker: Got frame");
 
 		// 1. 检查毒丸 (上游已结束)
 		if (!buildFusionData) {
@@ -50,7 +50,7 @@ void AddFrameWorker::addFrame_operator()
 				break; // 收到停止信号且上游已停 -> 真正退出
 			}
 			else {
-				LogInfo("AddFrameWorker: Received poison pill but _toStop is false. Continuing.");
+				LogDebug("AddFrameWorker: Received poison pill but _toStop is false. Continuing.");
 				continue;
 			}
 		}
@@ -64,9 +64,9 @@ void AddFrameWorker::addFrame_operator()
 		}
 
 		// 3. 正常模式：处理数据
-		LogInfo("AddFrameWorker: Processing frame...");
+		LogDebug("AddFrameWorker: Processing frame...");
 		_parentPtr->get_fusionTrackWorker_handle()->add_frame_after_fusion(buildFusionData, _isSuccess);
-		LogInfo("AddFrameWorker: Frame processed.");
+		LogDebug("AddFrameWorker: Frame processed.");
 		_isLastAddOK = true;
 	}
 

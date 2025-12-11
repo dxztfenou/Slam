@@ -322,15 +322,21 @@ void RegContinousInfoTestImp::done_update(const std::vector<RigidMatrix>& rts, c
 	LogInfo("Global optimization done_update called. Updated frames: {}", rts.size());
 
 	// 应用优化结果
-	if (rts.size() == m_frameInfos.size()) {
+	if (rts.size() <= m_frameInfos.size()) {
 		for (size_t i = 0; i < rts.size(); ++i) {
 			m_frameInfos[i].rt = rts[i];
 			m_frameInfos[i].isDel = isDel[i];
 		}
-		LogInfo("Applied optimized poses to {} frames", rts.size());
+		if (rts.size() < m_frameInfos.size()) {
+			LogWarn("Partial update: rts.size()={} < m_frameInfos.size()={}. New frames not updated.",
+				rts.size(), m_frameInfos.size());
+		}
+		else {
+			LogInfo("Applied optimized poses to {} frames", rts.size());
+		}
 	}
 	else {
-		LogError("Size mismatch: rts.size()={}, m_frameInfos.size()={}",
+		LogError("Size mismatch: rts.size()={} > m_frameInfos.size()={}",
 			rts.size(), m_frameInfos.size());
 	}
 
@@ -402,7 +408,7 @@ bool RegContinousInfoTestImp::should_trigger_optimization()
 
 	// 条件1：达到最小有效帧数阈值
 	if (m_framesSinceLastUpdate >= static_cast<int>(m_option.leastUpdateThre)) {
-		LogDebug("Trigger condition met: framesSinceLastUpdate({}) >= leastUpdateThre({})",
+		LogInfo("Trigger condition met: framesSinceLastUpdate({}) >= leastUpdateThre({})",
 			m_framesSinceLastUpdate, m_option.leastUpdateThre);
 		return true;
 	}

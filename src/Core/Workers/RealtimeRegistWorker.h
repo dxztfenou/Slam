@@ -39,6 +39,9 @@ public:
 	// 应用挂起的优化更新 (由 PoseFusionWorker 在切换场完成后调用)
 	void apply_optimization_update();
 
+	// ZhouDev1204:Expose need_update for active polling by PoseFusionWorker
+	bool need_update();
+
 private:
 	//优化池的实时callback，这里的设置是在m_reg通知需要update的时候 去进行后场融合
 	void realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,

@@ -32,7 +32,7 @@ public:
     //停止扫描时对pointImage进行洗单片
     bool refine_frame_data();
     //检查是否需要进行前后场切换
-    bool check_need_switch() { return _needSwitch; }
+    bool check_need_switch();
     //后场融合
     bool fusion_scan_backField_waitSwitch();
     //获取实时优化的delta rt

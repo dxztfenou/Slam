@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <opencv2/opencv.hpp>
 #include "Log.h"
+#define _GTEST 1
 #ifdef _GTEST
 #include <gtest/gtest.h>
 #endif // _GTEST
@@ -40,9 +41,9 @@ bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10)
 		struct tm timeinfo;
 		localtime_s(&timeinfo, &time);
 
-		// 格式化日期字符串: log_YYYY-MM-DD.log
-		char dateBuffer[32];
-		strftime(dateBuffer, sizeof(dateBuffer), "log_%Y-%m-%d.log", &timeinfo);
+		// 格式化日期字符串: log_YYYY-MM-DD_HH-MM-SS.log
+		char dateBuffer[64];
+		strftime(dateBuffer, sizeof(dateBuffer), "log_%Y-%m-%d_%H-%M-%S.log", &timeinfo);
 
 		// 获取当前工作目录
 		std::filesystem::path log_dir = std::filesystem::current_path() / dateBuffer;
@@ -152,9 +153,112 @@ std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
 }
 
 #ifdef _GTEST
-TEST(SlamSampleTest, BasicTest) {
-	// 您的测试代码
-	EXPECT_TRUE(true);
+// Helper frame feeder
+void FeedFrames(SlamInterface& slam, int startIdx, int count, std::function<void(int)> periodicAction = nullptr) {
+	std::string path = "D:\\code\\slam_frame\\build\\output\\";
+	for (int i = startIdx; i < startIdx + count; ++i) {
+		std::filesystem::path folder = std::filesystem::path(path) / std::to_string(i);
+		std::filesystem::path fileDepth = folder / "0.exr";
+		std::filesystem::path fileNorm = folder / "1.exr";
+		std::filesystem::path fileColor = folder / "2.png";
+
+		if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
+			// LogDebug("Skip frame {}: missing files", i);
+			continue;
+		}
+
+		cv::Mat imgDepth = cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED);
+		cv::Mat imgNorm = cv::imread(fileNorm.string(), cv::IMREAD_UNCHANGED);
+		cv::Mat imgColor = cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED);
+
+		if (imgDepth.empty() || imgNorm.empty()) {
+			continue;
+		}
+
+		int id = i - startIdx;
+		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);
+
+		if (id % 10 == 0) {
+			LogInfo("Fed frame id={}", id);
+		}
+		else {
+			LogDebug("Fed frame id={}", id);
+		}
+
+		if (periodicAction) periodicAction(id);
+	}
+}
+
+class SlamTest : public ::testing::Test {
+protected:
+	SlamInterface slam;
+	const int totalFrames = 500;
+
+	void SetUp() override {
+		// Init logic similar to main
+		std::string jsonConfigPath = "D:\\code\\slam_frame\\build\\algPara.json";
+		std::string jsonConfig = LoadJsonConfigFromFile(jsonConfigPath);
+		ASSERT_TRUE(slam.Init(jsonConfig, true));
+
+		cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) <<
+			1., 0., 0., -1.8486478805541992e+02, 0., 1., 0.,
+			-2.1491562461853027e+02, 0., 0., 0., 2.9533773364010653e+03, 0.,
+			0., -5.4867004763840349e-02, 3.0748767847560458e+01);
+		slam.SetCameraMatrix(cameraParamsQ);
+
+		ASSERT_TRUE(slam.Start());
+	}
+
+	void TearDown() override {
+		// slam.Stop() is called in tests usually
+	}
+};
+
+// 1. Stop Immediately
+TEST_F(SlamTest, Stop_001) {
+	LogInfo("=== TEST: StopImmediately ===");
+	FeedFrames(slam, 0, totalFrames);
+	slam.Stop();
+	LogInfo("=== TEST END: StopImmediately ===");
+}
+
+// 2. Finish with Short Timeout (1s)
+TEST_F(SlamTest, Stop_002) {
+	LogInfo("=== TEST: FinishShortTimeout ===");
+	FeedFrames(slam, 0, totalFrames);
+	slam.Finish(1000); // 1s
+	slam.Stop();
+	LogInfo("=== TEST END: FinishShortTimeout ===");
+}
+
+// 3. Finish with Long Timeout (180s)
+TEST_F(SlamTest, Stop_003) {
+	LogInfo("=== TEST: FinishLongTimeout ===");
+	FeedFrames(slam, 0, totalFrames);
+	slam.Finish(180000); // 180s
+	slam.Stop();
+	LogInfo("=== TEST END: FinishLongTimeout ===");
+}
+
+// 4. Pause and Resume(ZhouDev1210,注意，当前优先级不高，很多逻辑还没弄明白，极大概率卡死)
+TEST_F(SlamTest, Stop_Death004) {
+	LogInfo("=== TEST: PauseAndResume ===");
+	// Input 400 frames
+	FeedFrames(slam, 0, 400);
+
+	LogInfo("Pausing for 20s...");
+	slam.Pause();
+	std::this_thread::sleep_for(std::chrono::seconds(20));
+
+	LogInfo("Resuming...");
+	slam.Start(); // Resume
+
+	// Input remaining 280 frames
+	FeedFrames(slam, 400, 280);
+
+	slam.Finish(30000); // Wait a bit
+	slam.Stop();
+	LogInfo("=== TEST END: PauseAndResume ===");
 }
 #endif // _GTEST
 
@@ -209,9 +313,9 @@ int main(int argc, char* argv[])
 	}
 	// 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
 	cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) <<
-		1., 0., 0., -2.3893329238891602e+02, 0., 1., 0.,
-		-1.9939433288574219e+02, 0., 0., 0., 3.2562522524005180e+03, 0.,
-		0., -5.5791725126553046e-02, 3.3814527033762431e+01);  // 来源于相机标定的4*4 Q矩阵
+		1., 0., 0., -1.8486478805541992e+02, 0., 1., 0.,
+		-2.1491562461853027e+02, 0., 0., 0., 2.9533773364010653e+03, 0.,
+		0., -5.4867004763840349e-02, 3.0748767847560458e+01); // 来源于相机标定的4*4 Q矩阵
 	slam.SetCameraMatrix(cameraParamsQ);
 
 	// 2. 启动SLAM系统
@@ -252,7 +356,12 @@ int main(int argc, char* argv[])
 		int id = i - startIdx;
 		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);
 
-		LogInfo("Fed frame id={}", id);
+		if (id % 10 == 0) {
+			LogInfo("Fed frame id={}", id);
+		}
+		else {
+			LogDebug("Fed frame id={}", id);
+		}
 	}
 
 	// 4. 停止SLAM系统（可选暂停）

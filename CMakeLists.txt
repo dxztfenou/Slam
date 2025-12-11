@@ -388,14 +388,14 @@ endif()
 
 # Only create SlamSample executable if source files exist
 if(SLAMSAMPLE_SOURCES)
-    # # --- Configure GoogleTest ---
-    # set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
-    # message(STATUS "GoogleTest directory: ${GTest_DIR}")
+    # --- Configure GoogleTest ---
+    set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
+    message(STATUS "GoogleTest directory: ${GTest_DIR}")
 
-    # find_package(GTest REQUIRED)
-    # message(STATUS "GoogleTest found: ${GTest_FOUND}")
-    # message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
-    # message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
+    find_package(GTest REQUIRED)
+    message(STATUS "GoogleTest found: ${GTest_FOUND}")
+    message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
+    message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
 
     # --- Create SlamSample Executable ---
     add_executable(SlamSample ${SLAMSAMPLE_SOURCES})
@@ -408,7 +408,7 @@ if(SLAMSAMPLE_SOURCES)
         ${OpenCV_INCLUDE_DIRS}
         ${THIRDPARTY}/spdlog/include
         ${THIRDPARTY}/Log/include
-        # ${GTEST_INCLUDE_DIRS}
+        ${GTEST_INCLUDE_DIRS}
     )
 
     # --- SlamSample Link Directories ---
@@ -422,8 +422,8 @@ if(SLAMSAMPLE_SOURCES)
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
-        # GTest::gtest
-        # GTest::gtest_main
+        GTest::gtest
+        GTest::gtest_main
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
         $<IF:$<CONFIG:Debug>,Log_d,Log>
     )

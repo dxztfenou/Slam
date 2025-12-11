@@ -294,12 +294,6 @@ void FusionAlgoManagerTeeth::stop_scan_i()
 	LogInfo("FusionAlgoManagerTeeth::stop_scan_i called");
 	if (_poseFusionWorker || _fusionTrackWorker || _addFrameWorker ||
 		_fusionTrackThread || _addFrameThread) {
-		// 仅在有东西可停时再走后续逻辑
-		if (_poseFusionWorker) {
-			LogInfo("Calling pause_scan_i...");
-			pause_scan_i();
-			LogInfo("pause_scan_i returned");
-		}
 		if (_fusionTrackWorker) {
 			LogInfo("Calling _fusionTrackWorker->end_fusion(true)...");
 			_fusionTrackWorker->end_fusion(true);

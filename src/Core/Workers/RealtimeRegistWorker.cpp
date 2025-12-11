@@ -83,9 +83,9 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 
 				// 在调用外部函数前解锁，防止死锁
 				lk.unlock();
-				
+
 				bool updated = _parentPtr->get_poseFusionWorker_handle()->fusion_scan_backField_waitSwitch();
-				
+
 				lk.lock(); // 调用后重新加锁
 
 				if (updated)
@@ -109,19 +109,19 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 void RealtimeRegistWorker::apply_optimization_update()
 {
 	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-	
+
 	if (_isDestroying.load(std::memory_order_acquire) || !_realTimeReg) {
 		return;
 	}
 
 	// 应用之前暂存的更新
 	_deltaRTs = _deltaRTs_new;
-	
+
 	// 通知底层算法更新完成
-    // Construct dummy isDel vector as we don't track deletions here explicitly
-    std::vector<bool> dummyIsDel(_deltaRTs.size(), false);
+	// Construct dummy isDel vector as we don't track deletions here explicitly
+	std::vector<bool> dummyIsDel(_deltaRTs.size(), false);
 	_realTimeReg->done_update(_deltaRTs, dummyIsDel);
-	
+
 	LogInfo("RealtimeRegistWorker: Global optimization done_update called.");
 }
 
@@ -129,11 +129,11 @@ void RealtimeRegistWorker::create_fast_regist_object()
 {
 	// 注意：这个函数现在被调用时已经持有锁了
 	if (_fastReg) _fastReg = nullptr;
-    
-    if (_realTimeReg) {
-        // Use the instance method, not a static one
-        _fastReg = _realTimeReg->create_fast_reg_object(0);
-    }
+
+	if (_realTimeReg) {
+		// Use the instance method, not a static one
+		_fastReg = _realTimeReg->create_fast_reg_object(0);
+	}
 }
 
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
@@ -145,24 +145,24 @@ bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidM
 	}
 
 	try {
-        static int frameCounter = 0;
-        int id = frameCounter++;
-        
-        // [FIX] Convert PointImage to RangeImage because they are siblings, not parent-child.
-        // Direct cast was causing crash.
-        RangeImage rangeImg;
-        if (fusionFrame) {
-             PointImage_convert_to_RangeImage(*fusionFrame, rangeImg);
-             // Ensure the converted RangeImage has the correct RT
-             rangeImg.set_rigidMatrix(toGlobalRt);
-        }
-        
+		static int frameCounter = 0;
+		int id = frameCounter++;
+
+		// [FIX] Convert PointImage to RangeImage because they are siblings, not parent-child.
+		// Direct cast was causing crash.
+		RangeImage rangeImg;
+		if (fusionFrame) {
+			PointImage_convert_to_RangeImage(*fusionFrame, rangeImg);
+			// Ensure the converted RangeImage has the correct RT
+			rangeImg.set_rigidMatrix(toGlobalRt);
+		}
+
 		_realTimeReg->add_frame(&rangeImg, id);
-        return true;
+		return true;
 	}
 	catch (...) {
 		LogError("RealtimeRegistWorker: Exception in add_frame");
-        return false;
+		return false;
 	}
 }
 
@@ -174,14 +174,14 @@ const std::vector<RigidMatrix>& RealtimeRegistWorker::get_last_deltaRts(bool isT
 
 std::vector<RigidMatrix> RealtimeRegistWorker::get_current_deltaRts()
 {
-    std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-    return _deltaRTs;
+	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+	return _deltaRTs;
 }
 
 std::vector<RigidMatrix> RealtimeRegistWorker::get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs)
 {
-    std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-    return _deltaRTs_new;
+	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+	return _deltaRTs_new;
 }
 
 // Stubs for other methods to satisfy linker if they are used
@@ -190,3 +190,15 @@ bool RealtimeRegistWorker::updata_frame_data(int idx, const RangeImage& rgImage)
 int RealtimeRegistWorker::get_corresponding_frameId(int frameID) { return 0; }
 void RealtimeRegistWorker::delete_fast_regist_object() {}
 void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>& allRgImgs) {}
+
+// ZhouDev1204: Active Poll Implementation
+bool RealtimeRegistWorker::need_update()
+{
+	if (_isDestroying) return false;
+	std::lock_guard<std::recursive_mutex> lock(m_regMtx);
+	// Double check after lock
+	if (_isDestroying) return false;
+
+	if (!_realTimeReg) return false;
+	return _realTimeReg->need_update();
+}

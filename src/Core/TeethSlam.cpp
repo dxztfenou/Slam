@@ -232,8 +232,13 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	{
 		//"The inputData used to fusion is NULL!!!"
 		//_failCallBack(inputData);
-		LogInfo("The inputData used to fusion is NULL!!!");
-		return RetVal_ILLEGAL_INPUT;
+		LogInfo("Received nullptr (Stop Signal). Pushing to queue to terminate thread.");
+
+		// ZhouDev1204:Push nullptr to queue to signal thread termination
+		if (_trackThread) {
+			_bufferCurrentFrame.PushBackEv(inputData);
+		}
+		return RetVal_OK;
 	}
 	ReturnDataRebuildTeeth* returnDataBuild = dynamic_cast<ReturnDataRebuildTeeth*>(inputData->get_rebuild_return_data());
 
@@ -2036,362 +2041,399 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 	while (_bufferCurrentFrame.PopFrontEv(currFrame))
 	{
-		//根据SLAM 控制加速消费，只留最新一帧
-		if (get_framequeue_clearflg())
-		{
-			int dummyFrameNum = 0;
-			while (_bufferCurrentFrame.Size() > 1)
+		try {
+			//根据SLAM 控制加速消费，只留最新一帧
+			if (get_framequeue_clearflg())
 			{
-				ptrScanData dummy(NULL);
-				_bufferCurrentFrame.PopFrontEv(dummy); // 丢弃前面的帧
-
-				dummy = nullptr;
-				dummyFrameNum++;
-			}
-			LogWarn("******SLAM clear old {} frame******", dummyFrameNum);
-			// 取出最后一帧作为有效数据
-			_bufferCurrentFrame.PopFrontEv(currFrame);
-			set_framequeue_clearflg(false);
-		}
-
-		//"Single track fusion"
-		//<******获取带拼接单帧数据，并检查单帧数据和参考帧数据******
-		{
-			//currFrame.reset();
-			//"Prepare next frame for track"
-			//currFrame = _bufferCurrentFrame->get();
-
-			//see origin
-
-			if (!currFrame)
-			{
-				//Sleep(5);
-				//continue;
-				//icpFailTime = 0;
-				//isLastFrameFuncTrackSucc = false;
-				_bufferCurrentFrame.ClearAll();
-				break; //终止线程
-			}
-		}
-
-		FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(currFrame->get_fusion_data());
-		ReturnDataFusionTeeth* retFusionData = dynamic_cast<ReturnDataFusionTeeth*>(currFrame->get_fusion_return_data());
-		ReturnDataRebuildTeeth* returnDataBuild = dynamic_cast<ReturnDataRebuildTeeth*>(currFrame->get_rebuild_return_data());
-		//const RigidMatrix& globalPos = _volumeFront->_rtRecord.back(); //ZhouDev1204删除，采用下述方式获取全局位姿，目的是为了防止出现globalPos为空的情况
-
-		bool isFirstFrame = _volumeFront->_rtRecord.empty();//ZhouDev1204, 首帧判断逻辑，不去看kdtree是否为空，直接看rtRecord是否为空
-
-		RigidMatrix globalPos;
-		if (!isFirstFrame)
-		{
-			globalPos = _volumeFront->_rtRecord.back();
-		}
-		else
-		{
-			globalPos.set_identity();
-		}
-
-		//如果上一帧是特征拼接成功，则当前帧isNeed置为true
-		if (isLastFrameFuncTrackSucc)
-		{
-			fusionData->set_isNeed(true);
-			isLastFrameFuncTrackSucc = false;
-		}
-		else
-		{
-			if (!isFirstFrame) //ZhouDev1204：这里改成了非首帧才进行 rayCast
-			{
-				rayCast(_framePre, globalPos);
-			}
-
-			_dataForTrack._globalPos = globalPos;
-			_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
-		}
-
-		const PointImage& referFrame = _dataForTrack._referFrame;
-		PointImage currentFrameCloud = *returnDataBuild->get_PointImage_ptr();
-
-		int ReLOC_threshold;
-		ReLOC_threshold = get_ReLOC_threshold(0);//[0]:mesh 块计数；[1]:leaf 点计数
-		if (ReLOC_threshold == -1)
-		{
-			LogWarn("fusion mesh has no leaf or mesh block!");
-			currFrame = nullptr;
-			continue;
-		}
-
-		bool isFeatureAlignSuccess;
-		bool isAlignProcess;
-
-		//拼接失败后lambda函数
-		auto trackFailedOperator = [&](bool isMust) //ismust 是否必须进行特征拼接
-			{
-				isFeatureAlignSuccess = false;
-
-				isAlignProcess = false;
-				auto frameCloudCoords = currentFrameCloud.count_vaildNum();
-				if (frameCloudCoords <= 60000)
+				int dummyFrameNum = 0;
+				while (_bufferCurrentFrame.Size() > 1)
 				{
-					LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
-				}
-				if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 6000)) //ZhouDev1204：之前是60000，改为6000，强行让它先过去进行特征拼接
-				{
-					deletePointsOfOutDepth(*returnDataBuild->get_PointImage_ptr()); //特征拼接删除景深以外的数据
-					isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
-					isAlignProcess = true;
-				}
-				///<需要回收当前 currFrame 指向的内存
-				if (isFeatureAlignSuccess)
-				{
-					//test
-					isLastFrameFuncTrackSucc = true;
-
-					fusionData->set_isNeed(false);
-					icpFailTime = 0;
-					_successCallBack(currFrame);///<特征拼接成功的callBack
-				}
-				else
-				{
-					if (isAlignProcess)
-					{
-						_frameQueueClear = true;
+					ptrScanData dummy(NULL);
+					_bufferCurrentFrame.PopFrontEv(dummy); // 丢弃前面的帧
+					// Ensure dropped frames are counted as failed to prevent FusionTrackWorker deadlock
+					if (dummy) {
+						_failCallBack(dummy);
 					}
-					isFeatureAlignSuccess = false;
-					_failCallBack(currFrame);
-					if (frameCloudCoords <= 60000)
-					{
-						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000");
-					}
-				}
-			};
 
-		//<参考帧不满足数据量要求，直接开启特征拼接
-		//<因为单帧点数阈值 _icpLimitNum 要求降低，但是referFrame点数太少容易拼错（特别是特征拼接后给出错误的RT，referFrame点数比较少），所以referFrame的要求为2*_icpLimitNum
-		int refValidNum = referFrame.count_vaildNum();
-		if (refValidNum < _icpLimitNum)
-		{
-			//LOG(info)
-			//cout << "need much more oneFrame pointnumber";
-			//fusionData->set_isNeed(false);
-			///<开启特征拼接,直到特征拼接成功；更新currFrame 和 dataForTrack
-			trackFailedOperator(true);
-			if (!isFeatureAlignSuccess)
+					dummy = nullptr;
+					dummyFrameNum++;
+				}
+				LogWarn("******SLAM clear old {} frame******", dummyFrameNum);
+				// 取出最后一帧作为有效数据
+				_bufferCurrentFrame.PopFrontEv(currFrame);
+				set_framequeue_clearflg(false);
+			}
+
+			//"Single track fusion"
+			//<******获取带拼接单帧数据，并检查单帧数据和参考帧数据******
 			{
+				//currFrame.reset();
+				//"Prepare next frame for track"
+				//currFrame = _bufferCurrentFrame->get();
+
+				//see origin
+
+				if (!currFrame)
+				{
+					//Sleep(5);
+					//continue;
+					//icpFailTime = 0;
+					//isLastFrameFuncTrackSucc = false;
+					_bufferCurrentFrame.ClearAll();
+					break; //终止线程
+				}
+			}
+
+			FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(currFrame->get_fusion_data());
+			ReturnDataFusionTeeth* retFusionData = dynamic_cast<ReturnDataFusionTeeth*>(currFrame->get_fusion_return_data());
+			ReturnDataRebuildTeeth* returnDataBuild = dynamic_cast<ReturnDataRebuildTeeth*>(currFrame->get_rebuild_return_data());
+
+			if (!fusionData || !retFusionData || !returnDataBuild) {
+				LogWarn("TeethSlam: Frame cast failed! fusionData={}, ret={}, build={}",
+					(void*)fusionData, (void*)retFusionData, (void*)returnDataBuild);
+				if (_failCallBack) _failCallBack(currFrame);
 				currFrame = nullptr;
 				continue;
 			}
-		}
+			//const RigidMatrix& globalPos = _volumeFront->_rtRecord.back(); //ZhouDev1204删除，采用下述方式获取全局位姿，目的是为了防止出现globalPos为空的情况
 
-		// if (currentFrameCloud.is_enable_vFlag()) {
-			// for (int id = 0; id < currentFrameCloud.get_vn(); id++) {
-				// see origin
-			// }
-		// }
-		/////降低AI分割后搞权重 seeorigin
+			bool isFirstFrame = _volumeFront->_rtRecord.empty();//ZhouDev1204, 首帧判断逻辑，不去看kdtree是否为空，直接看rtRecord是否为空
 
-		//<***********track***********
-		int deletedFrameNum;
-		if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
-		{
-			//"Rough track"
-			_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, currentFrameCloud, _icpIniPosition, fusionData->get_frameId());
+			RigidMatrix globalPos;
+			if (!isFirstFrame)
+			{
+				globalPos = _volumeFront->_rtRecord.back();
+			}
+			else
+			{
+				globalPos.set_identity();
+			}
 
-			/*		cout << "Frame ID: " << fusionData->get_frameId()
-						<< ", PF success\n Pos.R:\n" << _icpIniPosition.get_rotation()
-						<< "\nPos.T\n" << _icpIniPosition.get_translation() << endl << endl;*/
-
-						//std::cout << "Frame ID: " << fusionData->get_frameId() << "\n"  << "PF: " << "\n" << _icpIniPosition.get_rotation()(0) << " " << _icpIniPosition.get_rotation()(1) << " " << _icpIniPosition.get_rotation()(2) << " " << _icpIniPosition.get_translation()(0) << "\n"
-						//		  << _icpIniPosition.get_rotation()(3) << " " << _icpIniPosition.get_rotation()(4) << " " << _icpIniPosition.get_rotation()(5) << " " << _icpIniPosition.get_translation()(1) << "\n"
-						//		  << _icpIniPosition.get_rotation()(6) << " " << _icpIniPosition.get_rotation()(7) << " " << _icpIniPosition.get_rotation()(8) << " " << _icpIniPosition.get_translation()(2) << "\n"
-						//		  << "0" << " " << "0" << " " << "0" << " " << "1" << endl;
-
-			//LogInfo("Frame ID:{}\nPF:\n{}", fusionData->get_frameId(), eigen_to_string(_icpIniPosition.matrixf()));
-
-			_currentTrackFrameid = fusionData->get_frameId();
-
-			//粗拼接代码
-#if 0
-					///<粗拼接，并删除杂数据;
-			bool icpRoughResult = groud_regist_and_delete_noise(referFrame, currentFrameCloud, deletedFrameNum, currFrame->_frameId);
-			if (!icpRoughResult) {
-				if (_printfFrameWithTrackFaild)
+			//如果上一帧是特征拼接成功，则当前帧isNeed置为true
+			if (isLastFrameFuncTrackSucc)
+			{
+				fusionData->set_isNeed(true);
+				isLastFrameFuncTrackSucc = false;
+			}
+			else
+			{
+				if (!isFirstFrame) //ZhouDev1204：这里改成了非首帧才进行 rayCast
 				{
-					float avgDis = _pIcpRough->get_residual();
-					debug_Printf_Frame(*currFrame->_currentFrame, referFrame, _dataForTrack._globalPos, _groudIcpResult, 0, _groudIcpResult, avgDis);
+					rayCast(_framePre, globalPos);
 				}
 
-				currFrame->_isNeed = false;
-				icpFailTime++;
-				trackFailedOperator(false);
+				_dataForTrack._globalPos = globalPos;
+				_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
+			}
+
+			const PointImage& referFrame = _dataForTrack._referFrame;
+			PointImage currentFrameCloud = *returnDataBuild->get_PointImage_ptr();
+
+			int ReLOC_threshold;
+			ReLOC_threshold = get_ReLOC_threshold(0);//[0]:mesh 块计数；[1]:leaf 点计数
+			if (ReLOC_threshold == -1)
+			{
+				LogWarn("fusion mesh has no leaf or mesh block!");
+				// Unified Exit: Notify worker of drop
+				if (_failCallBack) {
+					_failCallBack(currFrame);
+				}
+				currFrame = nullptr;
 				continue;
 			}
+
+			bool isFeatureAlignSuccess;
+			bool isAlignProcess;
+
+			//拼接失败后lambda函数
+			auto trackFailedOperator = [&](bool isMust) //ismust 是否必须进行特征拼接
+				{
+					isFeatureAlignSuccess = false;
+
+					isAlignProcess = false;
+					auto frameCloudCoords = currentFrameCloud.count_vaildNum();
+					if (frameCloudCoords <= 60000)
+					{
+						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
+					}
+					if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 60000)) //改回之前硬编码的60000，参考的是竞品的单帧点云数量
+					{
+						deletePointsOfOutDepth(*returnDataBuild->get_PointImage_ptr()); //特征拼接删除景深以外的数据
+						isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
+						isAlignProcess = true;
+					}
+					else
+					{
+						// Even if we skip feature alignment (e.g. low point count), we MUST report the failure
+						// via the callback so FusionTrackWorker can update its counters.
+						// Otherwise, the frame is "lost" and shutdown drain will timeout.
+						LogWarn("trackFailedOperator: Skipping feature align (points={}, threshold={}). Reporting failure.",
+							frameCloudCoords, 60000);
+						isFeatureAlignSuccess = false;
+					}
+
+					///<需要回收当前 currFrame 指向的内存
+					if (isFeatureAlignSuccess)
+					{
+						//test
+						isLastFrameFuncTrackSucc = true;
+
+						fusionData->set_isNeed(false);
+						icpFailTime = 0;
+						_successCallBack(currFrame);///<特征拼接成功的callBack
+					}
+					else
+					{
+						if (isAlignProcess)
+						{
+							_frameQueueClear = true;
+						}
+						isFeatureAlignSuccess = false;
+						_failCallBack(currFrame);
+						if (frameCloudCoords <= 60000)
+						{
+							LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
+						}
+					}
+				};
+
+			//<参考帧不满足数据量要求，直接开启特征拼接
+			//<因为单帧点数阈值 _icpLimitNum 要求降低，但是referFrame点数太少容易拼错（特别是特征拼接后给出错误的RT，referFrame点数比较少），所以referFrame的要求为2*_icpLimitNum
+			int refValidNum = referFrame.count_vaildNum();
+			if (refValidNum < _icpLimitNum)
+			{
+				//LOG(info)
+				//cout << "need much more oneFrame pointnumber";
+				//fusionData->set_isNeed(false);
+				///<开启特征拼接,直到特征拼接成功；更新currFrame 和 dataForTrack
+				trackFailedOperator(true);
+				if (!isFeatureAlignSuccess)
+				{
+					currFrame = nullptr;
+					continue;
+				}
+			}
+
+			// if (currentFrameCloud.is_enable_vFlag()) {
+				// for (int id = 0; id < currentFrameCloud.get_vn(); id++) {
+					// see origin
+				// }
+			// }
+			/////降低AI分割后搞权重 seeorigin
+
+			//<***********track***********
+			int deletedFrameNum;
+			if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
+			{
+				//"Rough track"
+				_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, currentFrameCloud, _icpIniPosition, fusionData->get_frameId());
+
+				/*		cout << "Frame ID: " << fusionData->get_frameId()
+							<< ", PF success\n Pos.R:\n" << _icpIniPosition.get_rotation()
+							<< "\nPos.T\n" << _icpIniPosition.get_translation() << endl << endl;*/
+
+							//std::cout << "Frame ID: " << fusionData->get_frameId() << "\n"  << "PF: " << "\n" << _icpIniPosition.get_rotation()(0) << " " << _icpIniPosition.get_rotation()(1) << " " << _icpIniPosition.get_rotation()(2) << " " << _icpIniPosition.get_translation()(0) << "\n"
+							//		  << _icpIniPosition.get_rotation()(3) << " " << _icpIniPosition.get_rotation()(4) << " " << _icpIniPosition.get_rotation()(5) << " " << _icpIniPosition.get_translation()(1) << "\n"
+							//		  << _icpIniPosition.get_rotation()(6) << " " << _icpIniPosition.get_rotation()(7) << " " << _icpIniPosition.get_rotation()(8) << " " << _icpIniPosition.get_translation()(2) << "\n"
+							//		  << "0" << " " << "0" << " " << "0" << " " << "1" << endl;
+
+				//LogInfo("Frame ID:{}\nPF:\n{}", fusionData->get_frameId(), eigen_to_string(_icpIniPosition.matrixf()));
+
+				_currentTrackFrameid = fusionData->get_frameId();
+
+				//粗拼接代码
+#if 0
+					///<粗拼接，并删除杂数据;
+				bool icpRoughResult = groud_regist_and_delete_noise(referFrame, currentFrameCloud, deletedFrameNum, currFrame->_frameId);
+				if (!icpRoughResult) {
+					if (_printfFrameWithTrackFaild)
+					{
+						float avgDis = _pIcpRough->get_residual();
+						debug_Printf_Frame(*currFrame->_currentFrame, referFrame, _dataForTrack._globalPos, _groudIcpResult, 0, _groudIcpResult, avgDis);
+					}
+
+					currFrame->_isNeed = false;
+					icpFailTime++;
+					trackFailedOperator(false);
+					continue;
+				}
 #else
-			deletedFrameNum = currentFrameCloud.count_vaildNum();
-			_groudIcpResult = _icpIniPosition;
+				deletedFrameNum = currentFrameCloud.count_vaildNum();
+				_groudIcpResult = _icpIniPosition;
 #endif
-		}
-		else
-		{
-			// 首帧直接设置默认值
-			deletedFrameNum = currentFrameCloud.count_vaildNum();
-			_icpIniPosition.set_identity();
-			LogInfo("First frame detected, skipping rough track.");
-		}
-		//LogInfo("track_and_fusion_thread_function start");
-
-		///<进行精拼接
-		const RigidMatrix& rtToGlobal = _dataForTrack._globalPos;//参考帧2世界坐标系
-		float residual;
-		bool isTrackWithPreFrame(false);
-		bool icpFineResult(false);
-		if (!isFirstFrame) // 非首帧才进行精拼接
-		{
-			if (!_isScanPlant || 0)
-				icpFineResult = fine_regist(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+			}
 			else
-				icpFineResult = fine_regist_nonRigid(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
-		}
-		else
-		{
-			// 首帧直接认为成功
-			icpFineResult = true;
-			_rtTwoFrame.set_identity();
-			LogInfo("First frame detected, skipping fine track and forcing success.");
-		}
-
-		if (icpFineResult)
-		{
-			if (_trackingStatuscb) _trackingStatuscb(true);
-			//<拼接成功，拼接失败次数置0
-			icpFailTime = 0;
-			_volumeFront->_rtRecord.push_back(rtToGlobal * _rtTwoFrame);
-			regularizationRT(_volumeFront->_rtRecord.back());
-			get_projectguid_thread(_rtTwoFrame, currentFrameCloud, referFrame, _projectGuid);
-
-			_framePre = currentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
-			_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
-			//std::cout << "_rtTwoFrame:\n" << _rtTwoFrame.get_rotation()(0) << " " << _rtTwoFrame.get_rotation()(1) << " " << _rtTwoFrame.get_rotation()(2) << " " << _rtTwoFrame.get_translation()(0) << "\n"
-			//	<< _rtTwoFrame.get_rotation()(3) << " " << _rtTwoFrame.get_rotation()(4) << " " << _rtTwoFrame.get_rotation()(5) << " " << _rtTwoFrame.get_translation()(1) << "\n"
-			//	<< _rtTwoFrame.get_rotation()(6) << " " << _rtTwoFrame.get_rotation()(7) << " " << _rtTwoFrame.get_rotation()(8) << " " << _rtTwoFrame.get_translation()(2) << "\n"
-			//	<< "0" << " " << "0" << " " << "0" << " " << "1" << std::endl;
-
-			//LogDebug("_rtTwoFrame:\n{}", eigen_to_string(_rtTwoFrame.matrixf()));
-			_successCallBack(currFrame);// ZhouDev1204: 关键修复：调用成功回调，通知外部跟踪成功
-		}
-		else
-		{
-			fusionData->set_isNeed(false);
-			icpFailTime++;
-			trackFailedOperator(false);
-			if (_trackingStatuscb) _trackingStatuscb(false);
-
-			currFrame = nullptr;
-			continue;
-		}
-
-		//LogInfo("track_and_fusion_thread_function end");
-
-		if (0)
-		{
-			// pointCloudcb
-			std::list<Eigen::Vector3f> myCurrentPose(currentFrameCloud.get_vCoords().begin(), currentFrameCloud.get_vCoords().end());
-			std::list<Eigen::Vector3f> myCurrentNorm(currentFrameCloud.get_vNrvs().begin(), currentFrameCloud.get_vNrvs().end());
-
-			auto itPose = myCurrentPose.begin();
-			auto itNorm = myCurrentNorm.begin();
-			while (itPose != myCurrentPose.end())
 			{
-				if (itPose->norm() < 1e-3)
-				{
-					itPose = myCurrentPose.erase(itPose);
-					itNorm = myCurrentNorm.erase(itNorm);
-				}
+				// 首帧直接设置默认值
+				deletedFrameNum = currentFrameCloud.count_vaildNum();
+				_icpIniPosition.set_identity();
+				LogInfo("First frame detected, skipping rough track.");
+			}
+			//LogInfo("track_and_fusion_thread_function start");
+
+			///<进行精拼接
+			const RigidMatrix& rtToGlobal = _dataForTrack._globalPos;//参考帧2世界坐标系
+			float residual;
+			bool isTrackWithPreFrame(false);
+			bool icpFineResult(false);
+			if (!isFirstFrame) // 非首帧才进行精拼接
+			{
+				if (!_isScanPlant || 0)
+					icpFineResult = fine_regist(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
 				else
+					icpFineResult = fine_regist_nonRigid(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+			}
+			else
+			{
+				// 首帧直接认为成功
+				icpFineResult = true;
+				_rtTwoFrame.set_identity();
+				LogInfo("First frame detected, skipping fine track and forcing success.");
+			}
+
+			if (icpFineResult)
+			{
+				if (_trackingStatuscb) _trackingStatuscb(true);
+				//<拼接成功，拼接失败次数置0
+				icpFailTime = 0;
+				_volumeFront->_rtRecord.push_back(rtToGlobal * _rtTwoFrame);
+				regularizationRT(_volumeFront->_rtRecord.back());
+				get_projectguid_thread(_rtTwoFrame, currentFrameCloud, referFrame, _projectGuid);
+
+				_framePre = currentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
+				_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
+				//std::cout << "_rtTwoFrame:\n" << _rtTwoFrame.get_rotation()(0) << " " << _rtTwoFrame.get_rotation()(1) << " " << _rtTwoFrame.get_rotation()(2) << " " << _rtTwoFrame.get_translation()(0) << "\n"
+				//	<< _rtTwoFrame.get_rotation()(3) << " " << _rtTwoFrame.get_rotation()(4) << " " << _rtTwoFrame.get_rotation()(5) << " " << _rtTwoFrame.get_translation()(1) << "\n"
+				//	<< _rtTwoFrame.get_rotation()(6) << " " << _rtTwoFrame.get_rotation()(7) << " " << _rtTwoFrame.get_rotation()(8) << " " << _rtTwoFrame.get_translation()(2) << "\n"
+				//	<< "0" << " " << "0" << " " << "0" << " " << "1" << std::endl;
+
+				//LogDebug("_rtTwoFrame:\n{}", eigen_to_string(_rtTwoFrame.matrixf()));
+				_successCallBack(currFrame);// ZhouDev1204: 关键修复：调用成功回调，通知外部跟踪成功
+			}
+			else
+			{
+				fusionData->set_isNeed(false);
+				icpFailTime++;
+				trackFailedOperator(false);
+				if (_trackingStatuscb) _trackingStatuscb(false);
+
+				currFrame = nullptr;
+				continue;
+			}
+
+			//LogInfo("track_and_fusion_thread_function end");
+
+			if (0)
+			{
+				// pointCloudcb
+				std::list<Eigen::Vector3f> myCurrentPose(currentFrameCloud.get_vCoords().begin(), currentFrameCloud.get_vCoords().end());
+				std::list<Eigen::Vector3f> myCurrentNorm(currentFrameCloud.get_vNrvs().begin(), currentFrameCloud.get_vNrvs().end());
+
+				auto itPose = myCurrentPose.begin();
+				auto itNorm = myCurrentNorm.begin();
+				while (itPose != myCurrentPose.end())
 				{
-					itPose++;
-					itNorm++;
+					if (itPose->norm() < 1e-3)
+					{
+						itPose = myCurrentPose.erase(itPose);
+						itNorm = myCurrentNorm.erase(itNorm);
+					}
+					else
+					{
+						itPose++;
+						itNorm++;
+					}
+				}
+
+				for (Eigen::Vector3f& pose : myCurrentPose)
+					pose = _rtToGlobalOfFramePre * pose;
+
+				if (pose.size() + myCurrentPose.size() > 2'000'000)
+				{
+					int count_pose = 0;
+					pose.remove_if([&](const Eigen::Vector3f&) {return ((count_pose++) % 5) == 0; });
+
+					int count_norm = 0;
+					norm.remove_if([&](const Eigen::Vector3f&) {return ((count_norm++) % 5) == 0; });
+				}
+
+				pose.insert(pose.end(), myCurrentPose.begin(), myCurrentPose.end());
+				norm.insert(norm.end(), myCurrentNorm.begin(), myCurrentNorm.end());
+
+				static int nCallBackCount = 0;
+				if (_pointCloudcb && nCallBackCount++ % 20 == 0)
+				{
+					Eigen::Matrix4f ret;
+					std::vector<Eigen::Vector3f> tPose(pose.begin(), pose.end());
+					std::vector<Eigen::Vector3f> tNorm(norm.begin(), norm.end());
+					//_pointCloudcb(std::vector<Eigen::Vector3f>(pose.begin(), pose.end()), std::vector<Eigen::Vector3f>(norm.begin(), norm.end()), ret);
+					_pointCloudcb(tPose, tNorm, ret);
 				}
 			}
 
-			for (Eigen::Vector3f& pose : myCurrentPose)
-				pose = _rtToGlobalOfFramePre * pose;
-
-			if (pose.size() + myCurrentPose.size() > 2'000'000)
+			//<************fusion*************
+			//const RigidMatrix& globalPos = _volumeFront->_rtRecord.back();
+			MiddleDataForShowFA* dataForShow = NULL;
+			for (MiddleDataForShowFA& data : _dataForShowArray)
 			{
-				int count_pose = 0;
-				pose.remove_if([&](const Eigen::Vector3f&) {return ((count_pose++) % 5) == 0; });
-
-				int count_norm = 0;
-				norm.remove_if([&](const Eigen::Vector3f&) {return ((count_norm++) % 5) == 0; });
+				if (!data._isUse)
+				{
+					dataForShow = &data;
+					dataForShow->_isUse = true;
+					break;
+				}
 			}
 
-			pose.insert(pose.end(), myCurrentPose.begin(), myCurrentPose.end());
-			norm.insert(norm.end(), myCurrentNorm.begin(), myCurrentNorm.end());
-
-			static int nCallBackCount = 0;
-			if (_pointCloudcb && nCallBackCount++ % 20 == 0)
+			if (_printfFrameWithTrackSuccess && fusionData->get_isNeed())
 			{
-				Eigen::Matrix4f ret;
-				std::vector<Eigen::Vector3f> tPose(pose.begin(), pose.end());
-				std::vector<Eigen::Vector3f> tNorm(norm.begin(), norm.end());
-				//_pointCloudcb(std::vector<Eigen::Vector3f>(pose.begin(), pose.end()), std::vector<Eigen::Vector3f>(norm.begin(), norm.end()), ret);
-				_pointCloudcb(tPose, tNorm, ret);
+				//"Track Success debug"
+				debug_Printf_Frame(*returnDataBuild->get_PointImage_ptr(), referFrame, rtToGlobal, _rtTwoFrame, 1, RigidMatrix(), residual);
 			}
-		}
-
-		//<************fusion*************
-		//const RigidMatrix& globalPos = _volumeFront->_rtRecord.back();
-		MiddleDataForShowFA* dataForShow = NULL;
-		for (MiddleDataForShowFA& data : _dataForShowArray)
-		{
-			if (!data._isUse)
-			{
-				dataForShow = &data;
-				dataForShow->_isUse = true;
-				break;
-			}
-		}
-
-		if (_printfFrameWithTrackSuccess && fusionData->get_isNeed())
-		{
-			//"Track Success debug"
-			debug_Printf_Frame(*returnDataBuild->get_PointImage_ptr(), referFrame, rtToGlobal, _rtTwoFrame, 1, RigidMatrix(), residual);
-		}
 
 #if !Fusion_Track_Parallel
-		fusion(currFrame, globalPos, dataForShow->_changeIdTbb);
+			fusion(currFrame, globalPos, dataForShow->_changeIdTbb);
 
-		//单帧重建中如果把可能解码错误的点设置为1，光线投射后这里将其复原
-		if (returnDataBuild->get_PointImage_ptr()->is_enable_vFlag()) {
-			for (int pointId = 0; pointId < returnDataBuild->get_PointImage_ptr()->get_vn(); ++pointId)
-			{
-				if (returnDataBuild->get_PointImage_ptr()->get_vFlag(pointId).Selected) {
-					returnDataBuild->get_PointImage_ptr()->get_vFlag(pointId).Selected = 0;
+			//单帧重建中如果把可能解码错误的点设置为1，光线投射后这里将其复原
+			if (returnDataBuild->get_PointImage_ptr()->is_enable_vFlag()) {
+				for (int pointId = 0; pointId < returnDataBuild->get_PointImage_ptr()->get_vn(); ++pointId)
+				{
+					if (returnDataBuild->get_PointImage_ptr()->get_vFlag(pointId).Selected) {
+						returnDataBuild->get_PointImage_ptr()->get_vFlag(pointId).Selected = 0;
+					}
 				}
 			}
-		}
 
-		//<*******为网格检测线程put数据********
-		{
-			//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("Put data for show");
-			dataForShow->ini(currFrame, globalPos);
-			_bufferForShow->put(dataForShow);
-		}
+			//<*******为网格检测线程put数据********
+			{
+				//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("Put data for show");
+				dataForShow->ini(currFrame, globalPos);
+				_bufferForShow->put(dataForShow);
+			}
 #endif
 
-		//<*******光线投射为下一帧跟踪准备参考帧数据*********
-		//rayCast(currentFrameCloud, globalPos);
+			//<*******光线投射为下一帧跟踪准备参考帧数据*********
+			//rayCast(currentFrameCloud, globalPos);
 
-		//_dataForTrack._globalPos = globalPos;
-		//_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
+			//_dataForTrack._globalPos = globalPos;
+			//_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
 
 #if Fusion_Track_Parallel
 
 				//<*******为Fusion线程put数据********
+			{
+				//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("Put data for fusion");
+				dataForShow->ini(currFrame, globalPos);
+				_bufferForFusion->put(dataForShow);
+			}
+		}
+		catch (...)
 		{
-			//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("Put data for fusion");
-			dataForShow->ini(currFrame, globalPos);
-			_bufferForFusion->put(dataForShow);
+			LogWarn("Exception caught in TeethSLAM processing loop!");
+			std::cout << "[EXCEPTION] TeethSlam Loop Crash!" << std::endl;
+			if (_failCallBack && currFrame) {
+				_failCallBack(currFrame);
+			}
+			currFrame = nullptr;
 		}
 	}
 

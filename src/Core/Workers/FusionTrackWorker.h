@@ -8,6 +8,8 @@ class FusionAlgoManagerTeeth;
 class FusionTrackWorker
 {
 public:
+	enum FrameStatus { SUCCESS, FAILED, DROPPED_BY_PAUSE, CLEARED_BY_RESET };
+
 	FusionTrackWorker(void* parentPtr);
 	~FusionTrackWorker();
 
@@ -48,6 +50,13 @@ public:
 	bool check_lockArea_exist();
 
 private:
+	// 统一的帧生命周期结束处理函数
+	void CompleteFrame(ptrScanData frame, FrameStatus status);
+	
+	// 内部逻辑处理函数 (避免递归调用)
+	void DoFusionSuccess(ptrScanData frame);
+	void DoFusionFail(ptrScanData frame);
+
 	//初始化扫描状态
 	void initialize();
 	//检查并行拼接算法是否为暂停状态

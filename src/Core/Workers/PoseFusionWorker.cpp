@@ -144,29 +144,12 @@ void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFu
 bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 {
 	_enableBackFieldFusion = false;
-	_mtxForUpdata.lock(); //后场融合完毕，该锁释放，m_bNeedSwith = true
 
-	if (_needSwitch.load() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
+	if (check_need_switch() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
-		int frameNumInBuffer = add_frames_from_buffer();
-		switch_scan_back_field(frameNumInBuffer);
-		_mtxForGetMesh.lock();
-		//获取切换完场后的网格
-		int validFaceNum = 0;
-		int validVertexNum = 0;
-		std::vector<float>* pointWeight = nullptr;
-		mastercontrol::AdtMesh* scanMesh = nullptr;
-		std::vector<int>* vertexAIFlag = nullptr;
-		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
-
-		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
-		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
-
-		_mtxForGetMesh.unlock();
-		// _switchSemaphore.post();
+		// switch_fields handles locking and logic internaly
+		return switch_fields();
 	}
-	_mtxForUpdata.unlock();
 
 	return true;
 }
@@ -184,8 +167,26 @@ bool PoseFusionWorker::switch_fields()
 	bool ret = switch_scan_back_field(frameNumInBuffer);
 	LogInfo("PoseFusionWorker: switch_scan_back_field returned {}", ret);
 
+	LogInfo("PoseFusionWorker: acquiring _mtxForGetMesh...");
+	_mtxForGetMesh.lock();
+	LogInfo("PoseFusionWorker: _mtxForGetMesh acquired. Calling get_mesh_after_switch_volume...");
+
+	//获取切换完场后的网格
+	int validFaceNum = 0;
+	int validVertexNum = 0;
+	std::vector<float>* pointWeight = nullptr;
+	mastercontrol::AdtMesh* scanMesh = nullptr;
+	std::vector<int>* vertexAIFlag = nullptr;
+	get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
+		scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+
+	LogInfo("PoseFusionWorker: get_mesh_after_switch_volume finished.");
+
 	_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
 	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
+
+	_mtxForGetMesh.unlock();
+	LogInfo("PoseFusionWorker: _mtxForGetMesh unlocked. Switch sequence complete.");
 
 	//通知优化线程完成前后场切换
 	// _switchSemaphore.post();
@@ -226,6 +227,16 @@ int PoseFusionWorker::add_frames_from_buffer()
 		}
 	}
 	// _newAddFrameBuffer.clear();
+	// _newAddFrameBuffer.clear();
+
+	// [FIX] Active Pooling for Optimization Request
+	// Check if the registration module needs an update (optimization)
+	// This ensures we trigger optimization even if the pause logic is flaky
+	if (pRealReg && pRealReg->need_update()) {
+		// LogInfo("PoseFusionWorker: Registration module requested update, setting _needSwitch = true");
+		_needSwitch = true;
+	}
+
 	return addFramesCount;
 }
 
@@ -477,4 +488,21 @@ int PoseFusionWorker::get_frame_number_in_buffer()
 {
 	std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
 	return (int)_newAddFrameBuffer.size();
+}
+
+// ZhouDev1204: Active Trigger for Global Optimization
+// Check both the flag and the buffer size to ensure we don't hold frames indefinitely.
+bool PoseFusionWorker::check_need_switch()
+{
+	if (_needSwitch) return true;
+
+	// Check if buffer has accumulated enough frames to warrant a switch.
+	// This ensures that even if RealtimeRegistWorker thinks it has 0 frames (because they are buffered here),
+	// we force a transfer once we have a batch.
+	std::lock_guard<std::mutex> lock(_mtxForFrameBuffer);
+	// We use 50 as a safe default threshold to match the typical optimization interval.
+	if (_newAddFrameBuffer.size() >= 50) {
+		return true;
+	}
+	return false;
 }
