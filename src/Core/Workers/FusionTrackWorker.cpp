@@ -56,7 +56,7 @@ bool FusionTrackWorker::fusion_operator()
 	while (true) {
 		ptrScanData buildFusionData = _parentPtr->get_fusion_buffer()->get();
 		
-		if (_toStop) {
+		// ZhouDev Only enter shutdown logic if we have NO data (nullptr) or if we are just checking for stop signal
 			// [FIX] Phase 1: Drain pending frames (keep algorithm running)
 			auto drainStart = std::chrono::steady_clock::now();
 			while (true) {
