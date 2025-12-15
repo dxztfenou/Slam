@@ -6,10 +6,10 @@
 #include <stdint.h>
 #include <array>
 #include <vector>
-#include "src/Parameters/GlobalRegistration/GlobalRegistPar.h"
+#include "GlobalRegistPar.h"
 #include <memory>
 
-	class IRunningPairs;
+class IRunningPairs;
 
 namespace RegistrationTest
 {
@@ -66,7 +66,6 @@ namespace RegistrationTest
 		std::vector<CorrPoints> _corrPoints;
 		std::string _folder;
 	};
-
 }
 
 #endif //DUMP_DATA_STRUCTURE_H

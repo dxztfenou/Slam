@@ -3,8 +3,8 @@
 
 #include "DefaultGrouper.h"
 #include "../RegistrationObject.h"
-#include <common/baseType/RigidMatrix.h>
-#include <common/baseType/Image.h>
+#include <RigidMatrix.h>
+#include <Image.h>
 
 	class IFinder;
 	// 根据相机位置分组

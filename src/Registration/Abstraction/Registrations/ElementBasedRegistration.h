@@ -7,7 +7,7 @@
 #include <unordered_map>
 #include <set>
 #include "../DebugHelper/DumpDataStructure.h"
-#include <common/AVXSupport/AlignedStruct.h>
+#include <AlignedStruct.h>
 #include "../InterFaces/IFinder.h"
 
 	class IGroupCut;
