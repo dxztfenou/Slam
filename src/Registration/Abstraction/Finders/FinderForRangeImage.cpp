@@ -1,0 +1,1000 @@
+#include "FinderForRangeImage.h"
+#include <common/baseType/RangeImage.h>
+#include "FinderBaseImp.h"
+#include "../RegistrationHelper.h"
+#include <unordered_map>
+#include <common/baseTypeIO/baseTypeIO.h>
+#include <common/DataArchive/BaseDataArchive.h>
+#include <Component/DebugHelper.h>
+using namespace Registration;
+using namespace std;
+using Eigen::Vector3;
+using Eigen::Vector3f;
+using Eigen::Vector2;
+using Eigen::Vector3d;
+
+#define LOCAL_MAX 32767
+
+	void FinderForRangeImage::ImageExtraInfo::add_frame(const RangeImage* img)
+	{
+		auto sz = m_indexMaps->size();
+		m_indexMaps->push_back(std::shared_ptr<Eigen::MatrixXi>(new Eigen::MatrixXi()));
+		m_localBoxs->resize(sz + 1);
+		m_centers->resize(sz + 1);
+		m_radius->resize(sz + 1);
+		m_camDir->resize(sz + 1);
+		m_gBuf->resize(sz + 1);
+		if (img)
+			FinderForRangeImage::calculate_buffer(img, *m_indexMaps->back(), m_localBoxs->back(), m_centers->back(), m_radius->back(), m_camDir->back(), m_gBuf->back(), simpleRate);
+		}
+
+	void FinderForRangeImage::ImageExtraInfo::update_frame(int id, const RangeImage* img)
+	{
+		if (img)
+			FinderForRangeImage::calculate_buffer(img, *m_indexMaps->at(id), m_localBoxs->at(id), m_centers->at(id), m_radius->at(id), m_camDir->at(id), m_gBuf->at(id), simpleRate);
+	}
+
+	template<typename T>
+	std::shared_ptr<T> copy_data(const std::shared_ptr<T>& d)
+	{
+		return std::shared_ptr<T>(new T(*d));
+	}
+	FinderForRangeImage::ImageExtraInfo FinderForRangeImage::ImageExtraInfo::clone()
+	{
+		FinderForRangeImage::ImageExtraInfo ret;
+		ret.m_indexMaps = std::make_shared<std::vector<std::shared_ptr<Eigen::MatrixXi>>>();
+		for (auto& t : *m_indexMaps)
+			ret.m_indexMaps->push_back(copy_data(t));
+		ret.m_indexMaps = copy_data(m_indexMaps);
+		ret.m_localBoxs = copy_data(m_localBoxs);
+		ret.m_centers = copy_data(m_centers);
+		ret.m_radius = copy_data(m_radius);
+		ret.m_camDir = copy_data(m_camDir);
+		ret.m_gBuf = copy_data(m_gBuf);
+		ret.simpleRate = simpleRate;
+		return ret;
+	}
+
+	void FinderForRangeImage::ImageExtraInfo::read_archive(ReadAble& is)
+	{
+		using namespace StreamOption;
+			is >> simpleRate >> m_indexMaps >> m_localBoxs >> m_centers >> m_radius >> m_camDir >> m_gBuf;
+		}
+	void FinderForRangeImage::ImageExtraInfo::write_archive(WriteAble& os) const
+	{
+		using namespace StreamOption;
+		os << simpleRate << m_indexMaps << m_localBoxs << m_centers << m_radius << m_camDir << m_gBuf;
+	}
+	FinderForRangeImage::ImageExtraInfo FinderForRangeImage::ImageExtraInfo::combine(const FinderForRangeImage::ImageExtraInfo& v1, const FinderForRangeImage::ImageExtraInfo& v2)
+	{
+		FinderForRangeImage::ImageExtraInfo ret(v1.simpleRate);
+		for (auto& t : *v1.m_indexMaps)
+			ret.m_indexMaps->push_back(t);
+		for (auto& t : *v2.m_indexMaps)
+			ret.m_indexMaps->push_back(t);
+
+		for (auto& t : *v1.m_localBoxs)
+			ret.m_localBoxs->push_back(t);
+		for (auto& t : *v2.m_localBoxs)
+			ret.m_localBoxs->push_back(t);
+
+		for (auto& t : *v1.m_centers)
+			ret.m_centers->push_back(t);
+		for (auto& t : *v2.m_centers)
+			ret.m_centers->push_back(t);
+
+		for (auto& t : *v1.m_radius)
+			ret.m_radius->push_back(t);
+		for (auto& t : *v2.m_radius)
+			ret.m_radius->push_back(t);
+
+		for (auto& t : *v1.m_camDir)
+			ret.m_camDir->push_back(t);
+		for (auto& t : *v2.m_camDir)
+			ret.m_camDir->push_back(t);
+
+		for (auto& t : *v1.m_gBuf)
+			ret.m_gBuf->push_back(t);
+		for (auto& t : *v2.m_gBuf)
+			ret.m_gBuf->push_back(t);
+
+		return ret;
+	}
+
+	FinderForRangeImage::ImageExtraInfo::ImageExtraInfo(int simpleRate)
+	{
+		this->simpleRate = simpleRate;
+		m_indexMaps = std::make_shared<std::vector<std::shared_ptr<Eigen::MatrixXi>>>();
+		m_localBoxs = std::make_shared<std::vector<BoundingBox>>();
+		m_centers = std::make_shared<std::vector<Eigen::Vector3d>>();
+		m_radius = std::make_shared<std::vector<double>>();
+		m_camDir = std::make_shared<std::vector<Eigen::Vector3d>>();
+		m_gBuf = std::make_shared<std::vector<std::vector<Eigen::Vector3i>>>();
+	}
+
+	FinderForRangeImage::FinderForRangeImage(RegistrationObject* parent, bool useRefPoint, bool useRefPointNoId ,bool useCloud)
+		:RegistrationObject(parent),
+		useRefPoint(useRefPoint),
+		useRefPointNoId(useRefPointNoId),
+		useCloud(useCloud)
+	{
+		// 不使用AVX，无需初始化
+	}
+
+	int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
+		const std::vector<std::vector<Eigen::Vector3d>>& refPointsNoID,
+		const std::vector<std::pair<int, int>>* rejected,
+		std::vector<RigidMatrix>& rigids,
+		Option opt)
+	{
+		auto ret = init(datas, refPointsNoID, rejected, rigids, opt);
+		if (ret != 0)
+			return ret;
+		// 计算缓存
+		init_buf();
+		
+		return 0;
+	}
+
+	int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
+		const std::vector<std::vector<Eigen::Vector3d>>& refPointsNoID,
+		const std::vector<std::pair<int, int>>* rejected,
+		std::vector<RigidMatrix>& rigids,
+		Option opt,
+		FinderForRangeImage::ImageExtraInfo info)
+	{
+		auto sz = datas.size();
+		if (!info.m_indexMaps || !info.m_localBoxs || !info.m_centers || !info.m_radius || !info.m_camDir || !info.m_gBuf)
+		{
+			return -1;
+		}
+		if (info.m_indexMaps->size() != sz || info.m_localBoxs->size() != sz || info.m_centers->size() != sz ||
+			info.m_radius->size() != sz || info.m_camDir->size() != sz || info.m_gBuf->size() != sz)
+		{
+			return -2;
+		}
+
+		m_maps = info.m_indexMaps;
+		auto ret = init(datas, refPointsNoID, rejected, rigids, opt);
+		if (ret != 0) return ret;
+		m_localBoxs = info.m_localBoxs;
+		m_centers = std::make_shared<std::vector<Eigen::Vector3d>>();
+		*m_centers = *info.m_centers;
+		for (int i = 0; i < sz; ++i)
+		{
+			m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
+		}
+		m_radius = info.m_radius;
+		m_camDir = info.m_camDir;
+		m_gBuf = info.m_gBuf;
+
+		return ret;
+	}
+
+	void FinderForRangeImage::set_special_flag(const Eigen::MatrixXi& gFlag, IGrouper* grouper)
+	{
+		if (!m_specialRF.get())
+			m_specialRF = std::make_shared<std::vector<std::vector<bool>>>();
+		m_specialRF->resize(frame_size());
+		for (auto& t : *m_specialRF)
+			t.assign(frame_size(), false);
+		std::vector<int> sToG;
+		sToG.resize(frame_size(), -1);
+		auto& gInfo = grouper->group_info();
+		for (int i = 0; i < gInfo.size(); ++i)
+			for (auto& s : gInfo[i])
+				sToG[s] = i;
+		for (int id1 = 0; id1 < frame_size(); ++id1)
+		{
+			for (int id2 = 0; id2 < frame_size(); ++id2)
+			{
+				auto g1 = sToG[id1];
+				auto g2 = sToG[id2];
+				if (g1 < 0 || g2 < 0)
+					continue;
+				if (g1 == g2)
+					continue;
+				if (gFlag(g1, g2) <= 3)
+					continue;
+				(*m_specialRF)[id1][id2] = true;
+			}
+		}
+		return;
+	}
+
+	std::set<CorrPointType> FinderForRangeImage::support_types()
+	{
+		return m_support;
+	}
+
+	bool FinderForRangeImage::has_connection(int siteid1, int siteid2)
+	{
+		if (!m_imgs.at(siteid1) || !m_imgs.at(siteid2))
+			return false;
+		// 不使用AVX，直接使用非AVX路径
+		if (opt.useCamPos)
+			return has_connection_n(siteid1, siteid2);
+		else
+			return has_connection_f(siteid1, siteid2);
+	}
+
+	bool FinderForRangeImage::need_buffer()
+	{
+		return true;
+	}
+
+	int FinderForRangeImage::get_corr_points_d(int siteid1, int siteid2, CorrPointType t, Output& datas, FinderBuffer& buffer)
+	{
+		datas.clear();
+		if (m_rejected->at(siteid1)[siteid2])
+			return 0;
+		if (!m_imgs.at(siteid1) || !m_imgs.at(siteid2))
+			return 0;
+		if (t.classType == CorrPointClass_e::CLASS_CLOUD && useCloud)
+		{
+			auto radius = opt.maxRadius;
+			if (m_specialRF)
+			{
+				if (!m_specialRF->at(siteid1)[siteid2])
+					radius = opt.specialRadius;// 相邻的使用小半径
+			}
+			auto ptr = &datas.weights;
+			if (!opt.useAIWeight)
+				ptr = nullptr;
+			// 不使用AVX，直接使用非AVX路径
+			if (opt.useCamPos)
+			{
+				RangeImagePairFind::compute_points(
+					*m_imgs.at(siteid1), m_prigids.at(siteid1), *m_maps->at(siteid1), m_localBoxs->at(siteid1),
+					*m_imgs.at(siteid2), m_prigids.at(siteid2), *m_maps->at(siteid2), m_localBoxs->at(siteid2),
+					opt.simpleRate, radius, opt.dotThre, opt.percentage, datas[0], datas[1], datas[2], ptr, false);
+			}
+			else
+			{
+				FinderBaseImp::compute_points_fine(
+					*m_imgs.at(siteid1), m_prigids.at(siteid1), *m_maps->at(siteid1), m_localBoxs->at(siteid1), m_gBuf->at(siteid1),
+					*m_imgs.at(siteid2), m_prigids.at(siteid2), *m_maps->at(siteid2), m_localBoxs->at(siteid2),
+					opt.simpleRate, radius, opt.dotThre, opt.percentage, datas[0], datas[1], datas[2], ptr, false, m_meanThre);
+			}
+			if (t.errorType == CorrPointErrorType_e::TYPE_DIS || t.errorType == CorrPointErrorType_e::TYPE_MIX_DIS)
+			{
+				for (int i = 0; i < datas[0].size(); ++i)
+				{
+					auto& sp = datas[0][i];
+					auto& dp = datas[1][i];
+					auto& dn = datas[2][i];
+					double d = (sp - dp).dot(dn);
+					dp = sp - d * dn;
+				}
+			}
+		}
+		else if (t.classType == CorrPointClass_e::CLASS_REF && hasRefPointNoId && useRefPointNoId)
+		{
+			auto& sPts = datas[0];
+			auto& dPts = datas[1];
+			auto& _datas = m_imgs;
+			auto& deltaRigids = m_prigids;
+
+			if (!RegistrationHelper::corr_point_of_ref_without_id(m_refNoId.at(siteid1), m_refNoId.at(siteid2), 
+				deltaRigids[siteid1] * _datas[siteid1]->get_rigidMatrix(), deltaRigids[siteid2] * _datas[siteid2]->get_rigidMatrix(), opt.maxRadius, sPts, dPts))
+			{
+				sPts.clear();
+				dPts.clear();
+			}
+		}
+		return 0;
+	}
+
+	double FinderForRangeImage::cal_error_value_d(const Output& datas, CorrPointErrorType_e t, const std::vector<double>& weights)
+	{
+		return FinderBaseImp::cal_error_value_d(datas, t, weights);
+	}
+
+	static void refine(RigidMatrix& ret, Eigen::Vector3d p)
+	{
+		auto v = ret * p;
+		auto& r = ret.get_rotation();
+		r.col(0).normalize();
+		r.col(1) = r.col(1) - r.col(1).dot(r.col(0)) * r.col(0);
+		r.col(1).normalize();
+		r.col(2) = r.col(0).cross(r.col(1));
+		r.col(2).normalize();
+		ret.get_translation() = v - r * p;
+	}
+
+	int FinderForRangeImage::update_delta_rt(int frameid, const RigidMatrix& deltaRt)
+	{
+		if (frameid < 0 || frameid >= frame_size() || frameid >= m_prigids.size() || !m_centers || frameid >= m_centers->size())
+			return -1;
+		if (opt.refineRt)
+		{
+			auto& rt = m_prigids.at(frameid);
+			auto center0 = rt.accurate_inverse() * m_centers->at(frameid);
+			rt = deltaRt * rt;
+			refine(rt, center0);
+			auto& center = m_centers->at(frameid);
+			center = rt * center0;
+		}
+		else
+		{
+			auto& rt = m_prigids.at(frameid);
+			rt = deltaRt * rt;
+			auto& center = m_centers->at(frameid);
+			center = deltaRt * center;
+		}
+		// m_localBoxs无需更新，在调用时会和deltaRt一起使用。参考RangeImagePairFind::compute_surface
+		return 0;
+	}
+
+	int FinderForRangeImage::set_rt(int frameid, const RigidMatrix& rt)
+	{
+		if (frameid < 0 || frameid >= frame_size() || frameid >= m_prigids.size() || !m_centers || frameid >= m_centers->size())
+			return -1;
+		auto& drt = m_prigids.at(frameid);
+		auto& center = m_centers->at(frameid);
+		center = rt * drt.accurate_inverse() * center;
+		drt = rt;
+		// m_localBoxs无需更新，在调用时会和deltaRt一起使用。参考RangeImagePairFind::compute_surface
+		return 0;
+	}
+
+	int FinderForRangeImage::update_search_radius(double radius)
+	{
+		if (radius < 0)
+			return -1;
+		opt.maxRadius = radius;
+		return 0;
+	}
+
+	int FinderForRangeImage::update_percentage(double percentage)
+	{
+		if (percentage < 50.0 || percentage > 100.0)
+			return -1;
+		opt.percentage = percentage;
+		return 0;
+	}
+
+	RigidMatrix FinderForRangeImage::get_delta_rt(int frameid)
+	{
+		if (frameid < 0 || frameid >= frame_size() || frameid >= m_prigids.size())
+			return RigidMatrix();
+		return m_prigids.at(frameid);
+	}
+
+	Eigen::Vector3d FinderForRangeImage::center(int site)
+	{
+		Eigen::Vector3d ret;
+		if (!m_centers.get() || site < 0 || site >= m_centers->size())
+		{
+			log("center(int): input not illigal");
+			return ret;
+		}
+		return m_centers->at(site);
+	}
+
+	int FinderForRangeImage::frame_size()
+	{
+		return m_imgs.size();
+	}
+
+	int FinderForRangeImage::get_cloud(int imageId, std::vector<float>& buf, bool needNormal, bool needColor)
+	{
+		buf.clear();
+		if (imageId < 0 || imageId > frame_size())
+			return -1;
+		auto pdata = m_imgs.at(imageId);
+		if (!pdata)
+			return 0;
+		auto& data = *pdata;
+		if (needNormal && !data.is_enable_vNormal())
+		{
+			log("no normals!!!");
+			return -1;
+		}
+
+		auto& rt = data.get_rigidMatrix();
+		Eigen::Vector3 tmp, n;
+		auto b = regDebug.get_property_b("FinderForRangeImage::DumpAIColor");
+		for (auto& v : data.get_vCoords())
+		{
+			tmp = rt * v;
+			for (int i = 0; i < 3; ++i)
+				buf.push_back(tmp[i]);
+			if (needNormal)
+			{
+				n = rt.transform_normal(data.get_vNrvs()[&v - &data.get_vCoords().front()]);
+				for (int i = 0; i < 3; ++i)
+					buf.push_back(n[i]);
+			}
+			if (needColor)
+			{
+				if (b)
+				{
+					//typedef unsigned char AIFlagType;// 当前版本 0表示无效点、1表示牙齿点、2表示牙龈点、3表示其他点
+					auto idx = &v - &data.get_vCoords().front();
+					Eigen::Vector3 c(1, 0, 0);
+					if (idx < data.get_ai_info().size())
+					{
+						auto info = data.get_ai_info()[idx];
+						if (info == 0)
+							c << 0.2, 0.2, 0.2;
+						if (info == 1)
+							c << 1, 1, 1;
+						if (info == 2)
+							c << 1, 1, 0;
+						if (info == 3)
+							c << 1, 0, 1;
+					}
+					for (int i = 0; i < 3; ++i)
+						buf.push_back(c[i]);
+				}
+				else{
+
+					auto idx = &v - &data.get_vCoords().front();
+					Eigen::Vector3 c(1, 0, 0);
+					if (idx < data.get_vColors().size())
+					{
+						c = data.get_vColors()[&v - &data.get_vCoords().front()];
+					}
+					for (int i = 0; i < 3; ++i)
+						buf.push_back(c[i]);
+				}
+
+			}
+		}
+
+		return 0;
+	}
+
+	int FinderForRangeImage::get_mesh(int imageId, std::vector<float>& buf, bool needNormal)
+	{
+		//需要的时候再实现
+		buf.clear();
+		return -1;
+	}
+
+	int FinderForRangeImage::cloud_sz()
+	{
+		return FinderForRangeImage::frame_size();
+	}
+
+	bool FinderForRangeImage::has_color()
+	{
+		auto b = regDebug.get_property_b("FinderForRangeImage::DumpAIColor");
+		int hasNum = 0;
+		if (b)
+		{
+			for (auto& img : m_imgs)
+			{
+				if (!img)
+					continue;
+				if (img->get_vn() == 0)
+					continue;
+				if (img->get_ai_info().size() == 0)
+					continue;
+				++hasNum;
+			}
+			if (hasNum > 0)
+				return true;
+		}
+		for (auto& img : m_imgs)
+		{
+			if (!img)
+				continue;
+			if (img->get_vn() == 0)
+				continue;
+			if (!img->is_enable_vColor())
+				return false;
+			++hasNum;
+		}
+		return hasNum > 0;
+	}
+
+
+	template<typename T>
+	std::shared_ptr<T> deepCopy(const std::shared_ptr<T>& in)
+	{
+		std::shared_ptr<T> ret;
+		if (in)
+			ret = std::shared_ptr<T>(new T(*in));
+		return ret;
+	}
+	void FinderForRangeImage::copy(FinderForRangeImage& other)
+	{
+		other.opt = opt;
+		other.m_imgs = m_imgs;
+		other.m_refNoId = m_refNoId;
+
+		other.m_prigids.resize(m_prigids.size());
+		for (int i = 0; i < m_prigids.size(); ++i)
+			other.m_prigids[i] = m_prigids[i];
+		
+		other.m_maps = deepCopy(m_maps);
+		other.m_localBoxs = deepCopy(m_localBoxs);
+		other.m_centers = deepCopy(m_centers);
+		other.m_radius = deepCopy(m_radius);
+		other.m_rejected = deepCopy(m_rejected);
+		other.m_camDir = deepCopy(m_camDir);
+		other.m_gBuf = deepCopy(m_gBuf);
+		other.m_specialRF = deepCopy(m_specialRF);
+
+		other.hasRefPoint = hasRefPoint;
+		other.hasRefPointNoId = hasRefPointNoId;
+		other.useRefPoint = useRefPoint;
+		other.useRefPointNoId = useRefPointNoId;
+		other.useCloud = useCloud;
+		other.m_support = m_support;
+		other.m_meanDis = m_meanDis;
+		other.m_meanThre = m_meanThre;
+	}
+
+	void FinderForRangeImage::use_point_dis(bool b)
+	{
+		for (auto& t : m_support)
+		{
+			if (t.classType == CorrPointClass_e::CLASS_CLOUD)
+			{
+				auto local = t;
+				m_support.erase(t);
+				local.errorType =
+					b ? CorrPointErrorType_e::TYPE_DIS : CorrPointErrorType_e::TYPE_NORMAL_DIS;
+				m_support.insert(local);
+				return;
+			}
+		}
+		return;
+	}
+
+	void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixXi& map, BoundingBox& box, Eigen::Vector3d& center, double& radius, Eigen::Vector3d& camDir, std::vector<Eigen::Vector3i>& gBuf, int simpleRate)
+	{
+		if (!img)
+		{
+			map.resize(0, 0);
+			box.set_bounding_box(Eigen::Vector3(1, 1, 1), Eigen::Vector3(0, 0, 0));
+			center.setZero();
+			radius = 0;
+			camDir.setZero();
+			gBuf.clear();
+			return;
+		}
+		// 不使用AVX，直接使用非AVX实现
+		gBuf.clear();
+		map.resize(img->get_height(), img->get_width());
+		map.setConstant(-1);
+		for (int i1 = 0; i1 < (int)img->get_vn(); ++i1)
+		{
+			int u = img->get_vUVs()[i1].u;
+			int v = img->get_vUVs()[i1].v;
+			if (u >= 0 && u < img->get_height() && v >= 0 && v < img->get_width())
+			{
+				map(u, v) = i1;
+			}
+		}
+		for (int row = 0; row < img->get_height(); row += simpleRate)
+		{
+			for (int j = 0; j < img->get_width(); j += simpleRate)
+			{
+				if (map(row, j) < 0)
+					continue;
+				gBuf.push_back(Eigen::Vector3i(row, j, map(row, j)));
+			}
+		}
+
+		Vector3 minBox, maxBox;
+		img->get_boundBox(minBox, maxBox);
+		box.set_bounding_box(minBox, maxBox);
+
+		auto& data = *img;
+		center.setZero();
+		for (int j = 0; j < data.get_vn(); ++j)
+		{
+			center += data.get_vCoord(j).cast<double>();
+		}
+		center /= data.get_vn();
+
+		auto& r = radius;
+		r = 0;
+		for (int j = 0; j < data.get_vn(); ++j)
+		{
+			auto t = (data.get_vCoord(j).cast<double>() - center).squaredNorm();
+			r = std::max(r, t);
+		}
+		center = data.get_rigidMatrix() * center;
+		r = std::sqrt(r);
+
+		//相机朝向
+		auto rtInverse = data.get_rigidMatrix().inverse();
+		auto camInfo = data.get_modified_camera_in_param();
+		Eigen::Vector3d p1(-camInfo.get_cx() / camInfo.get_fx(), -camInfo.get_cy() / camInfo.get_fy(), 1);
+		Eigen::Vector3d p2 = p1 * 2.0f;
+		p1 = rtInverse * p1;
+		p2 = rtInverse * p2;
+		auto& dir = camDir;
+		dir = p2 - p1;
+		dir.normalize();
+		return;
+	}
+
+	int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const std::vector<std::vector<Eigen::Vector3d>>& refPointsNoID, const std::vector<std::pair<int, int>>* rejected, std::vector<RigidMatrix>& rigids, Option opt)
+	{
+		if (datas.empty())
+		{
+			log("empty data!!");
+			return -1;
+		}
+		bool hasMap = m_maps.get();
+		if (!m_maps.get())
+			m_maps = std::make_shared<std::vector<std::shared_ptr<Eigen::MatrixXi>>>();
+		if (!m_localBoxs.get())
+			m_localBoxs = std::make_shared<std::vector<BoundingBox>>();
+		if (!m_centers.get())
+			m_centers = std::make_shared<std::vector<Eigen::Vector3d>>();
+		if (!m_radius.get())
+			m_radius = std::make_shared<std::vector<double>>();
+		if (!m_rejected.get())
+			m_rejected = std::make_shared<std::vector<std::vector<bool>>>();
+		if (!m_camDir.get())
+			m_camDir = std::make_shared<std::vector<Eigen::Vector3d>>();
+		if (!m_gBuf.get())
+			m_gBuf = std::make_shared<std::vector<std::vector<Eigen::Vector3i>>>();
+		m_specialRF = nullptr;
+		hasRefPoint = false;
+		hasRefPointNoId = false;
+		//check data
+		if (datas.size() <= 1 ||
+			refPointsNoID.size() > 0 && refPointsNoID.size() != datas.size() ||
+			rigids.size() != datas.size())
+		{
+			log("illegal input");
+			return -1;
+		}
+		m_support.clear();
+
+		std::vector<Eigen::MatrixXi> _maps;
+		_maps.reserve(datas.size());
+		std::vector<const Eigen::MatrixXi*> pmaps;
+		for (auto& t : datas)
+		{
+			int idx = &t - &datas.front();
+			if (hasMap && idx < m_maps->size())
+			{
+				pmaps.push_back(m_maps->at(idx).get());
+				continue;
+			}
+			Eigen::MatrixXi tmp;
+			if (t)
+				t->create_vertices_index_map(tmp);
+			_maps.push_back(tmp);
+			pmaps.push_back(&_maps.back());
+		}
+
+		m_meanDis = RegistrationHelper::calc_models_average_distance(datas, pmaps);
+		m_meanThre = m_meanDis*m_meanDis;
+		m_prigids = rigids;
+		m_imgs = datas;
+		m_refNoId = refPointsNoID;
+		m_rejected->resize(datas.size());
+		for (auto& t : *m_rejected)
+			t.assign(datas.size(), false);
+		if (rejected)
+		{
+			for (auto& t : *rejected)
+			{
+				if (t.first < 0 || t.second < 0 || t.first >= datas.size() || t.second >= datas.size())
+				{
+					log("rejected is not right");
+					return -1;
+				}
+				m_rejected->at(t.first)[t.second] = true;
+				m_rejected->at(t.second)[t.first] = true;
+			}
+		}
+		this->opt = opt;
+		if (!this->opt.useCamPos)
+		{
+			log("accurate method is used.");
+		}
+
+		//ref check
+		if (useCloud)
+			m_support.insert(CorrPointType(CorrPointClass_e::CLASS_CLOUD, CorrPointErrorType_e::TYPE_NORMAL_DIS));
+		//带id的标志点，采用更严格的标准
+		unordered_map<int, Eigen::Vector3d> idToPos;
+		unordered_map<int, int> idNum;
+		hasRefPoint = true;
+		int has = false;
+		for (auto& data : datas)
+		{
+			if (!hasRefPoint)
+				break;
+			if (!data)
+				continue;
+			if (data->get_refPts().size() > 0)
+			{
+				has = true;
+				auto& rt = data->get_rigidMatrix();
+				for (auto& t : data->get_refPts())
+				{
+					if (idToPos.find(t.corrId) == idToPos.end())
+					{
+						idToPos[t.corrId] = rt * t.coord;
+						idNum[t.corrId] = 1;
+						continue;
+					}
+					idNum[t.corrId]++;
+					auto& v = idToPos[t.corrId];
+					Vector3d dv = v - rt * t.coord;
+					if (dv.squaredNorm() < 10000.0)
+						continue;
+					hasRefPoint = false;
+					break;
+				}
+			}
+		}
+		for (auto& t : idNum)
+			if (t.second > datas.size())
+			{
+				hasRefPoint = false;
+				break;
+			}
+		if (!has) hasRefPoint = false;
+		if (useRefPoint && hasRefPoint)
+			m_support.insert(CorrPointType(CorrPointClass_e::CLASS_REF_WITH_ID, CorrPointErrorType_e::TYPE_DIS));
+
+		//不带id标志点
+		if (refPointsNoID.size() == datas.size())
+		{
+			hasRefPointNoId = false;
+			for (auto& t : refPointsNoID)
+			{
+				if (t.size() > 0)
+				{
+					hasRefPointNoId = true;
+					break;
+				}
+			}
+		}
+		if (hasRefPointNoId && useRefPointNoId)
+			m_support.insert(CorrPointType(CorrPointClass_e::CLASS_REF, CorrPointErrorType_e::TYPE_DIS));
+
+		log("hasRefPoint: " + to_string(hasRefPoint));
+		log("hasRefPointNoId: " + to_string(hasRefPointNoId));
+
+		return 0;
+	}
+
+	double FinderForRangeImage::frame_radiaus(int site)
+	{
+		if (!m_radius)
+			return 0;
+		return m_radius->at(site);
+	}
+
+	void FinderForRangeImage::init_buf()
+	{
+		log("FinderForRangeImage init_buf...");
+		auto& m_datas = m_imgs;
+
+		m_maps->clear();
+		m_localBoxs->clear();
+		m_centers->clear();
+		m_radius->clear();
+		m_camDir->clear();
+		m_gBuf->clear();
+
+		m_maps->resize(m_datas.size());
+		for (auto& t : *m_maps)
+			t = std::make_shared<Eigen::MatrixXi>();
+		m_localBoxs->resize(m_datas.size());
+		m_centers->resize(m_datas.size());
+		m_radius->resize(m_datas.size());
+		m_camDir->resize(m_datas.size());
+		m_gBuf->resize(m_datas.size());
+
+		auto calc_center_Body = [&](uint64_t s, uint64_t e) ->void
+		{
+			for (size_t i = s; i != e; ++i)
+			{
+				calculate_buffer(m_datas[i], *m_maps->at(i), m_localBoxs->at(i), m_centers->at(i), m_radius->at(i), m_camDir->at(i),
+					m_gBuf->at(i), opt.simpleRate);
+				m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
+			}
+		};
+		if (_useTBB)
+			RegistrationHelper::tbb_run(0, m_datas.size(), calc_center_Body, _threadN);
+		else
+			calc_center_Body(0, m_datas.size());
+		return;
+	}
+
+	bool FinderForRangeImage::has_connection_n(int siteid1, int siteid2)
+	{
+		if (m_rejected->at(siteid1)[siteid2])
+			return false;
+		//相机夹角
+
+		auto& direct1 = m_camDir->at(siteid1);
+		auto& direct2 = m_camDir->at(siteid2);
+		if (direct1.dot(direct2) < 0)
+			return false;
+
+		auto& srcStep = opt.simpleRate;
+		auto& maxDis = opt.maxRadius;
+		auto& normThre = opt.dotThre;
+		auto& percentage = opt.percentage;
+		if (srcStep <= 0 || maxDis <= 0 || normThre <= 0 || percentage <= 0 || percentage > 100)
+			return false;
+		auto& srcImage = *m_imgs.at(siteid1);
+		auto& destImage = *m_imgs.at(siteid2);
+		auto& srcLocalBox = m_localBoxs->at(siteid1);
+		auto& destLocalBox = m_localBoxs->at(siteid2);
+		auto& srcMap = *m_maps->at(siteid1);
+		auto& destMap = *m_maps->at(siteid2);
+
+
+		RigidMatrix srcRT = m_prigids.at(siteid1) * srcImage.get_rigidMatrix();
+		RigidMatrix destRT = m_prigids.at(siteid2) * destImage.get_rigidMatrix();
+
+		BoundingBox intersectBox;
+		auto dstCam = destImage.get_modified_camera_in_param();
+		if (!FinderBaseImp::compute_surface(srcRT, srcLocalBox, dstCam,
+			destImage.get_width(), destImage.get_height(), destRT, destLocalBox, maxDis, intersectBox)) return false;
+
+		RigidMatrix src2destRigid = destRT.inverse() * srcRT;
+
+		Vector3 srcPoint, srcNormal;
+		Vector2 imagesCoord;
+		int num = 0;
+		for (auto& t : m_gBuf->at(siteid1))
+		{
+			auto& idx = t[2];
+			if (idx < 0) continue;
+			const Vector3& point = srcImage.get_vCoord(idx);
+			if (!intersectBox.is_in_box(point)) continue;
+			srcPoint = src2destRigid*point;
+
+			dstCam.point_to_image(srcPoint, imagesCoord);
+			int xIdx = static_cast<int>(imagesCoord.x());
+			int yIdx = static_cast<int>(imagesCoord.y());
+
+			if (xIdx < 0 || xIdx >= destImage.get_width()) continue;
+			if (yIdx < 0 || yIdx >= destImage.get_height()) continue;
+			if (destMap(yIdx, xIdx) < 0) continue;
+			const Vector3& destPoint = destImage.get_vCoord(destMap(yIdx, xIdx));
+			if (std::abs(destPoint.z() - srcPoint.z()) > maxDis) continue;
+			srcNormal = src2destRigid.transform_normal(srcImage.get_vNrv(idx));
+			const Vector3& destNormal = destImage.get_vNrv(destMap(yIdx, xIdx));
+			if (srcNormal.dot(destNormal) < normThre) continue;
+
+			++num;
+			if (num >= opt.minCorrPointNum)
+				return true;
+		}
+
+		return false;
+	}
+
+	bool FinderForRangeImage::has_connection_f(int siteid1, int siteid2)
+	{
+		if (m_rejected->at(siteid1)[siteid2])
+			return false;
+
+		auto& srcStep = opt.simpleRate;
+		auto& maxDis = opt.maxRadius;
+		auto& normThre = opt.dotThre;
+		auto& percentage = opt.percentage;
+		if (srcStep <= 0 || maxDis <= 0 || normThre <= 0 || percentage <= 0 || percentage > 100)
+			return false;
+		auto& srcImage = *m_imgs.at(siteid1);
+		auto& destImage = *m_imgs.at(siteid2);
+		auto& srcLocalBox = m_localBoxs->at(siteid1);
+		auto& destLocalBox = m_localBoxs->at(siteid2);
+		auto& srcMap = *m_maps->at(siteid1);
+		auto& destMap = *m_maps->at(siteid2);
+
+
+		RigidMatrix srcRT = m_prigids.at(siteid1) * srcImage.get_rigidMatrix();
+		RigidMatrix destRT = m_prigids.at(siteid2) * destImage.get_rigidMatrix();
+
+		BoundingBox intersectBox;
+		auto dstCam = destImage.get_modified_camera_in_param();
+		
+		if (!FinderBaseImp::compute_surface(srcRT, srcLocalBox, dstCam,
+			destImage.get_width(), destImage.get_height(), destRT, destLocalBox, maxDis, intersectBox)) return false;
+
+		RigidMatrix src2destRigid = destRT.inverse() * srcRT;
+
+		Vector3 srcPoint, srcNormal, finalDNorm, finalDpt, buf;
+		Vector2 imagesCoord;
+
+
+		int num = 0;
+		for (auto& t : m_gBuf->at(siteid1))
+		{
+			auto& idx = t[2];
+			if (idx < 0) continue;
+			const Vector3& point = srcImage.get_vCoord(idx);
+			if (!intersectBox.is_in_box(point)) continue;
+			auto& spt = srcPoint;
+			spt = src2destRigid * point;
+			buf = spt;
+
+			bool found = false;
+			bool fine = false;
+			int ijLast[2];
+			for (int k = 0;; ++k)
+			{
+
+				// 对Destination找对应点,目标点不存在
+				dstCam.point_to_image(buf, imagesCoord);
+				int xIdx = static_cast<int>(imagesCoord.x());
+				int yIdx = static_cast<int>(imagesCoord.y());
+				if (k >= 1 && xIdx == ijLast[0] && yIdx == ijLast[1])
+				{
+					//fine = true;
+					break;
+				}
+				ijLast[0] = xIdx;
+				ijLast[1] = yIdx;
+				if (xIdx < 0 || xIdx >= destImage.get_width()) break;
+				if (yIdx < 0 || yIdx >= destImage.get_height()) break;
+				// srcImage中顶点法向转到destImage的法向
+				Eigen::Vector3f s2dNorm = src2destRigid.transform_normal(srcImage.get_vNrv(idx));
+
+				if (destMap(yIdx, xIdx) < 0)
+					break;
+				//2 寻找对应点(destImage点), 用直接投影，判断他们距离是接近阈值。
+				Vector3 dpt = destImage.get_vCoord(destMap(yIdx, xIdx));
+				float  distance = dpt[2] - spt[2];                    ///<转换深度值与destImage深度值
+				if (std::fabs(distance) > maxDis)
+				{
+					break;
+				}
+
+				// 两个模型法向夹角，N1 * N2>0.7
+				Vector3 dnorm = destImage.get_vNrv(destMap(yIdx, xIdx));
+				auto v = s2dNorm.dot(dnorm);
+				if (v < normThre)
+				{
+					break;
+				}
+				auto dp = dpt - spt;
+				found = true;
+				finalDpt = dpt;
+				finalDNorm = dnorm;
+				if (std::abs(dp.dot(dnorm)) >0.86 * dp.norm() && std::abs(dp.dot(s2dNorm)) > 0.86* dp.norm())
+				{
+					fine = true;
+					break;
+				}
+				if ((finalDpt - spt).squaredNorm() <= m_meanThre)
+				{
+					fine = true;
+					break;
+				}
+				if (k == 5)
+				{
+					break;
+				}
+				// 下一轮的起点
+				buf = spt + dp.dot(dnorm) / v * s2dNorm;
+				//验证
+				auto v1 = (buf - spt).cross(s2dNorm).norm();
+				auto v2 = (buf - dpt).dot(dnorm);
+				int ks = 0;
+			}
+			if (!found || !fine)
+			{
+				continue;
+			}
+
+			//保存对应点
+
+			++num;
+			if (num >= opt.minCorrPointNum)
+				return true;
+		}
+
+		return false;
+	}
+
