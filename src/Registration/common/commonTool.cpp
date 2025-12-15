@@ -12,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <set>
+#include "Log.h"
 #ifdef _WIN32
 #include <codecvt>
 #include <locale>

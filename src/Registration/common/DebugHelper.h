@@ -4,12 +4,13 @@
 #ifndef ALGORITHM_DEBUGHELPER_H
 #define ALGORITHM_DEBUGHELPER_H
 
-#include "RegistrationDefines.h"
+#include "GlobalRegistPar.h"
 #include <string>
 #include <map>
 #include <mutex>
 #include <set>
-#include <baseType/RigidMatrix.h>
+#include <RigidMatrix.h>
+#include <rangeimage.h>
 #define DEBUG_PATH_FOR_REGISTRATION "REGISTRATION_DEBUG_PATH"
 
 class Cloud;

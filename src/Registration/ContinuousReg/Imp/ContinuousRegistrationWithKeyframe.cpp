@@ -5,7 +5,7 @@
 #include <fstream>
 #include "SimpleArchiveConfig.h"
 #include "Abstraction/DebugHelper/DumpDataStructure.h"
-#include "Component/DebugHelper.h"
+#include "DebugHelper.h"
 #include <chrono>
 #include "ContinousSelectKeyFrame.h"
 #include <RangeDataOperator.h>
@@ -14,9 +14,9 @@
 
 #include <float.h>
 // 使用精简版 Pipeline（只支持 RangeImage）
-#include "../../RegistrationPipeline_RangeImageOnly.h"
+//#include "../../RegistrationPipeline_RangeImageOnly.h"
 // 如果需要使用完整版，取消下面的注释并注释掉上面的行
-// #include "RegistrationPipeline.h"
+#include "RegistrationPipeline.h"
 
 #include <common/profile/log_helper.h>
 
@@ -60,7 +60,7 @@ static uint64_t microseconds_time_since_epoch()
 		mat.set_translation(-mat.get_rotation() * t.get_translation());
 		return mat;
 	}
-	static Eigen::MatrixXi gen_graph(const std::vector<std::vector<bool>>& gflags, Algorithm::IGrouper* grouper)
+	static Eigen::MatrixXi gen_graph(const std::vector<std::vector<bool>>& gflags, IGrouper* grouper)
 	{
 		Eigen::MatrixXi mm, ml;
 		mm.resize(gflags.size(), gflags.size());

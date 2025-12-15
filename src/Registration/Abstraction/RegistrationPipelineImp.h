@@ -8,7 +8,7 @@
 
 #include "../RegistrationPipeline.h"
 #include "ProcessCallback/ProcessCallback.h"
-#include <common/baseType/Image.h>
+#include <Image.h>
 #include <common/memory/VectorRef.h>
 #include <map>
 

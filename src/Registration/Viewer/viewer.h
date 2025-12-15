@@ -1,8 +1,8 @@
 #pragma once
 
-#include <common/test/globalCallBack.h>
-#include <common/baseType/Image.h>
-#include <common/baseType/RangeImage.h>
+#include <globalCallBack.h>
+#include <Image.h>
+#include <RangeImage.h>
 #include <map>
 #include <string>
 #include <mutex>
@@ -35,7 +35,7 @@ namespace Viewer
 #ifdef NO_SN_VIEWER
 		return ret;
 #else
-		auto p1 = Sn3DAlgorithm::GlobalCallBacks::get_cb<ViewerCbInfo>(viewerEnableStr);
+		auto p1 = Sn3DGlobalCallBacks::get_cb<ViewerCbInfo>(viewerEnableStr);
 		if (!p1)
 			return ret;
 		auto info = p1();
@@ -204,7 +204,7 @@ namespace Viewer
 		if (!has_viewer_cb())
 			return false;
 
-		auto p1 = Sn3DAlgorithm::GlobalCallBacks::get_cb<void, std::vector<ViewerWnd>>(loopFuncStr);
+		auto p1 = Sn3DGlobalCallBacks::get_cb<void, std::vector<ViewerWnd>>(loopFuncStr);
 		if (!p1)
 			return false;
 		p1(wnds);
@@ -264,7 +264,7 @@ namespace Viewer
 		if (!key_get(cloudCheckStr))
 			return ViewerWnd();
 
-		auto p1 = Sn3DAlgorithm::GlobalCallBacks::get_cb<ViewerWnd, std::vector<const Cloud*>,
+		auto p1 = Sn3DGlobalCallBacks::get_cb<ViewerWnd, std::vector<const Cloud*>,
 			std::vector<RigidMatrix>, float>(cloudCheckStr);
 		if (!p1)
 			return ViewerWnd();
@@ -281,7 +281,7 @@ namespace Viewer
 		if (!key_get(imageCheckStr))
 			return ViewerWnd();
 
-		auto p1 = Sn3DAlgorithm::GlobalCallBacks::get_cb<ViewerWnd, int, ImageGetFunc, ImageFreeFunc, 
+		auto p1 = Sn3DGlobalCallBacks::get_cb<ViewerWnd, int, ImageGetFunc, ImageFreeFunc, 
 			std::string>(imageCheckStr);
 		if (!p1)
 			return ViewerWnd();
@@ -347,7 +347,7 @@ namespace Viewer
 #endif
 	}
 	static void show_images(
-		const std::vector<std::vector<Sn3DAlgorithm::ImageRGBb*>>& imgs,
+		const std::vector<std::vector<Sn3DImageRGBb*>>& imgs,
 		std::vector<std::string> v)
 	{
 #ifdef NO_SN_VIEWER
@@ -407,7 +407,7 @@ namespace Viewer
 			return;
 		if (!key_get(staticCheckStr))
 			return;
-		auto p1 = Sn3DAlgorithm::GlobalCallBacks::get_cb<void,
+		auto p1 = Sn3DGlobalCallBacks::get_cb<void,
 			std::vector<const std::vector<double>*>,
 			std::vector<std::string> ,
 			std::string,
@@ -434,7 +434,7 @@ namespace Viewer
 			return;
 		if (!key_get(staticCheckStr))
 			return;
-		auto p1 = Sn3DAlgorithm::GlobalCallBacks::get_cb<void,
+		auto p1 = Sn3DGlobalCallBacks::get_cb<void,
 			std::vector<const std::vector<double>*>,
 			std::vector<std::string>,
 			std::string,

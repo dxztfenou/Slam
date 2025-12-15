@@ -1,20 +1,19 @@
 #ifndef ALGORITHM_REGISTRATION_BUFFER_H
 #define ALGORITHM_REGISTRATION_BUFFER_H
 
-#include <common/memory/MemFunc.h>
+#include <vector>
 #include <memory>
-#include <RegistrationDefines.h>
 
 namespace Registration
 {
 	class BaseBuf
 	{
 	public:
-		virtual ~BaseBuf(){}
+		virtual ~BaseBuf() {}
 		virtual void clear(int id) = 0;
 		virtual BaseBuf* deep_copy() = 0;
 	};
-	
+
 	class Buffer
 	{
 	public:
@@ -43,7 +42,6 @@ namespace Registration
 		_buffer.push_back(std::shared_ptr<BaseBuf>(ret));
 		return ret;
 	}
-
 }
 
-#endif 
+#endif

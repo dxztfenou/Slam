@@ -13,8 +13,7 @@
 // ArchiveCrossPlatform 用于跨平台序列化
 // #include "../DataArchive/ArchiveCrossPlatform.h"
 
-namespace Algorithm
-{
+
 	// 序列化和数据读取相关前向声明（已排除，但保留注释）
 	// ReadAble 和 WriteAble 用于序列化/反序列化操作
 	// class ReadAble;   // 序列化读取接口的前向声明
@@ -278,6 +277,6 @@ namespace Algorithm
 		point(2) = Algorithm::Scalar(depth);
 	}
 
-}//namespace
+
 
 #endif //ALGORITHM_COMMON_IMAGE_H

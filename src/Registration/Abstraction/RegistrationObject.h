@@ -1,7 +1,7 @@
 #ifndef ALGORITHM_REGISTRATIONOBJECT_H
 #define ALGORITHM_REGISTRATIONOBJECT_H
 
-#include "../RegistrationDefines.h"
+#include "GlobalRegistPar.h"
 #include <string>
 
 // ========== 必须保留：标准库头文件 ==========
@@ -24,7 +24,7 @@
 
 	/**
 	 * @brief RegistrationObject 精简版 - 仅保留 ContinuousReg 需要的功能
-	 * 
+	 *
 	 * 功能说明：
 	 * 1. 父子关系管理：用于对象生命周期管理，所有组件都需要
 	 * 2. 日志输出：log() 方法，FinderForRangeImage 等组件使用
@@ -32,49 +32,49 @@
 	 * 4. 静默模式：set_silience()，ContinuousReg 中多处使用
 	 * 5. 线程数设置：tbb_thread_num() / set_tbb_thread_num()，可能间接使用
 	 */
-	class RegistrationObject
-	{
-	public:
-		// ========== 必须保留：构造函数和析构函数 ==========
-		RegistrationObject(RegistrationObject* parent = nullptr);
-		virtual ~RegistrationObject();
+class RegistrationObject
+{
+public:
+	// ========== 必须保留：构造函数和析构函数 ==========
+	RegistrationObject(RegistrationObject* parent = nullptr);
+	virtual ~RegistrationObject();
 
-		// ========== 必须保留：日志输出 ==========
-		// 被 FinderForRangeImage 等组件使用
-		void log(std::string str);
+	// ========== 必须保留：日志输出 ==========
+	// 被 FinderForRangeImage 等组件使用
+	void log(std::string str);
 
-		// ========== 必须保留：TBB 控制 ==========
-		// ContinuousReg 中多处使用：set_use_tbb(false/true)
-		void set_use_tbb(bool use);
-		bool use_tbb() { return _useTBB; }
+	// ========== 必须保留：TBB 控制 ==========
+	// ContinuousReg 中多处使用：set_use_tbb(false/true)
+	void set_use_tbb(bool use);
+	bool use_tbb() { return _useTBB; }
 
-		// ========== 必须保留：线程数设置 ==========
-		// 可能间接使用
-		int tbb_thread_num() { return _threadN; }
-		void set_tbb_thread_num(int n) { _threadN = n; }
+	// ========== 必须保留：线程数设置 ==========
+	// 可能间接使用
+	int tbb_thread_num() { return _threadN; }
+	void set_tbb_thread_num(int n) { _threadN = n; }
 
-		// ========== 必须保留：静默模式 ==========
-		// ContinuousReg 中多处使用：set_silience(true/false)
-		void set_silience(bool silence);
+	// ========== 必须保留：静默模式 ==========
+	// ContinuousReg 中多处使用：set_silience(true/false)
+	void set_silience(bool silence);
 
-	private:
-		// ========== 必须保留：父子关系管理 ==========
-		// 用于对象生命周期管理，析构时自动删除子对象
-		RegistrationObject* _parent = nullptr;
-		std::set<RegistrationObject*> _children;
-		bool _bDeleting = false;  // 防止析构时的循环删除
+private:
+	// ========== 必须保留：父子关系管理 ==========
+	// 用于对象生命周期管理，析构时自动删除子对象
+	RegistrationObject* _parent = nullptr;
+	std::set<RegistrationObject*> _children;
+	bool _bDeleting = false;  // 防止析构时的循环删除
 
-	protected:
-		// ========== 必须保留：成员变量 ==========
-		bool _useTBB = true;      // TBB 使用标志
-		bool _silence = false;    // 静默模式标志
-		int _threadN = -1;        // TBB 线程数（-1 表示使用默认值）
+protected:
+	// ========== 必须保留：成员变量 ==========
+	bool _useTBB = true;      // TBB 使用标志
+	bool _silence = false;    // 静默模式标志
+	int _threadN = -1;        // TBB 线程数（-1 表示使用默认值）
 
-	private:
-		// 禁止拷贝
-		RegistrationObject(const RegistrationObject&) = delete;
-		RegistrationObject& operator=(const RegistrationObject&) = delete;
-	};
+private:
+	// 禁止拷贝
+	RegistrationObject(const RegistrationObject&) = delete;
+	RegistrationObject& operator=(const RegistrationObject&) = delete;
+};
 
 // ========== 可选：恢复警告设置 ==========
 #ifdef WIN32
@@ -82,4 +82,3 @@
 #endif
 
 #endif // ALGORITHM_REGISTRATIONOBJECT_H
-

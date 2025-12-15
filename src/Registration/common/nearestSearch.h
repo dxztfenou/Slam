@@ -11,8 +11,7 @@
 #include <Eigen/Dense>
 #include <iostream>
 #include <memory>
-#include "./baseType/Traits.h"
-#include "globalDef.h"
+#include "Traits.h"
 #ifdef WIN32
 #pragma warning(push)
  //error from flann
@@ -27,7 +26,7 @@
 // NOTE: BaseTriMeshSearch 相关功能已排除（仅注释保留）
 //   如需使用 BaseTriMeshSearch，请取消以下注释以恢复 BaseTriMesh.h 的包含：
 // #include "./baseType/BaseTriMesh.h"
-#include "./baseType/RangeData.h"
+#include "RangeData.h"
 #include "commonTool.h"
 #include <float.h>
 
