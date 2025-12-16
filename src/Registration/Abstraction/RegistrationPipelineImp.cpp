@@ -1,13 +1,10 @@
 #include "RegistrationPipelineImp.h"
 #include "../Abstraction/AllHeader.h"
 #include "../Abstraction/RegistrationHelper.h"
-#include <Component/DebugHelper.h>
-#include <CryptoBaseType.h>
-#include <DataArchive/DataArchive.h>
+#include <common/DebugHelper.h>
 #include <commonTool.h>
 #include "Buffer.h"
-#include <baseTypeIO/baseTypeIO.h>
-#include "../Component/KeyFrameSelector.h"
+#include "KeyFrameSelector.h"
 #include "Parallel.h"
 #include "../ExtremeNum/InGroupRegistration.h"
 
@@ -52,8 +49,8 @@ using namespace std;
 		double& errorValue, 
 		std::vector<bool>& isDel,
 		const std::vector<const RangeImage*>* data,
-		const Vector2Ref<Eigen::Vector3d>* refPoints,
-		const Vector2Ref<Eigen::Vector3d>* refNormals, 
+		const std::vector<std::vector<Eigen::Vector3d>>* refPoints,  
+		const std::vector<std::vector<Eigen::Vector3d>>* refNormals, 
 		RegGroupOpt			groupOp,
 		RegGraphCut			regGraphCutOpt,
 		RegIterationOpt		iterOpt, 

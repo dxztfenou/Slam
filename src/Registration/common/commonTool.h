@@ -16,6 +16,7 @@
 #include <vector>
 #include <chrono>
 #include <thread>
+#include <iostream>
 #include "Traits.h"
 #include <atomic>
 #include <memory>

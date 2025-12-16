@@ -6,10 +6,9 @@
 
  */
 
-#include "../RegistrationPipeline.h"
+#include "RegistrationPipeline.h"
 #include "ProcessCallback/ProcessCallback.h"
 #include <Image.h>
-#include <common/memory/VectorRef.h>
 #include <map>
 
 namespace Registration{
@@ -25,11 +24,11 @@ namespace Registration{
 	class IConverge;
 	class IRegistration;
 	
-	class RegistrationPipelineImp_RangeImageOnly
+	class RegistrationPipelineImp
 	{
 	public:
-		RegistrationPipelineImp_RangeImageOnly();
-		~RegistrationPipelineImp_RangeImageOnly();
+		RegistrationPipelineImp();
+		~RegistrationPipelineImp();
 
 		/**
 		* @brief 处理配准流程（只支持 RangeImage）
@@ -57,8 +56,8 @@ namespace Registration{
 			double& errorValue, 
 			std::vector<bool>& isDel,
 			const std::vector<const RangeImage*>* data,
-			const Vector2Ref<Eigen::Vector3d>* refPoints,  // 精简版不支持标志点，始终为 nullptr
-			const Vector2Ref<Eigen::Vector3d>* refNormals, // 精简版不支持标志点，始终为 nullptr 
+			const std::vector<std::vector<Eigen::Vector3d>>* refPoints,  // 精简版不支持标志点，始终为 nullptr
+			const std::vector<std::vector<Eigen::Vector3d>>* refNormals, // 精简版不支持标志点，始终为 nullptr 
 			RegGroupOpt			groupOp,
 			RegGraphCut			regGraphCutOpt,
 			RegIterationOpt		iterOpt,

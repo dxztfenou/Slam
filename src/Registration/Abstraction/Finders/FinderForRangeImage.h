@@ -12,8 +12,7 @@
 
 class IGrouper;
 class RangeImage;
-class ReadAble;
-class WriteAble;
+class BoundingBox
 
 // 对RangeImage找点的封装（不使用AVX版本）
 class FinderForRangeImage : public RegistrationObject, public IFinder, public RegistrationTest::ICloud
@@ -39,9 +38,6 @@ public:
 		void update_frame(int id, const RangeImage* img);
 		FinderForRangeImage::ImageExtraInfo clone();
 
-		// added for debug archive trace
-		void read_archive(ReadAble& is);
-		void write_archive(WriteAble& os) const;
 
 		static ImageExtraInfo combine(const ImageExtraInfo& v1, const ImageExtraInfo& v2);
 

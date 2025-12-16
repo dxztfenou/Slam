@@ -96,7 +96,7 @@ public:
 	// ========== 内部使用：point_to_matrix() ==========
 	// 只在 exec() 内部使用（reduceGlobalSift 功能）
 	// 如果 ContinuousReg 不使用 reduceGlobalSift，可以删除
-	static RigidMatrix point_to_matrix(const VectorRef<Eigen::Vector3d> p1s, const VectorRef<Eigen::Vector3d> r1s, bool& status, RigidMatrix initPos, int num = 1, double* pV = nullptr);
+	static RigidMatrix point_to_matrix(const std::vector<Eigen::Vector3d>& p1s, const std::vector<Eigen::Vector3d>& r1s, bool& status, RigidMatrix initPos, int num = 1, double* pV = nullptr);
 
 	// ========== 必须保留：calc_models_average_distance() ==========
 	// 虽然不在 ContinuousReg 中直接调用，但被 FinderForRangeImage 使用

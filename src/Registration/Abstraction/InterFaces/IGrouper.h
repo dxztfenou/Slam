@@ -2,6 +2,7 @@
 #define ALGORITHM_IGROUPING_H
 
 #include <Eigen/Core>
+#include <set>
 
 class IFinder;
 

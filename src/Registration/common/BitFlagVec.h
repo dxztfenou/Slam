@@ -4,7 +4,6 @@
 #ifndef ALGORITHM_COMMON_BIT_FLAG_VEC_H
 #define ALGORITHM_COMMON_BIT_FLAG_VEC_H
 
-#include "../memory/MemFunc.h"
 #include <stdint.h>
 #include "Traits.h"
 
@@ -21,23 +20,21 @@ public:
 	BitFlagVec& operator=(BitFlagVec&& other);
 
 	// added for debug archive trace
-	void read_archive(ReadAble& is);
-	void write_archive(WriteAble& os) const;
 
 	bool operator[](unsigned long long pos) const { return flag(pos); }
 
 	bool resize(unsigned long long num, bool newUseZero = false);
 	bool set_flag(unsigned long long pos, bool flag);
 	bool flag(unsigned long long pos) const;
-	const sn_vector<uint32_t>& raw_data() const { return _buf; }
-	sn_vector<uint32_t>& ref_raw_data() { return _buf; }
+	const std::vector<uint32_t>& raw_data() const { return _buf; }
+	std::vector<uint32_t>& ref_raw_data() { return _buf; }
 	unsigned long long size() const { return _sz; }
 	bool assign(unsigned long long num, bool v);
 
 	void clear() { _sz = 0; }
 
 private:
-	sn_vector<uint32_t> _buf;
+	std::vector<uint32_t> _buf;
 	unsigned long long _sz = 0;
 };
 

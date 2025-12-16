@@ -1,5 +1,5 @@
 #include "RegistrationHelper.h"  //原文件#include "RegistrationHelper_精简版.h"
-#include <commonTool.h>
+#include <common/commonTool.h>
 #include <float.h>
 #include <math.h>
 #include <thread>
@@ -293,8 +293,8 @@ unsigned int RegistrationHelper::gen_seed(uint64_t input)
 // ContinuousReg 中可能使用 reduceShift（第2325行），对应 reduceGlobalSift
 // 如果确认不使用 reduceGlobalSift，可以删除此函数和 exec() 中的相关代码
 RigidMatrix RegistrationHelper::point_to_matrix(
-	const VectorRef<Eigen::Vector3d> p1s,
-	const VectorRef<Eigen::Vector3d> r1s,
+	const std::vector<Eigen::Vector3d>& p1s,
+	const std::vector<Eigen::Vector3d>& r1s,
 	bool& status, RigidMatrix initPos, int num, double* pV)
 {
 	status = false;

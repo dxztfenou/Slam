@@ -1,8 +1,4 @@
 #include "DebugHelper.h"
-#include <common/test/globalCallBack.h>
-#include <common/baseType/RigidMatrix.h>
-#include <common/baseType/RangeImage.h>
-#include <Registration/Viewer/viewer.h>
 
 DebugHelper::DebugHelper()
 {

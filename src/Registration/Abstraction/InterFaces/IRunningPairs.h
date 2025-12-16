@@ -1,9 +1,8 @@
-#ifndef SN3D_ALGORITHM_SN3D_IRUNNINTPAIRS_H
-#define SN3D_ALGORITHM_SN3D_IRUNNINTPAIRS_H
+#ifndef ALGORITHM_IRUNNINTPAIRS_H
+#define ALGORITHM_IRUNNINTPAIRS_H
 
 #include "IFinder.h"
 
-namespace Sn3DAlgorithm {
 	class IGrouper;
 
 	// 根据具体的场景，并不是所有的帧之间都需要求对应点。这个头文件定义了需要运行的对应点
@@ -14,7 +13,7 @@ namespace Sn3DAlgorithm {
 			int site1 = -1;			//< 帧1
 			int site2 = -1;			//< 帧2
 			CorrPointType types[3];	//< 为防止出现大量内存碎片，默认有3个type(目前也没有超过3个的场景)
-			sn_vector<CorrPointType> typesEx;	//< type超过默认值时，存放在这里
+			std::vector<CorrPointType> typesEx;	//< type超过默认值时，存放在这里
 			unsigned char sz = 0;
 
 			const CorrPointType& get_type(int id) const
@@ -60,6 +59,5 @@ namespace Sn3DAlgorithm {
 		 */
 		virtual bool update(IFinder* finder, IGrouper* grouper) = 0;
 	};
-}// namespace Sn3DAlgorithm
 
 #endif //SN3D_ALGORITHM_SN3D_IRUNNINTPAIRS_H

@@ -137,7 +137,9 @@ set(SOURCE_FILES
     src/DataStructures/AddFrameData.h
     src/DataStructures/BaseData.cpp
     src/DataStructures/BaseData.h
-    src/DataStructures/BoundingBox.hpp
+    # src/DataStructures/BoundingBox.hpp
+    src/DataStructures/BoundingBox.h
+    src/DataStructures/BoundingBox.cpp
     src/DataStructures/Cloud.cpp
     src/DataStructures/Cloud.h
     src/DataStructures/CloudForParallel.cpp
@@ -148,6 +150,8 @@ set(SOURCE_FILES
     src/DataStructures/FusionDataTeeth.h
     src/DataStructures/PointImage.cpp
     src/DataStructures/PointImage.h
+    src/DataStructures/Image.cpp
+    src/DataStructures/Image.h
     src/DataStructures/RangeData.cpp
     src/DataStructures/RangeData.h
     src/DataStructures/RangeImage.cpp
@@ -224,78 +228,73 @@ set(SOURCE_FILES
 
     # Registration
     # Registration/Abstraction
-    src/Registration/Abstraction/AllHeader.h
+    # src/Registration/Abstraction/AllHeader.h
     src/Registration/Abstraction/Buffer.cpp
     src/Registration/Abstraction/Buffer.h
-    src/Registration/Abstraction/KeyFrameSelector.cpp
-    src/Registration/Abstraction/KeyFrameSelector.h
-    src/Registration/Abstraction/RegistrationHelper.cpp
-    src/Registration/Abstraction/RegistrationHelper.h
-    src/Registration/Abstraction/RegistrationInterface.h
+    # src/Registration/Abstraction/KeyFrameSelector.cpp
+    # src/Registration/Abstraction/KeyFrameSelector.h
+    # src/Registration/Abstraction/RegistrationHelper.cpp
+    # src/Registration/Abstraction/RegistrationHelper.h
     src/Registration/Abstraction/RegistrationObject.cpp
     src/Registration/Abstraction/RegistrationObject.h
-    src/Registration/Abstraction/RegistrationPipeline.cpp
-    src/Registration/Abstraction/RegistrationPipeline.h
-    src/Registration/Abstraction/RegistrationPipelineImp.cpp
-    src/Registration/Abstraction/RegistrationPipelineImp.h
-    src/Registration/Abstraction/Converge/DefaultConverge.cpp
-    src/Registration/Abstraction/Converge/DefaultConverge.h
-    src/Registration/Abstraction/DebugHelper/DumpDataStructure.cpp
-    src/Registration/Abstraction/DebugHelper/DumpDataStructure.h
-    src/Registration/Abstraction/Finders/FinderBaseImp.cpp
-    src/Registration/Abstraction/Finders/FinderBaseImp.h
-    src/Registration/Abstraction/Finders/FinderForRangeImage.cpp
-    src/Registration/Abstraction/Finders/FinderForRangeImage.h
-    src/Registration/Abstraction/Finders/FinderForRangeImageG.cpp
-    src/Registration/Abstraction/Finders/FinderForRangeImageG.h
-    src/Registration/Abstraction/GroupCuts/CutNeibors.cpp
-    src/Registration/Abstraction/GroupCuts/CutNeibors.h
-    src/Registration/Abstraction/GroupCuts/NullGroupCut.cpp
-    src/Registration/Abstraction/GroupCuts/NullGroupCut.h
-    src/Registration/Abstraction/Groupers/DefaultGrouper.cpp
-    src/Registration/Abstraction/Groupers/DefaultGrouper.h
-    src/Registration/Abstraction/Groupers/ExpandGrouper.cpp
-    src/Registration/Abstraction/Groupers/ExpandGrouper.h
-    src/Registration/Abstraction/Groupers/ExtremeNumGrouper.cpp
-    src/Registration/Abstraction/Groupers/ExtremeNumGrouper.h
-    src/Registration/Abstraction/Groupers/FixedGrouper.cpp
-    src/Registration/Abstraction/Groupers/FixedGrouper.h
-    src/Registration/Abstraction/InterFaces/ErrorType.h
-    src/Registration/Abstraction/InterFaces/ICloud.h
-    src/Registration/Abstraction/InterFaces/IConverge.h
-    src/Registration/Abstraction/InterFaces/IFinder.h
-    src/Registration/Abstraction/InterFaces/IGroupCut.h
-    src/Registration/Abstraction/InterFaces/IGrouper.h
-    src/Registration/Abstraction/InterFaces/IMatSolver.h
-    src/Registration/Abstraction/InterFaces/IRegistration.h
-    src/Registration/Abstraction/InterFaces/IRunningPairs.h
-    src/Registration/Abstraction/ProcessCallback/ProcessCallback.cpp
-    src/Registration/Abstraction/ProcessCallback/ProcessCallback.h
-    src/Registration/Abstraction/Registrations/ElementBasedRegistration.cpp
-    src/Registration/Abstraction/Registrations/ElementBasedRegistration.h
-    src/Registration/Abstraction/RunningPairs/DefaultRunningPairs.cpp
-    src/Registration/Abstraction/RunningPairs/DefaultRunningPairs.h
-    src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.cpp
-    src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.h
-    src/Registration/Abstraction/RunningPairs/FastRunningPairs.cpp
-    src/Registration/Abstraction/RunningPairs/FastRunningPairs.h
-    src/Registration/Abstraction/RunningPairs/OnePerGroupPair.cpp
-    src/Registration/Abstraction/RunningPairs/OnePerGroupPair.h
-    src/Registration/Abstraction/Solvers/SparseSolver.cpp
-    src/Registration/Abstraction/Solvers/SparseSolver.h
+    # src/Registration/Abstraction/RegistrationPipeline.cpp
+    # src/Registration/Abstraction/RegistrationPipeline.h
+    # src/Registration/Abstraction/RegistrationPipelineImp.cpp
+    # src/Registration/Abstraction/RegistrationPipelineImp.h
+    # src/Registration/Abstraction/Converge/DefaultConverge.cpp
+    # src/Registration/Abstraction/Converge/DefaultConverge.h
+    # src/Registration/Abstraction/DebugHelper/DumpDataStructure.cpp
+    # src/Registration/Abstraction/DebugHelper/DumpDataStructure.h
+    # src/Registration/Abstraction/Finders/FinderBaseImp.cpp
+    # src/Registration/Abstraction/Finders/FinderBaseImp.h
+    # src/Registration/Abstraction/Finders/FinderForRangeImage.cpp
+    # src/Registration/Abstraction/Finders/FinderForRangeImage.h
+    # src/Registration/Abstraction/Finders/FinderForRangeImageG.cpp
+    # src/Registration/Abstraction/Finders/FinderForRangeImageG.h
+    # src/Registration/Abstraction/GroupCuts/CutNeibors.cpp
+    # src/Registration/Abstraction/GroupCuts/CutNeibors.h
+    # src/Registration/Abstraction/GroupCuts/NullGroupCut.cpp
+    # src/Registration/Abstraction/GroupCuts/NullGroupCut.h
+    # src/Registration/Abstraction/Groupers/DefaultGrouper.cpp
+    # src/Registration/Abstraction/Groupers/DefaultGrouper.h
+    # src/Registration/Abstraction/Groupers/ExpandGrouper.cpp
+    # src/Registration/Abstraction/Groupers/ExpandGrouper.h
+    # src/Registration/Abstraction/Groupers/ExtremeNumGrouper.cpp
+    # src/Registration/Abstraction/Groupers/ExtremeNumGrouper.h
+    # src/Registration/Abstraction/Groupers/FixedGrouper.cpp
+    # src/Registration/Abstraction/Groupers/FixedGrouper.h
+    # src/Registration/Abstraction/InterFaces/ErrorType.h
+    # src/Registration/Abstraction/InterFaces/ICloud.h
+    # src/Registration/Abstraction/InterFaces/IConverge.h
+    # src/Registration/Abstraction/InterFaces/IFinder.h
+    # src/Registration/Abstraction/InterFaces/IGroupCut.h
+    # src/Registration/Abstraction/InterFaces/IGrouper.h
+    # src/Registration/Abstraction/InterFaces/IMatSolver.h
+    # src/Registration/Abstraction/InterFaces/IRegistration.h
+    # src/Registration/Abstraction/InterFaces/IRunningPairs.h
+    # src/Registration/Abstraction/ProcessCallback/ProcessCallback.cpp
+    # src/Registration/Abstraction/ProcessCallback/ProcessCallback.h
+    # src/Registration/Abstraction/Registrations/ElementBasedRegistration.cpp
+    # src/Registration/Abstraction/Registrations/ElementBasedRegistration.h
+    # src/Registration/Abstraction/RunningPairs/DefaultRunningPairs.cpp
+    # src/Registration/Abstraction/RunningPairs/DefaultRunningPairs.h
+    # src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.cpp
+    # src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.h
+    # src/Registration/Abstraction/Solvers/SparseSolver.cpp
+    # src/Registration/Abstraction/Solvers/SparseSolver.h
     # Registration/ContinuousReg
-    src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
-    src/Registration/ContinuousReg/Imp/CommonStructure.cpp
-    src/Registration/ContinuousReg/Imp/CommonStructure.h
-    src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp
-    src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.h
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
-    src/Registration/ContinuousReg/Imp/ParallelContainer.cpp
-    src/Registration/ContinuousReg/Imp/ParallelContainer.h
-    src/Registration/ContinuousReg/Imp/SimpleArchiveConfig.h
+    # src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
+    # src/Registration/ContinuousReg/Imp/CommonStructure.cpp
+    # src/Registration/ContinuousReg/Imp/CommonStructure.h
+    # src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp
+    # src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.h
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
+    # src/Registration/ContinuousReg/Imp/ParallelContainer.cpp
+    # src/Registration/ContinuousReg/Imp/ParallelContainer.h
+    # src/Registration/ContinuousReg/Imp/SimpleArchiveConfig.h
     # Registration/TestImp
     src/Registration/TestImp/ContinuousRegistration.cpp
     src/Registration/TestImp/ContinuousRegistration.h
@@ -313,8 +312,8 @@ set(SOURCE_FILES
     src/Registration/common/DebugHelper.h
     src/Registration/common/commonTool.cpp
     src/Registration/common/commonTool.h
-    src/Registration/common/nearestSearch.cpp
-    src/Registration/common/nearestSearch.h
+    # src/Registration/common/nearestSearch.cpp
+    # src/Registration/common/nearestSearch.h
 
     # ReLoc
     src/ReLoc/ReLOC.cpp

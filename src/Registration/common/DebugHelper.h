@@ -10,7 +10,8 @@
 #include <mutex>
 #include <set>
 #include <RigidMatrix.h>
-#include <rangeimage.h>
+#include <RangeImage.h>
+#include <Viewer.h>
 #define DEBUG_PATH_FOR_REGISTRATION "REGISTRATION_DEBUG_PATH"
 
 class Cloud;

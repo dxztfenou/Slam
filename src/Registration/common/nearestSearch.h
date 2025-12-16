@@ -2,8 +2,8 @@
  * 定义空间最近邻查找的类
  ***************************************************/
 
-#ifndef SN3D_ALGORITHM_COMMON_NEAREST_SEARCH_H
-#define SN3D_ALGORITHM_COMMON_NEAREST_SEARCH_H
+#ifndef ALGORITHM_COMMON_NEAREST_SEARCH_H
+#define ALGORITHM_COMMON_NEAREST_SEARCH_H
 
 #include <vector>
 #include <queue>
@@ -23,15 +23,10 @@
 #ifdef WIN32
 #pragma warning(pop)
 #endif
-// NOTE: BaseTriMeshSearch 相关功能已排除（仅注释保留）
-//   如需使用 BaseTriMeshSearch，请取消以下注释以恢复 BaseTriMesh.h 的包含：
-// #include "./baseType/BaseTriMesh.h"
 #include "RangeData.h"
 #include "commonTool.h"
 #include <float.h>
 
-namespace Sn3DAlgorithm
-{
 	/** \brief 用kdTree寻找最近邻，使用flann库
 	 *  \note typename T  为点的数据结构， 必须具有以下属性：
 	 *        typedef XX  Scalar; 点坐标向量的标量值
@@ -73,7 +68,7 @@ namespace Sn3DAlgorithm
 		 */
 		void set_input_cloud(const std::vector<T>& points)
         {
-            // SN_SCOPE_LOG_TRACE("kd_tree_init", points, "points") // 日志相关功能已停用
+            // LogInfo("kd_tree_init", points, "points") // 日志相关功能已停用
             if (points.empty())
             {
                 _initialized = false;
@@ -214,8 +209,8 @@ namespace Sn3DAlgorithm
 
 
 
-	typedef KdTree<Eigen::Vector3> PointKdTree;
-	typedef KdTreeEx<Eigen::Vector3> PointKdTreeEx;
+	typedef KdTree<Eigen::Vector3f> PointKdTree;
+	typedef KdTreeEx<Eigen::Vector3f> PointKdTreeEx;
 
 
     //////////////////////////////////////////////////////////////////////////
@@ -293,7 +288,7 @@ namespace Sn3DAlgorithm
             m_fVisitFlag.assign(m_thMaxNum, std::vector<int>(m_faceSize, -1));
             m_vBoundary.assign(m_vertSize, false);
 
-            //Sn_Printf("f2v...\n");
+            ////LogInfo("f2v...\n");
             std::vector<int>    f2v(m_faceSize*3, -1);//面邻接点
 #pragma omp parallel for
             for (f = 0; f < m_faceSize; ++f)
@@ -303,7 +298,7 @@ namespace Sn3DAlgorithm
                 f2v[f*3+2] = mesh->get_face(f).vId[2];
             }
 
-            //Sn_Printf("v2f...\n");
+            ////LogInfo("v2f...\n");
             m_vfStart.assign(m_vertSize+1, 0);
             std::vector<int> vfCount(m_vertSize, 0);
             for (f = 0; f < m_faceSize*3; ++f)
@@ -331,7 +326,7 @@ namespace Sn3DAlgorithm
                 }
             }
 
-            //Sn_Printf("//v2v\n");
+            ////LogInfo("//v2v\n");
             m_v2v.clear();
             m_vvStart.assign(m_vertSize+1, 0);
             std::vector<int>  vvCount(m_vertSize, 0);
@@ -426,7 +421,7 @@ namespace Sn3DAlgorithm
         /**  查询对象支持的线程数量
         *  @return[int] 对象支持的线程数量
         */
-		inline int max_thread_num() const { return m_thMaxNum; }
+		inline int max_thread_num()  { return m_thMaxNum; }
 
         /**  查询顶点的1环邻接面
         *  @para[in] idx, 待处理顶点
@@ -439,7 +434,7 @@ namespace Sn3DAlgorithm
             assert(m_vertSize>idx && idx >= 0);
             if (idx < 0 || idx >= m_vertSize)
             {
-                Sn_Printf("v2fRing1: idx-%d illegal\n", idx);
+                //LogInfo("v2fRing1: idx-%d illegal\n", idx);
                 begin = end = m_vfStart.end();
                 return 0;
             }
@@ -460,7 +455,7 @@ namespace Sn3DAlgorithm
             assert(m_vertSize>idx && idx >= 0);
             if (idx < 0 || idx >= m_vertSize)
             {
-                Sn_Printf("v2vRing1: idx-%d illegal\n", idx);
+                //LogInfo("v2vRing1: idx-%d illegal\n", idx);
                 begin = end = m_vvStart.end();
                 return 0;
             }
@@ -484,12 +479,12 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_vertSize)
             {
-                Sn_Printf("v2vRingRadius: idx-%d illegal\n", idx);
+                //LogInfo("v2vRingRadius: idx-%d illegal\n", idx);
                 return;
             }
             if (thId < 0 || thId >= m_thMaxNum)
             {
-                Sn_Printf("v2vRingRadius: thId-%d illegal\n", thId);
+                //LogInfo("v2vRingRadius: thId-%d illegal\n", thId);
                 return;
             }
 
@@ -551,7 +546,7 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_vertSize)
             {
-                Sn_Printf("v2vRingRadius: idx-%d illegal\n", idx);
+                //LogInfo("v2vRingRadius: idx-%d illegal\n", idx);
                 return;
             }
 
@@ -613,7 +608,7 @@ namespace Sn3DAlgorithm
             assert(m_faceSize>idx && idx >= 0);
             if (idx < 0 || idx >= m_faceSize)
             {
-                Sn_Printf("f2fRing1: idx-%d illegal\n", idx);
+                //LogInfo("f2fRing1: idx-%d illegal\n", idx);
             }
             begin = m_f2f.begin()+ m_ffStart[idx];
             end   = m_f2f.begin()+ m_ffStart[idx + 1];
@@ -633,7 +628,7 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_faceSize  || thId < 0 || thId >= m_thMaxNum || ring < 1)
             {
-                Sn_Printf("f2fRingN: idx-%d, thId-%d, ring-%d illegal\n", idx, thId, ring);
+                //LogInfo("f2fRingN: idx-%d, thId-%d, ring-%d illegal\n", idx, thId, ring);
                 return;
             }
 
@@ -686,7 +681,7 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_faceSize  || ring < 1)
             {
-                Sn_Printf("f2fRingN: idx-%d,ring-%d illegal\n", idx, ring);
+                //LogInfo("f2fRingN: idx-%d,ring-%d illegal\n", idx, ring);
                 return;
             }
 
@@ -740,7 +735,7 @@ namespace Sn3DAlgorithm
 			assert(m_faceSize>idx && idx >= 0);
 			if (idx < 0 || idx >= m_faceSize)
 			{
-				Sn_Printf("f2feRing1: idx-%d illegal\n", idx);
+				//LogInfo("f2feRing1: idx-%d illegal\n", idx);
 			}
 			begin = m_f2fe.begin() + m_ffeStart[idx];
 			end = m_f2fe.begin() + m_ffeStart[idx + 1];
@@ -879,7 +874,7 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_vertSize || ring < 1 || thId < 0 || thId >= m_thMaxNum)
             {
-                Sn_Printf("v2vRingN: idx-%d,ring-%d,thId-%d illegal\n", idx, ring, thId);
+                //LogInfo("v2vRingN: idx-%d,ring-%d,thId-%d illegal\n", idx, ring, thId);
                 return;
             }
 
@@ -958,7 +953,7 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_vertSize || ring < 1)
             {
-                Sn_Printf("v2vRingN: idx-%d,ring-%d illegal\n", idx, ring);
+                //LogInfo("v2vRingN: idx-%d,ring-%d illegal\n", idx, ring);
                 return;
             }
 
@@ -1077,7 +1072,7 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_vertSize || ring < 1 || thId < 0 || thId >= m_thMaxNum)
             {
-                Sn_Printf("c2cRingN: idx-%d,ring-%d,thId-%d illegal\n", idx, ring, thId);
+                //LogInfo("c2cRingN: idx-%d,ring-%d,thId-%d illegal\n", idx, ring, thId);
                 return;
             }
 
@@ -1139,7 +1134,7 @@ namespace Sn3DAlgorithm
             nbIdxes.clear();
             if (idx < 0 || idx >= m_vertSize || ring < 1)
             {
-                Sn_Printf("c2cRingN: idx-%d,ring-%d illegal\n", idx, ring);
+                //LogInfo("c2cRingN: idx-%d,ring-%d illegal\n", idx, ring);
                 return;
             }
 
@@ -1328,7 +1323,7 @@ namespace Sn3DAlgorithm
         mutable std::vector<std::vector<int> > m_cVisitFlags;//面片访问标志，大小m_thMaxNum
     };
 
-	class SN3D_COMMON_CLASS UVSearch
+	class UVSearch
 	{
 	public:
 		UVSearch() : _valid(false), _h(0), _w(0), _pad(0) {}
@@ -1418,6 +1413,4 @@ namespace Sn3DAlgorithm
         create_map();
     }
 
-}//namespace
-
-#endif //SN3D_ALGORITHM_COMMON_NEAREST_SEARCH_H
+#endif 

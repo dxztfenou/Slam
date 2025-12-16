@@ -3,8 +3,6 @@
 #include <algorithm>
 #include <cstring>
 
-namespace Sn3DAlgorithm
-{
 	/////////////////////////////////////////UVSearch 构造函数和析构函数
 	UVSearch::UVSearch(const size_t h, const size_t w, size_t pad)
 		: _valid(false), _h(h), _w(w), _pad(pad)
@@ -209,6 +207,4 @@ namespace Sn3DAlgorithm
 
 		return 0;
 	}
-
-}//namespace
 
