@@ -515,3 +515,13 @@ void FusionAlgoManagerTeeth::set_global_optimization_pointcloud_call_back(master
 		set_global_optimization_pointcloud_call_back_teeth(_pFusionTrack, globalOptimizationPointCloudCallBack);
 	}
 }
+
+bool  FusionAlgoManagerTeeth::global_optimization()
+{
+    if (_pFusionTrack)
+    {
+        return fusion_global_optimization(_pFusionTrack);
+    }
+    return false;
+}
+

@@ -213,6 +213,56 @@ void TeethSLAM::reset_fusion_and_track_param(const TrackParameter& trackPar, con
 	}
 }
 
+bool TeethSLAM::evaluate_initial_frame_quality(const PointImage& frame)
+{
+	int validNum = frame.count_vaildNum();
+
+	// 1. 点数量检查
+	const int MIN_POINTS = 50000;  // 可根据实际设备调整
+	if (validNum < MIN_POINTS)
+	{
+		LogInfo("Initial frame rejected: too few points: {} < {}", validNum, MIN_POINTS);
+		return false;
+	}
+
+	// 2. 空间覆盖检查
+	Eigen::Vector3f minPt(FLT_MAX, FLT_MAX, FLT_MAX);
+	Eigen::Vector3f maxPt(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+
+	for (int i = 0; i < frame.get_vn(); i++)
+	{
+		if (!frame.get_vWeight(i)) continue;
+
+		const Eigen::Vector3f& p = frame.get_vCoord(i);
+		minPt = minPt.cwiseMin(p);
+		maxPt = maxPt.cwiseMax(p);
+	}
+
+	Eigen::Vector3f diag = maxPt - minPt;
+
+	// 对牙齿，一个小 patch 至少要有 8~12 mm 宽 / 高
+	if (diag.x() < 6.0f && diag.y() < 6.0f && diag.z() < 6.0f)
+	{
+		LogInfo("Initial frame rejected: area too small. diag=({}, {}, {})",
+			diag.x(), diag.y(), diag.z());
+		return false;
+	}
+
+	// optional：检查分布是否集中
+	float bboxVol = diag.x() * diag.y() * diag.z();
+	if (bboxVol < 200.0f)   // 单位 mm^3，适用于牙科数据
+	{
+		LogInfo("Initial frame rejected: bounding volume too small: vol={}", bboxVol);
+		return false;
+	}
+
+	LogInfo("Initial frame OK: validNum={}, diag=({}, {}, {}), vol={}",
+		validNum, diag.x(), diag.y(), diag.z(), bboxVol);
+
+
+	return true;
+}
+
 RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 {
 	//"fusion_and_track_parallel"
@@ -270,6 +320,12 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 		return RetVal_ILLEGAL_INPUT;
 	}
 
+	if (!_trackThread && !evaluate_initial_frame_quality(oneFrame))
+	{
+		LogInfo("Initial frame quality too low!");
+		//inputData = nullptr;
+		return RetVal_ILLEGAL_INPUT;
+	}
 	//dTrackFailedFrame.push_back(oneFrame);
 
 	//if (!_trackThread && !_bufferCurrentFrame)
@@ -1122,12 +1178,12 @@ bool TeethSLAM::kill_all_thread_and_buffer()
 	//if (_bufferCurrentFrame) _bufferCurrentFrame->put(emptyPtr);
 	_bufferCurrentFrame.PushBackEv(emptyPtr);
 
-	if (_bufferForFusion)
-	{
-		auto points = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
-		auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
-		if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
-	}
+	//if (_bufferForFusion)
+	//{
+	//	auto points = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+	//	auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+	//	if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
+	//}
 
 	if (_trackThread)
 	{
@@ -2681,8 +2737,9 @@ void TeethSLAM::get_show_thread_function()
 
 					auto transform = _volumeFront->_rtRecord.back().matrixf();
 
-					if (_chunkColorMeshCallBack) _chunkColorMeshCallBack(chunkMesh, transform);
-				}
+				if (_chunkColorMeshCallBack) _chunkColorMeshCallBack(chunkMesh, transform, fusionData->get_frameId());
+
+			}
 
 				_isRunGetShow = false;
 				_lockForChangeMesh.unlock();
@@ -2855,3 +2912,18 @@ void TeethSLAM::get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vecto
 {
 	_realtimeMC.GetShowDataforSave(_volumeFront->_pFusion->get_fusion_tree(), meshdata);
 }
+
+bool TeethSLAM::global_optimization()
+{
+	if (_bufferForFusion)
+	{
+		auto points = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+		auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+		if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
+		return true;
+	}
+
+	return false;
+}
+
+

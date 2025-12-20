@@ -249,6 +249,12 @@ public:
 		_pIcpFine->set_icp_check_threshold(validNumMoveOfDisAvgLarge, allDisAvgTh, rataRay, disAvgThOfStable, rataRayOfStable);
 	}
 
+    //首帧质量评估函数
+    bool evaluate_initial_frame_quality(const PointImage& frame);
+
+    //触发全局优化
+    bool global_optimization();
+
 protected:
 	// 转发函数
 	const mastercontrol::AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,

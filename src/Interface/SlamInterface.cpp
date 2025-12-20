@@ -144,6 +144,16 @@ bool SlamInterface::Stop()
 }
 
 /*---------------------------------------
+ * 触发全局优化
+ ---------------------------------------*/
+bool SlamInterface::GlobalOptimization()
+{
+    if (!_fusionMgr) return false;
+
+    return _fusionMgr->global_optimization();
+}
+
+/*---------------------------------------
  * 单独设置相机参数
  ---------------------------------------*/
 void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {

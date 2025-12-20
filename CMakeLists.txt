@@ -285,15 +285,15 @@ set(SOURCE_FILES
     src/Registration/Abstraction/Solvers/SparseSolver.cpp
     src/Registration/Abstraction/Solvers/SparseSolver.h
     # Registration/ContinuousReg
-    src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
+    # src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
     src/Registration/ContinuousReg/Imp/CommonStructure.cpp
     src/Registration/ContinuousReg/Imp/CommonStructure.h
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.h
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
     src/Registration/ContinuousReg/Imp/ParallelContainer.cpp
     src/Registration/ContinuousReg/Imp/ParallelContainer.h
     src/Registration/ContinuousReg/Imp/SimpleArchiveConfig.h
@@ -388,7 +388,22 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 	${CMAKE_SOURCE_DIR}/src/Parameters/GlobalRegistration
     ${CMAKE_SOURCE_DIR}/src/Parameters/Tracking
     ${CMAKE_SOURCE_DIR}/src/Registration/
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Converge
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/DebugHelper
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Finders
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/GroupCuts
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Groupers
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/InterFaces
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/ProcessCallback
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Registrations
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/RunningPairs
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Solvers
+    ${CMAKE_SOURCE_DIR}/src/Registration/ContinuousReg
+    ${CMAKE_SOURCE_DIR}/src/Registration/ContinuousReg/Imp
     ${CMAKE_SOURCE_DIR}/src/Registration/TestImp
+    ${CMAKE_SOURCE_DIR}/src/Registration/Viewer
+    ${CMAKE_SOURCE_DIR}/src/Registration/common
     ${CMAKE_SOURCE_DIR}/src/ReLoc
     ${CMAKE_SOURCE_DIR}/src/Tracking
     ${CMAKE_SOURCE_DIR}/src/Utils
@@ -399,6 +414,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${VTK_INCLUDE_DIRS}
     ${THIRDPARTY}/spdlog/include
     ${THIRDPARTY}/Log/include
+    ${THIRDPARTY}/FLANN
 )
 
 target_link_directories(${PROJECT_NAME} PUBLIC

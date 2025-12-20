@@ -53,10 +53,10 @@ namespace mastercontrol
     //0顶点  1颜色  2顶点法向  3面片索引
     using	MeshData = std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>;
     using   ScanChunkMesh = std::map<int, MeshData>;
-    using   MCChunkColorMeshCallBack = std::function<void(ScanChunkMesh& mesh, Eigen::Matrix4f&)>;
+    using   MCChunkColorMeshCallBack = std::function<void(ScanChunkMesh& mesh, Eigen::Matrix4f&,int)>;
 
     //0 depth 1 normal 2 color
-    using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>>;
+    using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>,int>;
     using   GlobalOptimizationPointCloudCallbackPtr = std::function<void(std::vector<Eigen::Vector3f>& vertices, std::vector<Eigen::Vector3f>& normals)>;
 }
 
@@ -78,6 +78,7 @@ public:
     bool Pause();
     bool Finish(int timeout_ms = -1);
     bool Stop();
+    bool GlobalOptimization();
 
     // ===== 数据输入/输出,相机参数设置 =====
     void SetCameraMatrix(cv::Mat& cameraparam);

@@ -75,6 +75,8 @@ public:
 	const RealtimeRegistPar& get_realTimeRegParam() { return _realTimeRegPar; }
 	const DeleteIslandPar& get_deleteIsLandParam() { return _deleteIsLandPar; }
 
+    bool  global_optimization();
+
 private:
 	void pause_scan_i();
 	void restart_scan_i();

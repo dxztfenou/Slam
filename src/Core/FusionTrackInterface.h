@@ -69,3 +69,5 @@ RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriDat
 
 // PoseFusionWorker::delete_frames_parallel()  RangeImage overload
 RetVal delete_single_frame_point_teeth(void* pFusionTrack, RangeImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate = 1);
+
+bool    fusion_global_optimization(void* pFusionTrack);
