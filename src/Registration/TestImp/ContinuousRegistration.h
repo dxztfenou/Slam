@@ -94,7 +94,7 @@ public:
 		 *	@note		每次调用后，后台的 idx0 += datas.size()
 		 *	@ret		RetVal
 		 */
-		virtual int fast_reg(
+		virtual RetVal fast_reg(
 			const std::vector<const RangeImage*>& datas,
 			std::vector<RigidMatrix>& deltaRTs,
 			const std::vector<RigidMatrix>& lastDeltaRts,
@@ -125,7 +125,7 @@ public:
 	 *	@warning	必须在add_frame(s)接口之前调用。可以不调用
 	 *	@ret		RetVal			 如果返回的不是RetVal_OK,则其他函数全部失效，请注意这个函数的返回值
 	 */
-	virtual int init_frames(
+	virtual RetVal init_frames(
 		const std::vector<const RangeImage*>& datas,
 		const std::vector<int>& correspondingIds,
 		CallBackEx initCB) = 0;

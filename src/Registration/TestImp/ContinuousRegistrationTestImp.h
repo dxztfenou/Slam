@@ -23,7 +23,7 @@ public:
 	public:
 		TestFastRegObject(int frameSize);
 
-		virtual int fast_reg(
+		virtual RetVal fast_reg(
 			const std::vector<const RangeImage*>& datas,
 			std::vector<RigidMatrix>& deltaRTs,
 			const std::vector<RigidMatrix>& lastDeltaRts,
@@ -40,7 +40,7 @@ public:
 	RegContinousInfoTestImp(CallBackEx callBack, const ContinuousRegistrationOption& option);
 	virtual ~RegContinousInfoTestImp();
 
-	virtual int init_frames(
+	virtual RetVal init_frames(
 		const std::vector<const RangeImage*>& datas,
 		const std::vector<int>& correspondingIds,
 		CallBackEx initCB) override;

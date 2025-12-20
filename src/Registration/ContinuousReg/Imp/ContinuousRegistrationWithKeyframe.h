@@ -5,7 +5,7 @@
 #include <Traits.h>
 #include <RigidMatrix.h>
 #include <memory>
-#include "../../RegistrationInclude.h"
+#include "ContinuousRegistration.h"
 #include <thread>
 #include <mutex>
 #include "ContinuousRegistrationDump.h"

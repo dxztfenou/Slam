@@ -290,10 +290,10 @@ set(SOURCE_FILES
     src/Registration/ContinuousReg/Imp/CommonStructure.h
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.h
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
-    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
+    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
     src/Registration/ContinuousReg/Imp/ParallelContainer.cpp
     src/Registration/ContinuousReg/Imp/ParallelContainer.h
     src/Registration/ContinuousReg/Imp/SimpleArchiveConfig.h

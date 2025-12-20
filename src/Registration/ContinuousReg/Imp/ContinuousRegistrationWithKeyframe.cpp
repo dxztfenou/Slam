@@ -1,4 +1,4 @@
-#include "RegistrationInclude.h"
+#include "ContinuousRegistration.h"
 #include "ContinuousRegistrationWithKeyframe.h"
 #include <Abstraction/AllHeader.h>
 #include <commonTool.h>
