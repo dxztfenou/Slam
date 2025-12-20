@@ -3,7 +3,7 @@
 #include <commonTool.h>
 #include <chrono>
 #include "./Imp/ContinuousRegistrationWithKeyframe.h"
-#include "./Imp/ContinuousRegistrationTestImp.h"
+#include "./TestImp/ContinuousRegistrationTestImp.h"
 
 using namespace std;
 

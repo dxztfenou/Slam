@@ -106,8 +106,8 @@ static uint64_t microseconds_time_since_epoch()
 
 		return ml;
 		//dump
-		std::map<int, std::vector<Eigen::Vector3>> dd;
-		std::vector<Eigen::Vector3> cc;
+		std::map<int, std::vector<Eigen::Vector3f>> dd;
+		std::vector<Eigen::Vector3f> cc;
 		for (int row = 0; row < ml.rows(); ++row)
 		{
 			cc.push_back(grouper->centers()[row].cast<float>());
@@ -263,8 +263,6 @@ static uint64_t microseconds_time_since_epoch()
 		str += "maxUpdateThre: " + to_string(opt.maxUpdateThre) + "\n";
 		str += "isIntraoral: " + to_string(opt.isIntraoral) + "\n";
 		str += "selectFirstIfFramesTooMuch: " + to_string(opt.selectFirstIfFramesTooMuch) + "\n";
-		str += "codeHash: " + gGitCommitSHA1 + "\n";
-		str += "codeVersion: " + gCommonVersionStr + "\n";
 		m_dump->write_data(str.c_str(), str.length() + 1);
 		m_dump->end_flag();
 
@@ -938,14 +936,14 @@ static uint64_t microseconds_time_since_epoch()
 
 		if (rts.size() != del.size())
 		{
-             return false;
+			//should not happen
 		}
 		string c4;
 		m_upConsole.force_update();
 		auto needUpdate = m_upConsole.need_update(c4);
 		if (needUpdate)
 		{
-			std::out << "-----------------updateneeded----------------" << c4 << endl;
+			std::cout << "-----------------updateneeded----------------" << c4 << endl;
 			m_checker.reset();
 		}
 
@@ -960,7 +958,7 @@ static uint64_t microseconds_time_since_epoch()
 		{
 			if (m_deltaRTs.size() != m_isDel.size())
 			{
-				return false;
+				return RetVal_RUNNING_ERROR;
 			}
 			auto& frameInfos = infos.frameInfo;
 			frameInfos.resize(m_deltaRTs.size());
@@ -1248,7 +1246,7 @@ static uint64_t microseconds_time_since_epoch()
 		str += "move dis check: " + to_string(b2) + "\n";
 		if (rts.size() != del.size())
 		{
-			return false;
+			//cout << "fatal Error!";
 		}
 		string c4;
 		if (b1 < 128)
@@ -1303,7 +1301,7 @@ static uint64_t microseconds_time_since_epoch()
 		{
 			if (m_deltaRTs.size() != m_isDel.size())
 			{
-				return false;
+				//cout << "fatal Error!";
 			}
 			cout << "deal: notify...";
 			if (setUpdate)
@@ -1410,7 +1408,7 @@ static uint64_t microseconds_time_since_epoch()
 							{
 								if (v >= frameInfos.size())
 								{
-									FLOG_ERR("v >= frameInfos.size(), %i, %i", v, frameInfos.size());
+									//LogInfo("v >= frameInfos.size(), %i, %i", v, frameInfos.size());
 									continue;
 								}
 								if (frameInfos[v].isKey)
@@ -1455,7 +1453,7 @@ static uint64_t microseconds_time_since_epoch()
 					std::shared_ptr<RangeImage> pData;
 					if (deleteN + 1000 > t.data->get_vn())
 					{
-						FLOG_INFO("deleteN + 1000 > t.data->get_vn()");
+						//LogInfo("deleteN + 1000 > t.data->get_vn()");
 					}
 					else
 					{
@@ -1795,7 +1793,7 @@ static uint64_t microseconds_time_since_epoch()
 				&err);
 			if (ret1 != 0)
 			{
-				LogInfo("ret is %i\n", ret1);
+				//LogInfo("ret is %i\n", ret1);
 				setToLast();
 				return;
 			}
@@ -2196,7 +2194,7 @@ static uint64_t microseconds_time_since_epoch()
 						if (i < lastPos.size())
 							rt = lastPos[i];
 						rt = rt * datas[i]->get_rigidMatrix();
-						write_asc("D:/tmp/test_" + to_string(i) + ".asc", *datas[i], rt);
+						//write_asc("D:/tmp/test_" + to_string(i) + ".asc", *datas[i], rt);
 					}
 				}
 				for (int i = 0; i < p->buf.size(); ++i)
@@ -2427,14 +2425,14 @@ static uint64_t microseconds_time_since_epoch()
 				return;
 			ss << _timer.microsecond(true) / 1000.0 << ",";
 		};
-		RAIIHelper __timerRAII([&]()
-		{
-			if (!timeLog)
-				return;
-			if (ss.str().empty())
-				return;
-			FLOG_INFO("%s", ss.str().c_str());
-		});
+		//RAIIHelper __timerRAII([&]()
+		//{
+		//	if (!timeLog)
+		//		return;
+		//	if (ss.str().empty())
+		//		return;
+		//	//LogInfo("%s", ss.str().c_str());
+		//});
 		RegistrationObject siliece;
 		siliece.set_silience(true);
 		siliece.set_use_tbb(parallel);
@@ -2635,7 +2633,7 @@ static uint64_t microseconds_time_since_epoch()
 						continue;
 					if (nbs[0] < 0 || nbs[0] >= idTrans.size())
 					{
-						FLOG_ERR("nbs[0] err: %i, %i", nbs[0], (int)idTrans.size());
+						//LogInfo("nbs[0] err: %i, %i", nbs[0], (int)idTrans.size());
 						continue;
 					}
 					//想办法获取较好的初始位置
@@ -2754,7 +2752,7 @@ static uint64_t microseconds_time_since_epoch()
 					&err);
 				if (ret != 0)
 				{
-					LogInfo("ret is %i\n", ret);
+					//LogInfo("ret is %i\n", ret);
 				}
 				else
 				{
@@ -2766,7 +2764,7 @@ static uint64_t microseconds_time_since_epoch()
 			}
 			else
 			{
-				/LogInfo("All is deleted.\n");
+				//LogInfo("All is deleted.\n");
 			}
 			recordTime("registration");
 			if (regDebug.get_property_b("ContinuousRegistration::redofast"))
@@ -2970,7 +2968,7 @@ static uint64_t microseconds_time_since_epoch()
 				&err);
 		if (ret != 0)
 		{
-			LogInfo("ret is %i\n", ret);
+			//LogInfo("ret is %i\n", ret);
 		}
 
 			rts.push_back(drt[1]);
@@ -3134,7 +3132,7 @@ static uint64_t microseconds_time_since_epoch()
 		auto t5 = q.microsecond(true) / 1000.0;
 		std::stringstream ss;
 		ss << t1 << "," << t2 << "," << t3 << "," << t4 << "," << t5;
-		FLOG_INFO("%s", ss.str().c_str());
+		//LogInfo("%s", ss.str().c_str());
 		//_keyFrame 无须更新
 
 		deltaRTs.clear();

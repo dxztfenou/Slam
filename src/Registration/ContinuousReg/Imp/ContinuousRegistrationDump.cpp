@@ -585,7 +585,7 @@ using namespace std;
 	{
 		if (!m_writer.isValid)
 			return;
-		Cout << "writing to: " << m_writer.file << endl;
+		std::cout << "writing to: " << m_writer.file << endl;
 		fstream fs;
 		fs.open(m_writer.file, ios_base::out | ios_base::binary);
 		if (!fs.is_open())
@@ -603,7 +603,7 @@ using namespace std;
 		for (int i = 0; i < m_data.size(); ++i)
 			m_data[i]->write(m_writer);
 		m_writer.fileAccess.close();
-		Cout << "finished." << endl;
+		std::cout << "finished." << endl;
 	}
 //#pragma optimize("", on)
 
@@ -1018,7 +1018,7 @@ using namespace std;
 			RegContinousWithKeyframeWorker::registration(rts, lastRT, isDel, data, ext, adj, needUpdate, m_keyFrameFlag, &cc, isIntraoral, dis, m_fixFrames, ex2, reduceShift,
 				useGInfo,local1);
 		}
-		Cout << "needUpdate: " << (int)needUpdate << endl;
+		std::cout << "needUpdate: " << (int)needUpdate << endl;
 
 		auto tmp = is_type<registration_point>(p);
 		if (false)
@@ -1028,8 +1028,8 @@ using namespace std;
 				auto rt2 = rts[i] * data[i].data->get_rigidMatrix();
 				auto rt1 = tmp->deltaRTs[i] * data[i].data->get_rigidMatrix();
 
-				write_asc("D:/tmp/infile" + to_string(i) + ".asc", *data[i].data, rt1);
-				write_asc("D:/tmp/redo" + to_string(i) + ".asc", *data[i].data, rt2);
+				//write_asc("D:/tmp/infile" + to_string(i) + ".asc", *data[i].data, rt1);
+				//write_asc("D:/tmp/redo" + to_string(i) + ".asc", *data[i].data, rt2);
 			}
 		}
 
@@ -1171,8 +1171,8 @@ using namespace std;
 				auto rt2 = rts[i] * data[i].data->get_rigidMatrix();
 				auto rt1 = tmp->deltaRTs[i] * data[i].data->get_rigidMatrix();
 
-				write_asc("D:/tmp/infile" + to_string(i) + ".asc", *data[i].data, rt1);
-				write_asc("D:/tmp/redo" + to_string(i) + ".asc", *data[i].data, rt2);
+				//write_asc("D:/tmp/infile" + to_string(i) + ".asc", *data[i].data, rt1);
+				//write_asc("D:/tmp/redo" + to_string(i) + ".asc", *data[i].data, rt2);
 			}
 		}
 
