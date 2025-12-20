@@ -4,6 +4,8 @@
 #include "GlobalRegistPar.h"
 #include <functional>
 #include <RangeImage.h>
+#include <set>
+#include <map>
 
 /**	@brief		找关键帧
 */
@@ -48,7 +50,7 @@ public:
 	 *	@return			int
 	 */
 	virtual int find_key_frame(const std::map<int, const SurfToPoint*>& surfs, std::set<int>& keyFrameIds, std::function<bool(int, int)> connectCheck = [](int, int)->bool {return true; });
-	virtual int find_key_frame(const std::map<int, VectorRef<int>>& surfs, std::set<int>& keyFrameIds, std::function<bool(int, int)> connectCheck = [](int, int)->bool {return true; });
+	virtual int find_key_frame(const std::map<int, std::vector<int>>& surfs, std::set<int>& keyFrameIds, std::function<bool(int, int)> connectCheck = [](int, int)->bool {return true; });
 
 	/**	@brief			映射非关键帧到关键帧
 	*	@param[in]		keyFrames			关键帧id
@@ -82,7 +84,7 @@ protected:
 protected:
 	Option opt;
 	const BitFlagVec* pPreferFlag = nullptr;
-	const std::map<int, std::vector<int>&>* pData;
+	const std::map<int, std::vector<int>>* pData;
 	std::function<bool(int, int)> is_connect;
 	std::map<int, std::vector<int>> _pointToSurf;
 

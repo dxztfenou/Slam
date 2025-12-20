@@ -3,6 +3,7 @@
 #include <fstream>
 #include <Traits.h>
 
+using namespace std;
 	namespace RegContinuousS
 	{
 
@@ -18,7 +19,7 @@
 		{
 			if (rts.size() < currentRts.size())
 			{
-				cout<<"need update_rt\n");
+				cout<<"need update_rt\n";
 				return;
 			}
 			for (int i = 0; i < currentRts.size(); ++i)

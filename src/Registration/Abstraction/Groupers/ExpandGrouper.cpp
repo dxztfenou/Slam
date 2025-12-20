@@ -401,7 +401,7 @@ using namespace std;
 			for (auto& f : g)
 				if (sToGroup[f] != &g - &groupInfo.front())
 				{
-                        LogInfo("grouper error");
+                        //LogInfo("grouper error");
 				}
 		}
 

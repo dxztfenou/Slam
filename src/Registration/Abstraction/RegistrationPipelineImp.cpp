@@ -1,4 +1,5 @@
 #include "RegistrationPipelineImp.h"
+#include "RegistrationPipeline.h"
 #include "../Abstraction/AllHeader.h"
 #include "../Abstraction/RegistrationHelper.h"
 #include <common/DebugHelper.h>
@@ -6,7 +7,7 @@
 #include "Buffer.h"
 #include "KeyFrameSelector.h"
 #include "Parallel.h"
-#include "../ExtremeNum/InGroupRegistration.h"
+#include "InGroupRegistration.h"
 
 #define check_and_ret(f) { ret = f(); if(ret != RetVal_OK) return ret;}
 #undef max
@@ -77,19 +78,18 @@ using namespace std;
 		m_optionEx = optionEx;
 		m_data = data;
 		m_groupOpt = groupOp;
-		m_regGraphCutOpt = regGraphCutOpt;
+		m_graphCutOpt = regGraphCutOpt;
 		m_iterOpt = iterOpt;
 		m_searchOpt = searchOpt;
 		m_multiRegionOpt = multiRegionOpt;
 		m_regAdvancedOpt = regAdvancedOpt;
 		m_top = top;
-		m_refPoints = refPoints;
-		m_refNormals = refNormals;
+		// 精简版不支持标志点，不需要保存 m_refPoints 和 m_refNormals
 		m_useInitPos = useInitPos;
 		m_pBuffer = &buffer;
 		m_progress.set_callback(func);
 		m_progress.reset_current();
-		m_pInputDeltaRts = &localDeltaRigids;
+		m_pInputDeltaRts = &deltaRigids;
 
 		RetVal ret = RetVal_OK;
 		try
@@ -258,7 +258,7 @@ using namespace std;
 			m_deltaRts = *m_pInputDeltaRts;
 		m_RT0 = m_deltaRts;
 		// 精简版：不支持标志点，但需要保留 m_refs 用于 Grouper 接口（传入空数据）
-		m_refs.assign(data.size(), VectorRef<RefPtsData>(m_refNA));
+		m_refs.assign(data.size(), std::vector<RefPtsData>());
 		m_cams.resize(data.size());
 		for (auto& t : data)
 		{
@@ -299,7 +299,7 @@ using namespace std;
 		}
 		// 不支持标志点，始终传入空的 refPointsNoID
 		// 转换为 std::vector 用于外部接口调用
-		int ret = p->set_data(Data, refPointsNoIDNull, m_searchOpt.rejectPairs, DeltaRts, opt);
+		int ret = p->set_data(*m_data, refPointsNoIDNull, m_searchOpt.rejectPairs, m_deltaRts, opt);
 		if (pp != nullptr)
 		{
 			if (m_groupOpt.preGrouped && m_groupOpt.preGrouped->size() > 0 && option_ex_bool(m_optionEx, "globalFinderNoZero"))
@@ -315,7 +315,7 @@ using namespace std;
 						seeds.push_back(i);
 				}
 				// 转换为 std::vector 用于外部接口调用
-				pp->set_seed_frames(sseeds);
+				pp->set_seed_frames(seeds);
 			}
 			pp->init_corr_points();
 		}
@@ -332,7 +332,7 @@ using namespace std;
 	RetVal RegistrationPipelineImp::select_key_frame()
 	{
 		m_keyFrames.clear();
-		if (m_regGraphCutOpt.type != m_regGraphCutOpt.CutWithKeyFrame)
+		if (m_graphCutOpt.type != m_graphCutOpt.CutWithKeyFrame)
 		{
 			return RetVal_OK;
 		}
@@ -552,7 +552,7 @@ using namespace std;
 	RetVal RegistrationPipelineImp::create_group_cut()
 	{
 		CQueryPerformance q;
-		if (m_regGraphCutOpt.type == RegGraphCut::CutOneEveryFourDenseConnection)
+		if (m_graphCutOpt.type == RegGraphCut::CutOneEveryFourDenseConnection)
 		{
 			m_groupCut = new CutNeighbors(m_top);
 		}

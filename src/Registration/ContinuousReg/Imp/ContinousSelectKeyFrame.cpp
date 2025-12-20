@@ -1,10 +1,12 @@
 #include "ContinousSelectKeyFrame.h"
-#include <baseType/Cloud.h>
-#include <baseType/RangeImage.h>
+#include <Cloud.h>
+#include <RangeImage.h>
 #include <nearestSearch.h>
 #include <fstream>
 #include <set>
-#include "./Component/KeyFrameSelector.h"
+#include "KeyFrameSelector.h"
+#include <memory>      // 需要 std::shared_ptr
+#include <functional>  // 需要 std::function
 
 using namespace std;
 
@@ -16,7 +18,7 @@ using namespace std;
 		if (data && data->get_vCoords().size() < 20)
 			data = nullptr;
 		while (id >= m_datas.size())
-			m_datas.push_back(std::shared_ptr<RangeImage>(nullptr));
+			m_datas.push_back(Data(nullptr));
 		if (m_datas[id].flag == Data::NORMAL_FRAME)
 			return;
 		if (!data && m_datas[id].data)
@@ -104,7 +106,7 @@ using namespace std;
 		if (data && data->get_vCoords().size() < 20)
 			data = nullptr;
 		while (id >= m_datas.size())
-			m_datas.push_back(std::shared_ptr<RangeImage>(nullptr));
+			m_datas.push_back(Data(nullptr));
 		if (m_datas[id].flag == Data::NORMAL_FRAME)
 			return;
 		if (!data && m_datas[id].data)

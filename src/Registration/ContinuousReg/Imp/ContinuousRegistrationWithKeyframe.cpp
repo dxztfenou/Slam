@@ -8,7 +8,7 @@
 #include "DebugHelper.h"
 #include <chrono>
 #include "ContinousSelectKeyFrame.h"
-#include <RangeDataOperator.h>
+#include <RangeData.h>
 #include <nearestSearch.h>
 #include <Abstraction/Finders/FinderBaseImp.h>
 
@@ -18,11 +18,8 @@
 // 如果需要使用完整版，取消下面的注释并注释掉上面的行
 #include "RegistrationPipeline.h"
 
-#include <common/profile/log_helper.h>
-
-#include <common/test/print_version.h>
 #include <Abstraction/Groupers/ExpandGrouper.h>
-#include "../../Viewer/viewer.h"
+#include "Viewer/viewer.h"
 
 using namespace std;
 

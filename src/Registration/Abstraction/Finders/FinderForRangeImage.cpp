@@ -6,10 +6,7 @@
 #include <DebugHelper.h>
 using namespace Registration;
 using namespace std;
-using Eigen::Vector3;
-using Eigen::Vector3f;
-using Eigen::Vector2;
-using Eigen::Vector3d;
+using namespace Eigen;
 
 #define LOCAL_MAX 32767
 

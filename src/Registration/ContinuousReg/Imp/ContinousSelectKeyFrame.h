@@ -2,7 +2,7 @@
 #define CONTINOUS_SELECT_KEYFRAME_H
 
 #include <Eigen/Core>
-#include <baseType/RigidMatrix.h>
+#include <RigidMatrix.h>
 #include <map>
 #include <vector>
 

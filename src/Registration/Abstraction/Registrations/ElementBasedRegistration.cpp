@@ -9,7 +9,7 @@
 #include <array>
 #include "../RegistrationHelper.h"
 #include <commonTool.h>
-#include <baseType/RangeData.h>
+#include <RangeData.h>
 #include <Abstraction/Finders/FinderForRangeImage.h>
 #ifndef NO_TBB_SORT
 #include <tbb/parallel_sort.h>
@@ -362,7 +362,7 @@ using namespace RegistrationTest;
 					if (needUpdate)
 						this->updateQuest(true);
 					if (needUpdate)
-						Cout<< "TEST: " <<  maxDis <<endl;
+						cout<< "TEST: " <<  maxDis <<endl;
 				}
 
 				tmpProcess.notify_add(1.0 / (double)regions.size());
@@ -1278,10 +1278,10 @@ using namespace RegistrationTest;
 
 		auto one_round = [&]()
 		{
-			if (!opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint))
-				tbb_func(0, m_buffer.runningClass.size() - 1);
-			else
-				RegistrationHelper::tbb_run(0, m_buffer.runningClass.size() - 1, tbb_func, _threadN);
+				if (!opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint))
+					tbb_func(0, m_buffer.runningClass.size() - 1);
+				else
+					RegistrationHelper::tbb_run(0, m_buffer.runningClass.size() - 1, tbb_func, _threadN);
 		};
 		if (opt.bDentalScanning)
 		{

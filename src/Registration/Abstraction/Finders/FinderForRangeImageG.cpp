@@ -1,17 +1,13 @@
 #include "FinderForRangeImageG.h"
-#include <common/baseType/RangeImage.h>
+#include <RangeImage.h>
 #include "FinderBaseImp.h"
 #include "../RegistrationHelper.h"
 #include <unordered_map>
-#include <DataArchive/DataArchive.h>
-#include <common/Templates/CubicContainer.h>
-#include <common/Templates/SmallTools.h>
-#include <common/baseTypeIO/baseTypeIO.h>
+#include <common/CubicContainer.h>
+#include <common/SmallTools.h>
+#include <common/commonTool.h>
 
-using Eigen::Vector3;
-using Eigen::Vector3f;
-using Eigen::Vector2;
-using Eigen::Vector3d;
+using namespace Eigen;
 using namespace std;
 
 	static void reweight(const std::vector<FinderForRangeImageG::PointWithId>& ps, const std::vector<double>& cover, std::vector<double>& w)
@@ -111,16 +107,16 @@ using namespace std;
 		RigidMatrix src2destRigid = destRT.inverse() * srcRT;
 		Eigen::Matrix3f _mat = src2destRigid.get_rotation().cast<float>();
 		Eigen::Vector3f _t = src2destRigid.get_translation().cast<float>();
-		Vector3 srcPoint, srcNormal, finalDNorm, finalDpt, buf;
+		Vector3f srcPoint, srcNormal, finalDNorm, finalDpt, buf;
 		int idx = -1;
-		Vector2 imagesCoord;
+		Vector2f imagesCoord;
 
 		for (auto& iii : loopIndex)
 		{
 		//for (int iii = 0; iii < sps.size(); ++iii)
 		//{ 
 			auto& pp = sps[iii];
-			Vector3 point(pp.p);
+			Vector3f point(pp.p);
 			auto& spt = srcPoint;
 			spt = _mat * point + _t;
 			if (!destLocalBox.is_in_box(spt)) continue;
@@ -152,7 +148,7 @@ using namespace std;
 
 				//2 寻找对应点(destImage点), 用直接投影，判断他们距离是接近阈值。
 				idx = destMap(yIdx, xIdx);
-				Vector3 dpt(dstImg->get_vCoords()[destMap(yIdx, xIdx)].data());
+				Vector3f dpt(dstImg->get_vCoords()[destMap(yIdx, xIdx)].data());
 				float  distance = dpt[2] - spt[2];                    ///<转换深度值与destImage深度值
 				if (std::fabs(distance) > maxDis)
 				{
@@ -160,13 +156,13 @@ using namespace std;
 				}
 
 				// 两个模型法向夹角，N1 * N2>0.7
-				Vector3 dnorm(dstImg->get_vNrvs()[destMap(yIdx, xIdx)].data());
+				Vector3f dnorm(dstImg->get_vNrvs()[destMap(yIdx, xIdx)].data());
 				auto v = s2dNorm.dot(dnorm);
 				if (v < normThre)
 				{
 					break;
 				}
-				Vector3 dp = dpt - spt;
+				Vector3f dp = dpt - spt;
 				found = true;
 				finalDpt = dpt;
 				finalDNorm = dnorm;
@@ -420,7 +416,7 @@ using namespace std;
 				reject_worst_inline(opt.percentage, sps, dps, dns, nullptr, false, nullptr);
 			else
 			{
-				VectorRef<float> d(ws);
+				std::vector<float>& d(ws);   //这里应该引用吗
 				reject_worst_inline(opt.percentage, sps, dps, dns, nullptr, false, &d);
 			}
 			return 0;
@@ -468,7 +464,7 @@ using namespace std;
 		if (!m_needUpdate)
 			return 0;
 		m_needUpdate = false;
-		CQueryPerformance q;
+		//CQueryPerformance q;
 		if (!_cubinBuf)
 			_cubinBuf.reset(new FinderForRangeImageGCubinBuf());
 		FinderForRangeImageGCubinBuf* _pBuffer = static_cast<FinderForRangeImageGCubinBuf*>(_cubinBuf.get());
@@ -501,7 +497,7 @@ using namespace std;
 			return -1;
 		cubin.set_zero();
 
-		auto t1 = q.microsecond() / 1000.0; q.reset();
+		//auto t1 = q.microsecond() / 1000.0; q.reset();
 		for (auto i : seedList)
 		{
 			auto pImg = m_imgs.at(i);
@@ -600,7 +596,7 @@ using namespace std;
 			auto& v2 = _idxs[i2];
 			return v1[2] < v2[2];
 		});
-		auto t2 = q.microsecond() / 1000.0; q.reset();
+		//auto t2 = q.microsecond() / 1000.0; q.reset();
 
 		_frameSet.resize(m_imgs.size());
 		for (auto& t : _frameSet)
@@ -645,7 +641,7 @@ using namespace std;
 			RegistrationHelper::tbb_run(0, runningList.size(), tbb_func, this->_threadN);
 		else
 			tbb_func(0, runningList.size());
-		auto t3 = q.microsecond() / 1000.0; q.reset();
+		//auto t3 = q.microsecond() / 1000.0; q.reset();
 
 		_fastCompareFlag.resize(m_imgs.size());
 		_globalToLocal.resize(m_imgs.size());
@@ -743,7 +739,7 @@ using namespace std;
 				f.flag[t.id / 64] |= 1ull << (t.id % 64);
 			}
 		}
-		auto t4 = q.microsecond() / 1000.0; q.reset();
+		//auto t4 = q.microsecond() / 1000.0; q.reset();
 
 		return 0;
 	}

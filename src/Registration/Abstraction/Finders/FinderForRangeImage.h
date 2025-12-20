@@ -5,14 +5,14 @@
 #include "../InterFaces/ICloud.h"
 #include "../RegistrationObject.h"
 #include <Eigen/Core>
-#include <BoundingBox.hpp>
+#include <BoundingBox.h>
 #include <memory>
 #include <vector>
 #include "../Buffer.h"
 
 class IGrouper;
 class RangeImage;
-class BoundingBox
+class BoundingBox;
 
 // 对RangeImage找点的封装（不使用AVX版本）
 class FinderForRangeImage : public RegistrationObject, public IFinder, public RegistrationTest::ICloud

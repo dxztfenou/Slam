@@ -2,8 +2,8 @@
 #define REGCONTINUOUSWITHKEYFRAME_H
 
 #include "ContinousSelectKeyFrame.h"
-#include <common/baseType/Traits.h>
-#include <common/baseType/RigidMatrix.h>
+#include <Traits.h>
+#include <RigidMatrix.h>
 #include <memory>
 #include "../../RegistrationInclude.h"
 #include <thread>

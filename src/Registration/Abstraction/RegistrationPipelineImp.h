@@ -8,7 +8,7 @@
 
 #include "RegistrationPipeline.h"
 #include "ProcessCallback/ProcessCallback.h"
-#include <Image.h>
+#include <CameraInParam.h>
 #include <map>
 
 namespace Registration{
@@ -80,8 +80,6 @@ namespace Registration{
 		RetVal create_solver();
 		RetVal create_matgen();
 		RetVal create_converage();
-		RetVal encrypto();
-		RetVal decrypto();
 		void dump();
 		void flush_final_type();
 
@@ -117,7 +115,7 @@ namespace Registration{
 		int m_maxFrameInGroupOpt = -1;
 
 		std::vector<RigidMatrix> m_RT0;
-		std::vector<VectorRef<RefPtsData>> m_refs;
+		std::vector<std::vector<RefPtsData>> m_refs;
 		std::vector<RefPtsData> m_refNA;
 		std::vector<CameraInParam> m_cams;
 
@@ -128,7 +126,7 @@ namespace Registration{
 		int m_inGroupRegNum = 5;
 		//buffer
 		std::vector<std::vector<Eigen::Vector3d>> refPointsNoIDNull;
-		std::vector<VectorRef<RefPtsData>> refWithIdNull;
+		std::vector<std::vector<RefPtsData>> refWithIdNull;
 		std::vector<bool> validFlag;
 		std::shared_ptr<void> m_restoreRt;
 		std::map<std::string, std::string> m_optionEx;

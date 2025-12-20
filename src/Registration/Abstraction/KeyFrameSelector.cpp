@@ -1,10 +1,9 @@
 #include "KeyFrameSelector.h"
 #include <common/commonTool.h>
-#include <common/baseType/BaseTriMesh.h>
 #include <fstream>
 
 #include "Abstraction/RegistrationHelper.h"
-#include <common/baseType/BitFlagVec.h>
+#include <common/BitFlagVec.h>
 
 using namespace std;
 
@@ -53,17 +52,17 @@ KeyFrameSelector::KeyFrameSelector()
 
 int KeyFrameSelector::find_key_frame(const std::map<int, const SurfToPoint*>& surfs, std::set<int>& keyFrame, std::function<bool(int, int)> connectCheck)
 {
-	std::map<int, VectorRef<int>> _surfs;
+	std::map<int, std::vector<int>> _surfs;
 	for (auto& t : surfs)
 	{
 		if (!t.second)
 			continue;
-		_surfs[t.first] = VectorRef<int>((std::vector<int>&)*t.second);
+		_surfs[t.first] = std::vector<int>((std::vector<int>&)*t.second);
 	}
 	return find_key_frame(_surfs, keyFrame, connectCheck);
 }
 int KeyFrameSelector::find_key_frame(
-	const std::map<int, VectorRef<int>>& surfs,
+	const std::map<int, std::vector<int>>& surfs,
 	std::set<int>& keyFrame,
 	std::function<bool(int, int)> connectCheck)
 {
@@ -204,7 +203,7 @@ int KeyFrameSelector::next_start_point()
 		int index = vecKeyFrame[i], value = -1, valueNum = -1;
 		if (pData->find(vecKeyFrame[i]) == pData->end())
 		{
-			FLOG_INFO("keyframe not found! %i", vecKeyFrame[i]);
+			LogInfo("keyframe not found! %i", vecKeyFrame[i]);
 			continue;
 		}
 		else
@@ -314,7 +313,7 @@ void KeyFrameSelector::add_surface(int _surfId)
 {
 	if (pData->find(_surfId) == pData->end())
 	{
-		FLOG_ERR("keyframe not found! %i", _surfId);
+		LogInfo("keyframe not found! %i", _surfId);
 	}
 	else
 	{
@@ -349,7 +348,7 @@ bool KeyFrameSelector::find_next(const std::set<int>& lastKeyFrames, const std::
 		{
 			if (pData->find(surfId) == pData->end())
 			{
-				FLOG_ERR("keyframe not found! %i", surfId);
+				LogInfo("keyframe not found! %i", surfId);
 				continue;
 			}
 			ConnectionStatusData t;
@@ -559,12 +558,12 @@ int KeyFrameSelectorWithInitval::find_key_frame(
 {
 	if (surfs.empty())
 		return -1;
-	std::map<int, VectorRef<int>> _surfs;
+	std::map<int, std::vector<int>> _surfs;
 	for (auto& t : surfs)
 	{
 		if (!t.second)
 			continue;
-		_surfs[t.first] = VectorRef<int>((std::vector<int>&)*t.second);
+		_surfs[t.first] = std::vector<int>((std::vector<int>&)*t.second);
 	}
 
 	pData = &_surfs;

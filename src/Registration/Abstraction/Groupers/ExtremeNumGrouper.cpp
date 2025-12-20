@@ -3,10 +3,7 @@
 #include <common/nearestSearch.h>
 #include "../RegistrationHelper.h"
 
-using Eigen::Vector3;
-using Eigen::Vector3f;
-using Eigen::Vector2;
-using Eigen::Vector3d;
+using namespace Eigen;
 using namespace std;
 
 	const std::vector<Eigen::Vector3d>& ExtremeGrouper::centers()
@@ -346,7 +343,7 @@ using namespace std;
 		}
 
 		if (!opt.silence)
-			Cout<< groupInfo.size() << " groups before removal." << endl;
+			cout<< groupInfo.size() << " groups before removal." << endl;
 		//try to remove small group
 		if (groupInfo.size() > kRadius * 2.0)
 		{
@@ -397,7 +394,7 @@ using namespace std;
 				s = idExpand[s];
 
 		if (!opt.silence)
-			Cout<< groupInfo.size() << " groups after removal." << endl;
+			cout<< groupInfo.size() << " groups after removal." << endl;
 		if (preGrouped)
 			for (int i = preGrouped->size() - 1; i >= 0; --i)
 			{

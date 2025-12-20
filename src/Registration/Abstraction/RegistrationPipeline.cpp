@@ -62,7 +62,7 @@
 	RetVal RegistrationPipeline::run(std::vector<RigidMatrix>& deltaRigids, double& errorValue, std::vector<bool>& isDel, CallbackProcFun func)
 	{
 		RegistrationObject top;
-		RegistrationPipelineImp_RangeImageOnly imp;
+		RegistrationPipelineImp imp;
 		RetVal ret;
 		Registration::Buffer* pBuffer;
 		pBuffer = &(dynamic_cast<RegistrationBufferImp*>(m_buffer.get())->buf);
@@ -81,7 +81,7 @@
 	RetVal RegistrationPipeline::run_with_init_pos(std::vector<RigidMatrix>& deltaRigids, double& errorValue, std::vector<bool>& isDel, CallbackProcFun func)
 	{
 		RegistrationObject top;
-		RegistrationPipelineImp_RangeImageOnly imp;
+		RegistrationPipelineImp imp;
 		RetVal ret;
 		Registration::Buffer* pBuffer;
 		pBuffer = &(dynamic_cast<RegistrationBufferImp*>(m_buffer.get())->buf);

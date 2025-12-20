@@ -5,10 +5,7 @@
 #include <common/nearestSearch.h>
 #include "../RegistrationHelper.h"
 using namespace std;
-using Eigen::Vector3;
-using Eigen::Vector3f;
-using Eigen::Vector2;
-using Eigen::Vector3d;
+using namespace Eigen;
 
 	DynamicAppendPairs::DynamicAppendPairs(IFinder* finder, IGrouper* grouper, Option opt, RegistrationObject* parent)
 		:RegistrationObject(parent), opt(opt), m_finder(finder), m_grouper(grouper)

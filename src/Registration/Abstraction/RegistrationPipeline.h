@@ -9,6 +9,7 @@
 #include "Traits.h"
 #include "RigidMatrix.h"
 #include "GlobalRegistPar.h"
+#include "RangeData.h"
 #include <memory>
 #include <map>
 

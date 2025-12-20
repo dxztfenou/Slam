@@ -4,7 +4,7 @@
 #include "DefaultGrouper.h"
 #include "../RegistrationObject.h"
 #include <RigidMatrix.h>
-#include <Image.h>
+#include <CameraInParam.h>
 
 	class IFinder;
 	// 根据相机位置分组
