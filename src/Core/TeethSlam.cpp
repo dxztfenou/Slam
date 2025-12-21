@@ -2917,9 +2917,10 @@ bool TeethSLAM::global_optimization()
 {
 	if (_bufferForFusion)
 	{
-		auto points = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
-		auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+		auto points = _volumeBehind->_cloudparashow->get_cloud().get_vCoords();
+		auto normals = _volumeBehind->_cloudparashow->get_cloud().get_vNrvs();
 		if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
+		LogInfo("global_optimization {} {}", points.size(), normals.size());
 		return true;
 	}
 

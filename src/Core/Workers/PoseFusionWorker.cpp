@@ -300,6 +300,8 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	}
 	LogInfo("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth finished");
 
+	fusion_global_optimization(_parentPtr->get_fusiontrack_handle());
+
 	// 3. 切换 volume
 	std::vector<RangeImage*> newRangeImages;
 	std::vector<PointImage*> newRangeImages_dummy;
