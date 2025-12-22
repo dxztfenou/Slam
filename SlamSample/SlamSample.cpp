@@ -9,9 +9,10 @@
 #include <chrono>
 #include <ctime>
 #include <algorithm>
+#include <thread>
 #include <opencv2/opencv.hpp>
 #include "Log.h"
-#define _GTEST 1
+
 #ifdef _GTEST
 #include <gtest/gtest.h>
 #endif // _GTEST
@@ -155,7 +156,7 @@ std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
 #ifdef _GTEST
 // Helper frame feeder
 void FeedFrames(SlamInterface& slam, int startIdx, int count, std::function<void(int)> periodicAction = nullptr) {
-	std::string path = "D:\\code\\slam_frame\\build\\output\\";
+	std::string path = "D:\\code\\slam_frame\\build\\output\\Upper\\";
 	for (int i = startIdx; i < startIdx + count; ++i) {
 		std::filesystem::path folder = std::filesystem::path(path) / std::to_string(i);
 		std::filesystem::path fileDepth = folder / "0.exr";
@@ -163,7 +164,7 @@ void FeedFrames(SlamInterface& slam, int startIdx, int count, std::function<void
 		std::filesystem::path fileColor = folder / "2.png";
 
 		if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
-			// LogDebug("Skip frame {}: missing files", i);
+			LogInfo("Skip frame {}: missing files", i);
 			continue;
 		}
 
@@ -274,9 +275,9 @@ int main(int argc, char* argv[])
 
 #else
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
-	std::string path = "D:\\code\\slam_frame\\build\\output\\";
+	std::string path = "D:\\code\\slam_frame\\build\\output\\Upper\\";
 	int startIdx = 0;
-	int count = 680;
+	int count = 116;
 	std::string jsonConfigPath = "D:\\code\\slam_frame\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
@@ -313,9 +314,9 @@ int main(int argc, char* argv[])
 	}
 	// 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
 	cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) <<
-		1., 0., 0., -1.8486478805541992e+02, 0., 1., 0.,
-		-2.1491562461853027e+02, 0., 0., 0., 2.9533773364010653e+03, 0.,
-		0., -5.4867004763840349e-02, 3.0748767847560458e+01); // 来源于相机标定的4*4 Q矩阵
+		1., 0., 0., -2.3893329238891602e+02, 0., 1., 0.,
+		-1.9939433288574219e+02, 0., 0., 0., 3.2562522524005180e+03, 0.,
+		0., -5.5791725126553046e-02, 3.3814527033762431e+01); // 来源于相机标定的4*4 Q矩阵
 	slam.SetCameraMatrix(cameraParamsQ);
 
 	// 2. 启动SLAM系统
@@ -365,7 +366,8 @@ int main(int argc, char* argv[])
 	}
 
 	// 4. 停止SLAM系统（可选暂停）
-	slam.Finish(5000);
+	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
+	slam.Finish(50000);
 	slam.Stop();
 
 	// 5. 获取输出
