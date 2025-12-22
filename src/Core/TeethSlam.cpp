@@ -2908,6 +2908,11 @@ void TeethSLAM::register_global_optimization_pointcloud_callback(mastercontrol::
 	_globalOptimizationPointCloudCallback = cb;
 }
 
+void TeethSLAM::register_force_optimization_callback(std::function<void()> cb)
+{
+	_forceOptimizationCallback = cb;
+}
+
 void TeethSLAM::get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata)
 {
 	_realtimeMC.GetShowDataforSave(_volumeFront->_pFusion->get_fusion_tree(), meshdata);
@@ -2917,10 +2922,15 @@ bool TeethSLAM::global_optimization()
 {
 	if (_bufferForFusion)
 	{
+		// Trigger the actual optimization logic
+		if (_forceOptimizationCallback) {
+			_forceOptimizationCallback();
+		}
+
 		auto points = _volumeBehind->_cloudparashow->get_cloud().get_vCoords();
 		auto normals = _volumeBehind->_cloudparashow->get_cloud().get_vNrvs();
 		if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
-		LogInfo("global_optimization {} {}", points.size(), normals.size());
+		LogInfo("global_optimization {} {}", _volumeBehind->_cloudparashow->get_vaild_cloudnum(), _volumeBehind->_cloudparashow->get_vaild_cloudnum());
 		return true;
 	}
 

@@ -121,6 +121,18 @@ RealtimeRegistWorker* PoseFusionWorker::get_real_reg_safe()
 	return _pRealReg.get();
 }
 
+bool PoseFusionWorker::force_global_optimization()
+{
+	if (_isRealRegDestroying) return false;
+	
+	auto* reg = get_real_reg_safe();
+	if (reg) {
+		reg->force_optimization();
+		return true;
+	}
+	return false;
+}
+
 void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFusionSuccess)
 {
 	add_frame_to_buffer(buildFusionData, isFusionSuccess);  //先把当前帧（含成败标志）塞进 _newAddFrameBuffer。

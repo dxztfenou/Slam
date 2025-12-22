@@ -65,7 +65,7 @@
 		/** @brief		供后台线程设置是否需要更新
 		 *	@param[in]	update		
 	  	 */
-		void set_update(bool update);
+		void set_update(bool update) override;
 
 	private:
 		//同步锁

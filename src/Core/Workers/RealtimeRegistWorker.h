@@ -42,6 +42,9 @@ public:
 	// ZhouDev1204:Expose need_update for active polling by PoseFusionWorker
 	bool need_update();
 
+	// 强制触发一次优化
+	void force_optimization();
+
 private:
 	//优化池的实时callback，这里的设置是在m_reg通知需要update的时候 去进行后场融合
 	void realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,

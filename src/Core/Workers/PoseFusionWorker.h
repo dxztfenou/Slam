@@ -36,7 +36,11 @@ public:
     //后场融合
     bool fusion_scan_backField_waitSwitch();
     //获取实时优化的delta rt
+    //获取实时优化的delta rt
     const std::vector<RigidMatrix>& get_deltaRts_of_regist();
+
+    // 强制触发全局优化
+    bool force_global_optimization();
 private:
     //前台场完成fusion后，当前帧会被加入到buffer中，然后后续可以一直从buffer中获取
 	void add_frame_to_buffer(ptrScanData buildFusionData, bool isFusionSuccess);

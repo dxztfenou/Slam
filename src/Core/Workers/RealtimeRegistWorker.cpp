@@ -202,3 +202,13 @@ bool RealtimeRegistWorker::need_update()
 	if (!_realTimeReg) return false;
 	return _realTimeReg->need_update();
 }
+
+void RealtimeRegistWorker::force_optimization()
+{
+	if (_isDestroying) return;
+	std::lock_guard<std::recursive_mutex> lock(m_regMtx);
+	if (_isDestroying) return;
+
+	if (!_realTimeReg) return;
+	_realTimeReg->set_update(true);
+}

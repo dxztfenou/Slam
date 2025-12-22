@@ -22,6 +22,7 @@ void set_fusion_fail_call_back_teeth(void* pFusionTrack, std::function<void(ptrS
 void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, mastercontrol::MCChunkColorMeshCallBack cbFun);
 void set_tracking_status_call_back_teeth(void* pFusionTrack, mastercontrol::TrackingStatusCallBack cbFun);
 void set_global_optimization_pointcloud_call_back_teeth(void* pFusionTrack, mastercontrol::GlobalOptimizationPointCloudCallbackPtr cbFun);
+void set_force_optimization_call_back_teeth(void* pFusionTrack, std::function<void()> cbFun);
 
 // FusionAlgoManagerTeeth::reset_scan_i(), release()
 RetVal fusion_reset_parallel_teeth(void* pFusionTrack);

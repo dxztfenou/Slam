@@ -66,6 +66,13 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 	set_fusion_fail_call_back_teeth(_pFusionTrack,
 		bind(&FusionTrackWorker::fail_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
 
+    // Register force optimization callback to link TeethSLAM request to PoseFusionWorker
+    set_force_optimization_call_back_teeth(_pFusionTrack, [this]() {
+        if (_poseFusionWorker) {
+            _poseFusionWorker->force_global_optimization();
+        }
+    });
+
 	_isIni = true;
 
 	return true;
