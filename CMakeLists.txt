@@ -1,6 +1,8 @@
 # CMake build script for the Slam project
+# 251220
 cmake_minimum_required(VERSION 3.15)
 project(Slam LANGUAGES CXX)
+
 
 # --- Project Settings ---
 set(CMAKE_CXX_STANDARD 17)
@@ -285,24 +287,24 @@ set(SOURCE_FILES
     src/Registration/Abstraction/Solvers/SparseSolver.cpp
     src/Registration/Abstraction/Solvers/SparseSolver.h
     # Registration/ContinuousReg
-    # src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
+    src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
     src/Registration/ContinuousReg/Imp/CommonStructure.cpp
     src/Registration/ContinuousReg/Imp/CommonStructure.h
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.h
-    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
-    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
-    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
-    # src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
     src/Registration/ContinuousReg/Imp/ParallelContainer.cpp
     src/Registration/ContinuousReg/Imp/ParallelContainer.h
     src/Registration/ContinuousReg/Imp/SimpleArchiveConfig.h
     # Registration/TestImp
     src/Registration/TestImp/ContinuousRegistration.cpp
     src/Registration/TestImp/ContinuousRegistration.h
-    src/Registration/TestImp/ContinuousRegistrationTestFactory.cpp
-    src/Registration/TestImp/ContinuousRegistrationTestImp.cpp
-    src/Registration/TestImp/ContinuousRegistrationTestImp.h
+    # src/Registration/TestImp/ContinuousRegistrationTestFactory.cpp
+    # src/Registration/TestImp/ContinuousRegistrationTestImp.cpp
+    # src/Registration/TestImp/ContinuousRegistrationTestImp.h
     # Registration/Viewer
     src/Registration/Viewer/globalCallBack.cpp
     src/Registration/Viewer/globalCallBack.h
