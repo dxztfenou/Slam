@@ -213,8 +213,19 @@ public:
 
 	// 创建实例
 	//*@thread		无线程安全
-	static Instance create(CallBackEx callBack, Version_e version, Option opt);  // Luo:Todo
-	static Instance create(CallBack callBack, Version_e version, Option opt);
+	static Instance create(CallBackEx callBack, Version_e version, Option opt);
+
+	/** @brief		创建实例（使用简化回调）
+	 *  @param[in]	callBack		回调通知函数（简化版）
+	 *  @param[in]	version			版本号
+	 *  @param[in]	opt				参数选项
+	 *  @thread		无线程安全
+	 *	@ret		Instance		返回扫描实例
+	 */
+	static Instance create(CallBack callBack, Version_e version, Option opt)
+	{
+		return create(_cb_trans(callBack), version, opt);
+	}
 
 	/** @brief		创建实例
 	 *  @param[in]	callBack		回调通知函数
@@ -226,20 +237,6 @@ public:
 	 *	@note		fixFrames中的帧不会占用id，后续Instance。成员函数还是从0开始
 	 */
 	static Instance create(CallBackEx callBack, Version_e version, Option opt, const std::vector<const RangeImage*>& fixFrames);
-
-	/** @brief		创建测试实现实例（原封不动返回帧，所有位姿调整皆为单位变换）
-	*  @param[in]	callBack		回调通知函数（简化版）
-	*  @param[in]	version			版本号（保持与正式接口一致）
-	*  @param[in]	opt				参数选项
-	*  @thread		无线程安全
-	*	@ret		Instance		返回测试实例
-	*	@note		用于测试整个slam流程，所有位姿变换均为单位矩阵
-	*/
-	static Instance create_test(CallBack callBack, Version_e version, Option opt)
-	{
-		return create_test(_cb_trans(callBack), version, opt);
-	}
-	static Instance create_test(CallBackEx callBack, Version_e version, Option opt);
 
 private:
 	static CallBackEx _cb_trans(CallBack callBack)

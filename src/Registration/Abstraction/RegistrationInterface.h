@@ -8,9 +8,7 @@
 #include "Cloud.h"
 #include "RangeData.h"
 #include "PointImage.h"
-#include "./common/baseType/TriMesh.h"
 #include "RangeImage.h"
-#include "./CommonFuncTraits.h"
 #include "GlobalRegistPar.h"
 #include <memory>
 #include <set>

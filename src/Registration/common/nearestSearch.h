@@ -19,7 +19,7 @@
 #pragma warning(disable:4267)
 #pragma warning(disable:4334)
 #endif
-#include <flann/flann.hpp>
+#include <FLANN/flann.hpp>
 #ifdef WIN32
 #pragma warning(pop)
 #endif

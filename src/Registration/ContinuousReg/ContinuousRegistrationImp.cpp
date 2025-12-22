@@ -1,4 +1,4 @@
-#include "RegistrationInterface.h"
+#include "ContinuousRegistration.h"
 #include <Abstraction/AllHeader.h>
 #include <commonTool.h>
 #include <chrono>
@@ -102,7 +102,7 @@ static uint64_t microseconds_time_since_epoch()
 		}
 		if (opt.simpleRate < 1)
 		{
-			cout<<"simpleRate error. \n");
+			cout<<"simpleRate error. \n";
 			return null;
 		}
 		if (opt.updateDis < 0.000001)
