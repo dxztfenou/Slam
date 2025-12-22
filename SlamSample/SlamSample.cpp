@@ -365,12 +365,15 @@ int main(int argc, char* argv[])
 		}
 	}
 
-	// 4. 停止SLAM系统（可选暂停）
+	// 4. 手动强行触发全局优化
+	slam.GlobalOptimization();
+
+	// 5. 停止SLAM系统（可选暂停）
 	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
 	slam.Finish(50000);
 	slam.Stop();
 
-	// 5. 获取输出
+	// 6. 获取输出
 
 #ifdef _CONSOLE
 	// 如果是控制台程序，等待用户回车后退出，便于查看输出

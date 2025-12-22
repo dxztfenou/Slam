@@ -200,6 +200,12 @@ public:
 	 */
 	virtual std::vector<int> key_frames() = 0;
 
+	/** 设置是否需要更新
+	 *  @thread		无线程安全
+	 *  @param[in]	b				true表示强制触发更新
+	 */
+	virtual void set_update(bool b) = 0;
+
 	/** 内部使用！获取后台单帧数据
 	 *  @param[out]	images			单帧数据。只能设置flag，不能squeeze！
 	 *  @param[in]	imageInfo		关键帧信息等。rt不能使用，都是单位矩阵

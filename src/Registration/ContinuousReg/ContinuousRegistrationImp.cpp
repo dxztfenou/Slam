@@ -3,7 +3,6 @@
 #include <commonTool.h>
 #include <chrono>
 #include "./Imp/ContinuousRegistrationWithKeyframe.h"
-#include "./TestImp/ContinuousRegistrationTestImp.h"
 
 using namespace std;
 
@@ -89,6 +88,7 @@ static uint64_t microseconds_time_since_epoch()
 		{
 			return false;
 		}
+		virtual void set_update(bool b) {}
 	};
 
 	ContinuousRegistration::Instance ContinuousRegistration::create(CallBackEx callBack, Version_e version, Option opt)

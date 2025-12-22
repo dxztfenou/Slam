@@ -288,6 +288,8 @@ set(SOURCE_FILES
     src/Registration/Abstraction/Solvers/SparseSolver.h
     # Registration/ContinuousReg
     src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
+    src/Registration/ContinuousReg/ContinuousRegistration.cpp
+    src/Registration/ContinuousReg/ContinuousRegistration.h
     src/Registration/ContinuousReg/Imp/CommonStructure.cpp
     src/Registration/ContinuousReg/Imp/CommonStructure.h
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp
@@ -299,12 +301,6 @@ set(SOURCE_FILES
     src/Registration/ContinuousReg/Imp/ParallelContainer.cpp
     src/Registration/ContinuousReg/Imp/ParallelContainer.h
     src/Registration/ContinuousReg/Imp/SimpleArchiveConfig.h
-    # Registration/TestImp
-    src/Registration/TestImp/ContinuousRegistration.cpp
-    src/Registration/TestImp/ContinuousRegistration.h
-    # src/Registration/TestImp/ContinuousRegistrationTestFactory.cpp
-    # src/Registration/TestImp/ContinuousRegistrationTestImp.cpp
-    # src/Registration/TestImp/ContinuousRegistrationTestImp.h
     # Registration/Viewer
     src/Registration/Viewer/globalCallBack.cpp
     src/Registration/Viewer/globalCallBack.h
