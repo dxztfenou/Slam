@@ -255,6 +255,8 @@ public:
     //触发全局优化
     bool global_optimization();
 
+	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+
 protected:
 	// 转发函数
 	const mastercontrol::AdtMesh& get_show_data_Mesh_with_middleNode(std::vector<float>*& istable, int& vaildNum, int& validFaces, const bool isDeleteIsland,

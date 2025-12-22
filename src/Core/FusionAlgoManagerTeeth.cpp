@@ -525,3 +525,11 @@ bool  FusionAlgoManagerTeeth::global_optimization()
     return false;
 }
 
+bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront)
+{
+	if (_pFusionTrack)
+	{
+		return get_volume_fusion_data(_pFusionTrack, outData, isMesh, isFront);
+	}
+	return false;
+}

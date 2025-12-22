@@ -77,6 +77,8 @@ public:
 
     bool  global_optimization();
 
+	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+
 private:
 	void pause_scan_i();
 	void restart_scan_i();

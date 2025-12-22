@@ -96,6 +96,9 @@ public:
     void SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb);
     void SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
 
+    //主动读取前台场或者后台场SLAM数据
+    bool GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+
 private:
     // ===== 私有成员（前向声明） =====
     std::shared_ptr<FusionAlgoManagerTeeth> _fusionMgr;

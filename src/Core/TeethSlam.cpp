@@ -2927,4 +2927,33 @@ bool TeethSLAM::global_optimization()
 	return false;
 }
 
+bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront)
+{
+	if (isFront)
+	{//主动获取前台场数据
+		if (isMesh)
+		{
+			outData = _realtimeMC.GetShowDataFullOctreeMesh(_volumeFront->_pFusion->get_fusion_tree());
+		}
+		else
+		{
+			std::get<0>(outData) = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+			std::get<2>(outData) = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+		}
+	}
+	else
+	{//主动获取后台场数据
+		if (isMesh)
+		{
+			outData = _realtimeMC.GetShowDataFullOctreeMesh(_volumeBehind->_pFusion->get_fusion_tree());
+		}
+		else
+		{
+			std::get<0>(outData) = _volumeBehind->_cloudparashow->get_cloud().get_vCoords();
+			std::get<2>(outData) = _volumeBehind->_cloudparashow->get_cloud().get_vNrvs();
+		}
+	}
+	return true;
+}
+
 

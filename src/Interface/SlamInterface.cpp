@@ -321,3 +321,13 @@ void SlamInterface::SetGlobalOptimizationPointCloudCallback(mastercontrol::Globa
 {
 	_globalOptimizationPointCloudCallback = cb;
 }
+
+/*---------------------------------------
+ * 主动读取前台场或者后台场SLAM数据
+ ---------------------------------------*/
+bool SlamInterface::GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront)
+{
+	if (!_fusionMgr) return false;
+
+	return _fusionMgr->get_fusion_data(outData, isMesh, isFront);
+}

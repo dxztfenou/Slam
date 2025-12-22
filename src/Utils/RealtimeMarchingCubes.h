@@ -228,6 +228,9 @@ public:
 
 	int	GetMeshBlockCount() { return _meshBlocks.size(); }
 
+
+	mastercontrol::MeshData GetShowDataFullOctreeMesh(Octree<LeafData>& octreeObject, bool isDebug = 0);
+
 private:
 	VertFace			 m_MeshVF;
 	int _meshBlockNum = 0;
@@ -2028,4 +2031,190 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataforSave(Octree<LeafData>& octre
 	std::get<1>(meshdata) = std::move(faces);
 
 	auto t2 = GetTickCount64();
+}
+
+template<class LeafData>
+mastercontrol::MeshData RealtimeMarchingCubes<LeafData>::GetShowDataFullOctreeMesh(Octree<LeafData>& octreeObject, bool isDebug)
+{
+	const float voxelSize = octreeObject.get_pointDis();
+	const Eigen::Vector3f treeOrigin = octreeObject.get_treeShift();
+
+	auto& leafPool = octreeObject.get_leaf().leaf;
+	const int leafStartId = 0;
+	const int leafEndId = static_cast<int>(leafPool.size());
+
+	static const Eigen::Vector3i vertexOffsets[8] =
+	{
+		{0,0,0}, {1,0,0}, {1,1,0}, {0,1,0},
+		{0,0,1}, {1,0,1}, {1,1,1}, {0,1,1}
+	};
+
+	// ======== 线程局部数据 ========
+	tbb::enumerable_thread_specific<std::vector<Eigen::Vector3f>> localVertices;
+	tbb::enumerable_thread_specific<std::vector<Eigen::Vector3f>> localNormals;
+	tbb::enumerable_thread_specific<std::vector<Eigen::Vector3f>> localColors;
+	tbb::enumerable_thread_specific<std::vector<Eigen::Vector3i>> localFaces;
+
+	tbb::parallel_for(
+		tbb::blocked_range<int>(leafStartId, leafEndId),
+		[&](const tbb::blocked_range<int>& range)
+		{
+			auto& verts = localVertices.local();
+			auto& norms = localNormals.local();
+			auto& cols = localColors.local();
+			auto& faces = localFaces.local();
+
+			for (int leafId = range.begin(); leafId < range.end(); ++leafId)
+			{
+				auto& leafNode = leafPool.get_LeafNode(leafId);
+
+				if (leafNode.leafCoor(0) < 0 ||
+					leafNode.leafCoor(1) < 0 ||
+					leafNode.leafCoor(2) < 0)
+					continue;
+
+				if (leafNode.leafData.get_weight() < 50)
+					continue;
+
+				const Eigen::Vector3i voxelCoord(
+					leafNode.leafCoor(0),
+					leafNode.leafCoor(1),
+					leafNode.leafCoor(2));
+
+				float tsdfValues[8];
+				Eigen::Vector3f colors[8];
+				bool invalid = false;
+
+				for (int i = 0; i < 8; ++i)
+				{
+					const Eigen::Vector3i vtxCoord = voxelCoord + vertexOffsets[i];
+					const LeafData* data = octreeObject.get_node_without_create(vtxCoord);
+
+					if (!data)
+					{
+						invalid = true;
+						break;
+					}
+
+					tsdfValues[i] = -data->get_tsdf();
+
+					Eigen::Matrix<unsigned char, 3, 1> c = data->get_color();
+					colors[i] = Eigen::Vector3f(c[0], c[1], c[2]) / 255.0f;
+				}
+
+				if (invalid)
+					continue;
+
+				const float isoValue = 0.0f;
+				int cubeIndex = 0;
+				for (int i = 0; i < 8; ++i)
+				{
+					if (tsdfValues[i] < isoValue)
+						cubeIndex |= (1 << i);
+				}
+
+				if (cubeIndex == 0 || cubeIndex == 255)
+					continue;
+
+				Eigen::Vector3f intersections[12];
+				Eigen::Vector3f interpColors[12];
+
+				int edgeMask = m_EdgeTable[cubeIndex];
+				for (int e = 0; e < 12; ++e)
+				{
+					if (edgeMask & (1 << e))
+					{
+						int v1 = m_EdgeToVerts[e][0];
+						int v2 = m_EdgeToVerts[e][1];
+
+						float t = (isoValue - tsdfValues[v1]) /
+							(tsdfValues[v2] - tsdfValues[v1]);
+						t = std::clamp(t, 0.0f, 1.0f);
+
+						Eigen::Vector3f p1 = treeOrigin +
+							(voxelCoord + vertexOffsets[v1]).cast<float>() * voxelSize;
+						Eigen::Vector3f p2 = treeOrigin +
+							(voxelCoord + vertexOffsets[v2]).cast<float>() * voxelSize;
+
+						intersections[e] = p1 + t * (p2 - p1);
+						interpColors[e] = colors[v1] + t * (colors[v2] - colors[v1]);
+					}
+				}
+
+				int triIdx = 0;
+				while (m_TriTable[cubeIndex][triIdx] != -1)
+				{
+					Eigen::Vector3f v1 = intersections[m_TriTable[cubeIndex][triIdx + 0]];
+					Eigen::Vector3f v2 = intersections[m_TriTable[cubeIndex][triIdx + 1]];
+					Eigen::Vector3f v3 = intersections[m_TriTable[cubeIndex][triIdx + 2]];
+
+					Eigen::Vector3f c1 = interpColors[m_TriTable[cubeIndex][triIdx + 0]];
+					Eigen::Vector3f c2 = interpColors[m_TriTable[cubeIndex][triIdx + 1]];
+					Eigen::Vector3f c3 = interpColors[m_TriTable[cubeIndex][triIdx + 2]];
+
+					Eigen::Vector3f normal =
+						((v2 - v1).cross(v3 - v1)).normalized();
+
+					int baseIdx = static_cast<int>(verts.size());
+
+					verts.emplace_back(v1);
+					verts.emplace_back(v2);
+					verts.emplace_back(v3);
+
+					norms.emplace_back(normal);
+					norms.emplace_back(normal);
+					norms.emplace_back(normal);
+
+					cols.emplace_back(c1);
+					cols.emplace_back(c2);
+					cols.emplace_back(c3);
+
+					faces.emplace_back(baseIdx, baseIdx + 1, baseIdx + 2);
+
+					triIdx += 3;
+				}
+			}
+		}
+	);
+
+	// ======== 合并线程数据 ========
+	std::vector<Eigen::Vector3f> vertices, normals, colors;
+	std::vector<Eigen::Vector3i> faces;
+
+	size_t vertexOffset = 0;
+
+	auto vIt = localVertices.begin();
+	auto nIt = localNormals.begin();
+	auto cIt = localColors.begin();
+	auto fIt = localFaces.begin();
+
+	for (; vIt != localVertices.end();
+		++vIt, ++nIt, ++cIt, ++fIt)
+	{
+		const auto& v = *vIt;
+		const auto& n = *nIt;
+		const auto& c = *cIt;
+		const auto& f = *fIt;
+
+		vertices.insert(vertices.end(), v.begin(), v.end());
+		normals.insert(normals.end(), n.begin(), n.end());
+		colors.insert(colors.end(), c.begin(), c.end());
+
+		for (const auto& face : f)
+		{
+			faces.emplace_back(
+				face.x() + static_cast<int>(vertexOffset),
+				face.y() + static_cast<int>(vertexOffset),
+				face.z() + static_cast<int>(vertexOffset));
+		}
+
+		vertexOffset += v.size();
+	}
+
+	return mastercontrol::MeshData{
+		std::move(vertices),
+		std::move(colors),
+		std::move(normals),
+		std::move(faces)
+	};
 }

@@ -71,3 +71,6 @@ RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriDat
 RetVal delete_single_frame_point_teeth(void* pFusionTrack, RangeImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate = 1);
 
 bool    fusion_global_optimization(void* pFusionTrack);
+
+//get fusion data
+bool	get_volume_fusion_data(void* pFusionTrack, mastercontrol::MeshData& outData, bool isMesh, bool isFront);

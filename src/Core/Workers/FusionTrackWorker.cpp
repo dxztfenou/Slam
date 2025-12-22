@@ -201,7 +201,7 @@ bool FusionTrackWorker::fusion_operator()
 		}
 
 		// [FIX] Check if PoseFusionWorker requested a switch
-		bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+		bool need = false/*_parentPtr->get_poseFusionWorker_handle()->check_need_switch()*/;
 
 		if (need) {
 			// [FIX] Drain pending frames BEFORE pausing
