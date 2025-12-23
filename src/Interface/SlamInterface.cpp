@@ -223,6 +223,8 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	pWCloud->enable_vWeight();
 	pWCloud->set_vWeights(ptImg->get_vWeights());
 
+	ptImg->delete_island(3, 0.3, 2000);
+
 	ReturnDataRebuildTeeth* pRebuildRetData = new ReturnDataRebuildTeeth();
 	pRebuildRetData->set_picture_id(id);
 	pRebuildRetData->set_current_frame(ptImg, pWCloud, id);

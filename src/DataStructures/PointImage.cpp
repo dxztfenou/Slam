@@ -678,170 +678,153 @@ std::string PointImage::print_self(char line_end) const
 	return oss.str();
 }
 
-// 私有辅助函数：删除孤岛核心函数
-void PointImage::delete_core_function(const int findRange, const float disThread, const int numThread, const bool isDepth, const Eigen::Vector3f& deleteresult)
+class UnionFind
+{
+public:
+	std::vector<int> parent;
+	std::vector<int> size;
+
+	UnionFind(int n)
+	{
+		parent.resize(n);
+		size.resize(n, 1);
+
+		for (int i = 0; i < n; ++i)
+			parent[i] = i;
+	}
+
+	int Find(int x)
+	{
+		if (parent[x] != x)
+			parent[x] = Find(parent[x]);
+		return parent[x];
+	}
+
+	void Union(int a, int b)
+	{
+		a = Find(a);
+		b = Find(b);
+		if (a == b) return;
+
+		if (size[a] < size[b])
+			std::swap(a, b);
+
+		parent[b] = a;
+		size[a] += size[b];
+	}
+
+	int Size(int x)
+	{
+		return size[Find(x)];
+	}
+};
+
+void PointImage::delete_core_function(
+	const int findRange,
+	const float disThread,
+	const int numThread,
+	const bool isDepth,
+	const Eigen::Vector3f& deleteresult)
 {
 	const int width = _imageWidth;
 	const int height = _imageHeight;
-	std::vector<bool> visited(width * height, false);
-	std::vector<std::vector<int>> islandRecord;
+	const int N = width * height;
 
-	// 遍历所有点，查找孤岛
-	for (int y = 0; y < height; ++y)
+	std::vector<bool> visited(N, false);
+	UnionFind uf(N);
+
+	for (int id = 0; id < N; ++id)
 	{
-		for (int x = 0; x < width; ++x)
+		const Eigen::Vector3f& p = get_vCoord(id);
+
+		if (std::abs(p[0]) < 1e-5 && std::abs(p[1]) < 1e-5 && std::abs(p[2]) < 1e-5)
+			continue;
+
+		if (visited[id])
+			continue;
+
+		visited[id] = true;
+
+		int y = id / width;
+		int x = id - y * width;
+
+		for (int dy = -findRange; dy <= findRange; ++dy)
 		{
-			int id = y * width + x;
-			if (visited[id])
+			for (int dx = -findRange; dx <= findRange; ++dx)
 			{
-				continue;
-			}
+				if (dx == 0 && dy == 0)
+					continue;
 
-			const Eigen::Vector3f& pt = get_vCoord(id);
-			if (std::abs(pt[0]) < 1e-5 && std::abs(pt[1]) < 1e-5 && std::abs(pt[2]) < 1e-5)
-			{
-				continue;
-			}
+				int nx = x + dx;
+				int ny = y + dy;
 
-			// 使用BFS查找连通区域
-			std::vector<int> island;
-			std::queue<int> q;
-			q.push(id);
-			visited[id] = true;
+				if (nx < 0 || nx >= width || ny < 0 || ny >= height)
+					continue;
 
-			while (!q.empty())
-			{
-				int currId = q.front();
-				q.pop();
-				island.push_back(currId);
+				int nid = ny * width + nx;
+				const Eigen::Vector3f& np = get_vCoord(nid);
 
-				std::vector<int> neighbors;
-				get_point_around(neighbors, currId, findRange, disThread, isDepth);
+				if (std::abs(np[0]) < 1e-5 && std::abs(np[1]) < 1e-5 && std::abs(np[2]) < 1e-5)
+					continue;
 
-				for (int nid : neighbors)
+				float dist;
+				if (isDepth)
+					dist = std::abs(np[2] - p[2]);
+				else
+					dist = (np - p).norm();
+
+				if (dist < disThread)
 				{
-					if (!visited[nid])
-					{
-						visited[nid] = true;
-						q.push(nid);
-					}
+					uf.Union(id, nid);
+					visited[nid] = true;
 				}
-			}
-
-			if (!island.empty())
-			{
-				islandRecord.push_back(island);
 			}
 		}
 	}
 
-	// 处理孤岛
+	std::unordered_map<int, std::vector<int>> comp;
+
+	for (int id = 0; id < N; ++id)
+	{
+		const Eigen::Vector3f& p = get_vCoord(id);
+
+		if (std::abs(p[0]) < 1e-5 && std::abs(p[1]) < 1e-5 && std::abs(p[2]) < 1e-5)
+			continue;
+
+		int r = uf.Find(id);
+		comp[r].push_back(id);
+	}
+
 	if (numThread == 0)
 	{
-		// 只保留最大的岛
-		save_max_island(islandRecord);
+		int maxSize = 0;
+		int maxRoot = -1;
+
+		for (const auto& kv : comp)
+		{
+			if ((int)kv.second.size() > maxSize)
+			{
+				maxSize = kv.second.size();
+				maxRoot = kv.first;
+			}
+		}
+
+		for (const auto& kv : comp)
+		{
+			if (kv.first == maxRoot) continue;
+
+			for (int pid : kv.second)
+				set_vCoord(pid, deleteresult);
+		}
 	}
 	else
 	{
-		// 删除小于阈值的岛
-		for (const auto& island : islandRecord)
+		for (const auto& kv : comp)
 		{
-			if (static_cast<int>(island.size()) < numThread)
+			if ((int)kv.second.size() < numThread)
 			{
-				for (int pid : island)
-				{
+				for (int pid : kv.second)
 					set_vCoord(pid, deleteresult);
-				}
-			}
-		}
-	}
-}
-
-// 获取邻域点
-void PointImage::get_point_around(std::vector<int>& pointIdSet, const int imageId, const int windowRange, const float disThread, const bool isDepth)
-{
-	pointIdSet.clear();
-	const int width = _imageWidth;
-	const int height = _imageHeight;
-
-	int y = imageId / width;
-	int x = imageId - y * width;
-	const Eigen::Vector3f& centerPt = get_vCoord(imageId);
-
-	if (std::abs(centerPt[0]) < 1e-5 && std::abs(centerPt[1]) < 1e-5 && std::abs(centerPt[2]) < 1e-5)
-	{
-		return;
-	}
-
-	for (int dy = -windowRange; dy <= windowRange; ++dy)
-	{
-		for (int dx = -windowRange; dx <= windowRange; ++dx)
-		{
-			if (dx == 0 && dy == 0)
-			{
-				continue;
-			}
-
-			int nx = x + dx;
-			int ny = y + dy;
-			if (nx < 0 || nx >= width || ny < 0 || ny >= height)
-			{
-				continue;
-			}
-
-			int nid = ny * width + nx;
-			const Eigen::Vector3f& npt = get_vCoord(nid);
-			if (std::abs(npt[0]) < 1e-5 && std::abs(npt[1]) < 1e-5 && std::abs(npt[2]) < 1e-5)
-			{
-				continue;
-			}
-
-			float dist;
-			if (isDepth)
-			{
-				dist = std::abs(npt[2] - centerPt[2]);
-			}
-			else
-			{
-				dist = (npt - centerPt).norm();
-			}
-
-			if (dist < disThread)
-			{
-				pointIdSet.push_back(nid);
-			}
-		}
-	}
-}
-
-// 保存最大岛
-void PointImage::save_max_island(const std::vector<std::vector<int>>& islandRecord)
-{
-	if (islandRecord.empty())
-	{
-		return;
-	}
-
-	// 找到最大的岛
-	size_t maxSize = 0;
-	size_t maxIdx = 0;
-	for (size_t i = 0; i < islandRecord.size(); ++i)
-	{
-		if (islandRecord[i].size() > maxSize)
-		{
-			maxSize = islandRecord[i].size();
-			maxIdx = i;
-		}
-	}
-
-	// 删除其他岛
-	for (size_t i = 0; i < islandRecord.size(); ++i)
-	{
-		if (i != maxIdx)
-		{
-			for (int pid : islandRecord[i])
-			{
-				set_vCoord(pid, Eigen::Vector3f::Zero());
 			}
 		}
 	}
