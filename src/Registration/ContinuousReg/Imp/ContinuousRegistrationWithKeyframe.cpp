@@ -410,15 +410,20 @@ static uint64_t microseconds_time_since_epoch()
 		cap.currentId = m_idx++;
 		cap.intime = microseconds_time_since_epoch();
 		m_parallelAccess.push(&cap);
-		if ((correspondingId >= imgs.size() || correspondingId < 0) && imgs.size() > 0)
+		// Log correspondingId validation
+		bool invalidCorrespondingId = (correspondingId >= (int)imgs.size() || correspondingId < 0) && imgs.size() > 0;
+		if (invalidCorrespondingId)
 		{
-			m_alive = false;
+			// [FIX] Don't kill the instance for this - it's normal for new frames to have correspondingId pointing to non-existent frames
+			// Just log a warning instead of setting m_alive = false
+			LogWarn("RegContinousWithKeyFrame::add_frame: correspondingId={} out of range (imgs.size()={}), but continuing.", correspondingId, imgs.size());
 		}
 		imgs.push_back(pData);
 		correspondings.push_back(correspondingId);
 		unlock();
 		if (!is_alive())
 			return RetVal_FATAL_ERROR;
+		LogInfo("RegContinousWithKeyFrame::add_frame: correspondingId={}, m_idx={}, imgs.size()={}", correspondingId, m_idx, imgs.size());
 		return RetVal_OK;
 	}
 
@@ -560,9 +565,12 @@ static uint64_t microseconds_time_since_epoch()
 	{
 		if (!b)
 			return;
+		LogInfo("RegContinousWithKeyFrame::set_update called (needs global opt)");
 		update_mtx.lock();
 		m_needUpdate = true;
 		update_mtx.unlock();
+		// Also notify worker to wake up and run
+		m_pWorker->force_run();
 	}
 
 	void RegContinousWithKeyFrame::lock()
@@ -1072,18 +1080,32 @@ static uint64_t microseconds_time_since_epoch()
 
 	void RegContinousWithKeyframeWorker::deal_next()
 	{
+		// LogInfo("RegContinousWithKeyframeWorker::deal_next called");
 		lock_guard<mutex> lck(m_initMtx);
 		//cout<< "deal: pulling";
 		// 获取数据->之前的关键帧、非关键帧和现在的数据进行混合拼接->选关键帧（少于某些量时不进行）->获取数据->快速拼接->end one iteration
 		if (!pull_data(m_keyFrameFlag))
 		{
-			if (m_buf.size() == m_deltaRTs.size())
+			// If not forcing run, and state is stable, return
+			bool force = m_forceRun.exchange(false);
+			if (!force && m_buf.size() == m_deltaRTs.size())
 			{
 				return;  // 没有新数据且状态稳定，直接返回
 			}
+			if (force) {
+				LogInfo("RegContinousWithKeyframeWorker::deal_next called with FORCE RUN");
+			}
 		}
-		if(m_buf.size() < 30)
+		// Log the buffer state (reduced to Trace level to avoid log spam)
+		LogTrace("deal_next: m_buf.size()={}, m_deltaRTs.size()={}", m_buf.size(), m_deltaRTs.size());
+		if(m_buf.size() < 30) {
+			// Only log periodically to avoid spam (every 10 calls or on first call)
+			static int skipCounter = 0;
+			if (skipCounter++ % 10 == 0) {
+				LogTrace("deal_next: m_buf.size()={} < 30, returning early (no optimization)", m_buf.size());
+			}
 			return;
+		}
 
 		std::vector<RigidMatrix> rts;
 		m_deltaRTsMtx.lock();
@@ -1149,7 +1171,9 @@ static uint64_t microseconds_time_since_epoch()
 		{   
 			// 全局配准
 			auto startReg = microseconds_time_since_epoch();
+			LogInfo("RegContinousWithKeyframeWorker::deal_next calling registration()...");
 			registration(rts, lastRT, del, m_buf, m_extInfo, m_adjDis, b1, keyFrameFlagLocal, &m_corrPointCallBack, m_opt.isIntraoral, m_opt.updateDis, m_fixFrames, m_fixFramesEx, m_opt.reduceShift, m_opt.useGInfo, m_ginfo);
+			LogInfo("RegContinousWithKeyframeWorker::deal_next registration() finished, needUpdate(b1)={}", (int)b1);
 			str += "needUpdate: " + to_string(b1) + "\n";
 
 			// 更新普通帧的变换矩阵（基于关键帧）
@@ -1433,6 +1457,7 @@ static uint64_t microseconds_time_since_epoch()
 				}
 				m_cbCahe.cal_sum();
 				m_bInCallBack = true;
+				LogInfo("RegContinousWithKeyframeWorker::deal_next invoking callback (completion signal)");
 				m_callBack(m_cbCahe);
 				m_bInCallBack = false;
 				//TODO do with flag
@@ -1481,6 +1506,11 @@ static uint64_t microseconds_time_since_epoch()
 		}
 
 		return;
+	}
+
+	void RegContinousWithKeyframeWorker::force_run()
+	{
+		m_forceRun = true;
 	}
 
 	bool RegContinousWithKeyframeWorker::pull_data(const std::vector<RegContinuousS::KeyFrameFlag>& keyFrameFlag)
@@ -1819,6 +1849,7 @@ static uint64_t microseconds_time_since_epoch()
 		bool useGInfo,
 		std::vector<std::vector<int>>& ginfos)
 	{
+		LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, _rts.size()={}", m_fixFrames.size(), _rts.size());
 		{
 			pCPCB->set_dis_thre(updateDisThre);
 		}
@@ -1841,6 +1872,7 @@ static uint64_t microseconds_time_since_epoch()
 				++validSize;
 		if (validSize < 50)
 		{
+			LogInfo("registration(): validSize={} < 50, returning early (no optimization)", validSize);
 			_rts.assign(m_buf.size(), RigidMatrix());
 			_isDel.assign(m_buf.size(), false);
 			return;
@@ -1925,6 +1957,7 @@ static uint64_t microseconds_time_since_epoch()
 		}
 
 		auto fastAlignTime = q.microsecond(true);
+		LogInfo("registration() STAGE1: fast_align done, took {:.1f} ms", fastAlignTime / 1000.0);
 		while (_isDel.size() < m_buf.size())
 		{
 			_isDel.push_back(false);
@@ -1994,6 +2027,7 @@ static uint64_t microseconds_time_since_epoch()
 		//if(reduceShift)
 		//	finder->use_point_dis(true); //点距离虽然稳定，但是非常难收敛（优化不动）！
 		auto finderTime = q.microsecond(true);
+		LogInfo("registration() STAGE2: finder init done, took {:.1f} ms", finderTime / 1000.0);
 		
 		ExpandGrouper::Option optG;
 		optG.noDeltaRT = false;
@@ -2033,6 +2067,7 @@ static uint64_t microseconds_time_since_epoch()
 			useGInfo ? &tmpGinfos : nullptr, false);  // useRefWithId = false
 		finder->update_percentage(90.0);
 		auto grouperTime = q.microsecond(true);
+		LogInfo("registration() STAGE3: grouper done, groups={}, took {:.1f} ms", grouper->group_info().size(), grouperTime / 1000.0);
 		if(useGInfo){
 			auto& info = grouper->group_info();
 			auto startid = 0;
@@ -2060,6 +2095,7 @@ static uint64_t microseconds_time_since_epoch()
 		finder->update_search_radius(3.0);
 		IRunningPairs* pairs = new DynamicAppendPairs(finder, grouper, optPairs, &topObj);
 		auto pairsTime = q.microsecond(true);
+		LogInfo("registration() STAGE4: pairs done, pairs_size={}, took {:.1f} ms", pairs->pairs_size(), pairsTime / 1000.0);
 
 		// gourp cut
 		IGroupCut* groupCut = nullptr;
@@ -2090,6 +2126,7 @@ static uint64_t microseconds_time_since_epoch()
 			return;
 		}
 		auto cutTime = q.microsecond(true);
+		LogInfo("registration() STAGE5: groupCut done, took {:.1f} ms", cutTime / 1000.0);
 
 		// solver
 		IMatSolver* solver = new SparseSolver(&topObj);
@@ -2143,13 +2180,15 @@ static uint64_t microseconds_time_since_epoch()
 		});
 		auto t1 = q.microsecond();
 		q.reset();
+		LogInfo("registration() STAGE6: Starting RegistrationHelper::exec (main solver)...");
 		std::vector<std::vector<int>> regions;
 		//finder->use_radius_filter(false);
 		auto ret = RegistrationHelper::exec(matGen, grouper, finder, pairs, groupCut, solver, con,
 			RegistrationHelper::ExecOption(3.0, 3.0, &callBack, &topObj, &regions, nullptr, 
 				reduceShift),
 			&err);
-		auto execTime = q.microsecond(true); 
+		auto execTime = q.microsecond(true);
+			LogInfo("registration() STAGE6: exec done, ret={}, execTime={:.1f} ms", (int)ret, execTime / 1000.0);
 		if (ret == 0)
 		{
 			CorrPointCallBack* p = dynamic_cast<CorrPointCallBack*>(pCPCB);
@@ -2364,7 +2403,7 @@ static uint64_t microseconds_time_since_epoch()
 		}		
 		auto secondRoundTime = q.microsecond(true);
 
-		if(false)
+		if(true)
 			LogInfo(" fastAlignTime cost: %f \n finderTime cost: %f \n\
  grouperTime cost: %f \n pairsTime cost: %f \n\
  cutTime cost: %f \n execTime cost: %f \n\
@@ -3038,6 +3077,7 @@ static uint64_t microseconds_time_since_epoch()
 	{
 		while (true)
 		{
+			// LogInfo("RegWorker func loop...");
 			//
 			worker->m_requestMutex.lock();
 			if (worker->m_requestStop)

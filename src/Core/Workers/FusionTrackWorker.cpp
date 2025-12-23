@@ -200,26 +200,25 @@ bool FusionTrackWorker::fusion_operator()
 			}
 		}
 
-		// [FIX] Check if PoseFusionWorker requested a switch
-		bool need = false/*_parentPtr->get_poseFusionWorker_handle()->check_need_switch()*/;
+		// Check if PoseFusionWorker requested a switch
+		bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
 
 		if (need) {
-			// [FIX] Drain pending frames BEFORE pausing
+			// Drain pending frames BEFORE pausing
 			// Otherwise, pausing might prevent the current frame from completing
 			auto drainStart = std::chrono::steady_clock::now();
 			while (true) {
 				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
 				int submitted = _countFramesSubmitted.load();
-				// ZhouDev1204: Relaxed check for drain
+				// Relaxed check for drain
 				if (submitted <= totalProcessed + 50) {
 					break;
 				}
 
-				// [FIX] Timeout to prevent infinite hang if a frame is lost
-				auto now = std::chrono::steady_clock::now();
-				// zhouDev1210: Increased timeout from 2000ms to 30000ms.
-				// Processing 100 frames at 30ms/frame takes 3s. 2s is too risky.
-				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 30000) {
+				// Timeout to prevent infinite hang if a frame is lost
+				auto now = std::chrono::steady_clock::now();				
+				// Processing 100 frames at 30ms/frame takes 3s.
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 3000) {
 					LogWarn("FusionTrackWorker: Switch drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
 					_fusionFailedNum += (submitted - totalProcessed); // Fake failure to balance counts
 					break;

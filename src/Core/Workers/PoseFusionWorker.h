@@ -4,6 +4,9 @@
 #include "ScanData.h"
 #include "RealtimeRegistWorker.h"
 #include "Semaphore.h"
+#include "Log.h"
+#include <utility>
+#include <future>
 #include <mutex>
 #include <memory>
 #include <atomic>
@@ -36,11 +39,10 @@ public:
     //后场融合
     bool fusion_scan_backField_waitSwitch();
     //获取实时优化的delta rt
-    //获取实时优化的delta rt
     const std::vector<RigidMatrix>& get_deltaRts_of_regist();
 
-    // 强制触发全局优化
-    bool force_global_optimization();
+    // Active Trigger for Global Optimization (Waitable)
+	bool force_global_optimization(std::shared_ptr<std::promise<void>> prom);
 private:
     //前台场完成fusion后，当前帧会被加入到buffer中，然后后续可以一直从buffer中获取
 	void add_frame_to_buffer(ptrScanData buildFusionData, bool isFusionSuccess);
@@ -83,4 +85,5 @@ private:
 	std::atomic<bool> _needSwitch;
 	Semaphore _switchSemaphore;
 	std::mutex _mtxForGetMesh;//暂停时，如果需要switch需要等待获取完网格
+	std::shared_ptr<std::promise<void>> _globalOptimizationPromise = nullptr;
 };

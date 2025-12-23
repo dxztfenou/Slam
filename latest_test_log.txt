@@ -1,0 +1,119 @@
+[2025-12-23 09:26:47.378] [info] Log level set to: INFO
+[2025-12-23 09:26:47.378] [info] Log initialized at: D:\code\slam_frame\dist\bin\Release\log_2025-12-23_09-26-47.log
+[2025-12-23 09:26:47.378] [info] SlamInterface Init---> Current config parameters: 
+[2025-12-23 09:26:47.555] [info] SlamInterface---> Init success.
+[2025-12-23 09:26:47.555] [info] AddFrameWorker: set_stop(false)
+[2025-12-23 09:26:47.555] [info] AddFrameWorker: set_stop finished
+[2025-12-23 09:26:47.555] [info] SlamInterface---> start.
+[2025-12-23 09:26:47.556] [info] AddFrameWorker: Started addFrame_operator
+[2025-12-23 09:26:47.587] [info] Fed frame id=0
+[2025-12-23 09:26:47.606] [info] Initial frame OK: validNum=129887, diag=(11.582701, 12.569326, 5.989456), vol=871.9854
+[2025-12-23 09:26:47.884] [info] RegContinousWithKeyFrame::add_frame: correspondingId=0, m_idx=1, imgs.size()=1
+[2025-12-23 09:26:47.884] [info] RealtimeRegistWorker::add_frame: id=0, vCoords.size()=169600
+[2025-12-23 09:26:48.049] [info] Fed frame id=10
+[2025-12-23 09:26:48.374] [info] RegContinousWithKeyFrame::set_update called (needs global opt)
+[2025-12-23 09:26:48.383] [info] RegContinousWithKeyframeWorker::deal_next called with FORCE RUN
+[2025-12-23 09:26:48.674] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=1 out of range (imgs.size()=1), but continuing.
+[2025-12-23 09:26:48.674] [info] RegContinousWithKeyFrame::add_frame: correspondingId=1, m_idx=2, imgs.size()=2
+[2025-12-23 09:26:48.674] [info] RealtimeRegistWorker::add_frame: id=1, vCoords.size()=169600
+[2025-12-23 09:26:49.252] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=2 out of range (imgs.size()=2), but continuing.
+[2025-12-23 09:26:49.252] [info] RegContinousWithKeyFrame::add_frame: correspondingId=2, m_idx=3, imgs.size()=3
+[2025-12-23 09:26:49.252] [info] RealtimeRegistWorker::add_frame: id=2, vCoords.size()=169600
+[2025-12-23 09:26:49.911] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=3 out of range (imgs.size()=3), but continuing.
+[2025-12-23 09:26:49.911] [info] RegContinousWithKeyFrame::add_frame: correspondingId=3, m_idx=4, imgs.size()=4
+[2025-12-23 09:26:49.911] [info] RealtimeRegistWorker::add_frame: id=3, vCoords.size()=169600
+[2025-12-23 09:26:50.456] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=4 out of range (imgs.size()=4), but continuing.
+[2025-12-23 09:26:50.456] [info] RegContinousWithKeyFrame::add_frame: correspondingId=4, m_idx=5, imgs.size()=5
+[2025-12-23 09:26:50.456] [info] RealtimeRegistWorker::add_frame: id=4, vCoords.size()=169600
+[2025-12-23 09:26:51.005] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=5 out of range (imgs.size()=5), but continuing.
+[2025-12-23 09:26:51.005] [info] RegContinousWithKeyFrame::add_frame: correspondingId=5, m_idx=6, imgs.size()=6
+[2025-12-23 09:26:51.005] [info] RealtimeRegistWorker::add_frame: id=5, vCoords.size()=169600
+[2025-12-23 09:26:51.655] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=6 out of range (imgs.size()=6), but continuing.
+[2025-12-23 09:26:51.655] [info] RegContinousWithKeyFrame::add_frame: correspondingId=6, m_idx=7, imgs.size()=7
+[2025-12-23 09:26:51.655] [info] RealtimeRegistWorker::add_frame: id=6, vCoords.size()=169600
+[2025-12-23 09:26:52.210] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=7 out of range (imgs.size()=7), but continuing.
+[2025-12-23 09:26:52.210] [info] RegContinousWithKeyFrame::add_frame: correspondingId=7, m_idx=8, imgs.size()=8
+[2025-12-23 09:26:52.210] [info] RealtimeRegistWorker::add_frame: id=7, vCoords.size()=169600
+[2025-12-23 09:26:52.911] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=8 out of range (imgs.size()=8), but continuing.
+[2025-12-23 09:26:52.911] [info] RegContinousWithKeyFrame::add_frame: correspondingId=8, m_idx=9, imgs.size()=9
+[2025-12-23 09:26:52.911] [info] RealtimeRegistWorker::add_frame: id=8, vCoords.size()=169600
+[2025-12-23 09:26:53.555] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=9 out of range (imgs.size()=9), but continuing.
+[2025-12-23 09:26:53.555] [info] RegContinousWithKeyFrame::add_frame: correspondingId=9, m_idx=10, imgs.size()=10
+[2025-12-23 09:26:53.555] [info] RealtimeRegistWorker::add_frame: id=9, vCoords.size()=169600
+[2025-12-23 09:26:54.165] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=10 out of range (imgs.size()=10), but continuing.
+[2025-12-23 09:26:54.165] [info] RegContinousWithKeyFrame::add_frame: correspondingId=10, m_idx=11, imgs.size()=11
+[2025-12-23 09:26:54.165] [info] RealtimeRegistWorker::add_frame: id=10, vCoords.size()=169600
+[2025-12-23 09:26:54.808] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=11 out of range (imgs.size()=11), but continuing.
+[2025-12-23 09:26:54.808] [info] RegContinousWithKeyFrame::add_frame: correspondingId=11, m_idx=12, imgs.size()=12
+[2025-12-23 09:26:54.808] [info] RealtimeRegistWorker::add_frame: id=11, vCoords.size()=169600
+[2025-12-23 09:26:55.428] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=12 out of range (imgs.size()=12), but continuing.
+[2025-12-23 09:26:55.428] [info] RegContinousWithKeyFrame::add_frame: correspondingId=12, m_idx=13, imgs.size()=13
+[2025-12-23 09:26:55.428] [info] RealtimeRegistWorker::add_frame: id=12, vCoords.size()=169600
+[2025-12-23 09:26:55.997] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=13 out of range (imgs.size()=13), but continuing.
+[2025-12-23 09:26:55.997] [info] RegContinousWithKeyFrame::add_frame: correspondingId=13, m_idx=14, imgs.size()=14
+[2025-12-23 09:26:55.997] [info] RealtimeRegistWorker::add_frame: id=13, vCoords.size()=169600
+[2025-12-23 09:26:56.597] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=14 out of range (imgs.size()=14), but continuing.
+[2025-12-23 09:26:56.597] [info] RegContinousWithKeyFrame::add_frame: correspondingId=14, m_idx=15, imgs.size()=15
+[2025-12-23 09:26:56.597] [info] RealtimeRegistWorker::add_frame: id=14, vCoords.size()=169600
+[2025-12-23 09:26:57.151] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=15 out of range (imgs.size()=15), but continuing.
+[2025-12-23 09:26:57.151] [info] RegContinousWithKeyFrame::add_frame: correspondingId=15, m_idx=16, imgs.size()=16
+[2025-12-23 09:26:57.151] [info] RealtimeRegistWorker::add_frame: id=15, vCoords.size()=169600
+[2025-12-23 09:26:57.712] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=16 out of range (imgs.size()=16), but continuing.
+[2025-12-23 09:26:57.712] [info] RegContinousWithKeyFrame::add_frame: correspondingId=16, m_idx=17, imgs.size()=17
+[2025-12-23 09:26:57.712] [info] RealtimeRegistWorker::add_frame: id=16, vCoords.size()=169600
+[2025-12-23 09:26:58.272] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=17 out of range (imgs.size()=17), but continuing.
+[2025-12-23 09:26:58.272] [info] RegContinousWithKeyFrame::add_frame: correspondingId=17, m_idx=18, imgs.size()=18
+[2025-12-23 09:26:58.272] [info] RealtimeRegistWorker::add_frame: id=17, vCoords.size()=169600
+[2025-12-23 09:26:58.829] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=18 out of range (imgs.size()=18), but continuing.
+[2025-12-23 09:26:58.830] [info] RegContinousWithKeyFrame::add_frame: correspondingId=18, m_idx=19, imgs.size()=19
+[2025-12-23 09:26:58.830] [info] RealtimeRegistWorker::add_frame: id=18, vCoords.size()=169600
+[2025-12-23 09:26:59.259] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=19 out of range (imgs.size()=19), but continuing.
+[2025-12-23 09:26:59.259] [info] RegContinousWithKeyFrame::add_frame: correspondingId=19, m_idx=20, imgs.size()=20
+[2025-12-23 09:26:59.259] [info] RealtimeRegistWorker::add_frame: id=19, vCoords.size()=169600
+[2025-12-23 09:27:48.386] [warning] TeethSLAM::global_optimization waiting timed out (60000ms)!
+[2025-12-23 09:27:48.386] [info] global_optimization: _volumeFront cloudNum=14958, _volumeBehind cloudNum=0
+[2025-12-23 09:27:48.389] [info] global_optimization: points.size()=200000, normals.size()=200000
+[2025-12-23 09:27:53.391] [info] SlamInterface---> Finish: All frames processed.
+[2025-12-23 09:27:53.391] [info] FusionAlgoManagerTeeth::stop_scan_i called
+[2025-12-23 09:27:53.391] [info] Calling _fusionTrackWorker->end_fusion(true)...
+[2025-12-23 09:27:53.391] [info] FusionTrackWorker: Waiting for AddFrameWorker to drain...
+[2025-12-23 09:27:53.594] [info] FusionTrackWorker: Shutdown drain complete. Forcing final optimization switch? YES
+[2025-12-23 09:27:53.594] [info] PoseFusionWorker: switch_fields called
+[2025-12-23 09:27:53.594] [info] PoseFusionWorker: switch_fields acquired lock
+[2025-12-23 09:27:53.594] [info] PoseFusionWorker: Calling switch_scan_back_field...
+[2025-12-23 09:27:53.594] [info] PoseFusionWorker: switch_scan_back_field called
+[2025-12-23 09:27:53.594] [info] PoseFusionWorker: Calling fastReg_and_deleteNoise...
+[2025-12-23 09:27:53.594] [info] PoseFusionWorker: fastReg_and_deleteNoise finished
+[2025-12-23 09:27:53.920] [info] PoseFusionWorker: Calling ini_volume_and_fusion_all_frame_teeth with 20 frames...
+[2025-12-23 09:27:53.928] [info] PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth finished
+[2025-12-23 09:27:53.928] [info] RegContinousWithKeyFrame::set_update called (needs global opt)
+[2025-12-23 09:27:53.937] [info] RegContinousWithKeyframeWorker::deal_next called with FORCE RUN
+[2025-12-23 09:28:53.932] [warning] TeethSLAM::global_optimization waiting timed out (60000ms)!
+[2025-12-23 09:28:53.932] [info] global_optimization: _volumeFront cloudNum=14958, _volumeBehind cloudNum=0
+[2025-12-23 09:28:53.936] [info] global_optimization: points.size()=200000, normals.size()=200000
+[2025-12-23 09:28:53.936] [info] PoseFusionWorker: Calling switch_volume_only_fusion_frames...
+[2025-12-23 09:28:53.994] [info] PoseFusionWorker: switch_volume_only_fusion_frames returned 0
+[2025-12-23 09:28:53.994] [info] RealtimeRegistWorker: Global optimization done_update called.
+[2025-12-23 09:28:54.000] [info] PoseFusionWorker: switch_scan_back_field returned true
+[2025-12-23 09:28:54.000] [info] PoseFusionWorker: acquiring _mtxForGetMesh...
+[2025-12-23 09:28:54.000] [info] PoseFusionWorker: _mtxForGetMesh acquired. Calling get_mesh_after_switch_volume...
+[2025-12-23 09:28:54.000] [info] PoseFusionWorker: get_mesh_after_switch_volume finished.
+[2025-12-23 09:28:54.000] [info] PoseFusionWorker: _mtxForGetMesh unlocked. Switch sequence complete.
+[2025-12-23 09:28:54.000] [info] PoseFusionWorker: switch_fields finished
+[2025-12-23 09:28:54.008] [info] Received nullptr (Stop Signal). Pushing to queue to terminate thread.
+[2025-12-23 09:28:54.008] [info] AddFrameWorker: set_stop(true)
+[2025-12-23 09:28:54.008] [info] AddFrameWorker: Received poison pill and _toStop is true. Breaking.
+[2025-12-23 09:28:54.008] [info] AddFrameWorker: Exiting addFrame_operator
+[2025-12-23 09:28:54.008] [info] _fusionTrackWorker->end_fusion(true) returned
+[2025-12-23 09:28:54.008] [info] Calling _addFrameWorker->set_stop(true)...
+[2025-12-23 09:28:54.008] [info] AddFrameWorker: set_stop(true)
+[2025-12-23 09:28:54.008] [info] AddFrameWorker: set_stop finished
+[2025-12-23 09:28:54.008] [info] _addFrameWorker->set_stop(true) returned
+[2025-12-23 09:28:54.008] [info] Joining _fusionTrackThread...
+[2025-12-23 09:28:54.023] [info] AddFrameWorker: set_stop finished
+[2025-12-23 09:28:54.023] [info] _fusionTrackThread joined
+[2025-12-23 09:28:54.023] [info] Joining _addFrameThread...
+[2025-12-23 09:28:54.023] [info] _addFrameThread joined
+[2025-12-23 09:28:54.048] [info] FusionAlgoManagerTeeth::stop_scan_i finished
+[2025-12-23 09:28:54.307] [info] SlamInterface---> Stop.
+[2025-12-23 09:29:10.006] [info] SlamInterface---> Stop.

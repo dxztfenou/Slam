@@ -255,7 +255,7 @@ void set_global_optimization_pointcloud_call_back_teeth(void* pFusionTrack, mast
 	static_cast<TeethSLAM*>(pFusionTrack)->register_global_optimization_pointcloud_callback(cbFun);
 }
 
-void set_force_optimization_call_back_teeth(void* pFusionTrack, std::function<void()> cbFun)
+void set_force_optimization_call_back_teeth(void* pFusionTrack, std::function<void(std::shared_ptr<std::promise<void>>)> cbFun)
 {
 	if (!pFusionTrack) {
 		std::cout << "pFusionTrack NULL" << std::endl;

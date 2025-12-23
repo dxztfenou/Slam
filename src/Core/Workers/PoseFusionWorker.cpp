@@ -121,14 +121,34 @@ RealtimeRegistWorker* PoseFusionWorker::get_real_reg_safe()
 	return _pRealReg.get();
 }
 
-bool PoseFusionWorker::force_global_optimization()
+bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<void>> prom)
 {
-	if (_isRealRegDestroying) return false;
+	// Safely clear old promise if it exists (prevent deadlocks in caller)
+	if (_globalOptimizationPromise) {
+		try {
+			_globalOptimizationPromise->set_value();
+		} catch(...) {} 
+	}
+	_globalOptimizationPromise = prom;
+
+	if (_isRealRegDestroying) {
+		if (_globalOptimizationPromise) {
+			_globalOptimizationPromise->set_value();
+			_globalOptimizationPromise = nullptr;
+		}
+		return false;
+	}
 	
 	auto* reg = get_real_reg_safe();
 	if (reg) {
 		reg->force_optimization();
 		return true;
+	} else {
+		// If reg is missing, we must unblock
+		if (_globalOptimizationPromise) {
+			_globalOptimizationPromise->set_value();
+			_globalOptimizationPromise = nullptr;
+		}
 	}
 	return false;
 }
@@ -202,6 +222,18 @@ bool PoseFusionWorker::switch_fields()
 
 	//通知优化线程完成前后场切换
 	// _switchSemaphore.post();
+	
+	// Fulfill the global optimization promise if it exists
+	if (_globalOptimizationPromise) {
+		try {
+			_globalOptimizationPromise->set_value();
+		}
+		catch (...) {
+			LogWarn("PoseFusionWorker: Failed to set promise value.");
+		}
+		_globalOptimizationPromise = nullptr;
+	}
+
 	LogInfo("PoseFusionWorker: switch_fields finished");
 	return true;
 }

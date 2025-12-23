@@ -2908,7 +2908,7 @@ void TeethSLAM::register_global_optimization_pointcloud_callback(mastercontrol::
 	_globalOptimizationPointCloudCallback = cb;
 }
 
-void TeethSLAM::register_force_optimization_callback(std::function<void()> cb)
+void TeethSLAM::register_force_optimization_callback(std::function<void(std::shared_ptr<std::promise<void>>)> cb)
 {
 	_forceOptimizationCallback = cb;
 }
@@ -2924,13 +2924,33 @@ bool TeethSLAM::global_optimization()
 	{
 		// Trigger the actual optimization logic
 		if (_forceOptimizationCallback) {
-			_forceOptimizationCallback();
-		}
+			auto prom = std::make_shared<std::promise<void>>();
+			auto fut = prom->get_future();
+			
+			_forceOptimizationCallback(prom);
 
-		auto points = _volumeBehind->_cloudparashow->get_cloud().get_vCoords();
-		auto normals = _volumeBehind->_cloudparashow->get_cloud().get_vNrvs();
-		if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
-		LogInfo("global_optimization {} {}", _volumeBehind->_cloudparashow->get_vaild_cloudnum(), _volumeBehind->_cloudparashow->get_vaild_cloudnum());
+			// Synchronous wait with timeout
+		// Wait for timeout seconds. If timeout, we still proceed to get data (best effort),
+		// but we log a warning.
+		int timeout = 20000;  
+		std::future_status status = fut.wait_for(std::chrono::milliseconds(timeout));
+		if (status == std::future_status::timeout) {
+			LogWarn("TeethSLAM::global_optimization waiting timed out ({}ms)!", timeout);
+		}
+		else {
+			LogInfo("TeethSLAM::global_optimization finished successfully.");
+		}
+	}
+
+	// Monitor both Front and Behind volumes for debugging
+	int frontCloudNum = _volumeFront ? _volumeFront->_cloudparashow->get_vaild_cloudnum() : -1;
+	int behindCloudNum = _volumeBehind ? _volumeBehind->_cloudparashow->get_vaild_cloudnum() : -1;
+	LogInfo("global_optimization: _volumeFront cloudNum={}, _volumeBehind cloudNum={}", frontCloudNum, behindCloudNum);
+
+	auto points = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+	auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+	LogInfo("global_optimization: points.size()={}, normals.size()={}", points.size(), normals.size());
+	if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
 		return true;
 	}
 

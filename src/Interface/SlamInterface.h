@@ -84,8 +84,10 @@ public:
     void SetCameraMatrix(cv::Mat& cameraparam);
     bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id);
     void OutputPointClouds(std::vector<Eigen::Vector3f>& points,
-    std::vector<Eigen::Vector3f>& normals,
-        std::vector<Eigen::Vector3f>& colors);
+        std::vector<Eigen::Vector3f>& normals,
+        std::vector<Eigen::Vector3f>& colors,
+        bool isMesh = false,
+        bool isFront = true);
     bool SaveMesh(const std::string& path);
 
     // ===== 回调注册（兼容旧版本） =====

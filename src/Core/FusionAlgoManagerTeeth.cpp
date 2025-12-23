@@ -67,10 +67,13 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 		bind(&FusionTrackWorker::fail_fusion_callBack, _fusionTrackWorker, std::placeholders::_1));
 
     // Register force optimization callback to link TeethSLAM request to PoseFusionWorker
-    set_force_optimization_call_back_teeth(_pFusionTrack, [this]() {
+    set_force_optimization_call_back_teeth(_pFusionTrack, [this](std::shared_ptr<std::promise<void>> prom) {
         if (_poseFusionWorker) {
-            _poseFusionWorker->force_global_optimization();
-        }
+            _poseFusionWorker->force_global_optimization(prom);
+        } else {
+			// If worker is missing, don't block
+			if (prom) prom->set_value();
+		}
     });
 
 	_isIni = true;

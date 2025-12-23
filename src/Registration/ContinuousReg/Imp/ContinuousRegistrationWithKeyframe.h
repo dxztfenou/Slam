@@ -8,6 +8,7 @@
 #include "ContinuousRegistration.h"
 #include <thread>
 #include <mutex>
+#include <atomic>
 #include "ContinuousRegistrationDump.h"
 #include "../../Abstraction/Finders/FinderForRangeImage.h"
 #include "ParallelContainer.h"
@@ -177,6 +178,8 @@
 		*/
 		~RegContinousWithKeyframeWorker();
 		void stop();
+		// Force trigger
+		void force_run();
 
 		std::vector<int> key_frames();
 
@@ -214,6 +217,8 @@
 	protected:
 		// server side
 		void deal_next();
+
+
 		// 拉去数据
 		bool pull_data(const std::vector<RegContinuousS::KeyFrameFlag>& keyFrameFlag);
 		// 选关键帧
@@ -306,6 +311,7 @@
 
 		std::mutex m_initMtx;
 		std::mutex m_extInfoMtx;
+		std::atomic<bool> m_forceRun{ false };
 
 		ContinuousRegistration::CallBackInfo m_cbCahe;
 	};

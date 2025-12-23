@@ -263,6 +263,53 @@ TEST_F(SlamTest, Stop_Death004) {
 }
 #endif // _GTEST
 
+/**
+ * @brief 全局优化结果回调函数，将优化后的点云保存为PLY格式的Mesh文件
+ * @param points 顶点坐标集合
+ * @param normals 顶点法向量集合
+ */
+void SaveGlobalOptimizationMeshCallback(std::vector<Eigen::Vector3f>& points, std::vector<Eigen::Vector3f>& normals)
+{
+	LogInfo("[GlobalOptCallback] Received {} points, {} normals", points.size(), normals.size());
+	if (points.size() == 0) {
+		LogWarn("[GlobalOptCallback] Empty point cloud received!");
+		return;
+	}
+
+	// 保存为 PLY 格式
+	std::string outputPath = "D:\\code\\slam_frame\\build\\global_opt_result.ply";
+	std::ofstream ply(outputPath);
+	if (!ply.is_open()) {
+		LogError("[GlobalOptCallback] Failed to open output file: {}", outputPath);
+		return;
+	}
+
+	size_t numPoints = points.size();
+	ply << "ply\n";
+	ply << "format ascii 1.0\n";
+	ply << "element vertex " << numPoints << "\n";
+	ply << "property float x\n";
+	ply << "property float y\n";
+	ply << "property float z\n";
+	if (normals.size() == points.size()) {
+		ply << "property float nx\n";
+		ply << "property float ny\n";
+		ply << "property float nz\n";
+	}
+	ply << "end_header\n";
+
+	for (size_t i = 0; i < numPoints; ++i) {
+		ply << points[i].x() << " " << points[i].y() << " " << points[i].z();
+		if (normals.size() == points.size()) {
+			ply << " " << normals[i].x() << " " << normals[i].y() << " " << normals[i].z();
+		}
+		ply << "\n";
+	}
+
+	ply.close();
+	LogInfo("[GlobalOptCallback] Saved point cloud to: {}", outputPath);
+}
+
 int main(int argc, char* argv[])
 {
 #ifdef _GTEST //如果定义了_GTEST宏，则执行测试
@@ -277,7 +324,7 @@ int main(int argc, char* argv[])
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
 	std::string path = "D:\\code\\slam_frame\\build\\output\\Upper\\";
 	int startIdx = 0;
-	int count = 116;
+	int count = 10;
 	std::string jsonConfigPath = "D:\\code\\slam_frame\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
@@ -318,6 +365,9 @@ int main(int argc, char* argv[])
 		-1.9939433288574219e+02, 0., 0., 0., 3.2562522524005180e+03, 0.,
 		0., -5.5791725126553046e-02, 3.3814527033762431e+01); // 来源于相机标定的4*4 Q矩阵
 	slam.SetCameraMatrix(cameraParamsQ);
+
+	// 可选1.2 注册点云回调（另外也可以后续主动调用SlamInterface::SaveMesh()）
+	slam.SetGlobalOptimizationPointCloudCallback(SaveGlobalOptimizationMeshCallback);
 
 	// 2. 启动SLAM系统
 	if (!slam.Start()) {
@@ -370,7 +420,7 @@ int main(int argc, char* argv[])
 
 	// 5. 停止SLAM系统（可选暂停）
 	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
-	slam.Finish(50000);
+	slam.Finish(10000);
 	slam.Stop();
 
 	// 6. 获取输出

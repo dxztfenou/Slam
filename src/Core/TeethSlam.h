@@ -28,6 +28,9 @@
 #include <tbb/concurrent_vector.h>
 #include <atomic>
 #include "log.h"
+#include <future>
+#include <chrono>
+#include <memory>
 
 //#define PART
 
@@ -182,7 +185,7 @@ public:
 	void register_tracking_status_callback(mastercontrol::TrackingStatusCallBack ptr);
 	void register_chunk_color_mesh_callback(mastercontrol::MCChunkColorMeshCallBack cb);
 	void register_global_optimization_pointcloud_callback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
-	void register_force_optimization_callback(std::function<void()> cb);
+	void register_force_optimization_callback(std::function<void(std::shared_ptr<std::promise<void>>)> cb);
 
 	// 成员函数 组6. 特殊扫描相关：volume mode, range mode, plant
 	void close_scan_range_mode();
@@ -380,7 +383,7 @@ protected:
 	FUSION_FAIL_CALLBACK_TEETH _failCallBack;///<跟踪失败回调函数对象
 	mastercontrol::MCChunkColorMeshCallBack  _chunkColorMeshCallBack = nullptr;
 	mastercontrol::GlobalOptimizationPointCloudCallbackPtr _globalOptimizationPointCloudCallback = nullptr;
-	std::function<void()> _forceOptimizationCallback = nullptr;
+	std::function<void(std::shared_ptr<std::promise<void>>)> _forceOptimizationCallback = nullptr;
 
 	CameraInParam _cameraInParam;//采集数据相机内参
 	Eigen::Vector2i _fusionImageSize;//相机分辨率

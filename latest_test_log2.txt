@@ -1,0 +1,92 @@
+[2025-12-23 09:37:27.027] [info] Log level set to: INFO
+[2025-12-23 09:37:27.027] [info] Log initialized at: D:\code\slam_frame\dist\bin\Release\log_2025-12-23_09-37-27.log
+[2025-12-23 09:37:27.028] [info] SlamInterface Init---> Current config parameters: 
+[2025-12-23 09:37:27.232] [info] SlamInterface---> Init success.
+[2025-12-23 09:37:27.232] [info] AddFrameWorker: set_stop(false)
+[2025-12-23 09:37:27.232] [info] AddFrameWorker: set_stop finished
+[2025-12-23 09:37:27.232] [info] SlamInterface---> start.
+[2025-12-23 09:37:27.233] [info] AddFrameWorker: Started addFrame_operator
+[2025-12-23 09:37:27.267] [info] Fed frame id=0
+[2025-12-23 09:37:27.287] [info] Initial frame OK: validNum=129887, diag=(11.582701, 12.569326, 5.989456), vol=871.9854
+[2025-12-23 09:37:27.585] [info] RegContinousWithKeyFrame::add_frame: correspondingId=0, m_idx=1, imgs.size()=1
+[2025-12-23 09:37:27.586] [info] RealtimeRegistWorker::add_frame: id=0, vCoords.size()=169600
+[2025-12-23 09:37:27.702] [info] RegContinousWithKeyFrame::set_update called (needs global opt)
+[2025-12-23 09:37:27.729] [info] RegContinousWithKeyframeWorker::deal_next called with FORCE RUN
+[2025-12-23 09:37:28.389] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=1 out of range (imgs.size()=1), but continuing.
+[2025-12-23 09:37:28.389] [info] RegContinousWithKeyFrame::add_frame: correspondingId=1, m_idx=2, imgs.size()=2
+[2025-12-23 09:37:28.390] [info] RealtimeRegistWorker::add_frame: id=1, vCoords.size()=169600
+[2025-12-23 09:37:28.943] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=2 out of range (imgs.size()=2), but continuing.
+[2025-12-23 09:37:28.943] [info] RegContinousWithKeyFrame::add_frame: correspondingId=2, m_idx=3, imgs.size()=3
+[2025-12-23 09:37:28.943] [info] RealtimeRegistWorker::add_frame: id=2, vCoords.size()=169600
+[2025-12-23 09:37:29.556] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=3 out of range (imgs.size()=3), but continuing.
+[2025-12-23 09:37:29.556] [info] RegContinousWithKeyFrame::add_frame: correspondingId=3, m_idx=4, imgs.size()=4
+[2025-12-23 09:37:29.556] [info] RealtimeRegistWorker::add_frame: id=3, vCoords.size()=169600
+[2025-12-23 09:37:30.093] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=4 out of range (imgs.size()=4), but continuing.
+[2025-12-23 09:37:30.094] [info] RegContinousWithKeyFrame::add_frame: correspondingId=4, m_idx=5, imgs.size()=5
+[2025-12-23 09:37:30.094] [info] RealtimeRegistWorker::add_frame: id=4, vCoords.size()=169600
+[2025-12-23 09:37:30.693] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=5 out of range (imgs.size()=5), but continuing.
+[2025-12-23 09:37:30.694] [info] RegContinousWithKeyFrame::add_frame: correspondingId=5, m_idx=6, imgs.size()=6
+[2025-12-23 09:37:30.694] [info] RealtimeRegistWorker::add_frame: id=5, vCoords.size()=169600
+[2025-12-23 09:37:31.320] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=6 out of range (imgs.size()=6), but continuing.
+[2025-12-23 09:37:31.321] [info] RegContinousWithKeyFrame::add_frame: correspondingId=6, m_idx=7, imgs.size()=7
+[2025-12-23 09:37:31.321] [info] RealtimeRegistWorker::add_frame: id=6, vCoords.size()=169600
+[2025-12-23 09:37:31.905] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=7 out of range (imgs.size()=7), but continuing.
+[2025-12-23 09:37:31.905] [info] RegContinousWithKeyFrame::add_frame: correspondingId=7, m_idx=8, imgs.size()=8
+[2025-12-23 09:37:31.905] [info] RealtimeRegistWorker::add_frame: id=7, vCoords.size()=169600
+[2025-12-23 09:37:32.627] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=8 out of range (imgs.size()=8), but continuing.
+[2025-12-23 09:37:32.627] [info] RegContinousWithKeyFrame::add_frame: correspondingId=8, m_idx=9, imgs.size()=9
+[2025-12-23 09:37:32.627] [info] RealtimeRegistWorker::add_frame: id=8, vCoords.size()=169600
+[2025-12-23 09:37:33.128] [warning] RegContinousWithKeyFrame::add_frame: correspondingId=9 out of range (imgs.size()=9), but continuing.
+[2025-12-23 09:37:33.128] [info] RegContinousWithKeyFrame::add_frame: correspondingId=9, m_idx=10, imgs.size()=10
+[2025-12-23 09:37:33.128] [info] RealtimeRegistWorker::add_frame: id=9, vCoords.size()=169600
+[2025-12-23 09:37:47.729] [warning] TeethSLAM::global_optimization waiting timed out (20000ms)!
+[2025-12-23 09:37:47.729] [info] global_optimization: _volumeFront cloudNum=9173, _volumeBehind cloudNum=0
+[2025-12-23 09:37:47.732] [info] global_optimization: points.size()=200000, normals.size()=200000
+[2025-12-23 09:37:47.732] [info] [GlobalOptCallback] Received 200000 points, 200000 normals
+[2025-12-23 09:37:48.026] [info] [GlobalOptCallback] Saved point cloud to: D:\code\slam_frame\build\global_opt_result.ply
+[2025-12-23 09:37:53.034] [info] SlamInterface---> Finish: All frames processed.
+[2025-12-23 09:37:53.035] [info] FusionAlgoManagerTeeth::stop_scan_i called
+[2025-12-23 09:37:53.035] [info] Calling _fusionTrackWorker->end_fusion(true)...
+[2025-12-23 09:37:53.035] [info] FusionTrackWorker: Waiting for AddFrameWorker to drain...
+[2025-12-23 09:37:53.237] [info] FusionTrackWorker: Shutdown drain complete. Forcing final optimization switch? YES
+[2025-12-23 09:37:53.238] [info] PoseFusionWorker: switch_fields called
+[2025-12-23 09:37:53.238] [info] PoseFusionWorker: switch_fields acquired lock
+[2025-12-23 09:37:53.238] [info] PoseFusionWorker: Calling switch_scan_back_field...
+[2025-12-23 09:37:53.238] [info] PoseFusionWorker: switch_scan_back_field called
+[2025-12-23 09:37:53.238] [info] PoseFusionWorker: Calling fastReg_and_deleteNoise...
+[2025-12-23 09:37:53.238] [info] PoseFusionWorker: fastReg_and_deleteNoise finished
+[2025-12-23 09:37:53.397] [info] PoseFusionWorker: Calling ini_volume_and_fusion_all_frame_teeth with 10 frames...
+[2025-12-23 09:37:53.402] [info] PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth finished
+[2025-12-23 09:37:53.402] [info] RegContinousWithKeyFrame::set_update called (needs global opt)
+[2025-12-23 09:37:53.408] [info] RegContinousWithKeyframeWorker::deal_next called with FORCE RUN
+[2025-12-23 09:38:13.405] [warning] TeethSLAM::global_optimization waiting timed out (20000ms)!
+[2025-12-23 09:38:13.405] [info] global_optimization: _volumeFront cloudNum=9173, _volumeBehind cloudNum=0
+[2025-12-23 09:38:13.409] [info] global_optimization: points.size()=200000, normals.size()=200000
+[2025-12-23 09:38:13.409] [info] [GlobalOptCallback] Received 200000 points, 200000 normals
+[2025-12-23 09:38:13.702] [info] [GlobalOptCallback] Saved point cloud to: D:\code\slam_frame\build\global_opt_result.ply
+[2025-12-23 09:38:13.702] [info] PoseFusionWorker: Calling switch_volume_only_fusion_frames...
+[2025-12-23 09:38:13.759] [info] PoseFusionWorker: switch_volume_only_fusion_frames returned 0
+[2025-12-23 09:38:13.760] [info] RealtimeRegistWorker: Global optimization done_update called.
+[2025-12-23 09:38:13.763] [info] PoseFusionWorker: switch_scan_back_field returned true
+[2025-12-23 09:38:13.764] [info] PoseFusionWorker: acquiring _mtxForGetMesh...
+[2025-12-23 09:38:13.764] [info] PoseFusionWorker: _mtxForGetMesh acquired. Calling get_mesh_after_switch_volume...
+[2025-12-23 09:38:13.764] [info] PoseFusionWorker: get_mesh_after_switch_volume finished.
+[2025-12-23 09:38:13.764] [info] PoseFusionWorker: _mtxForGetMesh unlocked. Switch sequence complete.
+[2025-12-23 09:38:13.764] [info] PoseFusionWorker: switch_fields finished
+[2025-12-23 09:38:13.776] [info] Received nullptr (Stop Signal). Pushing to queue to terminate thread.
+[2025-12-23 09:38:13.777] [info] AddFrameWorker: set_stop(true)
+[2025-12-23 09:38:13.777] [info] AddFrameWorker: Received poison pill and _toStop is true. Breaking.
+[2025-12-23 09:38:13.777] [info] AddFrameWorker: Exiting addFrame_operator
+[2025-12-23 09:38:13.793] [info] _fusionTrackWorker->end_fusion(true) returned
+[2025-12-23 09:38:13.793] [info] Calling _addFrameWorker->set_stop(true)...
+[2025-12-23 09:38:13.793] [info] AddFrameWorker: set_stop finished
+[2025-12-23 09:38:13.793] [info] AddFrameWorker: set_stop(true)
+[2025-12-23 09:38:13.794] [info] AddFrameWorker: set_stop finished
+[2025-12-23 09:38:13.794] [info] _addFrameWorker->set_stop(true) returned
+[2025-12-23 09:38:13.794] [info] Joining _fusionTrackThread...
+[2025-12-23 09:38:13.794] [info] _fusionTrackThread joined
+[2025-12-23 09:38:13.794] [info] Joining _addFrameThread...
+[2025-12-23 09:38:13.794] [info] _addFrameThread joined
+[2025-12-23 09:38:13.813] [info] FusionAlgoManagerTeeth::stop_scan_i finished
+[2025-12-23 09:38:14.048] [info] SlamInterface---> Stop.
+[2025-12-23 09:38:47.435] [info] SlamInterface---> Stop.

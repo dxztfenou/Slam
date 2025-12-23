@@ -77,10 +77,6 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 		return false;
 	}
 
-	_fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
-	_fusionMgr->set_tracking_status_call_back(_trackingCallback);
-	_fusionMgr->set_global_optimization_pointcloud_call_back(_globalOptimizationPointCloudCallback);
-
 	LogInfo("SlamInterface---> Init success.");
 
 	return true;
@@ -91,6 +87,12 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
  ---------------------------------------*/
 bool SlamInterface::Start()
 {
+	// Register callbacks with _fusionMgr before starting
+	// This allows callbacks set after Init() but before Start() to be properly registered
+	_fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
+	_fusionMgr->set_tracking_status_call_back(_trackingCallback);
+	_fusionMgr->set_global_optimization_pointcloud_call_back(_globalOptimizationPointCloudCallback);
+
 	_fusionMgr->fusion_start();
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
 	pSlamBuffer = _fusionMgr->get_fusion_buffer();
@@ -254,10 +256,19 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
  // 借鉴老版本接口结构
 void SlamInterface::OutputPointClouds(std::vector<Eigen::Vector3f>& points,
 	std::vector<Eigen::Vector3f>& normals,
-	std::vector<Eigen::Vector3f>& colors)
+	std::vector<Eigen::Vector3f>& colors,
+	bool isMesh,
+	bool isFront)
 {
-	// _zhou_1106_从 FusionAlgoManagerTeeth 导出融合后的结果（若有可替换成实际函数）
-	//_fusionMgr->export_reconstructed_points(points, normals, colors);
+	if (!_fusionMgr) return;
+
+	mastercontrol::MeshData meshData;
+	// Retrieve fusion data (points, normals, colors)
+	if (_fusionMgr->get_fusion_data(meshData, isMesh, isFront)) {
+		points = std::get<0>(meshData);
+		colors = std::get<1>(meshData);
+		normals = std::get<2>(meshData);
+	}
 
 	return;
 }
