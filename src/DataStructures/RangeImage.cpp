@@ -1101,12 +1101,30 @@ int RangeImage_convert_to_PointImage(const RangeImage& range, PointImage& point)
 		point.set_vColors(vColors);
 	}
 
+	// ZhouDev1204: Always enable vWeight for PointImage, as fusion_all_frames_parallel_teeth requires it.
+	// If source RangeImage has weights, copy them; otherwise, default to 1.0 for all valid points.
+	point.enable_vWeight();
 	if (range.has_vWeight())
 	{
-		point.enable_vWeight();
 		for (size_t i = 0; i < range.get_vn(); ++i)
 		{
 			point.set_vWeight(i, range.get_point_weight(i));
+		}
+	}
+	else
+	{
+		// Default weight = 1.0 for valid points (non-zero z coordinate)
+		for (size_t i = 0; i < point.get_vn(); ++i)
+		{
+			const Eigen::Vector3f& pt = point.get_vCoord(i);
+			if (std::fabs(pt(2)) > 1e-6)
+			{
+				point.set_vWeight(i, 1.0f);
+			}
+			else
+			{
+				point.set_vWeight(i, 0.0f); // Invalid point
+			}
 		}
 	}
 

@@ -88,6 +88,27 @@ public:
 
 	void set_colorFusionParam(const CameraInParam& texCamParam, const int texSampleRate, const RigidMatrix& cam2texRT, const Eigen::Vector2i& texImgSize);
 
+	/**
+	 * @brief 批量融合多帧点云到TSDF场（高效版本）
+	 * 
+	 * 相比逐帧调用 fusion_one_frame_speckle_parallel_teeth，此函数：
+	 * 1. 只创建一次 tbb::task_arena，减少线程调度开销
+	 * 2. 预计算所有帧的有效点，使用单次 parallel_for 处理
+	 * 3. 适用于全局优化时的批量重融合场景
+	 * 
+	 * @param pointImageSet 所有帧的点云指针数组
+	 * @param rtSet 对应的位姿变换矩阵
+	 * @param changeIdTbb 输出：被更新的中间树节点
+	 * @param colorImageSet 可选：纹理图像数组
+	 * @return 成功融合的帧数
+	 */
+	int fusion_all_frames_parallel_teeth(
+		const std::vector<PointImage*>& pointImageSet,
+		const std::vector<RigidMatrix>& rtSet,
+		tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb,
+		const std::vector<unsigned char*>* colorImageSet = nullptr);
+
+
 private:
 	Octree<T>_octreeObject; ///<八叉树对象
 	std::vector<Eigen::Vector3f> _ShiftLT;///<用于记录125个偏移位置相对于中心点真实位置的偏移量
@@ -703,4 +724,188 @@ inline RetVal FusionTsdf<T>::clear()
 	return RetVal_OK;
 }
 
+/**
+ * 批量融合实现 - 高效版本
+ * 优化策略：
+ * 1. 预收集所有帧的有效点到一个扁平数组
+ * 2. 使用单次 parallel_for 处理所有点
+ * 3. 减少 tbb::task_arena 创建/销毁开销
+ */
+template<class T>
+inline int FusionTsdf<T>::fusion_all_frames_parallel_teeth(
+	const std::vector<PointImage*>& pointImageSet,
+	const std::vector<RigidMatrix>& rtSet,
+	tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb,
+	const std::vector<unsigned char*>* colorImageSet)
+{
+	if (pointImageSet.size() != rtSet.size() || pointImageSet.empty())
+	{
+		return 0;
+	}
 
+	// 第一帧用于初始化树的偏移
+	if (!_octreeObject.get_vaild_leafNum())
+	{
+		for (size_t i = 0; i < pointImageSet.size(); ++i)
+		{
+			if (pointImageSet[i] && pointImageSet[i]->get_vn() > 0)
+			{
+				const Eigen::Vector3f& treeShift = _octreeObject.get_treeShift();
+				if (fabs(treeShift(0)) < 1e-6 && fabs(treeShift(1)) < 1e-6 && fabs(treeShift(2)) < 1e-6)
+				{
+					if (!get_shift(*pointImageSet[i], rtSet[i]))
+					{
+						continue;
+					}
+				}
+				break;
+			}
+		}
+	}
+
+	// 数据结构：存储所有帧的有效点信息
+	struct PointData {
+		size_t frameIdx;
+		int pointIdx;
+	};
+	std::vector<PointData> allValidPoints;
+	
+	// 预估总点数以减少重分配
+	size_t estimatedTotal = 0;
+	for (const auto* frame : pointImageSet)
+	{
+		if (frame) estimatedTotal += frame->get_vn();
+	}
+	allValidPoints.reserve(estimatedTotal);
+
+	// 收集所有帧的有效点
+	int validFrameCount = 0;
+	for (size_t frameIdx = 0; frameIdx < pointImageSet.size(); ++frameIdx)
+	{
+		const PointImage* frame = pointImageSet[frameIdx];
+		// [FIX] Only require vNormal; vWeight is optional (default to 1.0 if not present)
+		if (!frame || !frame->is_enable_vNormal())
+		{
+			continue;
+		}
+
+		int frameVn = frame->get_vn();
+		bool hasValidPoints = false;
+		bool hasWeight = frame->is_enable_vWeight();
+		for (int pointId = 0; pointId < frameVn; ++pointId)
+		{
+			const Eigen::Vector3f& pointTemp = frame->get_vCoord(pointId);
+			const Eigen::Vector3f& normalTemp = frame->get_vNrv(pointId);
+			if (fabs(pointTemp(2)) < 1e-6 || fabs(normalTemp(2)) < 1e-6 || 
+				pointTemp.hasNaN() || normalTemp.hasNaN())
+				continue;
+			// [FIX] Use default weight of 1.0 if vWeight is not enabled
+			float reliability = hasWeight ? frame->get_vWeight(pointId) : 1.0f;
+			if (reliability < 1e-6)
+				continue;
+			
+			allValidPoints.push_back({frameIdx, pointId});
+			hasValidPoints = true;
+		}
+		if (hasValidPoints)
+		{
+			validFrameCount++;
+		}
+	}
+
+	if (allValidPoints.empty())
+	{
+		return 0;
+	}
+
+	// 批量并行融合
+	int vLimit = (1 << _octreeObject.get_tree_depth()) - 3;
+	float pointDis = _octreeObject.get_pointDis();
+	const Eigen::Vector3f& treeShift = _octreeObject.get_treeShift();
+
+	tbb::task_arena threadLimit(_codeNumSet);
+	threadLimit.execute([&]
+	{
+		tbb::parallel_for(
+			tbb::blocked_range<size_t>(0, allValidPoints.size()),
+			[&](const tbb::blocked_range<size_t>& range)
+			{
+				for (size_t idx = range.begin(); idx < range.end(); ++idx)
+				{
+					const PointData& pd = allValidPoints[idx];
+					const PointImage* frame = pointImageSet[pd.frameIdx];
+					const RigidMatrix& rt = rtSet[pd.frameIdx];
+					const unsigned char* colorImage = (colorImageSet && pd.frameIdx < colorImageSet->size()) 
+						? (*colorImageSet)[pd.frameIdx] : nullptr;
+
+					// 复用 integrate_tsdfvolume_speckle_teeth 的核心逻辑
+					int pointId = pd.pointIdx;
+					const Eigen::Vector3f& normalTemp = frame->get_vNrv(pointId);
+					const Eigen::Vector3f& pointTemp = frame->get_vCoord(pointId);
+					// Use default weight of 1.0 if vWeight is not enabled
+					const float reliability = frame->is_enable_vWeight() ? frame->get_vWeight(pointId) : 1.0f;
+
+					float w = 1.f;
+					// Check if vFlag is enabled before accessing it
+					if (frame->is_enable_vFlag() && frame->get_vFlag(pointId).Boundary)
+					{
+						w = 0.1f;
+					}
+
+					const Eigen::Vector3f localPointPosition = rt * pointTemp - treeShift;
+					const Eigen::Vector3i volumeId = (localPointPosition / pointDis).cast<int>();
+					if (volumeId(0) <= 2 || volumeId(0) >= vLimit || 
+						volumeId(1) <= 2 || volumeId(1) >= vLimit || 
+						volumeId(2) <= 2 || volumeId(2) >= vLimit)
+					{
+						continue;
+					}
+
+					const Eigen::Vector3f& globalNormalDirect = rt.transform_normal(normalTemp);
+					const Eigen::Vector3f centerPosition = (volumeId.cast<float>() + Eigen::Vector3f(0.5f, 0.5f, 0.5f)) * pointDis;
+					const Eigen::Vector3f& centerPosToPointPos = centerPosition - localPointPosition;
+
+					bool isCreateFlag(false);
+					int centerLeafId = 0;
+					MiddleTree::middleTreeNode* pCenterMidTree = nullptr;
+					typename Leaf<T>::LeafNode* pCenterNode = _octreeObject.get_node_and_midtree_parallel(volumeId, isCreateFlag, centerLeafId, &pCenterMidTree);
+					if (pCenterNode == nullptr) continue;
+
+					MiddleNodeNeighbors& middleNodeNeighbor = _octreeObject.get_MiddleNodeNeighbors_of_middleNode(pCenterMidTree);
+
+					typename Leaf<T>::LeafNode* neighbor3NodePtr[3][3][3] = { nullptr };
+					MiddleTree::middleTreeNode* neighbor3MiddleNodePtr[3][3][3] = { nullptr };
+					_octreeObject.get_neighbors3_of_currentNode_by_octreeMiddleNodesNeighbors(middleNodeNeighbor, volumeId, neighbor3NodePtr, neighbor3MiddleNodePtr);
+
+					for (int i = 0; i < 3; ++i)
+					for (int j = 0; j < 3; ++j)
+					for (int k = 0; k < 3; ++k)
+					{
+						T* nodeTemp = neighbor3NodePtr[i][j][k] == nullptr ? nullptr : &(neighbor3NodePtr[i][j][k]->leafData);
+						if (nodeTemp != nullptr)
+						{
+							int vId = i + j * 3 + k * 9;
+							const Eigen::Vector3f& pointToVolumeMiddle = centerPosToPointPos + _ShiftLT[vId];
+							float TSDF = pointToVolumeMiddle.dot(globalNormalDirect);
+							
+							nodeTemp->run(TSDF, reliability, true);
+							
+							auto newNormalTemp = normalTemp;
+							newNormalTemp.normalize();
+							nodeTemp->color_run(frame->get_vColor(pointId), w * fabs(normalTemp(2)), 1, newNormalTemp(2));
+							
+							nodeTemp->set_isupdata(1);
+							if (neighbor3MiddleNodePtr[i][j][k]->set_update())
+							{
+								changeIdTbb.push_back(neighbor3MiddleNodePtr[i][j][k]);
+							}
+						}
+					}
+				}
+			},
+			tbb::auto_partitioner()
+		);
+	});
+
+	return validFrameCount;
+}

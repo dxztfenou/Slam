@@ -744,11 +744,18 @@ RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>&
 	///<获取模型阶段
 	///<融合所有的帧，更新后场。
 
-	// Luo: Todo
-	//if (_volumeBehind->_pFusion->parallel_fusion_all_frame_run_with_texture(pointImageSet, rt, colorImageSet, _volumeBehind->_changeMTreeNodeIdTbb, codeNum, 2) != RetVal_OK)
-	//{
-	//	return RetVal_ILLEGAL_INPUT;
-	//}
+	// 使用批量融合函数（高效版本）
+	LogInfo("fusion_frames_in_behind_volume: Batch fusing {} frames into behind volume...", pointImagesSize);
+	tbb::concurrent_vector<MiddleTree::middleTreeNode*> changeIdTbb;
+	int fusedFrameCount = _volumeBehind->_pFusion->fusion_all_frames_parallel_teeth(
+		pointImageSet, rt, changeIdTbb, colorImageSet);
+	LogInfo("fusion_frames_in_behind_volume: Successfully fused {} / {} frames", fusedFrameCount, pointImagesSize);
+
+	if (fusedFrameCount == 0 && pointImagesSize > 0)
+	{
+		LogWarn("fusion_frames_in_behind_volume: No frames were fused! Check input data.");
+		return RetVal_ILLEGAL_INPUT;
+	}
 
 	_theLastFrame = *pointImageSet.back();
 	return RetVal_OK;
@@ -756,19 +763,32 @@ RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>&
 
 RetVal TeethSLAM::ini_volume_and_fusion_all_frame(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt, const int codeNum, int& timeCost, std::vector<unsigned char*>* colorImageSet)
 {
+	auto startTime = std::chrono::steady_clock::now();
+	
 	//设置后场的核数
 	_volumeBehind->reset_code_Num(codeNum);
-	///<在这个函数操作的时候已经默认后台场在场切换过程中被清理干净
+	
+	// Explicitly reset the behind volume before re-fusing all frames
+	// This ensures we start with a clean TSDF field
+	LogInfo("ini_volume_and_fusion_all_frame: Resetting behind volume before fusion...");
+	_volumeBehind->reset();
+	
+	///< 在这个函数操作的时候已经默认后台场在场切换过程中被清理干净
 	RetVal ret = fusion_frames_in_behind_volume(pointImageSet, rt, colorImageSet, codeNum);
 	if (ret != RetVal_OK) {
 		return ret;
 	}
 
-	///<先获取一部分的网格，免得所有的网格获取都在暂停时进行。影响使用体验
+	///< 先获取一部分的网格，免得所有的网格获取都在暂停时进行。影响使用体验
 	//这里实现一下抽网格代码块
 
 	//恢复后场并行核数
 	_volumeBehind->reset_code_Num(_codeNumSet);
+	
+	auto endTime = std::chrono::steady_clock::now();
+	timeCost = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count());
+	LogInfo("ini_volume_and_fusion_all_frame: Completed in {} ms", timeCost);
+	
 	return RetVal_OK;
 }
 
@@ -2929,28 +2949,47 @@ bool TeethSLAM::global_optimization()
 			
 			_forceOptimizationCallback(prom);
 
-			// Synchronous wait with timeout
-		// Wait for timeout seconds. If timeout, we still proceed to get data (best effort),
-		// but we log a warning.
-		int timeout = 20000;  
-		std::future_status status = fut.wait_for(std::chrono::milliseconds(timeout));
-		if (status == std::future_status::timeout) {
-			LogWarn("TeethSLAM::global_optimization waiting timed out ({}ms)!", timeout);
-		}
-		else {
-			LogInfo("TeethSLAM::global_optimization finished successfully.");
-		}
-	}
+			// Synchronous wait with timeout - improved to poll and check regularly
+			int timeout_ms = 180000;  
+			int poll_interval_ms = 1000;
+			int waited_ms = 0;
+			int fresh_ms = 5000;
+			bool success = false;
 
-	// Monitor both Front and Behind volumes for debugging
-	int frontCloudNum = _volumeFront ? _volumeFront->_cloudparashow->get_vaild_cloudnum() : -1;
-	int behindCloudNum = _volumeBehind ? _volumeBehind->_cloudparashow->get_vaild_cloudnum() : -1;
-	LogInfo("global_optimization: _volumeFront cloudNum={}, _volumeBehind cloudNum={}", frontCloudNum, behindCloudNum);
+			while (waited_ms < timeout_ms) {
+				if (fut.wait_for(std::chrono::milliseconds(poll_interval_ms)) == std::future_status::ready) {
+					success = true;
+					break;
+				}
+				waited_ms += poll_interval_ms;
+				if (waited_ms % fresh_ms == 0) {
+					LogInfo("TeethSLAM::global_optimization: still waiting... ({}ms elapsed)", waited_ms);
+				}
+			}
 
-	auto points = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
-	auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
-	LogInfo("global_optimization: points.size()={}, normals.size()={}", points.size(), normals.size());
-	if (_globalOptimizationPointCloudCallback) _globalOptimizationPointCloudCallback(points, normals);
+			if (!success) {
+				LogWarn("TeethSLAM::global_optimization waiting timed out ({}ms)! Proceeding to extract current cloud.", timeout_ms);
+			}
+			else {
+				LogInfo("TeethSLAM::global_optimization finished successfully.");
+			}
+		}
+
+		// Get only valid points (truncate pre-allocated buffer to actual valid count)
+		int frontCloudNum = _volumeFront ? _volumeFront->_cloudparashow->get_vaild_cloudnum() : -1;
+		const auto& allPoints = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+		const auto& allNormals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+		int validCount = frontCloudNum > 0 ? frontCloudNum : 0;
+		
+		// Truncate to valid data only (avoid passing 200000 pre-allocated slots with invalid zeros)
+		std::vector<Eigen::Vector3f> points(allPoints.begin(), allPoints.begin() + std::min(validCount, (int)allPoints.size()));
+		std::vector<Eigen::Vector3f> normals(allNormals.begin(), allNormals.begin() + std::min(validCount, (int)allNormals.size()));
+		
+		if (_globalOptimizationPointCloudCallback) {
+			LogInfo("global_optimization: callback triggered with {} valid points and {} valid normals."
+				, points.size(), normals.size());
+			_globalOptimizationPointCloudCallback(points, normals);
+		}
 		return true;
 	}
 
@@ -2967,8 +3006,14 @@ bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, b
 		}
 		else
 		{
-			std::get<0>(outData) = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
-			std::get<2>(outData) = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+			// Get only valid points (truncate pre-allocated buffer to actual valid count)
+			const auto& allPoints = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+			const auto& allNormals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+			int validCount = _volumeFront->_cloudparashow->get_vaild_cloudnum();
+			validCount = std::max(0, std::min(validCount, (int)allPoints.size()));
+			
+			std::get<0>(outData) = std::vector<Eigen::Vector3f>(allPoints.begin(), allPoints.begin() + validCount);
+			std::get<2>(outData) = std::vector<Eigen::Vector3f>(allNormals.begin(), allNormals.begin() + std::min(validCount, (int)allNormals.size()));
 		}
 	}
 	else
@@ -2979,8 +3024,14 @@ bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, b
 		}
 		else
 		{
-			std::get<0>(outData) = _volumeBehind->_cloudparashow->get_cloud().get_vCoords();
-			std::get<2>(outData) = _volumeBehind->_cloudparashow->get_cloud().get_vNrvs();
+			// Get only valid points (truncate pre-allocated buffer to actual valid count)
+			const auto& allPoints = _volumeBehind->_cloudparashow->get_cloud().get_vCoords();
+			const auto& allNormals = _volumeBehind->_cloudparashow->get_cloud().get_vNrvs();
+			int validCount = _volumeBehind->_cloudparashow->get_vaild_cloudnum();
+			validCount = std::max(0, std::min(validCount, (int)allPoints.size()));
+			
+			std::get<0>(outData) = std::vector<Eigen::Vector3f>(allPoints.begin(), allPoints.begin() + validCount);
+			std::get<2>(outData) = std::vector<Eigen::Vector3f>(allNormals.begin(), allNormals.begin() + std::min(validCount, (int)allNormals.size()));
 		}
 	}
 	return true;

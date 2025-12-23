@@ -158,7 +158,7 @@ bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidM
 		}
 
 		_realTimeReg->add_frame(&rangeImg, id);
-		LogInfo("RealtimeRegistWorker::add_frame: id={}, vCoords.size()={}", id, rangeImg.get_vCoords().size());
+		LogDebug("RealtimeRegistWorker::add_frame: id={}, vCoords.size()={}", id, rangeImg.get_vCoords().size());
 		return true;
 	}
 	catch (...) {
