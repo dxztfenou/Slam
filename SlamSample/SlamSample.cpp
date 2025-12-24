@@ -310,6 +310,98 @@ void SaveGlobalOptimizationMeshCallback(std::vector<Eigen::Vector3f>& points, st
 	LogInfo("[GlobalOptCallback] Saved point cloud to: {}", outputPath);
 }
 
+bool ExportPlyFile(const MeshData& mesh, std::string fileName)
+{
+	const auto& vertices = std::get<0>(mesh);
+	const auto& colors = std::get<1>(mesh);
+	const auto& normals = std::get<2>(mesh);
+	const auto& faces = std::get<3>(mesh);
+
+	if (vertices.empty()) {
+		LogError("ExportPlyFile {} Error: No vertices to export.", fileName);
+		return false;
+	}
+
+	bool hasColors = (!colors.empty() && colors.size() == vertices.size());
+	bool hasNormals = (!normals.empty() && normals.size() == vertices.size());
+
+	std::ofstream file(fileName, std::ios::binary);
+	if (!file.is_open()) {
+		LogError("Error: Cannot open file {} ", fileName);
+		return false;
+	}
+
+	try {
+		// 写入PLY文件头
+		file << "ply\n";
+		file << "format binary_little_endian 1.0\n";
+		file << "comment Exported mesh\n";
+
+		file << "element vertex " << vertices.size() << "\n";
+		file << "property float x\n";
+		file << "property float y\n";
+		file << "property float z\n";
+
+		if (hasNormals) {
+			file << "property float nx\n";
+			file << "property float ny\n";
+			file << "property float nz\n";
+		}
+
+		if (hasColors) {
+			file << "property uchar red\n";
+			file << "property uchar green\n";
+			file << "property uchar blue\n";
+		}
+
+		if (!faces.empty()) {
+			file << "element face " << faces.size() << "\n";
+			file << "property list uchar int vertex_indices\n";
+		}
+
+		file << "end_header\n";
+
+		// 写入二进制顶点数据
+		for (size_t i = 0; i < vertices.size(); ++i) {
+			const auto& vertex = vertices[i];
+			file.write(reinterpret_cast<const char*>(vertex.data()), 3 * sizeof(float));
+
+			if (hasNormals) {
+				const auto& normal = normals[i];
+				file.write(reinterpret_cast<const char*>(normal.data()), 3 * sizeof(float));
+			}
+
+			if (hasColors) {
+				const auto& color = colors[i];
+				unsigned char r = static_cast<unsigned char>(std::clamp(color.x(), 0.0f, 1.0f) * 255);
+				unsigned char g = static_cast<unsigned char>(std::clamp(color.y(), 0.0f, 1.0f) * 255);
+				unsigned char b = static_cast<unsigned char>(std::clamp(color.z(), 0.0f, 1.0f) * 255);
+				file.write(reinterpret_cast<const char*>(&r), sizeof(unsigned char));
+				file.write(reinterpret_cast<const char*>(&g), sizeof(unsigned char));
+				file.write(reinterpret_cast<const char*>(&b), sizeof(unsigned char));
+			}
+		}
+
+		// 写入二进制面片数据
+		for (const auto& face : faces) {
+			unsigned char vertexCount = 3;
+			file.write(reinterpret_cast<const char*>(&vertexCount), sizeof(unsigned char));
+			file.write(reinterpret_cast<const char*>(face.data()), 3 * sizeof(int));
+		}
+
+		file.close();
+		LogInfo("Successfully exported binary PLY file: {} ", fileName);
+		return true;
+
+	}
+	catch (const std::exception& e) {
+		LogError("Error writing binary PLY file {} ", fileName);
+		file.close();
+		return false;
+	}
+	return true;
+}
+
 int main(int argc, char* argv[])
 {
 #ifdef _GTEST //如果定义了_GTEST宏，则执行测试
@@ -414,6 +506,11 @@ int main(int argc, char* argv[])
 			LogDebug("Fed frame id={}", id);
 		}
 	}
+
+    //保存前台场点云数据
+	mastercontrol::MeshData frontMeshData;
+	slam.GetFusionData(frontMeshData, true, true);
+	ExportPlyFile(frontMeshData,"Front.ply");
 
 	// 4. 手动强行触发全局优化
 	

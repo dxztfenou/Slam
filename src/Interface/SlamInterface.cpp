@@ -360,6 +360,7 @@ void SlamInterface::SetGlobalOptimizationPointCloudCallback(mastercontrol::Globa
 
 /*---------------------------------------
  * 主动读取前台场或者后台场SLAM数据
+ * outData:输出的数据  isMesh:网格或点云  isFront:前台场或者后台场
  ---------------------------------------*/
 bool SlamInterface::GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront)
 {
