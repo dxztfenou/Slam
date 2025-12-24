@@ -265,6 +265,8 @@ set(SOURCE_FILES
     src/Registration/Abstraction/Groupers/ExtremeNumGrouper.h
     src/Registration/Abstraction/Groupers/FixedGrouper.cpp
     src/Registration/Abstraction/Groupers/FixedGrouper.h
+    src/Registration/Abstraction/Groupers/TeethScanGrouper.cpp
+    src/Registration/Abstraction/Groupers/TeethScanGrouper.h
     src/Registration/Abstraction/Groupers/InGroupRegistration.cpp
     src/Registration/Abstraction/Groupers/InGroupRegistration.h
     src/Registration/Abstraction/InterFaces/ErrorType.h
@@ -284,12 +286,16 @@ set(SOURCE_FILES
     src/Registration/Abstraction/RunningPairs/DefaultRunningPairs.h
     src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.cpp
     src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.h
+    src/Registration/Abstraction/RunningPairs/OnePerGroupPair.cpp
+    src/Registration/Abstraction/RunningPairs/OnePerGroupPair.h
     src/Registration/Abstraction/Solvers/SparseSolver.cpp
     src/Registration/Abstraction/Solvers/SparseSolver.h
     # Registration/ContinuousReg
     src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
     src/Registration/ContinuousReg/ContinuousRegistration.cpp
     src/Registration/ContinuousReg/ContinuousRegistration.h
+    src/Registration/ContinuousReg/TeethScanOpt.cpp
+    src/Registration/ContinuousReg/TeethScanOpt.h
     src/Registration/ContinuousReg/Imp/CommonStructure.cpp
     src/Registration/ContinuousReg/Imp/CommonStructure.h
     src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp

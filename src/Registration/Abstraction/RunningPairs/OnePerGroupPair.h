@@ -1,15 +1,13 @@
-#ifndef SN3D_ALGORITHM_SN3D_ONE_PER_GROUP_PAIR_H
-#define SN3D_ALGORITHM_SN3D_ONE_PER_GROUP_PAIR_H
+#ifndef ALGORITHM_ONE_PER_GROUP_PAIR_H
+#define ALGORITHM_ONE_PER_GROUP_PAIR_H
 
 #include "../InterFaces/IRunningPairs.h"
 #include "../RegistrationObject.h"
 
-namespace Sn3DAlgorithm
-{
 	class IGrouper;
 
 	// 每次重新计算所有帧对，每一帧与特定组只会有一个运行帧对（特定组中最解决该帧的帧）。
-	class SN3D_REGISTRATION_CLASS OnePerGroupPair : public RegistrationObject, public IRunningPairs
+	class OnePerGroupPair : public RegistrationObject, public IRunningPairs
 	{
 	public:
 		struct Option
@@ -29,17 +27,15 @@ namespace Sn3DAlgorithm
 		bool update(IFinder* finder, IGrouper* grouper) override;
 
 	private:
-		void get_range_image_pairs(const sn_vector<int>& group1, const sn_vector<int>& group2, sn_vector<std::pair<int, int>>& pairs);
+		void get_range_image_pairs(const std::vector<int>& group1, const std::vector<int>& group2, std::vector<std::pair<int, int>>& pairs);
 
 	protected:
 		Option opt;
-		std::shared_ptr<sn_vector<PairInfo>> m_pairs;	//< 与 m_default 共享这个主要数据成员
+		std::shared_ptr<std::vector<PairInfo>> m_pairs;	//< 与 m_default 共享这个主要数据成员
 		IRunningPairs* m_default = 0;
 		IFinder* m_finder = 0;
 		IGrouper* m_grouper = 0;
-		sn_vector <sn_vector<int>> m_neighbors;
+		std::vector <std::vector<int>> m_neighbors;
 	};
-	
-}// namespace Sn3DAlgorithm
 
-#endif // SN3D_ALGORITHM_SN3D_ONE_PER_GROUP_PAIR_H
+#endif 

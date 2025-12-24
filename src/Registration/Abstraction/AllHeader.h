@@ -7,6 +7,7 @@
 
 #include "RunningPairs/DynamicAppendPairs.h"
 #include "RunningPairs/DefaultRunningPairs.h"
+#include "RunningPairs/OnePerGroupPair.h"
 
 #include "Solvers/SparseSolver.h"
 

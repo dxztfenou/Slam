@@ -6,18 +6,12 @@
 #include "../InterFaces/IFinder.h"
 
 using namespace std;
-using Eigen::Vector3;
-using Eigen::Vector3f;
-using Eigen::Vector2;
-using Eigen::Vector3d;
-
-namespace Sn3DAlgorithm
-{
+using namespace Eigen;
 
 	OnePerGroupPair::OnePerGroupPair(IFinder* finder, IGrouper* grouper, Option opt, RegistrationObject* parent)
 		:RegistrationObject(parent), opt(opt), m_finder(finder), m_grouper(grouper)
 	{
-		m_pairs = std::make_shared<sn_vector<PairInfo>>();
+		m_pairs = std::make_shared<std::vector<PairInfo>>();
 		m_default = new DefaultRunningPairs(m_pairs, this);
 		OnePerGroupPair::update(finder, grouper);
 		log(to_string(m_pairs->size()) + " pairs initially.");
@@ -53,7 +47,7 @@ namespace Sn3DAlgorithm
 		m_default->reset();
 		m_pairs->clear();
 		auto& gInfo = grouper->group_info();
-		sn_vector<pair<int, int>> pairs;
+		std::vector<pair<int, int>> pairs;
 		PairInfo infoBuf;
 		auto types = finder->support_types();
 		for (auto& t : types)
@@ -85,12 +79,12 @@ namespace Sn3DAlgorithm
 		}
 	}Item;
 
-	void OnePerGroupPair::get_range_image_pairs(const sn_vector<int>& group1,
-		const sn_vector<int>& group2, sn_vector<pair<int, int>>& pairs)
+	void OnePerGroupPair::get_range_image_pairs(const std::vector<int>& group1,
+		const std::vector<int>& group2, std::vector<pair<int, int>>& pairs)
 	{
 
 		//计算全局重心
-		sn_vector<Vector3d> center1(group1.size()), center2(group2.size());
+		std::vector<Vector3d> center1(group1.size()), center2(group2.size());
 		for (int i = 0; i < group1.size(); ++i)
 		{
 			auto frameId = group1[i];
@@ -103,7 +97,7 @@ namespace Sn3DAlgorithm
 		}
 
 		//填充items
-		sn_vector<Item> items;
+		std::vector<Item> items;
 		items.reserve(group1.size() * group2.size());
 		for (int i1 = 0; i1 < group1.size(); ++i1)
 		{
@@ -117,7 +111,7 @@ namespace Sn3DAlgorithm
 
 		//获得pairs
 		pairs.clear();
-		sn_vector<bool> used1(group1.size(), false), used2(group2.size(), false);
+		std::vector<bool> used1(group1.size(), false), used2(group2.size(), false);
 		for (int i = 0; i < items.size(); ++i)
 		{
 			if (used1[items[i].id1]) continue;
@@ -127,5 +121,3 @@ namespace Sn3DAlgorithm
 			used2[items[i].id2] = true;
 		}
 	}
-
-} // namespace Sn3DAlgorithm
