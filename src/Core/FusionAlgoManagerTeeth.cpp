@@ -535,11 +535,31 @@ void FusionAlgoManagerTeeth::set_global_optimization_pointcloud_call_back(master
 
 bool  FusionAlgoManagerTeeth::global_optimization()
 {
-    if (_pFusionTrack)
+    if (!_pFusionTrack) return false;
+
+    if (_useTeethScanOptDirectImpl)
     {
+        // [Thread Safety] Pause tracking thread before running DirectImpl optimization
+        // This prevents race conditions on _rangeImgs and IcpBaseOnCam usage
+        LogInfo("FusionAlgoManagerTeeth: Pausing tracking for Global Optimization...");
+        fusion_pause();
+        
+        // Wait for threads to actually settle
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+
+        // Execute optimization in main thread
+        bool ret = fusion_global_optimization(_pFusionTrack);
+
+        // Resume tracking
+        LogInfo("FusionAlgoManagerTeeth: Resuming tracking after Global Optimization.");
+        fusion_start();
+        return ret;
+    }
+    else
+    {
+        // Old mode uses worker callback mechanism, so we don't pause explicitly
         return fusion_global_optimization(_pFusionTrack);
     }
-    return false;
 }
 
 bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront)
@@ -553,6 +573,7 @@ bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, b
 
 void FusionAlgoManagerTeeth::set_optimization_mode(bool useTeethScanOptDirectImpl)
 {
+	_useTeethScanOptDirectImpl = useTeethScanOptDirectImpl;
 	if (_pFusionTrack) {
 		static_cast<TeethSLAM*>(_pFusionTrack)->set_optimization_mode(useTeethScanOptDirectImpl);
 	}

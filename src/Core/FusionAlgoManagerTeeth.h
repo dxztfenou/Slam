@@ -129,4 +129,5 @@ private:
 	bool _isIni;
 	pfusiontrack _pFusionTrack;//扫描跟踪融合句柄
 	std::mutex _mtxForReq;//外部请求改变状态的接口锁
+	bool _useTeethScanOptDirectImpl = false; // Track current optimization mode
 };
