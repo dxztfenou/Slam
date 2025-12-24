@@ -154,6 +154,9 @@ bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidM
 		if (fusionFrame) {
 			PointImage_convert_to_RangeImage(*fusionFrame, rangeImg);
 			// Ensure the converted RangeImage has the correct RT
+			auto trans = toGlobalRt.get_translation();
+			LogInfo("RealtimeRegistWorker::add_frame - Assigning RT to RangeImage, id={}, Translation: [{:.3f}, {:.3f}, {:.3f}]",
+				id, trans.x(), trans.y(), trans.z());
 			rangeImg.set_rigidMatrix(toGlobalRt);
 		}
 

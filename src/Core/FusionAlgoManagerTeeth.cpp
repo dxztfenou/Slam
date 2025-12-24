@@ -407,6 +407,12 @@ void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix r
 {
 	RangeImage* rangeImg = new RangeImage;
 	PointImage_convert_to_RangeImage(*pImg, *rangeImg);
+	
+	// Log RT assignment
+	auto trans = rt.get_translation();
+	LogInfo("FusionAlgoManagerTeeth::record_track_result - Assigning RT to RangeImage, Translation: [{:.3f}, {:.3f}, {:.3f}], Total frames: {}",
+		trans.x(), trans.y(), trans.z(), _rangeImgs.size() + 1);
+	
 	rangeImg->set_rigidMatrix(rt);
 	_rangeImgs.push_back(rangeImg);
 }
