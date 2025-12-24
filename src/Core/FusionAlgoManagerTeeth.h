@@ -77,6 +77,11 @@ public:
 
     bool  global_optimization();
 
+	// Global optimization configuration (TeethScanOptDirectImpl)
+	void set_optimization_mode(bool useTeethScanOptDirectImpl);
+	void configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
+		double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum);
+
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
 
 private:

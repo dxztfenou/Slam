@@ -156,6 +156,29 @@ bool SlamInterface::GlobalOptimization()
 }
 
 /*---------------------------------------
+ * 设置全局优化模式
+ * @param useTeethScanOptDirectImpl: true=使用新方法, false=原方法
+ ---------------------------------------*/
+void SlamInterface::SetOptimizationMode(bool useTeethScanOptDirectImpl)
+{
+    if (_fusionMgr) {
+        _fusionMgr->set_optimization_mode(useTeethScanOptDirectImpl);
+    }
+}
+
+/*---------------------------------------
+ * 配置 TeethScanOptDirectImpl 参数
+ ---------------------------------------*/
+void SlamInterface::ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
+    double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum)
+{
+    if (_fusionMgr) {
+        _fusionMgr->configure_teeth_scan_opt_direct_impl(simpleRate, maxDistance, centerDiffThr, 
+            adjMeanDisThr, deleteThr, accurateMode, leastNum);
+    }
+}
+
+/*---------------------------------------
  * 单独设置相机参数
  ---------------------------------------*/
 void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {

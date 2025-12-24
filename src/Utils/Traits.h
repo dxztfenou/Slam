@@ -23,6 +23,14 @@
 #include <string>
 #include <type_traits>
 
+// 避免 Windows 等平台头文件定义的 min/max 宏污染 std::min/std::max
+#ifdef min
+#undef min
+#endif
+#ifdef max
+#undef max
+#endif
+
 // ============================================================================
 // 异常规范宏
 // ============================================================================
@@ -45,7 +53,11 @@ using CallbackProcFun = std::function<int(int)>;
 // 数学常量和工具函数
 // ========================================================================
 inline constexpr double PI = 3.14159265358979323846;
+
 /// 获得最小值
+#ifdef Ad_min
+#undef Ad_min
+#endif
 template <typename T>
 [[nodiscard]] constexpr T Ad_min(const T& a, const T& b) noexcept
 {
@@ -53,6 +65,9 @@ template <typename T>
 }
 
 /// 获得最大值
+#ifdef Ad_max
+#undef Ad_max
+#endif
 template <typename T>
 [[nodiscard]] constexpr T Ad_max(const T& a, const T& b) noexcept
 {

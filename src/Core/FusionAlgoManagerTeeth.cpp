@@ -6,6 +6,7 @@
 #include <vector>
 #include <set>
 #include <future>
+#include "TeethSlam.h" // Required for casting _pFusionTrack and calling methods
 
 FusionAlgoManagerTeeth::FusionAlgoManagerTeeth()
 {
@@ -58,6 +59,12 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 
 	//创建算法库句柄
 	_pFusionTrack = fusion_and_track_ini_teeth(_commonParam, _trackParam, _fusionParam);
+
+	if (_pFusionTrack) {
+		// Set self as fusion manager reference in TeethSLAM
+		// This is critical for TeethScanOptDirectImpl to access historical frames
+		static_cast<TeethSLAM*>(_pFusionTrack)->set_fusion_manager(this);
+	}
 
 	//设置算法回调
 	set_fusion_success_call_back_teeth(_pFusionTrack,
@@ -542,4 +549,20 @@ bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, b
 		return get_volume_fusion_data(_pFusionTrack, outData, isMesh, isFront);
 	}
 	return false;
+}
+
+void FusionAlgoManagerTeeth::set_optimization_mode(bool useTeethScanOptDirectImpl)
+{
+	if (_pFusionTrack) {
+		static_cast<TeethSLAM*>(_pFusionTrack)->set_optimization_mode(useTeethScanOptDirectImpl);
+	}
+}
+
+void FusionAlgoManagerTeeth::configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
+	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum)
+{
+	if (_pFusionTrack) {
+		static_cast<TeethSLAM*>(_pFusionTrack)->configure_teeth_scan_opt_direct_impl(
+			simpleRate, maxDistance, centerDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum);
+	}
 }

@@ -32,6 +32,13 @@
 #include <chrono>
 #include <memory>
 
+// Forward declarations
+class TeethScanOpt;  // Actual class from TeethScanOpt.h
+class FusionAlgoManagerTeeth;
+
+// Type alias for clarity
+using TeethScanOptDirectImpl = TeethScanOpt;
+
 //#define PART
 
 class TeethSLAM
@@ -259,6 +266,12 @@ public:
     //触发全局优化
     bool global_optimization();
 
+	// 全局优化配置
+	void set_optimization_mode(bool useTeethScanOptDirectImpl);  ///< Switch between TeethScanOptDirectImpl and ContinuousRegistration
+	void configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr, 
+								  double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum);
+	void set_fusion_manager(FusionAlgoManagerTeeth* mgr);  ///< Set reference to fusion manager for accessing historical frames
+
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
 
 protected:
@@ -384,6 +397,11 @@ protected:
 	mastercontrol::MCChunkColorMeshCallBack  _chunkColorMeshCallBack = nullptr;
 	mastercontrol::GlobalOptimizationPointCloudCallbackPtr _globalOptimizationPointCloudCallback = nullptr;
 	std::function<void(std::shared_ptr<std::promise<void>>)> _forceOptimizationCallback = nullptr;
+
+	// TeethScanOptDirectImpl integration
+	TeethScanOptDirectImpl* _teethScanOptDirectImpl;  ///< Global optimization using TeethScanOptDirectImpl
+	bool _useTeethScanOptDirectImpl;  ///< Flag: true = use TeethScanOptDirectImpl, false = use ContinuousRegistration
+	FusionAlgoManagerTeeth* _fusionMgr;  ///< Reference to fusion manager for accessing historical frames
 
 	CameraInParam _cameraInParam;//采集数据相机内参
 	Eigen::Vector2i _fusionImageSize;//相机分辨率

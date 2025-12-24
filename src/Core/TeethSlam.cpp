@@ -3,6 +3,8 @@
 #include "ReLOC.h"
 #include "Log.h"
 #include <cmath>
+#include "Registration/ContinuousReg/TeethScanOpt.h"  // Using as TeethScanOptDirectImpl
+#include "FusionAlgoManagerTeeth.h"  // For accessing historical frames
 
 #define Fusion_Track_Parallel 1
 
@@ -55,6 +57,10 @@ TeethSLAM::~TeethSLAM()
 	if (_pFusionOneFrame != NULL)
 	{
 		delete _pFusionOneFrame; _pFusionOneFrame = NULL;
+	}
+	if (_teethScanOptDirectImpl != NULL)
+	{
+		delete _teethScanOptDirectImpl; _teethScanOptDirectImpl = NULL;
 	}
 }
 
@@ -197,6 +203,20 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	_printfFrameWithTrackSuccess = 0;
 	_printfFrameWithfeatureAlignSuccess = 0;
 	_printfFrameWithFeatureFaild = 0;
+
+	// Initialize TeethScanOptDirectImpl
+	_teethScanOptDirectImpl = new TeethScanOpt();  // Using base class
+	_useTeethScanOptDirectImpl = false;  // Default to ContinuousRegistration for backward compatibility
+	_fusionMgr = nullptr;  // Will be set via set_fusion_manager()
+
+	// Set default parameters for TeethScanOptDirectImpl (can be overridden via configure_teeth_scan_opt_direct_impl)
+	_teethScanOptDirectImpl->set_simpleRate(5);
+	_teethScanOptDirectImpl->set_maxDistance(5.0);
+	_teethScanOptDirectImpl->set_center_diff_thr(90.0);
+	_teethScanOptDirectImpl->set_adj_mean_dis_thr(0.5);
+	_teethScanOptDirectImpl->set_delete_thr(10.0);
+	_teethScanOptDirectImpl->set_mode(true);  // accurate mode
+	_teethScanOptDirectImpl->set_leastNum(10);
 }
 
 void TeethSLAM::reset_fusion_and_track_param(const TrackParameter& trackPar, const FusionParameter& fusionPar)
@@ -2923,6 +2943,32 @@ int TeethSLAM::get_ReLOC_threshold(int mode)
 	return ReLOC_threshold;
 }
 
+void TeethSLAM::set_optimization_mode(bool useTeethScanOptDirectImpl)
+{
+	_useTeethScanOptDirectImpl = useTeethScanOptDirectImpl;
+	LogInfo("Global optimization mode set to: {}", useTeethScanOptDirectImpl ? "TeethScanOptDirectImpl" : "ContinuousRegistration");
+}
+
+void TeethSLAM::configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
+	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum)
+{
+	if (_teethScanOptDirectImpl) {
+		_teethScanOptDirectImpl->set_simpleRate(simpleRate);
+		_teethScanOptDirectImpl->set_maxDistance(maxDistance);
+		_teethScanOptDirectImpl->set_center_diff_thr(centerDiffThr);
+		_teethScanOptDirectImpl->set_adj_mean_dis_thr(adjMeanDisThr);
+		_teethScanOptDirectImpl->set_delete_thr(deleteThr);
+		_teethScanOptDirectImpl->set_mode(accurateMode);
+		_teethScanOptDirectImpl->set_leastNum(leastNum);
+		LogInfo("TeethScanOptDirectImpl configured with simpleRate={}, maxDistance={}", simpleRate, maxDistance);
+	}
+}
+
+void TeethSLAM::set_fusion_manager(FusionAlgoManagerTeeth* mgr)
+{
+	_fusionMgr = mgr;
+}
+
 void TeethSLAM::register_global_optimization_pointcloud_callback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)
 {
 	_globalOptimizationPointCloudCallback = cb;
@@ -2940,60 +2986,127 @@ void TeethSLAM::get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vecto
 
 bool TeethSLAM::global_optimization()
 {
-	if (_bufferForFusion)
-	{
-		// Trigger the actual optimization logic
-		if (_forceOptimizationCallback) {
-			auto prom = std::make_shared<std::promise<void>>();
-			auto fut = prom->get_future();
-			
-			_forceOptimizationCallback(prom);
-
-			// Synchronous wait with timeout - improved to poll and check regularly
-			int timeout_ms = 180000;  
-			int poll_interval_ms = 1000;
-			int waited_ms = 0;
-			int fresh_ms = 5000;
-			bool success = false;
-
-			while (waited_ms < timeout_ms) {
-				if (fut.wait_for(std::chrono::milliseconds(poll_interval_ms)) == std::future_status::ready) {
-					success = true;
-					break;
-				}
-				waited_ms += poll_interval_ms;
-				if (waited_ms % fresh_ms == 0) {
-					LogInfo("TeethSLAM::global_optimization: still waiting... ({}ms elapsed)", waited_ms);
-				}
-			}
-
-			if (!success) {
-				LogWarn("TeethSLAM::global_optimization waiting timed out ({}ms)! Proceeding to extract current cloud.", timeout_ms);
-			}
-			else {
-				LogInfo("TeethSLAM::global_optimization finished successfully.");
-			}
+	// Branch based on optimization mode flag
+	if (_useTeethScanOptDirectImpl) {
+		// === TeethScanOptDirectImpl Path ===
+		LogInfo("Using TeethScanOptDirectImpl for global optimization");
+		
+		if (!_teethScanOptDirectImpl) {
+			LogError("TeethScanOptDirectImpl not initialized!");
+			return false;
 		}
 
-		// Get only valid points (truncate pre-allocated buffer to actual valid count)
-		int frontCloudNum = _volumeFront ? _volumeFront->_cloudparashow->get_vaild_cloudnum() : -1;
+		// Step 1: Retrieve historical frames from FusionAlgoManagerTeeth
+		std::vector<RangeImage*> historicalFrames;
+		if (_fusionMgr) {
+			_fusionMgr->get_record_track_result(historicalFrames);
+		}
+
+		if (historicalFrames.empty()) {
+			LogWarn("No historical frames available for global optimization.");
+			return false;
+		}
+
+		// Convert to const pointers as required by TeethScanOpt interface
+		std::vector<const RangeImage*> constFrames(historicalFrames.begin(), historicalFrames.end());
+
+		// Step 2: Prepare output containers
+		std::vector<RigidMatrix> deltaRigids;
+		std::vector<bool> isDel;
+
+		// Step 3: Execute optimization
+		LogInfo("Starting global optimization with {} frames using TeethScanOptDirectImpl...", constFrames.size());
+		
+		RetVal ret = _teethScanOptDirectImpl->registration(constFrames, deltaRigids, isDel, nullptr);
+
+		if (ret != RetVal_OK) {
+			LogError("TeethScanOptDirectImpl::registration() failed with error code {}", static_cast<int>(ret));
+			return false;
+		}
+
+		// Step 4: Process results
+		int deletedCount = std::count(isDel.begin(), isDel.end(), true);
+		LogInfo("Global optimization completed: {} frames optimized, {} frames marked for deletion", 
+				deltaRigids.size(), deletedCount);
+
+		// Step 5: Apply deltaRigids to update frame poses
+		// TODO: Implement pose update mechanism (update _volumeFront->_rtRecord or similar)
+
+		// Step 6: Extract point cloud for callback
+		int frontCloudNum = _volumeFront ? _volumeFront->_cloudparashow->get_vaild_cloudnum() : 0;
 		const auto& allPoints = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
 		const auto& allNormals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
 		int validCount = frontCloudNum > 0 ? frontCloudNum : 0;
 		
-		// Truncate to valid data only (avoid passing 200000 pre-allocated slots with invalid zeros)
 		std::vector<Eigen::Vector3f> points(allPoints.begin(), allPoints.begin() + std::min(validCount, (int)allPoints.size()));
 		std::vector<Eigen::Vector3f> normals(allNormals.begin(), allNormals.begin() + std::min(validCount, (int)allNormals.size()));
 		
 		if (_globalOptimizationPointCloudCallback) {
-			LogInfo("global_optimization: callback triggered with {} valid points and {} valid normals."
-				, points.size(), normals.size());
+			LogInfo("global_optimization: callback triggered with {} valid points and {} valid normals.",
+					points.size(), normals.size());
 			_globalOptimizationPointCloudCallback(points, normals);
 		}
+
 		return true;
 	}
+	else {
+		// === ContinuousRegistration Path (Existing Implementation) ===
+		LogInfo("Using ContinuousRegistration for global optimization");
+		
+		if (_bufferForFusion)
+		{
+			// Trigger the actual optimization logic
+			if (_forceOptimizationCallback) {
+				auto prom = std::make_shared<std::promise<void>>();
+				auto fut = prom->get_future();
+				
+				_forceOptimizationCallback(prom);
 
-	return false;
+				// Synchronous wait with timeout
+				int timeout_ms = 30000;  
+				int poll_interval_ms = 1000;
+				int waited_ms = 0;
+				int fresh_ms = 5000;
+				bool success = false;
+
+				while (waited_ms < timeout_ms) {
+					if (fut.wait_for(std::chrono::milliseconds(poll_interval_ms)) == std::future_status::ready) {
+						success = true;
+						break;
+					}
+					waited_ms += poll_interval_ms;
+					if (waited_ms % fresh_ms == 0) {
+						LogInfo("TeethSLAM::global_optimization: still waiting... ({}ms elapsed)", waited_ms);
+					}
+				}
+
+				if (!success) {
+					LogWarn("TeethSLAM::global_optimization waiting timed out ({}ms)! Proceeding to extract current cloud.", timeout_ms);
+				}
+				else {
+					LogInfo("TeethSLAM::global_optimization finished successfully.");
+				}
+			}
+
+			// Get only valid points
+			int frontCloudNum = _volumeFront ? _volumeFront->_cloudparashow->get_vaild_cloudnum() : -1;
+			const auto& allPoints = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
+			const auto& allNormals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
+			int validCount = frontCloudNum > 0 ? frontCloudNum : 0;
+			
+			std::vector<Eigen::Vector3f> points(allPoints.begin(), allPoints.begin() + std::min(validCount, (int)allPoints.size()));
+			std::vector<Eigen::Vector3f> normals(allNormals.begin(), allNormals.begin() + std::min(validCount, (int)allNormals.size()));
+			
+			if (_globalOptimizationPointCloudCallback) {
+				LogInfo("global_optimization: callback triggered with {} valid points and {} valid normals."
+					, points.size(), normals.size());
+				_globalOptimizationPointCloudCallback(points, normals);
+			}
+			return true;
+		}
+
+		return false;
+	}
 }
 
 bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront)

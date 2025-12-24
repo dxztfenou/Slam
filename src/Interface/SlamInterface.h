@@ -80,6 +80,11 @@ public:
     bool Stop();
     bool GlobalOptimization();
 
+    // ===== 全局优化配置 (新方法) =====
+    void SetOptimizationMode(bool useTeethScanOptDirectImpl);
+    void ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
+        double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum);
+
     // ===== 数据输入/输出,相机参数设置 =====
     void SetCameraMatrix(cv::Mat& cameraparam);
     bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id);
