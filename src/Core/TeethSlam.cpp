@@ -1959,6 +1959,13 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	{
 		dataForTrack._globalPos = featureAlignResult;
 		dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
+		
+		// ReLOC成功时，也需要将RT赋值给returnDataFusion
+		ReturnDataFusionTeeth* retFusionData = dynamic_cast<ReturnDataFusionTeeth*>(currentFrameData->get_fusion_return_data());
+		if (retFusionData) {
+			retFusionData->_currentFramRT = featureAlignResult;
+		}
+		
 		printf("ICP check pass, update the refer frame!!!\n");
 	}
 	else
@@ -2428,6 +2435,10 @@ void TeethSLAM::track_and_fusion_thread_function()
 				icpFailTime = 0;
 				_volumeFront->_rtRecord.push_back(rtToGlobal * _rtTwoFrame);
 				regularizationRT(_volumeFront->_rtRecord.back());
+				
+				// 将计算好的全局RT赋值给returnDataFusion，供后续PoseFusionWorker使用
+				retFusionData->_currentFramRT = _volumeFront->_rtRecord.back();
+				
 				get_projectguid_thread(_rtTwoFrame, currentFrameCloud, referFrame, _projectGuid);
 
 				_framePre = currentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
