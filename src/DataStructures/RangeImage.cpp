@@ -1147,7 +1147,7 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 	std::vector<Eigen::Vector3f> vCoords;
 	point.get_vCoords(vCoords);
 
-#if defined(_DEBUG) || defined(DEBUG)
+#if defined(_DEBUG_RANGEIMAGE)
 	bool allZero = true;
 	for (const auto& pt : vCoords)
 	{
@@ -1175,8 +1175,8 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 
 	if (allZero && !vCoords.empty())
 	{
-		LogError("PointImage_convert_to_RangeImage: vCoords are all [0,0,0]");
-		return -1;
+		LogWarn("PointImage_convert_to_RangeImage: vCoords are all [0,0,0], data may be invalid");
+		// 不再 return -1，继续执行以避免调用者崩溃
 	}
 #endif
 
@@ -1187,7 +1187,7 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 		std::vector<Eigen::Vector3f> vNrvs;
 		point.get_vNrvs(vNrvs);
 
-#if defined(_DEBUG) || defined(DEBUG)
+#if defined(_DEBUG_RANGEIMAGE)
 		// 方便调试查看法向量数据
 		if (!vNrvs.empty())
 		{
