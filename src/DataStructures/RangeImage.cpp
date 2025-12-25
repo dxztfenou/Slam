@@ -8,6 +8,10 @@
 #include <sstream>
 #include <limits>
 
+#if defined(_DEBUG) || defined(DEBUG)
+#include <opencv2/core.hpp>
+#endif
+
 /////////////////////////////////////////构造函数和析构函数
 RangeImage::RangeImage()
 	: _width(0), _height(0), _offsetX(0.0f), _offsetY(0.0f)
@@ -1142,12 +1146,64 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 
 	std::vector<Eigen::Vector3f> vCoords;
 	point.get_vCoords(vCoords);
+
+#if defined(_DEBUG) || defined(DEBUG)
+	bool allZero = true;
+	for (const auto& pt : vCoords)
+	{
+		if (std::abs(pt[0]) > 1e-6 || std::abs(pt[1]) > 1e-6 || std::abs(pt[2]) > 1e-6)
+		{
+			allZero = false;
+			break;
+		}
+	}
+
+	// 方便调试查看数据
+	if (!vCoords.empty())
+	{
+		int h = point.get_image_height();
+		int w = point.get_image_width();
+		if (vCoords.size() == static_cast<size_t>(h * w))
+		{
+			cv::Mat debugMat(h, w, CV_32FC3, (void*)vCoords.data());
+		}
+		else
+		{
+			cv::Mat debugMat(static_cast<int>(vCoords.size()), 1, CV_32FC3, (void*)vCoords.data());
+		}
+	}
+
+	if (allZero && !vCoords.empty())
+	{
+		LogError("PointImage_convert_to_RangeImage: vCoords are all [0,0,0]");
+		return -1;
+	}
+#endif
+
 	range.set_vCoords(vCoords);
 
 	if (point.is_enable_vNormal())
 	{
 		std::vector<Eigen::Vector3f> vNrvs;
 		point.get_vNrvs(vNrvs);
+
+#if defined(_DEBUG) || defined(DEBUG)
+		// 方便调试查看法向量数据
+		if (!vNrvs.empty())
+		{
+			int h = point.get_image_height();
+			int w = point.get_image_width();
+			if (vNrvs.size() == static_cast<size_t>(h * w))
+			{
+				cv::Mat debugNrvMat(h, w, CV_32FC3, (void*)vNrvs.data());
+			}
+			else
+			{
+				cv::Mat debugNrvMat(static_cast<int>(vNrvs.size()), 1, CV_32FC3, (void*)vNrvs.data());
+			}
+		}
+#endif
+
 		range.set_vNrvs(vNrvs);
 	}
 
