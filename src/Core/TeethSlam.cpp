@@ -3011,6 +3011,10 @@ bool TeethSLAM::global_optimization()
 		std::vector<RangeImage*> historicalFrames;
 		if (_fusionMgr) {
 			_fusionMgr->get_record_track_result(historicalFrames);
+			LogInfo("TeethSLAM::global_optimization: Retrieved {} frames from FusionAlgoManagerTeeth", historicalFrames.size());
+		} else {
+			LogError("TeethSLAM::global_optimization: _fusionMgr is nullptr!");
+			return false;
 		}
 
 		if (historicalFrames.empty()) {
@@ -3020,6 +3024,17 @@ bool TeethSLAM::global_optimization()
 
 		// Convert to const pointers as required by TeethScanOpt interface
 		std::vector<const RangeImage*> constFrames(historicalFrames.begin(), historicalFrames.end());
+
+		// Log frame poses for debugging
+		LogInfo("TeethSLAM::global_optimization: Frame poses summary:");
+		for (size_t i = 0; i < constFrames.size(); ++i) {
+			if (constFrames[i]) {
+				auto trans = constFrames[i]->get_rigidMatrix().get_translation();
+				LogInfo("  Frame {}: Translation=[{:.3f}, {:.3f}, {:.3f}], ValidPoints={}", 
+					i, trans.x(), trans.y(), trans.z(), 
+					constFrames[i]->get_vn());
+			}
+		}
 
 		// Step 2: Prepare output containers
 		std::vector<RigidMatrix> deltaRigids;

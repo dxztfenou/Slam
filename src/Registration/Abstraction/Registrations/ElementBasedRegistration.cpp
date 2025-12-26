@@ -11,6 +11,7 @@
 #include <commonTool.h>
 #include <RangeData.h>
 #include <Abstraction/Finders/FinderForRangeImage.h>
+#include <Log.h>  // [新增] 用于直接使用 LogInfo
 #ifndef NO_TBB_SORT
 #include <tbb/parallel_sort.h>
 #endif
@@ -847,6 +848,12 @@ using namespace RegistrationTest;
 		auto& groupInfo = m_grouper->group_info();
 		std::vector<int> sToGroup;
 		gen_site_to_group(sToGroup);
+		// [新增] 诊断日志：输出初始状态信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
+		{
+			std::string msg = "ElementBasedRegistration::gen_mat: Starting, innerCounter=" + std::to_string(m_innerCounter) + ", groupInfo.size()=" + std::to_string(groupInfo.size()) + ", silence=" + (_silence ? "true" : "false");
+			log(msg);
+			LogInfo(msg.c_str());
+		}
 		//gen running pairs
 		std::vector<bool> active(sToGroup.size(), false);
 		for (auto& g : groupInfo)
@@ -941,8 +948,13 @@ using namespace RegistrationTest;
 			__s = e;
 			++__sz;
 		}
-		if (m_buffer.runningClass.size() < 2)
+		if (m_buffer.runningClass.size() < 2) {
+			// [新增] 诊断日志：runningClass 大小不足
+			std::string msg = "ElementBasedRegistration::gen_mat: m_buffer.runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + " < 2, returning -1";
+			log(msg);
+			LogInfo(msg.c_str());
 			return -1;
+		}
 		for(int i = 1; i < m_buffer.runningClass.size(); ++i)
 		{
 			int s = m_buffer.runningClass[i - 1];
@@ -980,8 +992,21 @@ using namespace RegistrationTest;
 		std::mutex mtx;
 		bool calFrameCover = false;
 		std::function<bool(int, int, CorrPointErrorType_e&, float&)> filter;
+		// [新增] 诊断日志：输出准备信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
+		{
+			std::string msg = "ElementBasedRegistration::gen_mat: About to process " + std::to_string(pairSz) + " pairs, frame_size=" + std::to_string(m_finder->frame_size()) + ", innerCounter=" + std::to_string(m_innerCounter);
+			log(msg);
+			LogInfo(msg.c_str());
+		}
 		auto tbb_func = [&](uint64_t s, uint64_t e)
 		{
+			// [新增] 在 lambda 函数的最开始就输出日志，确保能看到是否被调用
+			{
+				std::string msg = "tbb_func: LAMBDA ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e);
+				LogInfo(msg.c_str());
+				// 强制刷新（如果可能）
+				std::flush(std::cout);
+			}
 			//buffer
 			array<Matrix<double, 6, 1>, 2> buffer61;
 			array<double, 2> dBuffer;
@@ -1003,12 +1028,22 @@ using namespace RegistrationTest;
 			}
 			auto& finderBuf = *pFinderBuf;
 			//loop
+			// [新增] 强制输出日志，确保能看到循环是否执行
+			{
+				std::string msg = "tbb_func: ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e) + ", runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", innerCounter=" + std::to_string(m_innerCounter);
+				LogInfo(msg.c_str());
+			}
 			for (size_t iii = s; iii < e; ++iii)
 			{
 				if (m_interrupt())
 					break;
 				auto s = m_buffer.runningClass[iii];
 				auto e = m_buffer.runningClass[iii + 1];
+				// [新增] 强制输出前几个 block 的日志
+				if (iii < 5) {
+					std::string msg = "tbb_func: Processing block " + std::to_string(iii) + ", block_s=" + std::to_string(s) + ", block_e=" + std::to_string(e) + ", pairs_in_block=" + std::to_string(e - s);
+					LogInfo(msg.c_str());
+				}
 				for(auto jjj = s; jjj < e; ++jjj)
 				{
 					auto& dstBuffer = m_buffer.data[iii];
@@ -1021,6 +1056,27 @@ using namespace RegistrationTest;
 					auto& buffer = dstBuffer;
 					auto& gI = sToGroup[sI];
 					auto& gJ = sToGroup[sJ];
+					// [新增] 强制输出前几个帧对的日志
+					if (jjj < s + 5) {
+						std::string msg = "tbb_func: Processing pair jjj=" + std::to_string(jjj) + " (pairId=" + std::to_string(pairId) + "), sI=" + std::to_string(sI) + ", sJ=" + std::to_string(sJ) + ", gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ", active[sI]=" + (active[sI] ? "true" : "false") + ", active[sJ]=" + (active[sJ] ? "true" : "false");
+						LogInfo(msg.c_str());
+					}
+								// [新增] 诊断日志：记录为什么某些帧对被跳过（注意：m_innerCounter 可能是 0 或 1，取决于调用路径）
+					if (m_innerCounter <= 1) {
+						if (!active[sI] || !active[sJ]) {
+							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: frame not active (active[" + std::to_string(sI) + "]=" + (active[sI] ? "true" : "false") + ", active[" + std::to_string(sJ) + "]=" + (active[sJ] ? "true" : "false") + ")";
+							log(msg);
+							LogInfo(msg.c_str()); // 直接使用 LogInfo 确保输出
+						} else if (gI < 0 || gJ < 0) {
+							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: invalid group (gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ")";
+							log(msg);
+							LogInfo(msg.c_str());
+						} else if (gI == gJ) {
+							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: same group (gI=gJ=" + std::to_string(gI) + ")";
+							log(msg);
+							LogInfo(msg.c_str());
+						}
+					}
 					if (!active[sI] || !active[sJ] || gI < 0 || gJ < 0 || gI == gJ)
 					{
 						buffer.valid = false;
@@ -1028,6 +1084,12 @@ using namespace RegistrationTest;
 					}
 					if (m_groupCut->is_cutted(gI, gJ))
 					{
+						// [新增] 诊断日志：记录被 groupCut 切断的帧对
+						if (m_innerCounter <= 1) {
+							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: groupCut cutted (gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ")";
+							log(msg);
+							LogInfo(msg.c_str());
+						}
 						buffer.valid = false;
 						continue;
 					}
@@ -1036,6 +1098,12 @@ using namespace RegistrationTest;
 					if (filter)
 					{
 						auto b = filter(sI, sJ, filterE, filterCoef);
+						// [新增] 诊断日志：记录被 filter 过滤掉的帧对
+						if (m_innerCounter <= 1 && !b) {
+							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: filtered out by filter function";
+							log(msg);
+							LogInfo(msg.c_str());
+						}
 						if (!b)
 							continue;
 					}
@@ -1056,6 +1124,17 @@ using namespace RegistrationTest;
 							&& t.errorType != CorrPointErrorType_e::TYPE_MIX_DIS)
 							continue;
 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
+						// [新增] 记录每对帧的对应点数量，用于调试全局优化
+						if (m_innerCounter <= 1) {
+							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "]: " + std::to_string(sPts.size()) + " correspondence points found.";
+							log(msg);
+							LogInfo(msg.c_str());
+							if (sPts.size() < 3) {
+								std::string msg2 = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: too few correspondence points (" + std::to_string(sPts.size()) + " < 3)";
+								log(msg2);
+								LogInfo(msg2.c_str());
+							}
+						}
 						if (sPts.size() < 3)
 							continue;
 						if (m_pCorrPointCallBack&&t.errorType == CorrPointErrorType_e::TYPE_NORMAL_DIS)
@@ -1205,6 +1284,10 @@ using namespace RegistrationTest;
 						if (t.errorType != CorrPointErrorType_e::TYPE_DIS && t.errorType != CorrPointErrorType_e::TYPE_NORMAL_DIS)
 							continue;
 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
+						// [新增] 记录 ref point 对应点数量
+						if (m_innerCounter <= 1 && sPts.size() > 0) {
+							log("Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "]: " + std::to_string(sPts.size()) + " ref correspondence points found.");
+						}
 						if (sPts.size() <= 0)
 							continue;
 						if (sPts.size() < 3 && t.classType != CorrPointClass_e::CLASS_REF_WITH_ID && opt.enableRefCheck3)
@@ -1276,12 +1359,38 @@ using namespace RegistrationTest;
 			}//each block
 		};//func
 
+		// [新增] 诊断日志：输出 one_round 准备信息
+		{
+			std::string msg = "ElementBasedRegistration::gen_mat: About to call one_round, runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", opt.boost=" + (opt.boost ? "true" : "false") + ", _useTBB=" + (_useTBB ? "true" : "false") + ", opt.bDentalScanning=" + (opt.bDentalScanning ? "true" : "false");
+			log(msg);
+			LogInfo(msg.c_str());
+		}
 		auto one_round = [&]()
 		{
-				if (!opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint))
+				// [新增] 强制输出日志，确保能看到执行路径
+				{
+					std::string msg = "one_round: About to execute, boost=" + std::to_string(opt.boost ? 1 : 0) + ", useTBB=" + std::to_string(_useTBB ? 1 : 0) + ", dump=" + std::to_string((opt.dump && opt.dumpCorrPoint) ? 1 : 0);
+					LogInfo(msg.c_str());
+				}
+				// [新增] 临时禁用 TBB，强制串行执行以便调试
+				bool forceSerial = true;  // 临时设置为 true，强制串行执行
+				if (forceSerial || !opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint)) {
+					LogInfo("one_round: Calling tbb_func directly (serial execution)");
+					{
+						std::string msg = "one_round: tbb_func params: start=0, end=" + std::to_string(m_buffer.runningClass.size() - 1);
+						LogInfo(msg.c_str());
+					}
 					tbb_func(0, m_buffer.runningClass.size() - 1);
-				else
+					LogInfo("one_round: tbb_func returned");
+				} else {
+					LogInfo("one_round: Calling tbb_run (parallel execution)");
+					{
+						std::string msg = "one_round: tbb_run params: start=0, end=" + std::to_string(m_buffer.runningClass.size() - 1) + ", threadN=" + std::to_string(_threadN);
+						LogInfo(msg.c_str());
+					}
 					RegistrationHelper::tbb_run(0, m_buffer.runningClass.size() - 1, tbb_func, _threadN);
+					LogInfo("one_round: tbb_run returned");
+				}
 		};
 		if (opt.bDentalScanning)
 		{
@@ -1306,6 +1415,42 @@ using namespace RegistrationTest;
 			one_round();
 		if (m_interrupt())
 			return -1;
+
+		// [新增] 在第一次迭代时输出对应点数量汇总统计
+		if (m_innerCounter <= 1) {
+			// 统计所有有效帧对的对应点数量
+			m_runnint_pairs->reset();
+			IRunningPairs::PairInfo* pInfo = 0;
+			int pairSz = m_runnint_pairs->next_buf(&pInfo, -1);
+			int totalPairs = 0;
+			int validPairs = 0;
+			int skippedByActive = 0;
+			int skippedByGroupCut = 0;
+			int skippedByFilter = 0;
+			int skippedByFewPoints = 0;
+			
+			// 重新遍历所有帧对，统计被跳过的原因
+			for (int i = 0; i < pairSz; ++i) {
+				auto& index = pInfo[i];
+				auto& buffer = m_buffer.get_data(i);
+				totalPairs++;
+				if (buffer.valid) {
+					validPairs++;
+				} else {
+					// 统计被跳过的原因（注意：这里只是粗略统计，实际原因可能更复杂）
+					// 由于 buffer.valid 可能因为多种原因被设置为 false，我们无法准确区分
+					// 但可以通过前面的日志来查看具体原因
+				}
+			}
+			log("Correspondence points summary: Total pairs=" + std::to_string(totalPairs) + ", Valid pairs=" + std::to_string(validPairs));
+			if (validPairs == 0) {
+				log("WARNING: No valid pairs found! Possible reasons:");
+				log("  1. All frame pairs were filtered out (check logs above for 'skipped' messages)");
+				log("  2. All frame pairs found < 3 correspondence points");
+				log("  3. All frame pairs were cut by groupCut");
+				log("  4. All frames are in the same group or have invalid groups");
+			}
+		}
 
 		//auto t1 = q.microsecond(true) / 1000.0;
 		return 0;

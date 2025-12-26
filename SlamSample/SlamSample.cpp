@@ -512,16 +512,16 @@ int main(int argc, char* argv[])
 	slam.GetFusionData(frontMeshData, true, true);
 	ExportPlyFile(frontMeshData,"Front.ply");
 
-	// 4. 手动强行触发全局优化
-	
-	// 使用新的 TeethScanOptDirectImpl 全局优化方法
-	// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
-	LogInfo("Enabling TeethScanOptDirectImpl optimization mode...");
-	slam.SetOptimizationMode(true);
-	// 可选：配置参数 (simpleRate=5, maxD=5.0, centerDiff=90.0, adjMean=0.5, delThr=10.0, accurate=true, leastNum=10)
-	slam.ConfigureTeethScanOptDirectImpl(5, 5.0, 90.0, 0.5, 10.0, true, 10);
+	//// 4. 手动强行触发全局优化
+	//std::this_thread::sleep_for(std::chrono::milliseconds(15000));
+	//// 使用新的 TeethScanOptDirectImpl 全局优化方法
+	//// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
+	//LogInfo("Enabling TeethScanOptDirectImpl optimization mode...");
+	//slam.SetOptimizationMode(true);
+	//// 可选：配置参数 (simpleRate=5, maxD=5.0, centerDiff=90.0, adjMean=0.5, delThr=10.0, accurate=true, leastNum=10)
+	//slam.ConfigureTeethScanOptDirectImpl(5, 5.0, 90.0, 0.5, 10.0, true, 10);
 
-	slam.GlobalOptimization();
+	//slam.GlobalOptimization();
 
 	// 5. 停止SLAM系统（可选暂停）
 	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
