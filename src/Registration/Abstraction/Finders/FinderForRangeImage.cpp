@@ -4,6 +4,7 @@
 #include "../RegistrationHelper.h"
 #include <unordered_map>
 #include <DebugHelper.h>
+#include <tbb/tbb.h>
 using namespace Registration;
 using namespace std;
 using namespace Eigen;
@@ -773,19 +774,53 @@ void FinderForRangeImage::init_buf()
 	m_camDir->resize(m_datas.size());
 	m_gBuf->resize(m_datas.size());
 
-	auto calc_center_Body = [&](uint64_t s, uint64_t e) ->void
-		{
-			for (size_t i = s; i != e; ++i)
-			{
-				calculate_buffer(m_datas[i], *m_maps->at(i), m_localBoxs->at(i), m_centers->at(i), m_radius->at(i), m_camDir->at(i),
-					m_gBuf->at(i), opt.simpleRate);
-				m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
-			}
+	//auto calc_center_Body = [&](uint64_t s, uint64_t e) ->void
+	//	{
+	//		for (size_t i = s; i != e; ++i)
+	//		{
+	//			calculate_buffer(m_datas[i], *m_maps->at(i), m_localBoxs->at(i), m_centers->at(i), m_radius->at(i), m_camDir->at(i),
+	//				m_gBuf->at(i), opt.simpleRate);
+	//			m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
+	//		}
+	//	};
+	//if (_useTBB)
+	//	RegistrationHelper::tbb_run(0, m_datas.size(), calc_center_Body, _threadN);
+	//else
+	//	calc_center_Body(0, m_datas.size());
+
+	auto dataSize = m_datas.size();
+	auto calc_center_Body = [&](size_t i) -> void {
+		if (i >= dataSize) return;
+
+		// 每个线程处理独立的数据，无共享状态
+		calculate_buffer(m_datas[i],
+			*(*m_maps)[i],
+			(*m_localBoxs)[i],
+			(*m_centers)[i],
+			(*m_radius)[i],
+			(*m_camDir)[i],
+			(*m_gBuf)[i],
+			opt.simpleRate);
+
+		// 应用刚体变换
+		(*m_centers)[i] = m_prigids.at(i) * (*m_centers)[i];
 		};
-	if (_useTBB)
-		RegistrationHelper::tbb_run(0, m_datas.size(), calc_center_Body, _threadN);
+	if (false)
+	{
+		tbb::parallel_for(tbb::blocked_range<size_t>(0, dataSize),
+			[&](const tbb::blocked_range<size_t>& range) {
+				for (size_t i = range.begin(); i != range.end(); ++i) {
+					calc_center_Body(i);
+				}
+			});
+	}
 	else
-		calc_center_Body(0, m_datas.size());
+	{
+		for (size_t i = 0; i < dataSize; ++i) {
+			calc_center_Body(i);
+		}
+	}
+
 	return;
 }
 
