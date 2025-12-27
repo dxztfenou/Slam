@@ -805,7 +805,7 @@ void FinderForRangeImage::init_buf()
 		// 应用刚体变换
 		(*m_centers)[i] = m_prigids.at(i) * (*m_centers)[i];
 		};
-	if (false)
+	if (_useTBB)
 	{
 		tbb::parallel_for(tbb::blocked_range<size_t>(0, dataSize),
 			[&](const tbb::blocked_range<size_t>& range) {
