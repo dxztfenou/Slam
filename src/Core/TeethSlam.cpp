@@ -3080,9 +3080,10 @@ bool TeethSLAM::global_optimization()
 			}
 		}
 
-		if (_volumeBehind && _volumeBehind->_pFusion) {
+		if (_volumeBehind && _volumeBehind->_pFusion) 
+		{
 			// 清空后台场以便重新融合
-			_volumeBehind->reset();
+			//_volumeBehind->reset();
 			
 			// [修改] 移除冗余 lock_guard，因为顶层 FusionAlgoManagerTeeth::global_optimization 已加锁
 			int fusedCount = 0;
@@ -3128,30 +3129,32 @@ bool TeethSLAM::global_optimization()
 					return false;
 				}
 
-				tbb::concurrent_vector<MiddleTree::middleTreeNode*> changeIdTbb;
+				/*tbb::concurrent_vector<MiddleTree::middleTreeNode*> changeIdTbb;
 				fusedCount = _volumeBehind->_pFusion->fusion_all_frames_parallel_teeth(
-					ptsImgs, rts, changeIdTbb, nullptr); 
+					ptsImgs, rts, changeIdTbb, nullptr); */
+
+				fusion_frames_in_behind_volume(ptsImgs, rts, nullptr, 1);
 			}
 
-			// [修改] 重融合完成后，清空视锥缓存，强制由于位姿变动带来的重新计算
-			_volumeBehind->_pFusion->reset_pointsCone();
-				
-			LogInfo("TeethSLAM::global_optimization: Re-fused {} / {} frames into background volume.", fusedCount, (int)historicalFrames.size());
-			
-			// 使用 get_fusion_data 接口直接获取后台场的最新数据
-			mastercontrol::MeshData optimizedData;
-			// isMesh=false (获取点云), isFront=false (从后台场获取)
-			if (get_fusion_data(optimizedData, false, false)) {
-				if (_globalOptimizationPointCloudCallback) {
-					auto& vCoord = std::get<0>(optimizedData);
-					auto& vNormal = std::get<2>(optimizedData);
-					LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
-					// 修正：取消解引用，直接调用 (尝试 C2064 报错修复)
-					_globalOptimizationPointCloudCallback(vCoord, vNormal);
-				}
-			} else {
-				LogWarn("TeethSLAM::global_optimization: get_fusion_data failed for background volume.");
-			}
+			//// [修改] 重融合完成后，清空视锥缓存，强制由于位姿变动带来的重新计算
+			//_volumeBehind->_pFusion->reset_pointsCone();
+			//	
+			//LogInfo("TeethSLAM::global_optimization: Re-fused {} / {} frames into background volume.", fusedCount, (int)historicalFrames.size());
+			//
+			//// 使用 get_fusion_data 接口直接获取后台场的最新数据
+			//mastercontrol::MeshData optimizedData;
+			//// isMesh=false (获取点云), isFront=false (从后台场获取)
+			//if (get_fusion_data(optimizedData, false, false)) {
+			//	if (_globalOptimizationPointCloudCallback) {
+			//		auto& vCoord = std::get<0>(optimizedData);
+			//		auto& vNormal = std::get<2>(optimizedData);
+			//		LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
+			//		// 修正：取消解引用，直接调用 (尝试 C2064 报错修复)
+			//		_globalOptimizationPointCloudCallback(vCoord, vNormal);
+			//	}
+			//} else {
+			//	LogWarn("TeethSLAM::global_optimization: get_fusion_data failed for background volume.");
+			//}
 		} else {
 			LogWarn("TeethSLAM::global_optimization: _volumeBehind not available, skipping point cloud regeneration.");
 		}
