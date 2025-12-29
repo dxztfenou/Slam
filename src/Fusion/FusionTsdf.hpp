@@ -141,6 +141,10 @@ private:
 	bool _mc_out;  //设定是否输出mc的结果和dc的结果进行对比
 
 	BottomTreeCoordShiftAndLeafShift _parentShiftAndLeafShift;
+
+public:
+	// [新增] 用于显式清空视锥点集缓存
+	void reset_pointsCone() { _pointsCone.clear(); }
 };
 
 template<class T>
@@ -794,13 +798,32 @@ inline int FusionTsdf<T>::fusion_all_frames_parallel_teeth(
 		bool hasWeight = frame->is_enable_vWeight();
 		for (int pointId = 0; pointId < frameVn; ++pointId)
 		{
+			// [诊断型加固] 极尽防御：索引越界检查
+			if (pointId >= (int)frame->get_vCoords().size()) {
+				static bool once = true; if (once) { LogError("FusionTsdf::collect: Frame {} Point {} out of bounds (size:{})!", (int)frameIdx, pointId, frame->get_vCoords().size()); once = false; }
+				continue;
+			}
 			const Eigen::Vector3f& pointTemp = frame->get_vCoord(pointId);
+
+			if (frame->is_enable_vNormal() && pointId >= (int)frame->get_vNrvs().size()) {
+				continue;
+			}
 			const Eigen::Vector3f& normalTemp = frame->get_vNrv(pointId);
+
 			if (fabs(pointTemp(2)) < 1e-6 || fabs(normalTemp(2)) < 1e-6 || 
 				pointTemp.hasNaN() || normalTemp.hasNaN())
 				continue;
+			
 			// [FIX] Use default weight of 1.0 if vWeight is not enabled
-			float reliability = hasWeight ? frame->get_vWeight(pointId) : 1.0f;
+			// [加固] 增加类型检测：只有 PointImage 有权重，RangeImage 是强转过来的，不能越界访问
+			float reliability = 1.0f;
+			if (frame->get_type() == ObjectType_POINTIMAGE && hasWeight) {
+				if (pointId < (int)frame->get_vWeights().size()) {
+					reliability = frame->get_vWeight(pointId);
+				} else {
+					continue; // 越界跳过
+				}
+			}
 			if (reliability < 1e-6)
 				continue;
 			
@@ -840,10 +863,25 @@ inline int FusionTsdf<T>::fusion_all_frames_parallel_teeth(
 
 					// 复用 integrate_tsdfvolume_speckle_teeth 的核心逻辑
 					int pointId = pd.pointIdx;
+					
+					// [诊断型加固] 极尽防御：并行环境下的越界检测
+					if (pointId >= (int)frame->get_vCoords().size() || (frame->is_enable_vNormal() && pointId >= (int)frame->get_vNrvs().size())) {
+						continue;
+					}
+
 					const Eigen::Vector3f& normalTemp = frame->get_vNrv(pointId);
 					const Eigen::Vector3f& pointTemp = frame->get_vCoord(pointId);
+					
 					// Use default weight of 1.0 if vWeight is not enabled
-					const float reliability = frame->is_enable_vWeight() ? frame->get_vWeight(pointId) : 1.0f;
+					// [加固] 增加类型检测：只有 PointImage 有权重
+					float reliability = 1.0f;
+					if (frame->get_type() == ObjectType_POINTIMAGE && frame->is_enable_vWeight()) {
+						if (pointId < (int)frame->get_vWeights().size()) {
+							reliability = frame->get_vWeight(pointId);
+						} else {
+							continue;
+						}
+					}
 
 					float w = 1.f;
 					// Check if vFlag is enabled before accessing it

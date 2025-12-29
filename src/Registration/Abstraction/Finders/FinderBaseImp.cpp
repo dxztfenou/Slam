@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <vector>
 
+#include <vector>
+#include <DebugHelper.h>
+
 using namespace Eigen;
 
 	// reject_worst 函数实现（从头文件移入）
@@ -175,7 +178,18 @@ double FinderBaseImp::cal_error_value_d(const IFinder::Output& datas, CorrPointE
 		RigidMatrix prod = srcRT.inverse() * destRT;
 		destBox.transform_self(prod);
 
-		if (!srcLocalBox.intersection(destBox, intersectBox)) return false;
+		if (!srcLocalBox.intersection(destBox, intersectBox)) {
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
+             // Log details about why it failed
+             Vector3f sMin, sMax, dMin, dMax;
+             srcLocalBox.get_bounding_box(sMin, sMax);
+             destBox.get_bounding_box(dMin, dMax);
+             LogInfo("compute_surface FAIL: srcBox=[({:.3f},{:.3f},{:.3f})-({:.3f},{:.3f},{:.3f})] destBoxTransformed=[({:.3f},{:.3f},{:.3f})-({:.3f},{:.3f},{:.3f})] MaxDis={:.3f}",
+                 sMin.x(), sMin.y(), sMin.z(), sMax.x(), sMax.y(), sMax.z(),
+                 dMin.x(), dMin.y(), dMin.z(), dMax.x(), dMax.y(), dMax.z(), maxDis);
+#endif
+             return false;
+        }
 
 		return true;
 	}
@@ -237,6 +251,9 @@ double FinderBaseImp::cal_error_value_d(const IFinder::Output& datas, CorrPointE
 
 
 		int num = 0;
+		int inBoxCount = 0;
+		int foundCount = 0;
+		int fineCount = 0;
 		auto trueSz = srcIndex.size();
 		if (usePindex)
 			trueSz = pSz;
@@ -250,6 +267,7 @@ double FinderBaseImp::cal_error_value_d(const IFinder::Output& datas, CorrPointE
 			++num;
 			Vector3f point(srcP(idx));
 			if (!intersectBox.is_in_box(point)) continue;
+			inBoxCount++;
 			auto& spt = srcPoint;
 			spt = src2destRigid * point;
 			buf = spt;
@@ -295,17 +313,20 @@ double FinderBaseImp::cal_error_value_d(const IFinder::Output& datas, CorrPointE
 				}
 				Vector3f dp = dpt - spt;
 				found = true;
+				foundCount++;
 				finalDpt = dpt;
 				finalDNorm = dnorm;
 				dst = destMap(yIdx, xIdx);
 				if (std::abs(dp.dot(dnorm)) > 0.86 * dp.norm() && std::abs(dp.dot(s2dNorm)) > 0.86 * dp.norm())
 				{
 					fine = true;
+					fineCount++;
 					break;
 				}
 				if ((finalDpt - spt).squaredNorm() <= meanThre)
 				{
 					fine = true;
+					fineCount++;
 					break;
 				}
 				if (k == 5)
@@ -359,6 +380,9 @@ double FinderBaseImp::cal_error_value_d(const IFinder::Output& datas, CorrPointE
 			// 使用内联实现 reject_worst 函数，避免依赖 sn3DPointPairFind.h
 			reject_worst_inline(percentage, sPoints, dPoints, dNorms, matchIdx, parallel, weights);
 		}
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
+		LogInfo("compute_points_fine_impl: total={}, inBox={}, found={}, fine={}, final={}", trueSz, inBoxCount, foundCount, fineCount, sPoints.size());
+#endif
 		return true;
 	}
 

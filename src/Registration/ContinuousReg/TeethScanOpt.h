@@ -27,6 +27,7 @@
 		void set_delete_thr(double d) { _deleteThr = d; }
 		void set_mode(bool b){ _accrateMode = b; }
 		void set_leastNum(int num){ _leastNum = num; }
+		void set_adj_pair_num_thr(int num) { _adjPairNumThr = num; }
 
 		RetVal registration(const std::vector<const RangeImage*>& datas, std::vector<RigidMatrix>& deltaRigids, std::vector<bool>& isDel, RegProcessCallBack* callBack);
 	

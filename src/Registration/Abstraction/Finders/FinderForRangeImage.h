@@ -80,9 +80,15 @@ public:
 
 	inline Option get_opt() { return opt; }
 	inline void set_opt(Option opt) { this->opt = opt; };
+	void set_name(std::string n) { m_name = n; }
+	std::string get_name() { return m_name; }
 	//必须再set_data之后调用
 	void set_special_flag(const Eigen::MatrixXi& gFlag, IGrouper* grouper);
 
+protected:
+	std::string m_name = "";
+
+public:
 	/*---------------------implement of IFinder-------------------------*/
 	std::set<CorrPointType> support_types() override;
 	bool has_connection(int site1, int site2) override;

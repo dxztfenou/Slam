@@ -8,7 +8,7 @@
 #include <sstream>
 #include <limits>
 
-#if defined(_DEBUG) || defined(DEBUG)
+#if defined(_DEBUG_RANGEIMAGE)
 #include <opencv2/core.hpp>
 #endif
 
@@ -1146,6 +1146,10 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 
 	std::vector<Eigen::Vector3f> vCoords;
 	point.get_vCoords(vCoords);
+	
+	if (vCoords.empty()) {
+		LogWarn("PointImage_convert_to_RangeImage: vCoords is EMPTY!");
+	}
 
 #if defined(_DEBUG_RANGEIMAGE)
 	bool allZero = true;

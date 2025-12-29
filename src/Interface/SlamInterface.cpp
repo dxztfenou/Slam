@@ -170,11 +170,11 @@ void SlamInterface::SetOptimizationMode(bool useTeethScanOptDirectImpl)
  * 配置 TeethScanOptDirectImpl 参数
  ---------------------------------------*/
 void SlamInterface::ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
-    double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum)
+    double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
 {
     if (_fusionMgr) {
         _fusionMgr->configure_teeth_scan_opt_direct_impl(simpleRate, maxDistance, centerDiffThr, 
-            adjMeanDisThr, deleteThr, accurateMode, leastNum);
+            adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
     }
 }
 

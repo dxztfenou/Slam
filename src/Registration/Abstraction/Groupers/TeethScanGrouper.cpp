@@ -2,6 +2,7 @@
 #include "../InterFaces/IFinder.h"
 #include "../RegistrationHelper.h"
 #include <RangeData.h>
+#include <DebugHelper.h>
 
 using namespace std;
 
@@ -112,6 +113,7 @@ using namespace std;
 		for (int i = 0; i < finder->frame_size(); ++i)
 			if(validFlag[i])
 				chain.push_back(i);
+		useTbb = false; // Force non-parallel execution to ensure stable sequential grouping
 		
 		auto _removeFinderRt = RegistrationHelper::remove_finder_delta_rt(finder);
 		auto sz = chain.size();
@@ -143,10 +145,12 @@ using namespace std;
 					}
 					meanDis[chainId] /= sPoints.size();
 					pairNum[chainId] = sPoints.size();
+					// LogInfo("calc_pair_Teeth: chainId={}, pairNum={}, meanDis={}", chainId, pairNum[chainId], meanDis[chainId]);
 				}
 				else
 				{
 					pairNum[chainId] = 0;
+					// LogInfo("calc_pair_Teeth: chainId={} NO POINTS found", chainId);
 				}
 			}
 		};
@@ -154,6 +158,10 @@ using namespace std;
 			RegistrationHelper::tbb_run(1, sz, calc_pair_Teeth);
 		else
 			calc_pair_Teeth(1, sz);
+
+		// for (int i = 1; i < sz; ++i) {
+		//	LogInfo("Frame {} - {}: pairNum={}, meanDis={}", chain[i], chain[i - 1], pairNum[i], meanDis[i]);
+		// }
 
 		//分组
 		groupInfo.clear();
@@ -178,11 +186,16 @@ using namespace std;
 			int endId = 0;
 			for (endId = beginId + 1; endId < sz; ++endId)
 			{
-				if (flag[chain[beginId]])
-					break;
 				bool exceedThr = false;
-				if (pairNum[endId] < opt.adjPairNumThr) exceedThr = true;
-				if (meanDis[endId] > opt.adjMeanDisThr) exceedThr = true;
+
+				if (pairNum[endId] < opt.adjPairNumThr) {
+					LogWarn("!!! GROUP SPLIT (PairNum) at frame {}-{}: current={} < thrill={}", chain[endId], chain[endId-1], pairNum[endId], opt.adjPairNumThr);
+					exceedThr = true;
+				}
+				if (!exceedThr && meanDis[endId] > opt.adjMeanDisThr) {
+					LogWarn("!!! GROUP SPLIT (MeanDis) at frame {}-{}: current={:.4f} > thrill={:.4f}", chain[endId], chain[endId-1], meanDis[endId], opt.adjMeanDisThr);
+					exceedThr = true;
+				}
 
 				const Eigen::Vector3d& currCameraPos = RTs[chain[endId]].get_translation();
 				Eigen::Vector3d currViewDir = RTs[chain[endId]].get_rotation().col(2);
@@ -193,8 +206,14 @@ using namespace std;
 					Eigen::Vector3d prevViewDir = RTs[chain[fId1]].get_rotation().col(2);
 					Eigen::Vector3d prevGCenter = finder->center(chain[fId1]);
 
-					if ((currGCenter - prevGCenter).norm() > opt.centerDiffThr) exceedThr = true;
-					if (std::acos(currViewDir.dot(prevViewDir)) * 180.0 >opt.angleDiffThr) exceedThr = true;
+					if ((currGCenter - prevGCenter).norm() > opt.centerDiffThr) {
+						LogInfo("Split at local {} (frame {}) vs {}: centerDiff {} > {}", endId, chain[endId], chain[fId1], (currGCenter - prevGCenter).norm(), opt.centerDiffThr);
+						exceedThr = true;
+					}
+					if (std::acos(currViewDir.dot(prevViewDir)) * 180.0 >opt.angleDiffThr) {
+						LogInfo("Split at local {} (frame {}) vs {}: angleDiff {} > {}", endId, chain[endId], chain[fId1], std::acos(currViewDir.dot(prevViewDir)) * 180.0, opt.angleDiffThr);
+						exceedThr = true;
+					}
 				}
 
 

@@ -269,7 +269,7 @@ public:
 	// 全局优化配置
 	void set_optimization_mode(bool useTeethScanOptDirectImpl);  ///< Switch between TeethScanOptDirectImpl and ContinuousRegistration
 	void configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr, 
-								  double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum);
+								  double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
 	void set_fusion_manager(FusionAlgoManagerTeeth* mgr);  ///< Set reference to fusion manager for accessing historical frames
 
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);

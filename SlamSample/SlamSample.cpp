@@ -416,7 +416,7 @@ int main(int argc, char* argv[])
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
 	std::string path = "..\\build\\output\\Upper\\";
 	int startIdx = 0;
-	int count = 36;
+	int count = 165;
 	std::string jsonConfigPath = "..\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
@@ -508,20 +508,27 @@ int main(int argc, char* argv[])
 	}
 
     //保存前台场点云数据
+	std::this_thread::sleep_for(std::chrono::milliseconds(10000)); // 等待一段时间，等待SLAM线程运行
 	mastercontrol::MeshData frontMeshData;
 	slam.GetFusionData(frontMeshData, true, true);
 	ExportPlyFile(frontMeshData,"Front.ply");
 
-	//// 4. 手动强行触发全局优化
-	//std::this_thread::sleep_for(std::chrono::milliseconds(15000));
-	//// 使用新的 TeethScanOptDirectImpl 全局优化方法
-	//// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
-	//LogInfo("Enabling TeethScanOptDirectImpl optimization mode...");
-	//slam.SetOptimizationMode(true);
-	//// 可选：配置参数 (simpleRate=5, maxD=5.0, centerDiff=90.0, adjMean=0.5, delThr=10.0, accurate=true, leastNum=10)
-	//slam.ConfigureTeethScanOptDirectImpl(5, 5.0, 90.0, 0.5, 10.0, true, 10);
+	// 4. 手动强行触发全局优化
 
-	//slam.GlobalOptimization();
+	// 使用新的 TeethScanOptDirectImpl 全局优化方法
+	// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
+	LogInfo("Enabling TeethScanOptDirectImpl optimization mode...");
+	slam.SetOptimizationMode(true);
+	// 可选：配置参数 (simpleRate=5, maxD=5.0, centerDiff=90.0, adjMean=0.5, delThr=10.0, accurate=true, leastNum=10)
+	slam.ConfigureTeethScanOptDirectImpl(5, 10.0, 90.0, 5.0, 10.0, true, 0, 1000);
+
+	slam.GlobalOptimization();
+
+	//保存后台场点云数据
+	std::this_thread::sleep_for(std::chrono::milliseconds(10000)); // 等待一段时间，等待SLAM线程运行
+	mastercontrol::MeshData behindMeshData;
+	slam.GetFusionData(behindMeshData, true, false);
+	ExportPlyFile(behindMeshData, "Behind.ply");
 
 	// 5. 停止SLAM系统（可选暂停）
 	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行

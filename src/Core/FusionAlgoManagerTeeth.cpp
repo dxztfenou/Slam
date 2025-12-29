@@ -144,14 +144,16 @@ bool FusionAlgoManagerTeeth::release()
 	}
 
 	//4) 清理临时资源
-	for (auto p : _rangeImgs) {
-		if (p) {
-			delete p;
-			p = nullptr;
+	{
+		std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
+		for (auto p : _rangeImgs) {
+			if (p) {
+				delete p;
+				p = nullptr;
+			}
 		}
+		_rangeImgs.clear();
 	}
-
-	_rangeImgs.clear();
 
 	return true;
 }
@@ -281,15 +283,12 @@ void FusionAlgoManagerTeeth::fusion_end()
 	// 确保所有帧都已记录
 	wait_for_processing(5000);  // 等待处理完成，最多等待5秒
 	
-	// [修改] 强制使用 TeethScanOptDirectImpl 模式（因为已禁用 PoseFusionWorker，ContinuousRegistration 模式无法工作）
+	// [修改] 强制使用 TeethScanOptDirectImpl 模式
 	LogInfo("FusionAlgoManagerTeeth: Force using TeethScanOptDirectImpl mode for global optimization...");
 	set_optimization_mode(true);
-	// [修改] 调整参数以提高成功率：更宽松的参数设置
-	// simpleRate=3（降低采样率，保留更多点），maxDistance=15.0（增加搜索范围），
-	// adjMeanDisThr=0.2（更宽松的匹配阈值），leastNum=3（降低最少对应关系要求）
-	// 这些参数更适合少量帧或数据质量较差的情况
-	LogInfo("FusionAlgoManagerTeeth: Configuring TeethScanOptDirectImpl with relaxed parameters for small frame count...");
-	configure_teeth_scan_opt_direct_impl(3, 15.0, 90.0, 0.2, 10.0, true, 3);
+
+	// 注意：此处不再硬编码配置参数，尊重 SlamSample.cpp 或 algPara.json 中的设置
+	// configure_teeth_scan_opt_direct_impl(3, 15.0, 90.0, 0.2, 10.0, true, 3, 0); 
 	
 	// 调用全局优化（此时跟踪已停止，不需要暂停/恢复）
 	if (global_optimization()) {
@@ -437,12 +436,11 @@ void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix r
 	RangeImage* rangeImg = new RangeImage;
 	PointImage_convert_to_RangeImage(*pImg, *rangeImg);
 	
-	// Log RT assignment
 	auto trans = rt.get_translation();
-	LogInfo("FusionAlgoManagerTeeth::record_track_result - Assigning RT to RangeImage, Translation: [{:.3f}, {:.3f}, {:.3f}], Total frames: {}",
-		trans.x(), trans.y(), trans.z(), _rangeImgs.size() + 1);
 	
 	rangeImg->set_rigidMatrix(rt);
+	
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	_rangeImgs.push_back(rangeImg);
 }
 
@@ -480,11 +478,13 @@ const std::vector<RigidMatrix>& FusionAlgoManagerTeeth::get_deltaRts_of_regist()
 		return _poseFusionWorker->get_deltaRts_of_regist();
 	}
 
-	return std::vector<RigidMatrix>();
+	static const std::vector<RigidMatrix> empty;
+	return empty;
 }
 
 void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& rgImgs)
 {
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	rgImgs = _rangeImgs;
 }
 
@@ -572,6 +572,11 @@ bool  FusionAlgoManagerTeeth::global_optimization()
 {
     if (!_pFusionTrack) return false;
 
+	// [深度加固] 必须在这里就加锁！
+	// 因为后续的优化器组件（如 Finder）会立即读取历史帧数据。
+	// 通过持有这把锁，我们确保了在全局优化结束前，release() 过程中的 delete 操作必须阻塞等待。
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
+
     if (_useTeethScanOptDirectImpl)
     {
         // [修改] 检查跟踪是否还在运行，如果已停止则不需要暂停/恢复
@@ -625,10 +630,10 @@ void FusionAlgoManagerTeeth::set_optimization_mode(bool useTeethScanOptDirectImp
 }
 
 void FusionAlgoManagerTeeth::configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
-	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum)
+	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
 {
 	if (_pFusionTrack) {
 		static_cast<TeethSLAM*>(_pFusionTrack)->configure_teeth_scan_opt_direct_impl(
-			simpleRate, maxDistance, centerDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum);
+			simpleRate, maxDistance, centerDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
 	}
 }

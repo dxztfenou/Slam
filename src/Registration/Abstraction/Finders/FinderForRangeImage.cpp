@@ -4,7 +4,6 @@
 #include "../RegistrationHelper.h"
 #include <unordered_map>
 #include <DebugHelper.h>
-#include <tbb/tbb.h>
 using namespace Registration;
 using namespace std;
 using namespace Eigen;
@@ -116,8 +115,29 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	auto ret = init(datas, refPointsNoID, rejected, rigids, opt);
 	if (ret != 0)
 		return ret;
-	// 计算缓存
-	init_buf();
+	//// 计算缓存
+	//init_buf();
+
+	//测试代码，主动add_frame
+	ImageExtraInfo info(opt.simpleRate);
+	for (const auto* img : datas)
+	{
+		info.add_frame(img);
+	}
+
+	//将计算好的缓存赋值给成员变量
+	m_maps = info.m_indexMaps;
+	m_localBoxs = info.m_localBoxs;
+	m_centers = info.m_centers;
+	m_radius = info.m_radius;
+	m_camDir = info.m_camDir;
+	m_gBuf = info.m_gBuf;
+
+	//注意, 如果是 set data, 通常需要将 center 转换到当前世界坐标系
+	for (int i = 0; i < m_centers->size(); ++i)
+	{
+		m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
+	}
 
 	return 0;
 }
@@ -139,6 +159,7 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	{
 		return -2;
 	}
+	LogInfo("set_data(info): this={}, info.m_localBoxs ptr={}", fmt::ptr(this), fmt::ptr(info.m_localBoxs.get()));
 
 	m_maps = info.m_indexMaps;
 	auto ret = init(datas, refPointsNoID, rejected, rigids, opt);
@@ -212,10 +233,14 @@ bool FinderForRangeImage::need_buffer()
 int FinderForRangeImage::get_corr_points_d(int siteid1, int siteid2, CorrPointType t, Output& datas, FinderBuffer& buffer)
 {
 	datas.clear();
-	if (m_rejected->at(siteid1)[siteid2])
+	if (m_rejected->at(siteid1)[siteid2]) {
+		LogInfo("get_corr_points_d: Rejected pair {} - {}", siteid1, siteid2);
 		return 0;
-	if (!m_imgs.at(siteid1) || !m_imgs.at(siteid2))
+	}
+	if (!m_imgs.at(siteid1) || !m_imgs.at(siteid2)) {
+		LogInfo("get_corr_points_d: Null image for pair {} - {}", siteid1, siteid2);
 		return 0;
+	}
 	if (t.classType == CorrPointClass_e::CLASS_CLOUD && useCloud)
 	{
 		auto radius = opt.maxRadius;
@@ -237,7 +262,21 @@ int FinderForRangeImage::get_corr_points_d(int siteid1, int siteid2, CorrPointTy
 		//}
 		//else
 		//{
-			FinderBaseImp::compute_points_fine(
+	// Validation and Repair logic for invalid bounding boxes
+	if (m_localBoxs && siteid1 < m_localBoxs->size()) {
+		Vector3f minBox, maxBox;
+		auto& box = m_localBoxs->at(siteid1);
+		box.get_bounding_box(minBox, maxBox);
+		// Check for invalid box (min > max indicates uninitialized or corrupted)
+		if (minBox[0] > maxBox[0]) {
+			LogWarn("get_corr_points_d: Invalid BoundingBox detected for site {}, repairing from source", siteid1);
+			Vector3f newMin, newMax;
+			m_imgs[siteid1]->get_boundBox(newMin, newMax);
+			box.set_bounding_box(newMin, newMax);
+		}
+	}
+
+	FinderBaseImp::compute_points_fine(
 				*m_imgs.at(siteid1), m_prigids.at(siteid1), *m_maps->at(siteid1), m_localBoxs->at(siteid1), m_gBuf->at(siteid1),
 				*m_imgs.at(siteid2), m_prigids.at(siteid2), *m_maps->at(siteid2), m_localBoxs->at(siteid2),
 				opt.simpleRate, radius, opt.dotThre, opt.percentage, datas[0], datas[1], datas[2], ptr, false, m_meanThre);
@@ -484,6 +523,7 @@ std::shared_ptr<T> deepCopy(const std::shared_ptr<T>& in)
 }
 void FinderForRangeImage::copy(FinderForRangeImage& other)
 {
+	LogInfo("copy: this={}, other={}, m_localBoxs ptr={}", fmt::ptr(this), fmt::ptr(&other), fmt::ptr(m_localBoxs.get()));
 	other.opt = opt;
 	other.m_imgs = m_imgs;
 	other.m_refNoId = m_refNoId;
@@ -605,6 +645,8 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		log("empty data!!");
 		return -1;
 	}
+	LogInfo("init: this={}, m_localBoxs ptr before={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
+	printf("INIT CALL: name=%s, this=%p\n", m_name.c_str(), this);
 	bool hasMap = m_maps.get();
 	if (!m_maps.get())
 		m_maps = std::make_shared<std::vector<std::shared_ptr<Eigen::MatrixXi>>>();
@@ -612,6 +654,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		m_localBoxs = std::make_shared<std::vector<BoundingBox>>();
 	if (!m_centers.get())
 		m_centers = std::make_shared<std::vector<Eigen::Vector3d>>();
+	LogInfo("init: this={}, m_localBoxs ptr after={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
 	if (!m_radius.get())
 		m_radius = std::make_shared<std::vector<double>>();
 	if (!m_rejected.get())
@@ -755,71 +798,53 @@ double FinderForRangeImage::frame_radiaus(int site)
 
 void FinderForRangeImage::init_buf()
 {
-	log("FinderForRangeImage init_buf...");
+	log("FinderForRangeImage init_buf starting...");
 	auto& m_datas = m_imgs;
+	size_t sz = m_datas.size();
 
-	m_maps->clear();
-	m_localBoxs->clear();
-	m_centers->clear();
-	m_radius->clear();
-	m_camDir->clear();
-	m_gBuf->clear();
+	// 1. 预先分配所有空间，避免并行过程中 vector 扩容导致的内存迁移
+	m_maps->assign(sz, nullptr);
+	for (size_t i = 0; i < sz; ++i)
+		m_maps->at(i) = std::make_shared<Eigen::MatrixXi>();
 
-	m_maps->resize(m_datas.size());
-	for (auto& t : *m_maps)
-		t = std::make_shared<Eigen::MatrixXi>();
-	m_localBoxs->resize(m_datas.size());
-	m_centers->resize(m_datas.size());
-	m_radius->resize(m_datas.size());
-	m_camDir->resize(m_datas.size());
-	m_gBuf->resize(m_datas.size());
+	m_localBoxs->assign(sz, BoundingBox());
+	m_centers->assign(sz, Eigen::Vector3d::Zero());
+	m_radius->assign(sz, 0.0);
+	m_camDir->assign(sz, Eigen::Vector3d::Zero());
+	m_gBuf->assign(sz, std::vector<Eigen::Vector3i>());
 
-	//auto calc_center_Body = [&](uint64_t s, uint64_t e) ->void
-	//	{
-	//		for (size_t i = s; i != e; ++i)
-	//		{
-	//			calculate_buffer(m_datas[i], *m_maps->at(i), m_localBoxs->at(i), m_centers->at(i), m_radius->at(i), m_camDir->at(i),
-	//				m_gBuf->at(i), opt.simpleRate);
-	//			m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
-	//		}
-	//	};
-	//if (_useTBB)
-	//	RegistrationHelper::tbb_run(0, m_datas.size(), calc_center_Body, _threadN);
-	//else
-	//	calc_center_Body(0, m_datas.size());
+	// 2. 局部变量捕获，减少对 this 的重复寻址
+	auto& prigids = m_prigids;
+	auto& maps = *m_maps;
+	auto& boxs = *m_localBoxs;
+	auto& centers = *m_centers;
+	auto& radius = *m_radius;
+	auto& dirs = *m_camDir;
+	auto& gbufs = *m_gBuf;
+	int simpleRate = opt.simpleRate;
 
-	auto dataSize = m_datas.size();
-	auto calc_center_Body = [&](size_t i) -> void {
-		if (i >= dataSize) return;
+	auto calc_center_Body = [&](uint64_t s, uint64_t e) -> void
+		{
+			for (size_t i = s; i != e; ++i)
+			{
+				if (!m_datas[i]) continue;
 
-		// 每个线程处理独立的数据，无共享状态
-		calculate_buffer(m_datas[i],
-			*(*m_maps)[i],
-			(*m_localBoxs)[i],
-			(*m_centers)[i],
-			(*m_radius)[i],
-			(*m_camDir)[i],
-			(*m_gBuf)[i],
-			opt.simpleRate);
+				// 调用核心计算函数
+				calculate_buffer(m_datas[i], *maps[i], boxs[i], centers[i],
+					radius[i], dirs[i], gbufs[i], simpleRate);
 
-		// 应用刚体变换
-		(*m_centers)[i] = m_prigids.at(i) * (*m_centers)[i];
+				// 关键：确保 prigids[i] 已经被 init() 函数正确赋值
+				// prigids 是在此函数之前的 init() 中完成赋值的，只读访问是线程安全的
+				centers[i] = prigids[i] * centers[i];
+			}
 		};
-	if (_useTBB)
-	{
-		tbb::parallel_for(tbb::blocked_range<size_t>(0, dataSize),
-			[&](const tbb::blocked_range<size_t>& range) {
-				for (size_t i = range.begin(); i != range.end(); ++i) {
-					calc_center_Body(i);
-				}
-			});
-	}
+
+	// 3. 执行 TBB 并行
+	if (_threadN > 1)
+		RegistrationHelper::tbb_run(0, sz, calc_center_Body, _threadN);
 	else
-	{
-		for (size_t i = 0; i < dataSize; ++i) {
-			calc_center_Body(i);
-		}
-	}
+		calc_center_Body(0, sz);
+
 
 	return;
 }

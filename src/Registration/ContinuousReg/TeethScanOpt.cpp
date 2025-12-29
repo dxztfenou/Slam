@@ -51,6 +51,7 @@ using namespace std;
 				refPointsNoID[i].push_back(t.coord);
 		}
 		FinderForRangeImage* finder = new FinderForRangeImage(&topObj, false, true, true);
+		finder->set_name("OptFinder");
 		FinderForRangeImage::Option finderOption;
 		finderOption.maxRadius = _maxDistance;
 		finderOption.minCorrPointNum = 3;
@@ -108,13 +109,25 @@ using namespace std;
 			RegistrationHelper::ExecOption(_maxDistance, _maxDistance, callBack),
 			&err);
 
+
+		// [修改] 将优化后的位姿从 finder 同步回 deltaRigids，否则外部拿不到优化结果
+		for (int i = 0; i < datas.size(); ++i)
+		{
+			deltaRigids[i] = finder->get_delta_rt(i);
+		}
+
 		auto deleted = grouper->deleted_frames();
 		for (auto& f : deleted)
 			isDel[f] = true;
 
-		if (deleted.size() > 0)
-			//LogInfo((to_string(deleted.size()) + " frames deleted.\n").c_str());
+		// 释放资源
+		delete finder;
+		delete grouper;
+		delete pairs;
+		delete groupCut;
+		delete solver;
+		delete matGen;
+		delete con;
 
 		return ret;
-
 	}

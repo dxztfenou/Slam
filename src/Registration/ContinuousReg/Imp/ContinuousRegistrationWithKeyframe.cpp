@@ -1982,6 +1982,7 @@ static uint64_t microseconds_time_since_epoch()
 			topObj.set_use_tbb(false);
 		}
 		FinderForRangeImageG* finder = new FinderForRangeImageG(&topObj, false);
+		finder->set_name("ContFinder");
 		finder->use_global_point(false);
 		finder->use_radius_filter(true);
 		finder->set_init_radius(6.0);

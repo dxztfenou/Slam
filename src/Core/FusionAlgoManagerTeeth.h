@@ -20,6 +20,7 @@ typedef std::function<void(ptrScanData InputData)> SCAN_FAIL_CALLBACK;
 
 class FusionAlgoManagerTeeth
 {
+	friend class TeethSLAM;
 public:
 	FusionAlgoManagerTeeth();
 	~FusionAlgoManagerTeeth();
@@ -80,7 +81,7 @@ public:
 	// Global optimization configuration (TeethScanOptDirectImpl)
 	void set_optimization_mode(bool useTeethScanOptDirectImpl);
 	void configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
-		double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum);
+		double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
 	
 	//读取SLAM 前台场或后台场数据 outData:输出的数据  isMesh:网格或点云  isFront:前台场或者后台场
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
@@ -130,5 +131,6 @@ private:
 	bool _isIni;
 	pfusiontrack _pFusionTrack;//扫描跟踪融合句柄
 	std::mutex _mtxForReq;//外部请求改变状态的接口锁
+	std::recursive_mutex _mtxForRangeImgs; // 保护历史帧集合，支持递归访问以防死锁
 	bool _useTeethScanOptDirectImpl = false; // Track current optimization mode
 };

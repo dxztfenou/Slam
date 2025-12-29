@@ -4,6 +4,7 @@
 #include "../RegistrationHelper.h"
 #include <commonTool.h>
 #include "../InterFaces/IFinder.h"
+#include <DebugHelper.h>
 
 using namespace std;
 using namespace Eigen;
@@ -50,6 +51,7 @@ using namespace Eigen;
 		std::vector<pair<int, int>> pairs;
 		PairInfo infoBuf;
 		auto types = finder->support_types();
+		LogInfo("OnePerGroupPair::update: gInfo.size()={}, types.size()={}", gInfo.size(), types.size());
 		for (auto& t : types)
 			infoBuf.add_type(t);
 		for (int g1 = 1; g1 < gInfo.size(); ++g1)

@@ -1057,11 +1057,14 @@ using namespace RegistrationTest;
 					auto& gI = sToGroup[sI];
 					auto& gJ = sToGroup[sJ];
 					// [新增] 强制输出前几个帧对的日志
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
 					if (jjj < s + 5) {
 						std::string msg = "tbb_func: Processing pair jjj=" + std::to_string(jjj) + " (pairId=" + std::to_string(pairId) + "), sI=" + std::to_string(sI) + ", sJ=" + std::to_string(sJ) + ", gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ", active[sI]=" + (active[sI] ? "true" : "false") + ", active[sJ]=" + (active[sJ] ? "true" : "false");
 						LogInfo(msg.c_str());
 					}
+#endif
 								// [新增] 诊断日志：记录为什么某些帧对被跳过（注意：m_innerCounter 可能是 0 或 1，取决于调用路径）
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
 					if (m_innerCounter <= 1) {
 						if (!active[sI] || !active[sJ]) {
 							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: frame not active (active[" + std::to_string(sI) + "]=" + (active[sI] ? "true" : "false") + ", active[" + std::to_string(sJ) + "]=" + (active[sJ] ? "true" : "false") + ")";
@@ -1077,6 +1080,7 @@ using namespace RegistrationTest;
 							LogInfo(msg.c_str());
 						}
 					}
+#endif
 					if (!active[sI] || !active[sJ] || gI < 0 || gJ < 0 || gI == gJ)
 					{
 						buffer.valid = false;
@@ -1085,11 +1089,13 @@ using namespace RegistrationTest;
 					if (m_groupCut->is_cutted(gI, gJ))
 					{
 						// [新增] 诊断日志：记录被 groupCut 切断的帧对
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
 						if (m_innerCounter <= 1) {
 							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: groupCut cutted (gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ")";
 							log(msg);
 							LogInfo(msg.c_str());
 						}
+#endif
 						buffer.valid = false;
 						continue;
 					}
@@ -1099,11 +1105,13 @@ using namespace RegistrationTest;
 					{
 						auto b = filter(sI, sJ, filterE, filterCoef);
 						// [新增] 诊断日志：记录被 filter 过滤掉的帧对
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
 						if (m_innerCounter <= 1 && !b) {
 							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: filtered out by filter function";
 							log(msg);
 							LogInfo(msg.c_str());
 						}
+#endif
 						if (!b)
 							continue;
 					}
@@ -1125,6 +1133,7 @@ using namespace RegistrationTest;
 							continue;
 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
 						// [新增] 记录每对帧的对应点数量，用于调试全局优化
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
 						if (m_innerCounter <= 1) {
 							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "]: " + std::to_string(sPts.size()) + " correspondence points found.";
 							log(msg);
@@ -1135,6 +1144,7 @@ using namespace RegistrationTest;
 								LogInfo(msg2.c_str());
 							}
 						}
+#endif
 						if (sPts.size() < 3)
 							continue;
 						if (m_pCorrPointCallBack&&t.errorType == CorrPointErrorType_e::TYPE_NORMAL_DIS)
@@ -1285,9 +1295,11 @@ using namespace RegistrationTest;
 							continue;
 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
 						// [新增] 记录 ref point 对应点数量
+#ifdef DEBUG_ELEMENTBASEDREGISTRATION
 						if (m_innerCounter <= 1 && sPts.size() > 0) {
 							log("Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "]: " + std::to_string(sPts.size()) + " ref correspondence points found.");
 						}
+#endif
 						if (sPts.size() <= 0)
 							continue;
 						if (sPts.size() < 3 && t.classType != CorrPointClass_e::CLASS_REF_WITH_ID && opt.enableRefCheck3)

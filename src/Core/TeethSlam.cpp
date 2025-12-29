@@ -2961,7 +2961,7 @@ void TeethSLAM::set_optimization_mode(bool useTeethScanOptDirectImpl)
 }
 
 void TeethSLAM::configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
-	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum)
+	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
 {
 	if (_teethScanOptDirectImpl) {
 		_teethScanOptDirectImpl->set_simpleRate(simpleRate);
@@ -2971,7 +2971,7 @@ void TeethSLAM::configure_teeth_scan_opt_direct_impl(int simpleRate, double maxD
 		_teethScanOptDirectImpl->set_delete_thr(deleteThr);
 		_teethScanOptDirectImpl->set_mode(accurateMode);
 		_teethScanOptDirectImpl->set_leastNum(leastNum);
-		LogInfo("TeethScanOptDirectImpl configured with simpleRate={}, maxDistance={}", simpleRate, maxDistance);
+		_teethScanOptDirectImpl->set_adj_pair_num_thr(adjPairNumThr);
 	}
 }
 
@@ -3045,9 +3045,17 @@ bool TeethSLAM::global_optimization()
 		
 		RetVal ret = _teethScanOptDirectImpl->registration(constFrames, deltaRigids, isDel, nullptr);
 
-		if (ret != RetVal_OK) {
+		// 不等于0且不等于1才有问题
+		if (ret != RetVal_OK && ret != RetVal_FINISHED) {
 			LogError("TeethScanOptDirectImpl::registration() failed with error code {}", static_cast<int>(ret));
 			return false;
+		}
+		// 等于1时只警告
+		if (ret == RetVal_FINISHED) {
+			LogWarn("TeethScanOptDirectImpl::registration() returned with unexpected code {}", static_cast<int>(ret));
+		}
+		if (ret == RetVal_OK) {
+			LogInfo("TeethScanOptDirectImpl::registration() returned with expected code {}, CONGRATS!", static_cast<int>(ret));
 		}
 
 		// Step 4: Process results
@@ -3056,21 +3064,96 @@ bool TeethSLAM::global_optimization()
 				deltaRigids.size(), deletedCount);
 
 		// Step 5: Apply deltaRigids to update frame poses
-		// TODO: Implement pose update mechanism (update _volumeFront->_rtRecord or similar)
+		LogInfo("TeethSLAM::global_optimization: Applying {} deltaRigids to historical frames...", deltaRigids.size());
+		for (size_t i = 0; i < historicalFrames.size() && i < deltaRigids.size(); ++i) {
+			if (historicalFrames[i]) {
+				RigidMatrix oldRT = historicalFrames[i]->get_rigidMatrix();
+				// 增量通常是左乘：New = Delta * Old
+				RigidMatrix newRT = deltaRigids[i] * oldRT;
+				historicalFrames[i]->set_rigidMatrix(newRT);
 
-		// Step 6: Extract point cloud for callback
-		int frontCloudNum = _volumeFront ? _volumeFront->_cloudparashow->get_vaild_cloudnum() : 0;
-		const auto& allPoints = _volumeFront->_cloudparashow->get_cloud().get_vCoords();
-		const auto& allNormals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
-		int validCount = frontCloudNum > 0 ? frontCloudNum : 0;
-		
-		std::vector<Eigen::Vector3f> points(allPoints.begin(), allPoints.begin() + std::min(validCount, (int)allPoints.size()));
-		std::vector<Eigen::Vector3f> normals(allNormals.begin(), allNormals.begin() + std::min(validCount, (int)allNormals.size()));
-		
-		if (_globalOptimizationPointCloudCallback) {
-			LogInfo("global_optimization: callback triggered with {} valid points and {} valid normals.",
-					points.size(), normals.size());
-			_globalOptimizationPointCloudCallback(points, normals);
+				// 输出 RT 变化日志，使用 Vector3f 方便打印
+				auto oldT = oldRT.get_translation();
+				auto newT = newRT.get_translation();
+				LogInfo("  Frame {} Pose Update: Trans Old[{:.3f},{:.3f},{:.3f}] -> New[{:.3f},{:.3f},{:.3f}] (Diff: {:.4f}mm)", 
+					i, oldT.x(), oldT.y(), oldT.z(), newT.x(), newT.y(), newT.z(), (newT - oldT).norm());
+			}
+		}
+
+		if (_volumeBehind && _volumeBehind->_pFusion) {
+			// 清空后台场以便重新融合
+			_volumeBehind->reset();
+			
+			// [修改] 移除冗余 lock_guard，因为顶层 FusionAlgoManagerTeeth::global_optimization 已加锁
+			int fusedCount = 0;
+			{
+				std::vector<PointImage*> ptsImgs;
+				std::vector<RigidMatrix> rts;
+				
+				// [诊断型加固] 预检所有帧的数据完整性
+				bool anyCorrupted = false;
+				for (size_t i = 0; i < historicalFrames.size(); ++i) {
+					auto* r = historicalFrames[i];
+					if (!r) {
+						LogError("TeethSLAM::global_optimization: Frame {} is NULL!", i);
+						anyCorrupted = true; continue;
+					}
+					
+					int vn = r->get_vn();
+					// 严格检查内部 Buffer 是否对齐
+					if (r->get_vCoords().size() < (size_t)vn) {
+						LogError("TeethSLAM::global_optimization: Frame {} Coords Buffer corruption! (vn:{}, size:{})", i, vn, r->get_vCoords().size());
+						anyCorrupted = true;
+					}
+					if (r->is_enable_vNormal() && r->get_vNrvs().size() < (size_t)vn) {
+						LogError("TeethSLAM::global_optimization: Frame {} Normal Buffer corruption! (vn:{}, size:{})", i, vn, r->get_vNrvs().size());
+						anyCorrupted = true;
+					}
+					// [诊断型加固] 对不同类型的帧进行针对性预检
+					if (r->get_type() == ObjectType_POINTIMAGE) {
+						PointImage* p = (PointImage*)r;
+						if (p->is_enable_vWeight() && p->get_vWeights().size() < (size_t)vn) {
+							LogError("TeethSLAM::global_optimization: Frame {} Weight Buffer corruption! (vn:{}, size:{})", i, vn, p->get_vWeights().size());
+							anyCorrupted = true;
+						}
+					}
+					// Note: RangeImage 暂无通用的 get_vWeight() 检查接口，如需检查其 aiWeight 可以后续添加
+
+					ptsImgs.push_back((PointImage*)r); // 使用 C 风格强转解决同基类指针转换
+					rts.push_back(r->get_rigidMatrix());
+				}
+
+				if (anyCorrupted) {
+					LogError("TeethSLAM::global_optimization: Data corruption detected, ABORTING re-fusion to prevent crash.");
+					return false;
+				}
+
+				tbb::concurrent_vector<MiddleTree::middleTreeNode*> changeIdTbb;
+				fusedCount = _volumeBehind->_pFusion->fusion_all_frames_parallel_teeth(
+					ptsImgs, rts, changeIdTbb, nullptr); 
+			}
+
+			// [修改] 重融合完成后，清空视锥缓存，强制由于位姿变动带来的重新计算
+			_volumeBehind->_pFusion->reset_pointsCone();
+				
+			LogInfo("TeethSLAM::global_optimization: Re-fused {} / {} frames into background volume.", fusedCount, (int)historicalFrames.size());
+			
+			// 使用 get_fusion_data 接口直接获取后台场的最新数据
+			mastercontrol::MeshData optimizedData;
+			// isMesh=false (获取点云), isFront=false (从后台场获取)
+			if (get_fusion_data(optimizedData, false, false)) {
+				if (_globalOptimizationPointCloudCallback) {
+					auto& vCoord = std::get<0>(optimizedData);
+					auto& vNormal = std::get<2>(optimizedData);
+					LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
+					// 修正：取消解引用，直接调用 (尝试 C2064 报错修复)
+					_globalOptimizationPointCloudCallback(vCoord, vNormal);
+				}
+			} else {
+				LogWarn("TeethSLAM::global_optimization: get_fusion_data failed for background volume.");
+			}
+		} else {
+			LogWarn("TeethSLAM::global_optimization: _volumeBehind not available, skipping point cloud regeneration.");
 		}
 
 		return true;
