@@ -276,26 +276,9 @@ void FusionAlgoManagerTeeth::fusion_end()
 	}
     
 	stop_scan_i();
-
-	// [新增] 跟踪完成后，进行全局优化
-	LogInfo("FusionAlgoManagerTeeth: Tracking finished, starting global optimization...");
 	
 	// 确保所有帧都已记录
-	wait_for_processing(5000);  // 等待处理完成，最多等待5秒
-	
-	// [修改] 强制使用 TeethScanOptDirectImpl 模式
-	LogInfo("FusionAlgoManagerTeeth: Force using TeethScanOptDirectImpl mode for global optimization...");
-	set_optimization_mode(true);
-
-	// 注意：此处不再硬编码配置参数，尊重 SlamSample.cpp 或 algPara.json 中的设置
-	// configure_teeth_scan_opt_direct_impl(3, 15.0, 90.0, 0.2, 10.0, true, 3, 0); 
-	
-	// 调用全局优化（此时跟踪已停止，不需要暂停/恢复）
-	if (global_optimization()) {
-		LogInfo("FusionAlgoManagerTeeth: Global optimization completed successfully.");
-	} else {
-		LogWarn("FusionAlgoManagerTeeth: Global optimization failed.");
-	}
+	wait_for_processing(3000);  // 等待处理完成
 }
 
 void FusionAlgoManagerTeeth::reset_scan()
