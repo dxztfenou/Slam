@@ -53,10 +53,10 @@ namespace mastercontrol
     //0顶点  1颜色  2顶点法向  3面片索引
     using	MeshData = std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>;
     using   ScanChunkMesh = std::map<int, MeshData>;
-    using   MCChunkColorMeshCallBack = std::function<void(ScanChunkMesh& mesh, Eigen::Matrix4f&)>;
+    using   MCChunkColorMeshCallBack = std::function<void(ScanChunkMesh& mesh, Eigen::Matrix4f&,int)>;
 
     //0 depth 1 normal 2 color
-    using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>>;
+    using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>,int>;
     using   GlobalOptimizationPointCloudCallbackPtr = std::function<void(std::vector<Eigen::Vector3f>& vertices, std::vector<Eigen::Vector3f>& normals)>;
 }
 
@@ -76,14 +76,23 @@ public:
     bool Init(const std::string& jsonConfig = "", bool print = false);
     bool Start();
     bool Pause();
+    bool Finish(int timeout_ms = -1);
     bool Stop();
+    bool GlobalOptimization();
+
+    // ===== 全局优化配置 (新方法) =====
+    void SetOptimizationMode(bool useTeethScanOptDirectImpl);
+    void ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
+        double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
 
     // ===== 数据输入/输出,相机参数设置 =====
     void SetCameraMatrix(cv::Mat& cameraparam);
     bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id);
     void OutputPointClouds(std::vector<Eigen::Vector3f>& points,
-    std::vector<Eigen::Vector3f>& normals,
-        std::vector<Eigen::Vector3f>& colors);
+        std::vector<Eigen::Vector3f>& normals,
+        std::vector<Eigen::Vector3f>& colors,
+        bool isMesh = false,
+        bool isFront = true);
     bool SaveMesh(const std::string& path);
 
     // ===== 回调注册（兼容旧版本） =====
@@ -93,6 +102,9 @@ public:
     void SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb);
     void SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb);
     void SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
+
+    //主动读取前台场或者后台场SLAM数据
+    bool GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
 
 private:
     // ===== 私有成员（前向声明） =====

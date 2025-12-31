@@ -3,7 +3,8 @@
 #include "RigidMatrix.h"
 #include "PointImage.h"
 #include "CloudWithWeight.h"
-#include "RetVal.h"
+//#include "RetVal.h"
+#include "Traits.h"
 #include <Eigen/Core>
 #include <tbb/concurrent_vector.h>
 #include <thread>
@@ -182,7 +183,7 @@ public:
 		bool isCheckAllPoint = false, const bool isRigid = true);
 
 public:
-	const float Ad_F_EPS = (float)1e-5;
+	//const float Ad_F_EPS = (float)1e-5;
 	static const int _tbbfloattoint = 1'000'000;
 	int _iterNum; //<迭代总次
 	int _iterNumFixed;//<固定迭代次数

@@ -1,4 +1,6 @@
-﻿#include "IcpBaseOnCam.h"
+﻿#define NOMINMAX
+#include "IcpBaseOnCam.h"
+#include <algorithm> // Ensure standard algorithms are available
 #include "tbb_include_helper.hpp"
 #include <tbb\task_arena.h>
 #include <tbb\parallel_reduce.h>
@@ -234,7 +236,8 @@ void IcpBaseOnCam::getmat_penalty_tbb(const size_t& pN, const float limit, const
 	double penaltyFactor = 1.0f / std::max(errorDis * factor, 1.0);
 	//非刚体抖动，增加参考点云权重
 	double weight = (_cloudFixCopy->is_enable_vWeight() && _cloudFixCopy->get_vWeight(cloudCorr(0)) /*> _weightThreshold*/) ?
-		_cloudFixCopy->get_vWeight(cloudCorr(0)) * _cloudMoveCopy->get_vWeight(cloudCorr(1)) * penaltyFactor : _cloudMoveCopy->get_vWeight(cloudCorr(1)) * penaltyFactor;
+		_cloudFixCopy->get_vWeight(cloudCorr(0)
+		) * _cloudMoveCopy->get_vWeight(cloudCorr(1)) * penaltyFactor : _cloudMoveCopy->get_vWeight(cloudCorr(1)) * penaltyFactor;
 
 	Vector7d rowTemp; rowTemp.setZero();
 	rowTemp.block<3, 1>(0, 0) = weight * pointmove.cross(normalfixed);

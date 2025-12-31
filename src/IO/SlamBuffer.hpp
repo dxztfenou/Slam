@@ -117,6 +117,7 @@ unsigned int SlamBuffer<T>::get_size()
 template<class T>
 unsigned int SlamBuffer<T>::get_data_size()
 {
+    ScopeLock lock(_mutex);
     return _data.size();
 }
 

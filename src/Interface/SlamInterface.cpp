@@ -6,7 +6,7 @@
 #include "ParamsJson.h"
 #include "ContinuousRegistration.h"
 #include "FusionAlgoManagerTeeth.h"
-#include "AddFrameWorker.h"
+#include "Workers/AddFrameWorker.h"
 #include "SlamBuffer.hpp"
 #include "ScanData.h"
 #include "CommonParameter.h"
@@ -25,7 +25,7 @@ SlamInterface::SlamInterface()
 
 SlamInterface::~SlamInterface()
 {
-    Stop();
+	Stop();
 }
 
 /*---------------------------------------
@@ -34,56 +34,52 @@ SlamInterface::~SlamInterface()
  ---------------------------------------*/
 bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 {
-    _fusionMgr = std::make_shared<FusionAlgoManagerTeeth>();
+	_fusionMgr = std::make_shared<FusionAlgoManagerTeeth>();
 
-    // 1) 先用默认值初始化参数
-    FusionParameter fusionPar;    fusionPar.set_default_parameter();
-    TrackParameter trackPar;      trackPar.set_default_parameter();
-    CommonParameter commonPar;    commonPar.set_default_parameter();
+	// 1) 先用默认值初始化参数
+	FusionParameter fusionPar;    fusionPar.set_default_parameter();
+	TrackParameter trackPar;      trackPar.set_default_parameter();
+	CommonParameter commonPar;    commonPar.set_default_parameter();
 
-    // 2) 如果提供了JSON配置，从JSON字符串加载参数并覆盖默认值
-    if (!jsonConfig.empty()) {
-    std::string err;
-        if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, &err)) {
-            // 继续使用默认参数
-            LogError("SlamInterface Init: Failed to load params from JSON: ");
-        }
-    }
+	// 2) 如果提供了JSON配置，从JSON字符串加载参数并覆盖默认值
+	if (!jsonConfig.empty()) {
+		std::string err;
+		if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, &err)) {
+			// 继续使用默认参数
+			LogError("SlamInterface Init: Failed to load params from JSON: ");
+		}
+	}
 
-    if (print) {
-        // 打印当前配置参数到控制台
-        LogInfo("SlamInterface Init---> Current config parameters: ");
-        commonPar.Print(std::cout);
-        fusionPar.Print(std::cout);
-        trackPar.Print(std::cout);
-    }
+	if (print) {
+		// 打印当前配置参数到控制台
+		LogInfo("SlamInterface Init---> Current config parameters: ");
+		commonPar.Print(std::cout);
+		fusionPar.Print(std::cout);
+		trackPar.Print(std::cout);
+	}
 
-    // 保存 CommonParameter 供 InputFrameMat 使用
-    _commonParam = new CommonParameter(commonPar);
+	// 保存 CommonParameter 供 InputFrameMat 使用
+	_commonParam = new CommonParameter(commonPar);
 
-    // 3)组装 FusionParIScan，并设置实时/删孤岛参数
-    ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
-    FusionParIScan allPar(fusionPar, trackPar, commonPar);
-    allPar.set_realTimeRegPar(false, opt, false);
-    allPar.set_deleteIsLandPara(0,0,0);
+	// 3)组装 FusionParIScan，并设置实时/删孤岛参数
+	ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
+	FusionParIScan allPar(fusionPar, trackPar, commonPar);
+	allPar.set_realTimeRegPar(true, opt, true);
+	allPar.set_deleteIsLandPara(0, 0, 0);
 
-    // 4) 初始化算法
-    if (!_fusionMgr->ini(&allPar)) {
-        LogError("SlamInterface Init---> manager ini() failed");
-        return false;
-    }
-    if (!_fusionMgr->is_algorithim_initialized()) {
-        LogError("SlamInterface Init---> manager ini() failed");
-        return false;
-    }
+	// 4) 初始化算法
+	if (!_fusionMgr->ini(&allPar)) {
+		LogError("SlamInterface Init---> manager ini() failed");
+		return false;
+	}
+	if (!_fusionMgr->is_algorithim_initialized()) {
+		LogError("SlamInterface Init---> manager ini() failed");
+		return false;
+	}
 
-    _fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
-    _fusionMgr->set_tracking_status_call_back(_trackingCallback);
-    _fusionMgr->set_global_optimization_pointcloud_call_back(_globalOptimizationPointCloudCallback);
+	LogInfo("SlamInterface---> Init success.");
 
-    LogInfo("SlamInterface---> Init success.");
-
-    return true;
+	return true;
 }
 
 /*---------------------------------------
@@ -91,11 +87,17 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
  ---------------------------------------*/
 bool SlamInterface::Start()
 {
-    _fusionMgr->fusion_start();
+	// Register callbacks with _fusionMgr before starting
+	// This allows callbacks set after Init() but before Start() to be properly registered
+	_fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
+	_fusionMgr->set_tracking_status_call_back(_trackingCallback);
+	_fusionMgr->set_global_optimization_pointcloud_call_back(_globalOptimizationPointCloudCallback);
+
+	_fusionMgr->fusion_start();
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
-    pSlamBuffer = _fusionMgr->get_fusion_buffer();
-    LogInfo("SlamInterface---> start.");
-    return true;
+	pSlamBuffer = _fusionMgr->get_fusion_buffer();
+	LogInfo("SlamInterface---> start.");
+	return true;
 }
 
 /*---------------------------------------
@@ -103,10 +105,23 @@ bool SlamInterface::Start()
  ---------------------------------------*/
 bool SlamInterface::Pause()
 {
-    _fusionMgr->fusion_pause();
+	_fusionMgr->fusion_pause();
 
-    LogInfo("SlamInterface---> Pause.");
-    return true;
+	LogInfo("SlamInterface---> Pause.");
+	return true;
+}
+
+bool SlamInterface::Finish(int timeout_ms)
+{
+	if (!_fusionMgr) return false;
+	bool ret = _fusionMgr->wait_for_processing(timeout_ms);
+	if (ret) {
+		LogInfo("SlamInterface---> Finish: All frames processed.");
+	}
+	else {
+		LogInfo("SlamInterface---> Finish: Timeout reached.");
+	}
+	return ret;
 }
 
 /*---------------------------------------
@@ -114,33 +129,65 @@ bool SlamInterface::Pause()
  ---------------------------------------*/
 bool SlamInterface::Stop()
 {
+	if (!_fusionMgr) return false;
+
+	_fusionMgr->fusion_end();
+	_fusionMgr->release();
+	_isRunning = false;
+
+	// 清理 CommonParameter
+	if (_commonParam) {
+		delete _commonParam;
+		_commonParam = nullptr;
+	}
+
+	LogInfo("SlamInterface---> Stop.");
+	return true;
+}
+
+/*---------------------------------------
+ * 触发全局优化
+ ---------------------------------------*/
+bool SlamInterface::GlobalOptimization()
+{
     if (!_fusionMgr) return false;
 
-    _fusionMgr->fusion_end();
-    _fusionMgr->release();
-    _isRunning = false;
+    return _fusionMgr->global_optimization();
+}
 
-    // 清理 CommonParameter
-    if (_commonParam) {
-        delete _commonParam;
-        _commonParam = nullptr;
+/*---------------------------------------
+ * 设置全局优化模式
+ * @param useTeethScanOptDirectImpl: true=使用新方法, false=原方法
+ ---------------------------------------*/
+void SlamInterface::SetOptimizationMode(bool useTeethScanOptDirectImpl)
+{
+    if (_fusionMgr) {
+        _fusionMgr->set_optimization_mode(useTeethScanOptDirectImpl);
     }
+}
 
-    LogInfo("SlamInterface---> Stop.");
-    return true;
+/*---------------------------------------
+ * 配置 TeethScanOptDirectImpl 参数
+ ---------------------------------------*/
+void SlamInterface::ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
+    double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
+{
+    if (_fusionMgr) {
+        _fusionMgr->configure_teeth_scan_opt_direct_impl(simpleRate, maxDistance, centerDiffThr, 
+            adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
+    }
 }
 
 /*---------------------------------------
  * 单独设置相机参数
  ---------------------------------------*/
 void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {
+	CameraInParam camParam;
+	camParam.set_param(cameraparam.at<double>(2, 3), cameraparam.at<double>(2, 3),  // fx = fy
+		-cameraparam.at<double>(0, 3), -cameraparam.at<double>(1, 3));              // c_x'，// c_y'
 
-    CameraInParam camParam;
-    camParam.set_param(cameraparam.at<double>(2, 3), cameraparam.at<double>(2, 3),  // fx = fy
-        -cameraparam.at<double>(0, 3), -cameraparam.at<double>(1, 3));              // c_x'，// c_y'
-
-    _commonParam->set_cameraInparam(camParam);
-    return;
+	_commonParam->set_cameraInparam(camParam);
+	return;
 }
 
 /*---------------------------------------
@@ -148,31 +195,30 @@ void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {
  ---------------------------------------*/
 bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id)
 {
-    PointImage* ptImg = new PointImage();
+	PointImage* ptImg = new PointImage();
 
-    // 使用配置参数初始化 PointImage
-    ptImg->ini(_commonParam->imageSize(0), _commonParam->imageSize(1));
-    ptImg->setZero();
-    ptImg->set_camPar(_commonParam->get_camPar());
-    ptImg->set_leftupcoor(_commonParam->leftUpCoor);
-    ptImg->set_sampleX(_commonParam->sampleRata);
-    ptImg->set_sampleY(_commonParam->sampleRata);
+	// 使用配置参数初始化 PointImage
+	ptImg->ini(_commonParam->imageSize(0), _commonParam->imageSize(1));
+	ptImg->setZero();
+	ptImg->set_camPar(_commonParam->get_camPar());
+	ptImg->set_leftupcoor(_commonParam->leftUpCoor);
+	ptImg->set_sampleX(_commonParam->sampleRata);
+	ptImg->set_sampleY(_commonParam->sampleRata);
 
-    ptImg->enable_vFlag();
-    ptImg->enable_vWeight();
-    ptImg->enable_vNormal();
-    ptImg->enable_vColor();
+	ptImg->enable_vFlag();
+	ptImg->enable_vWeight();
+	ptImg->enable_vNormal();
+	ptImg->enable_vColor();
 
+	std::vector<Eigen::Vector3f>& vNrvs = ptImg->get_vNrvs();
+	std::vector<float>& vWeights = ptImg->get_vWeights();
 
-    std::vector<Eigen::Vector3f>& vNrvs = ptImg->get_vNrvs();
-    std::vector<float>& vWeights = ptImg->get_vWeights();
-    
-    const int rows = imgDepth.rows;
-    const int cols = imgDepth.cols;
-    
+	const int rows = imgDepth.rows;
+	const int cols = imgDepth.cols;
+
 	const cv::Vec3f* pDepth = imgDepth.ptr<cv::Vec3f>(0);
 	const cv::Vec3f* pNorm = imgNorm.ptr<cv::Vec3f>(0);
-    const cv::Vec3b* pColor = imgColor.ptr<cv::Vec3b>(0);
+	const cv::Vec3b* pColor = imgColor.ptr<cv::Vec3b>(0);
 
 	for (int v = 0; v < rows; ++v)
 	{
@@ -191,40 +237,42 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 			vNrvs[m] = Eigen::Vector3f(nxnynz[0], nxnynz[1], nxnynz[2]);
 			vWeights[m] = 1.0f;
 
-            Eigen::Vector3f color(pColor[m][2] / 255.0f, pColor[m][1] / 255.0f, pColor[m][0] / 255.0f);
-            ptImg->set_vColor(m, color);
+			Eigen::Vector3f color(pColor[m][2] / 255.0f, pColor[m][1] / 255.0f, pColor[m][0] / 255.0f);
+			ptImg->set_vColor(m, color);
 		}
 	}
 
-    CloudWithWeight* pWCloud = new CloudWithWeight();
-    pWCloud->enable_vWeight();
-    pWCloud->set_vWeights(ptImg->get_vWeights());
+	CloudWithWeight* pWCloud = new CloudWithWeight();
+	pWCloud->enable_vWeight();
+	pWCloud->set_vWeights(ptImg->get_vWeights());
 
-    ReturnDataRebuildTeeth* pRebuildRetData = new ReturnDataRebuildTeeth();
-    pRebuildRetData->set_picture_id(id);
-    pRebuildRetData->set_current_frame(ptImg, pWCloud, id);
+	ptImg->delete_island(3, 0.3, 2000);
 
-    FusionDataTeeth* pFusionData = new FusionDataTeeth();
-    pFusionData->set_fusion_param(false, true, 300, 30);
-    pFusionData->_frameId = id;
+	ReturnDataRebuildTeeth* pRebuildRetData = new ReturnDataRebuildTeeth();
+	pRebuildRetData->set_picture_id(id);
+	pRebuildRetData->set_current_frame(ptImg, pWCloud, id);
 
-    std::shared_ptr<ScanData> pScanData = std::make_shared<ScanData>();
-    pScanData->set_rebuild_return_data(pRebuildRetData);
-    pScanData->set_fusion_data(pFusionData);
-    pScanData->set_fusion_return_data(new ReturnDataFusionTeeth());
-    
-    if (pSlamBuffer)
-        pSlamBuffer->put(pScanData);
+	FusionDataTeeth* pFusionData = new FusionDataTeeth();
+	pFusionData->set_fusion_param(false, true, 300, 30);
+	pFusionData->_frameId = id;
 
-    // 旧版兼容回调
-    if (_cloudCallback)
-    {
-        std::vector<Eigen::Vector3f> Coords, normals; //_zhou_1106 确定新版本要用的话再在前面声明并逐个赋值
-        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
-        _cloudCallback(Coords, normals, pose);
-    }
+	std::shared_ptr<ScanData> pScanData = std::make_shared<ScanData>();
+	pScanData->set_rebuild_return_data(pRebuildRetData);
+	pScanData->set_fusion_data(pFusionData);
+	pScanData->set_fusion_return_data(new ReturnDataFusionTeeth());
 
-    return true;
+	if (pSlamBuffer)
+		pSlamBuffer->put(pScanData);
+
+	// 旧版兼容回调
+	if (_cloudCallback)
+	{
+		std::vector<Eigen::Vector3f> Coords, normals; //_zhou_1106 确定新版本要用的话再在前面声明并逐个赋值
+		Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+		_cloudCallback(Coords, normals, pose);
+	}
+
+	return true;
 }
 
 /*---------------------------------------
@@ -232,13 +280,22 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
  ---------------------------------------*/
  // 借鉴老版本接口结构
 void SlamInterface::OutputPointClouds(std::vector<Eigen::Vector3f>& points,
-    std::vector<Eigen::Vector3f>& normals,
-    std::vector<Eigen::Vector3f>& colors)
+	std::vector<Eigen::Vector3f>& normals,
+	std::vector<Eigen::Vector3f>& colors,
+	bool isMesh,
+	bool isFront)
 {
-    // _zhou_1106_从 FusionAlgoManagerTeeth 导出融合后的结果（若有可替换成实际函数）
-    //_fusionMgr->export_reconstructed_points(points, normals, colors);
+	if (!_fusionMgr) return;
 
-    return;
+	mastercontrol::MeshData meshData;
+	// Retrieve fusion data (points, normals, colors)
+	if (_fusionMgr->get_fusion_data(meshData, isMesh, isFront)) {
+		points = std::get<0>(meshData);
+		colors = std::get<1>(meshData);
+		normals = std::get<2>(meshData);
+	}
+
+	return;
 }
 
 /*---------------------------------------
@@ -246,26 +303,26 @@ void SlamInterface::OutputPointClouds(std::vector<Eigen::Vector3f>& points,
  ---------------------------------------*/
 bool SlamInterface::SaveMesh(const std::string& path)
 {
-    std::vector<Eigen::Vector3f> pts, normals, colors;
-    OutputPointClouds(pts, normals, colors);
+	std::vector<Eigen::Vector3f> pts, normals, colors;
+	OutputPointClouds(pts, normals, colors);
 
-    if (pts.empty())
-        return false;
+	if (pts.empty())
+		return false;
 
-    std::ofstream out(path);
-    if (!out.is_open()) return false;
+	std::ofstream out(path);
+	if (!out.is_open()) return false;
 
-    for (size_t i = 0; i < pts.size(); ++i)
-    {
-        Eigen::Vector3f p = pts[i];
-        Eigen::Vector3f c = (i < colors.size()) ? colors[i] : Eigen::Vector3f(0.7f, 0.7f, 0.7f);
-        out << p.x() << " " << p.y() << " " << p.z() << " "
-            << c.x() << " " << c.y() << " " << c.z() << "\n";
-    }
-    out.close();
+	for (size_t i = 0; i < pts.size(); ++i)
+	{
+		Eigen::Vector3f p = pts[i];
+		Eigen::Vector3f c = (i < colors.size()) ? colors[i] : Eigen::Vector3f(0.7f, 0.7f, 0.7f);
+		out << p.x() << " " << p.y() << " " << p.z() << " "
+			<< c.x() << " " << c.y() << " " << c.z() << "\n";
+	}
+	out.close();
 
-    std::cout << "SlamInterface---> Mesh saved to " << path << std::endl;
-    return true;
+	std::cout << "SlamInterface---> Mesh saved to " << path << std::endl;
+	return true;
 }
 
 /*---------------------------------------
@@ -273,30 +330,41 @@ bool SlamInterface::SaveMesh(const std::string& path)
  ---------------------------------------*/
 void SlamInterface::SetPointCloudCallback(mastercontrol::PointCloudCallBackPtr cb)
 {
-    _cloudCallback = cb;
+	_cloudCallback = cb;
 }
 
 void SlamInterface::SetMeshCallback(mastercontrol::MarchingCubeMeshCallBack cb)
 {
-    _meshCallback = cb;
+	_meshCallback = cb;
 }
 
 void SlamInterface::SetChunkMeshCallback(mastercontrol::MarchingCubeChunkMeshCallBack cb)
 {
-    _chunkMeshCallback = cb;
+	_chunkMeshCallback = cb;
 }
 
 void SlamInterface::SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb)
 {
-    _trackingCallback = cb;
+	_trackingCallback = cb;
 }
 
 void SlamInterface::SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb)
 {
-    _chunkColorMeshCallback = cb;
+	_chunkColorMeshCallback = cb;
 }
 
 void SlamInterface::SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)
 {
-    _globalOptimizationPointCloudCallback = cb;
+	_globalOptimizationPointCloudCallback = cb;
+}
+
+/*---------------------------------------
+ * 主动读取前台场或者后台场SLAM数据
+ * outData:输出的数据  isMesh:网格或点云  isFront:前台场或者后台场
+ ---------------------------------------*/
+bool SlamInterface::GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront)
+{
+	if (!_fusionMgr) return false;
+
+	return _fusionMgr->get_fusion_data(outData, isMesh, isFront);
 }

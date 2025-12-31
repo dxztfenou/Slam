@@ -12,6 +12,7 @@
 #include <unordered_set>
 #include <fstream>
 #include "SlamInterface.h"
+#include "Log.h"
 
 struct MeshInfo
 {
@@ -227,6 +228,9 @@ public:
 	}
 
 	int	GetMeshBlockCount() { return _meshBlocks.size(); }
+
+
+	mastercontrol::MeshData GetShowDataFullOctreeMesh(Octree<LeafData>& octreeObject, bool isDebug = 0);
 
 private:
 	VertFace			 m_MeshVF;
@@ -2028,4 +2032,322 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataforSave(Octree<LeafData>& octre
 	std::get<1>(meshdata) = std::move(faces);
 
 	auto t2 = GetTickCount64();
+}
+
+template<class LeafData>
+mastercontrol::MeshData
+RealtimeMarchingCubes<LeafData>::GetShowDataFullOctreeMesh(
+	Octree<LeafData>& octreeObject, bool /*isDebug*/)
+{
+	const float voxelSize = octreeObject.get_pointDis();
+	const Eigen::Vector3f treeOrigin = octreeObject.get_treeShift();
+
+	tbb::enumerable_thread_specific<std::vector<ChunkMesh>> localMeshes;
+	tbb::concurrent_vector<GridCoord> invalidVoxelCoords;
+
+	static const Eigen::Vector3i vertexOffsets[8] =
+	{
+		{0,0,0}, {1,0,0}, {1,1,0}, {0,1,0},
+		{0,0,1}, {1,0,1}, {1,1,1}, {0,1,1}
+	};
+
+	auto& leafPool = octreeObject.get_leaf().leaf;
+	const int leafStartId = 0;
+	const int leafEndId = (int)leafPool.size();
+
+	tbb::parallel_for(tbb::blocked_range<int>(leafStartId, leafEndId),
+		[&](const tbb::blocked_range<int>& range)
+		{
+			auto& myMeshes = localMeshes.local();
+			for (int leafId = range.begin(); leafId < range.end(); ++leafId)
+			{
+				auto& leafNode = leafPool.get_LeafNode(leafId)/*leafPool[leafId]*/;
+
+				if (leafNode.leafCoor(0) < 0 ||
+					leafNode.leafCoor(1) < 0 ||
+					leafNode.leafCoor(2) < 0)
+					continue;
+
+				const Eigen::Vector3i voxelCoord(
+					leafNode.leafCoor(0),
+					leafNode.leafCoor(1),
+					leafNode.leafCoor(2)
+				);
+
+				if (leafNode.leafData.get_weight() < 50)
+				{
+					continue;
+				}
+
+				Eigen::Vector3f colors[8];
+				float tsdfValues[8];
+				int is_break = 0;
+				for (int i = 0; i < 8; ++i)
+				{
+					const Eigen::Vector3i vertexCoord = voxelCoord + vertexOffsets[i];
+					const LeafData* data = octreeObject.get_node_without_create(vertexCoord);
+					tsdfValues[i] = -((data != nullptr) ? data->get_tsdf() : 1.0f);
+
+					if (data == nullptr)
+					{
+						is_break++;
+						break;
+					}
+
+					if (data != nullptr)
+					{
+						Eigen::Matrix<unsigned char, 3, 1> c = data->get_color();
+						colors[i] = Eigen::Vector3f(c[0], c[1], c[2]) / 255.0f;
+					}
+				}
+
+				if (is_break > 0) continue;
+
+				const float isoValue = 0.0f;
+				int cubeIndex = 0;
+				for (int i = 0; i < 8; ++i)
+				{
+					if (tsdfValues[i] < isoValue)
+						cubeIndex |= (1 << i);
+				}
+
+				if (cubeIndex == 0 || cubeIndex == 255)
+				{
+					invalidVoxelCoords.push_back(GridCoord(voxelCoord[0], voxelCoord[1], voxelCoord[2]));
+					continue;
+				}
+
+				Eigen::Vector3f intersections[12];
+				Eigen::Vector3f interpolatedColors[12];
+
+				int edgeTable = m_EdgeTable[cubeIndex];
+				for (int i = 0; i < 12; ++i)
+				{
+					if (edgeTable & (1 << i))
+					{
+						int v1 = m_EdgeToVerts[i][0];
+						int v2 = m_EdgeToVerts[i][1];
+
+						float t = (isoValue - tsdfValues[v1]) /
+							(tsdfValues[v2] - tsdfValues[v1]);
+
+						t = std::clamp(t, 0.0f, 1.0f);
+
+						Eigen::Vector3f p1 = treeOrigin +
+							(voxelCoord + vertexOffsets[v1]).cast<float>() * voxelSize;
+						Eigen::Vector3f p2 = treeOrigin +
+							(voxelCoord + vertexOffsets[v2]).cast<float>() * voxelSize;
+
+						intersections[i] = p1 + t * (p2 - p1);
+						interpolatedColors[i] = colors[v1] + t * (colors[v2] - colors[v1]);
+					}
+				}
+
+
+				ChunkMesh cm;
+				cm.gc = GridCoord(voxelCoord[0], voxelCoord[1], voxelCoord[2]);
+
+				int triCount = 0;
+				while (m_TriTable[cubeIndex][triCount] != -1)
+				{
+					Eigen::Vector3f v1 = intersections[m_TriTable[cubeIndex][triCount]];
+					Eigen::Vector3f v2 = intersections[m_TriTable[cubeIndex][triCount + 1]];
+					Eigen::Vector3f v3 = intersections[m_TriTable[cubeIndex][triCount + 2]];
+
+					Eigen::Vector3f c1 = interpolatedColors[m_TriTable[cubeIndex][triCount]];
+					Eigen::Vector3f c2 = interpolatedColors[m_TriTable[cubeIndex][triCount + 1]];
+					Eigen::Vector3f c3 = interpolatedColors[m_TriTable[cubeIndex][triCount + 2]];
+
+					// 计算三角形法向量
+					Eigen::Vector3f faceNormal = ((v2 - v1).cross(v3 - v1)).normalized();
+
+					triCount += 3;
+
+					int baseIdx = static_cast<int>(cm.mi.m_Vertexs.size());
+
+					cm.mi.m_Vertexs.reserve(cm.mi.m_Vertexs.size() + 3);
+					cm.mi.m_VertexsColor.reserve(cm.mi.m_VertexsColor.size() + 3);
+					cm.mi.m_Indices.reserve(cm.mi.m_Indices.size() + 1);
+					cm.mi.m_VertexsNormals.reserve(cm.mi.m_VertexsNormals.size() + 3);
+
+					cm.mi.m_Vertexs.emplace_back(v1);
+					cm.mi.m_Vertexs.emplace_back(v2);
+					cm.mi.m_Vertexs.emplace_back(v3);
+
+					cm.mi.m_VertexsNormals.emplace_back(faceNormal);
+					cm.mi.m_VertexsNormals.emplace_back(faceNormal);
+					cm.mi.m_VertexsNormals.emplace_back(faceNormal);
+
+
+					cm.mi.m_VertexsColor.emplace_back(c1);
+					cm.mi.m_VertexsColor.emplace_back(c2);
+					cm.mi.m_VertexsColor.emplace_back(c3);
+
+					cm.mi.m_Indices.emplace_back(baseIdx, baseIdx + 1, baseIdx + 2);
+
+				}
+
+				if (!cm.mi.m_Vertexs.empty())
+					myMeshes.emplace_back(std::move(cm));
+			}
+		}
+	);
+	
+	std::unordered_map<size_t, MeshBlock> meshBlocksTemp;
+
+	localMeshes.combine_each([&](std::vector<ChunkMesh>& localVec)
+		{
+			for (auto& chunk : localVec) {
+				const GridCoord& gc = chunk.gc;
+				size_t blockId = 100;
+				auto& block = meshBlocksTemp[blockId];
+
+				auto [it, inserted] = block.chunkMap.try_emplace(gc, std::move(chunk));
+				if (inserted) {
+					++block.coordCount;
+				}
+				else {
+					it->second = std::move(chunk);
+				}
+				block.needRefresh = true;
+			}
+		});
+
+	
+	std::vector<std::pair<int, MeshBlock*>> blocks;
+	blocks.reserve(meshBlocksTemp.size());
+	for (auto& kv : meshBlocksTemp) {
+		blocks.emplace_back((int)kv.first, &kv.second);
+	}
+
+	const float quantizeScale = 1e5f;
+
+	struct VertexKey
+	{
+		int x, y, z;
+		Eigen::Vector3f color;
+		bool operator==(const VertexKey& other) const
+		{
+			return x == other.x && y == other.y && z == other.z &&
+				(color - other.color).cwiseAbs().maxCoeff() < 1e-3f;
+		}
+	};
+
+	struct VertexKeyHash
+	{
+		std::size_t operator()(const VertexKey& k) const noexcept
+		{
+			std::size_t h1 = std::hash<int>()(k.x) ^ (std::hash<int>()(k.y) << 1);
+			std::size_t h2 = std::hash<int>()(k.z) ^ (std::hash<int>()((int)(k.color[0] * 255)) << 1);
+			return h1 ^ (h2 << 1);
+		}
+	};
+
+	tbb::concurrent_unordered_map<
+		int,
+		std::tuple<std::vector<Eigen::Vector3f>,  // verts
+		std::vector<Eigen::Vector3f>,  // colors
+		std::vector<Eigen::Vector3f>,  // normals
+		std::vector<Eigen::Vector3i>>  // tris
+		> parallel_map;
+
+	tbb::parallel_for(size_t(0), blocks.size(), [&](size_t i)
+		{
+			auto [blockId, meshBlock] = blocks[i];
+			if (!meshBlock || meshBlock->chunkMap.empty()) return;
+
+			if (meshBlock->needRefresh)
+			{
+				std::tuple<std::vector<Eigen::Vector3f>,
+					std::vector<Eigen::Vector3f>,
+					std::vector<Eigen::Vector3f>,
+					std::vector<Eigen::Vector3i>> mesh;
+
+				auto& verts = std::get<0>(mesh);
+				auto& colors = std::get<1>(mesh);
+				auto& normals = std::get<2>(mesh);
+				auto& tris = std::get<3>(mesh);
+
+				verts.reserve(4096);
+				colors.reserve(4096);
+				normals.reserve(4096);
+				tris.reserve(4096);
+
+				std::unordered_map<VertexKey, int, VertexKeyHash> vertMap;
+				vertMap.reserve(8192);
+
+				auto quantize = [&](const Eigen::Vector3f& v) -> Eigen::Vector3i {
+					return Eigen::Vector3i(
+						static_cast<int>(std::round(v.x() * quantizeScale)),
+						static_cast<int>(std::round(v.y() * quantizeScale)),
+						static_cast<int>(std::round(v.z() * quantizeScale))
+					);
+					};
+
+				for (auto& [gc, chunk] : meshBlock->chunkMap)
+				{
+					for (size_t j = 0; j < chunk.mi.m_Indices.size(); j++)
+					{
+						const Eigen::Vector3i& triIdx = chunk.mi.m_Indices[j];
+						Eigen::Vector3i newTri;
+
+						for (int k = 0; k < 3; ++k)
+						{
+							const Eigen::Vector3f& pos = chunk.mi.m_Vertexs[triIdx[k]];
+							const Eigen::Vector3f& col = chunk.mi.m_VertexsColor[triIdx[k]];
+							const Eigen::Vector3f& nrm = chunk.mi.m_VertexsNormals[triIdx[k]];
+
+							int idx;
+							if (true)
+							{
+								Eigen::Vector3i q = quantize(pos);
+								VertexKey key{ q.x(), q.y(), q.z(), col };
+								auto it = vertMap.find(key);
+								if (it == vertMap.end())
+								{
+									idx = static_cast<int>(verts.size());
+									vertMap.emplace(key, idx);
+									verts.emplace_back(pos);
+									colors.emplace_back(col);
+									normals.emplace_back(nrm);
+								}
+								else
+								{
+									idx = it->second;
+									normals[idx] += nrm;
+								}
+							}
+							else
+							{
+								idx = static_cast<int>(verts.size());
+								verts.emplace_back(pos);
+								colors.emplace_back(col);
+								normals.emplace_back(nrm);
+							}
+
+							newTri[k] = idx;
+						}
+
+						tris.emplace_back(newTri);
+					}
+				}
+
+				// 法线归一化
+				for (auto& n : normals)
+					n.normalize();
+
+				parallel_map.insert({ blockId, std::move(mesh) });
+				meshBlock->needRefresh = false;
+			}
+		});
+
+	mastercontrol::ScanChunkMesh scanChunkMesh;
+	for (auto& kv : parallel_map) {
+		scanChunkMesh.emplace(kv.first, std::move(kv.second));
+	}
+
+	if(scanChunkMesh.size()>0)
+	 return scanChunkMesh.begin()->second;
+
+	return mastercontrol::MeshData{};
 }

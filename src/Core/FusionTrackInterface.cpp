@@ -215,6 +215,16 @@ RetVal delete_single_frame_point_teeth(void* pFusionTrack, PointImage& oneOriDat
 	return static_cast<TeethSLAM*>(pFusionTrack)->delete_single_frame_through_distoIso(oneOriData, thisRt, disToIso, sampleRate);
 }
 
+RetVal delete_single_frame_point_teeth(void* pFusionTrack, RangeImage& oneOriData, const RigidMatrix& thisRt, const float disToIso, int sampleRate)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return RetVal_ILLEGAL_INPUT;
+	}
+
+	return static_cast<TeethSLAM*>(pFusionTrack)->delete_single_frame_through_distoIso(oneOriData, thisRt, disToIso, sampleRate);
+}
+
 void set_fusion_color_mesh_call_back_teeth(void* pFusionTrack, mastercontrol::MCChunkColorMeshCallBack cbFun)
 {
 	if (!pFusionTrack) {
@@ -243,4 +253,31 @@ void set_global_optimization_pointcloud_call_back_teeth(void* pFusionTrack, mast
 	}
 
 	static_cast<TeethSLAM*>(pFusionTrack)->register_global_optimization_pointcloud_callback(cbFun);
+}
+
+void set_force_optimization_call_back_teeth(void* pFusionTrack, std::function<void(std::shared_ptr<std::promise<void>>)> cbFun)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return;
+	}
+	static_cast<TeethSLAM*>(pFusionTrack)->register_force_optimization_callback(cbFun);
+}
+
+bool    fusion_global_optimization(void* pFusionTrack)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return false;
+	}
+	return static_cast<TeethSLAM*>(pFusionTrack)->global_optimization();
+}
+
+bool    get_volume_fusion_data(void* pFusionTrack, mastercontrol::MeshData& outData, bool isMesh, bool isFront)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return false;
+	}
+	return static_cast<TeethSLAM*>(pFusionTrack)->get_fusion_data(outData, isMesh, isFront);
 }

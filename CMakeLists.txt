@@ -1,6 +1,8 @@
 # CMake build script for the Slam project
+# 251220
 cmake_minimum_required(VERSION 3.15)
 project(Slam LANGUAGES CXX)
+
 
 # --- Project Settings ---
 set(CMAKE_CXX_STANDARD 17)
@@ -11,22 +13,35 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 add_compile_options(/wd4828)
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
+# Option: keep debug info in Release builds
+option(RELEASE_WITH_DEBUG "Generate debug info in Release builds (keeps symbols)" OFF)
 
 if(MSVC)
     # Enable multi-processor compilation for faster build times
     add_compile_options(/MP)
-
-    # ============================================
-    # RELEASE optimization settings (tuned for SLAM,
-    # Eigen, numerical computation, and your CPU)
-    # ============================================
-    add_compile_options(
-        "$<$<CONFIG:Release>:/O2>"          # Optimize for speed (more stable than /Ox)
-        "$<$<CONFIG:Release>:/Ob2>"         # Aggressive function inlining
-        "$<$<CONFIG:Release>:/Ot>"          # Favor fast code over small code
-        "$<$<CONFIG:Release>:/fp:fast>"     # Fast-math: allows FP reordering for performance
-        "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
-    )
+    if(RELEASE_WITH_DEBUG)
+        # ============================================
+        # RELEASE with debug symbols
+        # (optimized but debuggable)
+        # ============================================
+        add_compile_options(
+            "$<$<CONFIG:Release>:/Zi>"
+            "$<$<CONFIG:Release>:/Od>"
+        )
+        add_link_options("$<$<CONFIG:Release>:/DEBUG:FULL>")
+    else()
+        # ============================================
+        # RELEASE optimization settings
+        # (tuned for SLAM, Eigen, numerical computation, and your CPU)
+        # ============================================
+        add_compile_options(
+            "$<$<CONFIG:Release>:/O2>"          # Optimize for speed (more stable than /Ox)
+            "$<$<CONFIG:Release>:/Ob2>"         # Aggressive function inlining
+            "$<$<CONFIG:Release>:/Ot>"          # Favor fast code over small code
+            "$<$<CONFIG:Release>:/fp:fast>"     # Fast-math: allows FP reordering for performance
+            "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
+        )
+    endif()
 
     # IMPORTANT:
     # Do NOT enable /GL (Whole Program Optimization) unless you also
@@ -76,7 +91,7 @@ set(OpenCV_DIR "${THIRDPARTY}/opencv453/x64/vc15/lib")
 set(Eigen3_DIR "${THIRDPARTY}/Eigen3/share/eigen3/cmake")
 set(TBB_DIR "${THIRDPARTY}/oneapi-tbb-2022.0.0/lib/cmake/tbb")
 set(OpenMesh_DIR "${THIRDPARTY}/OpenMesh/share/OpenMesh/cmake")
-set(VTK_DIR "${THIRDPARTY}/VTK-9.3.0/lib/cmake/vtk-9.3")  
+set(VTK_DIR "${THIRDPARTY}/VTK-9.3.0/lib/cmake/vtk-9.3")
 
 # Find the packages (except VTK)
 find_package(OpenCV 4.5.3 REQUIRED)
@@ -105,49 +120,63 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
 # --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
     # Core
-    src/Core/Cloud.cpp
-    src/Core/Cloud.h
-    src/Core/CloudForParallel.cpp
-    src/Core/CloudForParallel.h
     src/Core/FusionAlgoManagerTeeth.cpp
     src/Core/FusionAlgoManagerTeeth.h
     src/Core/FusionTrackInterface.cpp
-    src/Core/FusionTrackInterface.h 
-    src/Core/RigidMatrix.cpp
-    src/Core/RigidMatrix.h
+    src/Core/FusionTrackInterface.h
     src/Core/TeethSlam.cpp
     src/Core/TeethSlam.h
+    src/Core/Workers/AddFrameWorker.cpp
+    src/Core/Workers/AddFrameWorker.h
+    src/Core/Workers/FusionTrackWorker.cpp
+    src/Core/Workers/FusionTrackWorker.h
+    src/Core/Workers/PoseFusionWorker.cpp
+    src/Core/Workers/PoseFusionWorker.h
+    src/Core/Workers/RealtimeRegistWorker.cpp
+    src/Core/Workers/RealtimeRegistWorker.h
 
     # DataStructures
+    src/DataStructures/AddFrameData.h
+    src/DataStructures/BaseData.cpp
+    src/DataStructures/BaseData.h
+    # src/DataStructures/BoundingBox.hpp
+    src/DataStructures/BoundingBox.h
+    src/DataStructures/BoundingBox.cpp
+    src/DataStructures/Cloud.cpp
+    src/DataStructures/Cloud.h
+    src/DataStructures/CloudForParallel.cpp
+    src/DataStructures/CloudForParallel.h
     src/DataStructures/CloudWithWeight.h
+    src/DataStructures/FusionData.h
+    src/DataStructures/FusionDataTeeth.cpp
+    src/DataStructures/FusionDataTeeth.h
+    src/DataStructures/PointImage.cpp
     src/DataStructures/PointImage.h
+    src/DataStructures/Image.cpp
+    src/DataStructures/Image.h
+    src/DataStructures/RangeData.cpp
+    src/DataStructures/RangeData.h
+    src/DataStructures/RangeImage.cpp
+    src/DataStructures/RangeImage.h
     src/DataStructures/RebuildData.h
     src/DataStructures/ReturnDataFusion.h
     src/DataStructures/ReturnDataFusionTeeth.h
     src/DataStructures/ReturnDataRebuild.h
     src/DataStructures/ReturnDataRebuildTeeth.cpp
     src/DataStructures/ReturnDataRebuildTeeth.h
+    src/DataStructures/RigidMatrix.cpp
+    src/DataStructures/RigidMatrix.h
     src/DataStructures/ScanData.h
     src/DataStructures/ScanResultData.h
     src/DataStructures/ScanResultDataTeeth.h
 
     # Fusion
     src/Fusion/FusionAttach.hpp
-    src/Fusion/FusionparallelInputDataTeeth.hpp
     src/Fusion/FusionParIScan.cpp
     src/Fusion/FusionParIScan.h
     src/Fusion/FusionTsdf.hpp
+    src/Fusion/FusionparallelInputDataTeeth.hpp
     src/Fusion/Volume.h
-    src/Fusion/Data/AddFrameData.h
-    src/Fusion/Data/FusionData.h
-    src/Fusion/Data/FusionDataTeeth.cpp
-    src/Fusion/Data/FusionDataTeeth.h
-    src/Fusion/Workers/AddFrameWorker.cpp
-    src/Fusion/Workers/AddFrameWorker.h
-    src/Fusion/Workers/FusionTrackWorker.cpp
-    src/Fusion/Workers/FusionTrackWorker.h
-    src/Fusion/Workers/PoseFusionWorker.cpp
-    src/Fusion/Workers/PoseFusionWorker.h
 
     # Interface
     src/Interface/SlamInterface.cpp
@@ -167,7 +196,6 @@ set(SOURCE_FILES
     src/Octree/BottomTreeCoordShiftAndLeafShift.h
     src/Octree/BottomTreeCoordShiftAndLeafShift8leaf.h
     src/Octree/Leaf.hpp
-    src/Octree/leafPool.hpp
     src/Octree/LeafTSDFTeeth.cpp
     src/Octree/LeafTSDFTeeth.h
     src/Octree/MCDataDefines.h
@@ -181,24 +209,120 @@ set(SOURCE_FILES
     src/Octree/RayDelete.h
     src/Octree/TopTree.cpp
     src/Octree/TopTree.h
+    src/Octree/leafPool.hpp
 
     # Parameters
-    src/Parameters/CommonParameter.cpp
-    src/Parameters/CommonParameter.h
-    src/Parameters/ParamsJson.cpp
-    src/Parameters/ParamsJson.h
     src/Parameters/Camera/CameraInParam.cpp
     src/Parameters/Camera/CameraInParam.h
+    src/Parameters/CommonParameter.cpp
+    src/Parameters/CommonParameter.h
     src/Parameters/Fusion/ColorFusionPar.h
     src/Parameters/Fusion/ColorFusionParAll.h
     src/Parameters/Fusion/ColorFusionParam.h
     src/Parameters/Fusion/DeleteIslandPar.h
     src/Parameters/Fusion/FusionParameter.cpp
     src/Parameters/Fusion/FusionParameter.h
-    src/Parameters/Tracking/ContinuousRegistration.h
-    src/Parameters/Tracking/RealtimeRegistPar.h
+    src/Parameters/GlobalRegistration/GlobalRegistPar.h
+    src/Parameters/ParamsJson.cpp
+    src/Parameters/ParamsJson.h
     src/Parameters/Tracking/TrackParameter.cpp
     src/Parameters/Tracking/TrackParameter.h
+
+    # Registration
+    # Registration/Abstraction
+    src/Registration/Abstraction/AllHeader.h
+    src/Registration/Abstraction/Buffer.cpp
+    src/Registration/Abstraction/Buffer.h
+    src/Registration/Abstraction/KeyFrameSelector.cpp
+    src/Registration/Abstraction/KeyFrameSelector.h
+    src/Registration/Abstraction/RegistrationHelper.cpp
+    src/Registration/Abstraction/RegistrationHelper.h
+    src/Registration/Abstraction/RegistrationObject.cpp
+    src/Registration/Abstraction/RegistrationObject.h
+    src/Registration/Abstraction/RegistrationPipeline.cpp
+    src/Registration/Abstraction/RegistrationPipeline.h
+    src/Registration/Abstraction/RegistrationPipelineImp.cpp
+    src/Registration/Abstraction/RegistrationPipelineImp.h
+    src/Registration/Abstraction/Converge/DefaultConverge.cpp
+    src/Registration/Abstraction/Converge/DefaultConverge.h
+    src/Registration/Abstraction/DebugHelper/DumpDataStructure.cpp
+    src/Registration/Abstraction/DebugHelper/DumpDataStructure.h
+    src/Registration/Abstraction/Finders/FinderBaseImp.cpp
+    src/Registration/Abstraction/Finders/FinderBaseImp.h
+    src/Registration/Abstraction/Finders/FinderForRangeImage.cpp
+    src/Registration/Abstraction/Finders/FinderForRangeImage.h
+    src/Registration/Abstraction/Finders/FinderForRangeImageG.cpp
+    src/Registration/Abstraction/Finders/FinderForRangeImageG.h
+    src/Registration/Abstraction/GroupCuts/CutNeibors.cpp
+    src/Registration/Abstraction/GroupCuts/CutNeibors.h
+    src/Registration/Abstraction/GroupCuts/NullGroupCut.cpp
+    src/Registration/Abstraction/GroupCuts/NullGroupCut.h
+    src/Registration/Abstraction/Groupers/DefaultGrouper.cpp
+    src/Registration/Abstraction/Groupers/DefaultGrouper.h
+    src/Registration/Abstraction/Groupers/ExpandGrouper.cpp
+    src/Registration/Abstraction/Groupers/ExpandGrouper.h
+    src/Registration/Abstraction/Groupers/ExtremeNumGrouper.cpp
+    src/Registration/Abstraction/Groupers/ExtremeNumGrouper.h
+    src/Registration/Abstraction/Groupers/FixedGrouper.cpp
+    src/Registration/Abstraction/Groupers/FixedGrouper.h
+    src/Registration/Abstraction/Groupers/TeethScanGrouper.cpp
+    src/Registration/Abstraction/Groupers/TeethScanGrouper.h
+    src/Registration/Abstraction/Groupers/InGroupRegistration.cpp
+    src/Registration/Abstraction/Groupers/InGroupRegistration.h
+    src/Registration/Abstraction/InterFaces/ErrorType.h
+    src/Registration/Abstraction/InterFaces/ICloud.h
+    src/Registration/Abstraction/InterFaces/IConverge.h
+    src/Registration/Abstraction/InterFaces/IFinder.h
+    src/Registration/Abstraction/InterFaces/IGroupCut.h
+    src/Registration/Abstraction/InterFaces/IGrouper.h
+    src/Registration/Abstraction/InterFaces/IMatSolver.h
+    src/Registration/Abstraction/InterFaces/IRegistration.h
+    src/Registration/Abstraction/InterFaces/IRunningPairs.h
+    src/Registration/Abstraction/ProcessCallback/ProcessCallback.cpp
+    src/Registration/Abstraction/ProcessCallback/ProcessCallback.h
+    src/Registration/Abstraction/Registrations/ElementBasedRegistration.cpp
+    src/Registration/Abstraction/Registrations/ElementBasedRegistration.h
+    src/Registration/Abstraction/RunningPairs/DefaultRunningPairs.cpp
+    src/Registration/Abstraction/RunningPairs/DefaultRunningPairs.h
+    src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.cpp
+    src/Registration/Abstraction/RunningPairs/DynamicAppendPairs.h
+    src/Registration/Abstraction/RunningPairs/OnePerGroupPair.cpp
+    src/Registration/Abstraction/RunningPairs/OnePerGroupPair.h
+    src/Registration/Abstraction/Solvers/SparseSolver.cpp
+    src/Registration/Abstraction/Solvers/SparseSolver.h
+    # Registration/ContinuousReg
+    src/Registration/ContinuousReg/ContinuousRegistrationImp.cpp
+    src/Registration/ContinuousReg/ContinuousRegistration.cpp
+    src/Registration/ContinuousReg/ContinuousRegistration.h
+    src/Registration/ContinuousReg/TeethScanOpt.cpp
+    src/Registration/ContinuousReg/TeethScanOpt.h
+    src/Registration/ContinuousReg/Imp/CommonStructure.cpp
+    src/Registration/ContinuousReg/Imp/CommonStructure.h
+    src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.cpp
+    src/Registration/ContinuousReg/Imp/ContinousSelectKeyFrame.h
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.cpp
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationDump.h
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.cpp
+    src/Registration/ContinuousReg/Imp/ContinuousRegistrationWithKeyframe.h
+    src/Registration/ContinuousReg/Imp/ParallelContainer.cpp
+    src/Registration/ContinuousReg/Imp/ParallelContainer.h
+    src/Registration/ContinuousReg/Imp/SimpleArchiveConfig.h
+    # Registration/Viewer
+    src/Registration/Viewer/globalCallBack.cpp
+    src/Registration/Viewer/globalCallBack.h
+    src/Registration/Viewer/viewer.h
+    # Registration/common
+    src/Registration/common/AlignedStruct.h
+    src/Registration/common/BitFlagVec.h
+    src/Registration/common/DebugHelper.cpp
+    src/Registration/common/DebugHelper.h
+    src/Registration/common/commonTool.cpp
+    src/Registration/common/commonTool.h
+    src/Registration/common/nearestSearch.cpp
+    src/Registration/common/nearestSearch.h
+    src/Registration/common/SmallTools.h
+    src/Registration/common/CubicContainer.h
+    src/Registration/common/CubicContainer.inl
 
     # ReLoc
     src/ReLoc/ReLOC.cpp
@@ -215,172 +339,32 @@ set(SOURCE_FILES
     # Tracking
     src/Tracking/Count_one_particle_tbb.cpp
     src/Tracking/Count_one_particle_tbb.h
-    src/Tracking/getIcpMat.cpp
-    src/Tracking/getIcpMat.h
     src/Tracking/IcpBaseOnCam.cpp
     src/Tracking/IcpBaseOnCam.h
     src/Tracking/ParticalTrack.cpp
     src/Tracking/ParticleTrack.h
-    src/Tracking/RangeImageHalf.cpp
-    src/Tracking/RangeImageHalf.h
-    src/Tracking/RealtimeRegistWorker.cpp
-    src/Tracking/RealtimeRegistWorker.h
+    src/Tracking/getIcpMat.cpp
+    src/Tracking/getIcpMat.h
 
     # Utils
-    src/Utils/json.hpp
-    src/Utils/json_fwd.hpp
+    src/Utils/GetSet.h
     src/Utils/RealtimeMarchingCubes.h
     src/Utils/RetVal.h
+    src/Utils/Traits.h
+    src/Utils/Parallel.h
+    src/Utils/Parallel.cpp
+    src/Utils/geometryTool.h
+    src/Utils/json.hpp
+    src/Utils/json_fwd.hpp
     src/Utils/tbb_include_helper.hpp
 )
 
-# --- Visual Studio Filter Generation (Manual & Robust with src/ paths) ---
-source_group("Core" FILES 
-    src/Core/Cloud.cpp src/Core/Cloud.h 
-    src/Core/CloudForParallel.cpp src/Core/CloudForParallel.h 
-    src/Core/FusionAlgoManagerTeeth.cpp src/Core/FusionAlgoManagerTeeth.h 
-    src/Core/FusionTrackInterface.cpp src/Core/FusionTrackInterface.h 
-    src/Core/RigidMatrix.cpp src/Core/RigidMatrix.h 
-    src/Core/TeethSlam.cpp src/Core/TeethSlam.h
-)
-
-source_group("DataStructures" FILES 
-    src/DataStructures/CloudWithWeight.h 
-    src/DataStructures/PointImage.h 
-    src/DataStructures/RebuildData.h 
-    src/DataStructures/ReturnDataFusion.h 
-    src/DataStructures/ReturnDataFusionTeeth.h 
-    src/DataStructures/ReturnDataRebuild.h 
-    src/DataStructures/ReturnDataRebuildTeeth.cpp 
-    src/DataStructures/ReturnDataRebuildTeeth.h 
-    src/DataStructures/ScanData.h 
-    src/DataStructures/ScanResultData.h 
-    src/DataStructures/ScanResultDataTeeth.h
-)
-
-source_group("Fusion" FILES 
-    src/Fusion/FusionAttach.hpp 
-    src/Fusion/FusionparallelInputDataTeeth.hpp 
-    src/Fusion/FusionParIScan.cpp 
-    src/Fusion/FusionParIScan.h 
-    src/Fusion/FusionTsdf.hpp 
-    src/Fusion/Volume.h
-)
-
-source_group("Fusion\\Workers" FILES 
-    src/Fusion/Workers/AddFrameWorker.cpp 
-    src/Fusion/Workers/AddFrameWorker.h 
-    src/Fusion/Workers/FusionTrackWorker.cpp 
-    src/Fusion/Workers/FusionTrackWorker.h 
-    src/Fusion/Workers/PoseFusionWorker.cpp 
-    src/Fusion/Workers/PoseFusionWorker.h
-)
-
-source_group("Fusion\\Data" FILES 
-    src/Fusion/Data/AddFrameData.h 
-    src/Fusion/Data/FusionData.h 
-    src/Fusion/Data/FusionDataTeeth.cpp 
-    src/Fusion/Data/FusionDataTeeth.h
-)
-
-source_group("Interface" FILES 
-    src/Interface/SlamInterface.cpp 
-    src/Interface/SlamInterface.h
-)
-
-source_group("IO" FILES 
-    src/IO/LoadDataTeeth.cpp 
-    src/IO/LoadDataTeeth.h 
-    src/IO/MtBuffer.h 
-    src/IO/RawDataQueue.cpp 
-    src/IO/RawDataQueue.h 
-    src/IO/Semaphore.h 
-    src/IO/SlamBuffer.hpp 
-    src/IO/SynchronizedQueue.hpp
-)
-
-source_group("Octree" FILES 
-    src/Octree/BottomTreeCoordShiftAndLeafShift.h 
-    src/Octree/BottomTreeCoordShiftAndLeafShift8leaf.h 
-    src/Octree/Leaf.hpp 
-    src/Octree/leafPool.hpp 
-    src/Octree/LeafTSDFTeeth.cpp 
-    src/Octree/LeafTSDFTeeth.h 
-    src/Octree/MCDataDefines.h 
-    src/Octree/MiddelTree.cpp 
-    src/Octree/MiddleNodeNeighbors.h 
-    src/Octree/MiddleTree.h 
-    src/Octree/Octree.hpp 
-    src/Octree/RayCastCloud.h 
-    src/Octree/RayCastNormal.h 
-    src/Octree/RayCastPoint.h 
-    src/Octree/RayDelete.h 
-    src/Octree/TopTree.cpp 
-    src/Octree/TopTree.h
-)
-
-source_group("Parameters" FILES 
-    src/Parameters/CommonParameter.cpp 
-    src/Parameters/CommonParameter.h 
-    src/Parameters/ParamsJson.cpp 
-    src/Parameters/ParamsJson.h
-)
-
-source_group("Parameters\\Camera" FILES 
-    src/Parameters/Camera/CameraInParam.cpp 
-    src/Parameters/Camera/CameraInParam.h
-)
-
-source_group("Parameters\\Fusion" FILES 
-    src/Parameters/Fusion/ColorFusionPar.h 
-    src/Parameters/Fusion/ColorFusionParAll.h 
-    src/Parameters/Fusion/ColorFusionParam.h 
-    src/Parameters/Fusion/DeleteIslandPar.h 
-    src/Parameters/Fusion/FusionParameter.cpp 
-    src/Parameters/Fusion/FusionParameter.h
-)
-
-source_group("Parameters\\Tracking" FILES 
-    src/Parameters/Tracking/ContinuousRegistration.h 
-    src/Parameters/Tracking/RealtimeRegistPar.h 
-    src/Parameters/Tracking/TrackParameter.cpp 
-    src/Parameters/Tracking/TrackParameter.h
-)
-
-source_group("ReLoc" FILES 
-    src/ReLoc/ReLOC.cpp 
-    src/ReLoc/ReLOC.h 
-    src/ReLoc/ReLOC_Hough.cpp 
-    src/ReLoc/ReLOC_Hough.h 
-    src/ReLoc/ReLOC_LRF.cpp 
-    src/ReLoc/ReLOC_LRF.h 
-    src/ReLoc/ReLOC_RANSAC.cpp 
-    src/ReLoc/ReLOC_RANSAC.h 
-    src/ReLoc/ReLOC_utils.cpp 
-    src/ReLoc/ReLOC_utils.h
-)
-
-source_group("Tracking" FILES 
-    src/Tracking/Count_one_particle_tbb.cpp 
-    src/Tracking/Count_one_particle_tbb.h 
-    src/Tracking/getIcpMat.cpp 
-    src/Tracking/getIcpMat.h 
-    src/Tracking/IcpBaseOnCam.cpp 
-    src/Tracking/IcpBaseOnCam.h 
-    src/Tracking/ParticalTrack.cpp 
-    src/Tracking/ParticleTrack.h 
-    src/Tracking/RangeImageHalf.cpp 
-    src/Tracking/RangeImageHalf.h 
-    src/Tracking/RealtimeRegistWorker.cpp 
-    src/Tracking/RealtimeRegistWorker.h
-)
-
-source_group("Utils" FILES 
-    src/Utils/json.hpp 
-    src/Utils/json_fwd.hpp 
-    src/Utils/RealtimeMarchingCubes.h 
-    src/Utils/RetVal.h 
-    src/Utils/tbb_include_helper.hpp
+# --- Visual Studio Filter Generation ---
+# Automatically mirror the folder layout under src/ so we never have
+# to hand-maintain filter lists when files move.
+source_group(
+    TREE ${CMAKE_SOURCE_DIR}/src
+    FILES ${SOURCE_FILES}
 )
 
 # --- Library Target ---
@@ -405,7 +389,25 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/src/Parameters
     ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
     ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+	${CMAKE_SOURCE_DIR}/src/Parameters/GlobalRegistration
     ${CMAKE_SOURCE_DIR}/src/Parameters/Tracking
+    ${CMAKE_SOURCE_DIR}/src/Registration/
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Converge
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/DebugHelper
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Finders
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/GroupCuts
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Groupers
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/InterFaces
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/ProcessCallback
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Registrations
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/RunningPairs
+    ${CMAKE_SOURCE_DIR}/src/Registration/Abstraction/Solvers
+    ${CMAKE_SOURCE_DIR}/src/Registration/ContinuousReg
+    ${CMAKE_SOURCE_DIR}/src/Registration/ContinuousReg/Imp
+    ${CMAKE_SOURCE_DIR}/src/Registration/TestImp
+    ${CMAKE_SOURCE_DIR}/src/Registration/Viewer
+    ${CMAKE_SOURCE_DIR}/src/Registration/common
     ${CMAKE_SOURCE_DIR}/src/ReLoc
     ${CMAKE_SOURCE_DIR}/src/Tracking
     ${CMAKE_SOURCE_DIR}/src/Utils
@@ -416,9 +418,10 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${VTK_INCLUDE_DIRS}
     ${THIRDPARTY}/spdlog/include
     ${THIRDPARTY}/Log/include
+    ${THIRDPARTY}/FLANN
 )
 
-target_link_directories(${PROJECT_NAME} PUBLIC 
+target_link_directories(${PROJECT_NAME} PUBLIC
     ${THIRDPARTY}/spdlog/lib
     ${THIRDPARTY}/Log/lib
 )
@@ -447,15 +450,15 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 )
 
 # --- Target Properties: Compile Definitions ---
-target_compile_definitions(${PROJECT_NAME} PRIVATE 
-    SLAMDLL_EXPORTS 
+target_compile_definitions(${PROJECT_NAME} PRIVATE
+    SLAMDLL_EXPORTS
     _USE_MATH_DEFINES
 )
 
 # --- Create dist directories and copy public header ---
-file(MAKE_DIRECTORY 
-    ${DIST_BIN_DIR} 
-    ${DIST_LIB_DIR} 
+file(MAKE_DIRECTORY
+    ${DIST_BIN_DIR}
+    ${DIST_LIB_DIR}
     ${DIST_INCLUDE_DIR}
 )
 
@@ -485,7 +488,7 @@ install(
 # ============================================================================
 
 # --- Find SlamSample Source Files ---
-file(GLOB_RECURSE SLAMSAMPLE_SOURCES 
+file(GLOB_RECURSE SLAMSAMPLE_SOURCES
     "SlamSample/*.cpp"
     "SlamSample/*.h"
 )
@@ -499,18 +502,18 @@ endif()
 
 # Only create SlamSample executable if source files exist
 if(SLAMSAMPLE_SOURCES)
-    # # --- Configure GoogleTest ---
-    # set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
-    # message(STATUS "GoogleTest directory: ${GTest_DIR}")
-    
-    # find_package(GTest REQUIRED)
-    # message(STATUS "GoogleTest found: ${GTest_FOUND}")
-    # message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
-    # message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
-    
+    # --- Configure GoogleTest ---
+    set(GTest_DIR "${THIRDPARTY}/googletest/lib/cmake/GTest")
+    message(STATUS "GoogleTest directory: ${GTest_DIR}")
+
+    find_package(GTest REQUIRED)
+    message(STATUS "GoogleTest found: ${GTest_FOUND}")
+    message(STATUS "GoogleTest includes: ${GTEST_INCLUDE_DIRS}")
+    message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
+
     # --- Create SlamSample Executable ---
     add_executable(SlamSample ${SLAMSAMPLE_SOURCES})
-    
+
     # --- SlamSample Include Directories ---
     # ONLY include the public API header from dist/include
     # DO NOT include any internal Slam headers
@@ -519,48 +522,48 @@ if(SLAMSAMPLE_SOURCES)
         ${OpenCV_INCLUDE_DIRS}
         ${THIRDPARTY}/spdlog/include
         ${THIRDPARTY}/Log/include
-        # ${GTEST_INCLUDE_DIRS}
+        ${GTEST_INCLUDE_DIRS}
     )
-    
+
     # --- SlamSample Link Directories ---
     target_link_directories(SlamSample PRIVATE
         ${DIST_LIB_DIR}
         ${THIRDPARTY}/spdlog/lib
         ${THIRDPARTY}/Log/lib
     )
-    
+
     # --- SlamSample Link Libraries ---
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
-        # GTest::gtest
-        # GTest::gtest_main
+        GTest::gtest
+        GTest::gtest_main
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
         $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
-    
+
     set_target_properties(SlamSample PROPERTIES
         VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"
     )
-    
+
     # --- SlamSample Output Settings ---
     set_target_properties(SlamSample PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
         DEBUG_POSTFIX "d"
     )
-    
+
     # --- SlamSample Compile Definitions ---
-    target_compile_definitions(SlamSample PRIVATE 
-        _USE_MATH_DEFINES 
+    target_compile_definitions(SlamSample PRIVATE
+        _USE_MATH_DEFINES
         _CONSOLE
     )
-    
+
     # --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})
 
     # --- Visual Studio Folder Organization ---
     source_group("" FILES ${SLAMSAMPLE_SOURCES})
-    
+
     message(STATUS "SlamSample executable configuration:")
     message(STATUS " - Include dirs: ${DIST_INCLUDE_DIR}")
     message(STATUS " - Link dirs: ${DIST_LIB_DIR}")

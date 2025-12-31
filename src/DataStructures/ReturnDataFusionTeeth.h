@@ -6,6 +6,18 @@
 class ReturnDataFusionTeeth : public ReturnDataFusion
 {
 public:
+    ReturnDataFusionTeeth() 
+        : _isFeatureAlign(false)
+        , _vertexsWeight(nullptr)
+        , _validVertexsNum(0)
+        , _validFacesNum(0)
+        , _changeVertexId(nullptr)
+        , _changeFaceId(nullptr)
+        , _AIFlag(nullptr)
+        , _currRegionIndex(0)
+    {
+        _currentFramRT.set_identity(); // 初始化为单位矩阵
+    }
     ~ReturnDataFusionTeeth() {}
 
     bool is_leagal() const { return true; };
