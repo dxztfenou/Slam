@@ -518,13 +518,10 @@ int main(int argc, char* argv[])
 
 	// 4. 手动强行触发全局优化
 
-	// 使用新的 TeethScanOptDirectImpl 全局优化方法
-	// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
-	LogInfo("Triggering global optimization by force");
-	slam.SetOptimizationMode(false);
-	// 可选：配置参数 (仅当Mode为true时有效)
+	slam.SetOptimizationMode(false); //true:使用DirectImpl，false:使用标记位置换触发优化
+	// 可选：配置参数 (仅当上一句Mode为true时有效)
 	slam.ConfigureTeethScanOptDirectImpl(5, 10.0, 90.0, 5.0, 10.0, true, 0, 1000);
-
+	//LogInfo("Triggering global optimization by force");
 	//slam.GlobalOptimization();
 
 	//保存后台场点云数据
