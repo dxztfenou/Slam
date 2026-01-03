@@ -92,6 +92,8 @@ bool SlamInterface::Start()
 	_fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
 	_fusionMgr->set_tracking_status_call_back(_trackingCallback);
 	_fusionMgr->set_global_optimization_pointcloud_call_back(_globalOptimizationPointCloudCallback);
+	_fusionMgr->set_global_optimization_framert_call_back(_globalOptimizationFrameRtCallback);
+
 
 	_fusionMgr->fusion_start();
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
