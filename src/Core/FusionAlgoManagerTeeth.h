@@ -58,6 +58,7 @@ public:
 	void set_chunk_mesh_call_back(mastercontrol::MCChunkColorMeshCallBack chunkColorMeshCallBack);
 	void set_tracking_status_call_back(mastercontrol::TrackingStatusCallBack trackingStatusCallBack);
 	void set_global_optimization_pointcloud_call_back(mastercontrol::GlobalOptimizationPointCloudCallbackPtr globalOptimizationPointCloudCallBack);
+	void set_global_optimization_framert_call_back(mastercontrol::GlobalOptimizationFrameRtCallbackPtr globalOptimizationFrameRtCallBack);
 
 	SlamBuffer<ScanData>* get_fusion_buffer() const { return _fusionBuffer.get(); }
 

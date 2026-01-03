@@ -193,6 +193,7 @@ public:
 	void register_chunk_color_mesh_callback(mastercontrol::MCChunkColorMeshCallBack cb);
 	void register_global_optimization_pointcloud_callback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
 	void register_force_optimization_callback(std::function<void(std::shared_ptr<std::promise<void>>)> cb);
+	void register_global_optimization_framert_callback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb);
 
 	// 成员函数 组6. 特殊扫描相关：volume mode, range mode, plant
 	void close_scan_range_mode();
@@ -397,6 +398,8 @@ protected:
 	mastercontrol::MCChunkColorMeshCallBack  _chunkColorMeshCallBack = nullptr;
 	mastercontrol::GlobalOptimizationPointCloudCallbackPtr _globalOptimizationPointCloudCallback = nullptr;
 	std::function<void(std::shared_ptr<std::promise<void>>)> _forceOptimizationCallback = nullptr;
+	mastercontrol::GlobalOptimizationFrameRtCallbackPtr _globalOptimizationFrameRtCallback = nullptr;
+
 
 	// TeethScanOptDirectImpl integration
 	TeethScanOptDirectImpl* _teethScanOptDirectImpl;  ///< Global optimization using TeethScanOptDirectImpl

@@ -1085,6 +1085,8 @@ int RangeImage_convert_to_PointImage(const RangeImage& range, PointImage& point)
 	point.set_sampleY(range.point_sample_Y());
 	point.set_leftupcoor(Eigen::Vector2f(0.0f, 0.0f));//左上角坐标取值（0，0），不取默认值
 
+	point.set_id(range.get_id());
+
 	point.ini(range.get_width(), range.get_height());
 
 	std::vector<Eigen::Vector3f> vCoords;
@@ -1231,6 +1233,8 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 		}
 	}
 	range.set_vUVs(vUVs);
+
+	range.set_id(point.get_id());
 
 	return 0;
 }

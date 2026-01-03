@@ -2998,6 +2998,9 @@ void TeethSLAM::get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vecto
 bool TeethSLAM::global_optimization()
 {
 	// Branch based on optimization mode flag
+	std::vector<int> frameIds;
+	std::vector<Eigen::Matrix4f> frameRts;
+
 	if (_useTeethScanOptDirectImpl) {
 		// === TeethScanOptDirectImpl Path ===
 		LogInfo("Using TeethScanOptDirectImpl for global optimization");
@@ -3122,6 +3125,8 @@ bool TeethSLAM::global_optimization()
 
 					ptsImgs.push_back((PointImage*)r); // 使用 C 风格强转解决同基类指针转换
 					rts.push_back(r->get_rigidMatrix());
+					frameIds.push_back(r->get_id());
+					frameRts.push_back(r->get_rigidMatrix().matrixf());
 				}
 
 				if (anyCorrupted) {
@@ -3148,6 +3153,7 @@ bool TeethSLAM::global_optimization()
 					auto& vNormal = std::get<2>(optimizedData);
 					LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
 					// 修正：取消解引用，直接调用 (尝试 C2064 报错修复)
+					if (_globalOptimizationFrameRtCallback) _globalOptimizationFrameRtCallback(frameIds, frameRts);
 					_globalOptimizationPointCloudCallback(vCoord, vNormal);
 				}
 			} else {
@@ -3258,6 +3264,11 @@ bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, b
 		}
 	}
 	return true;
+}
+
+void TeethSLAM::register_global_optimization_framert_callback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb)
+{
+	_globalOptimizationFrameRtCallback = cb;
 }
 
 

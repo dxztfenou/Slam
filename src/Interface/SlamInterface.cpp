@@ -210,6 +210,9 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	ptImg->enable_vNormal();
 	ptImg->enable_vColor();
 
+	//对应扫描帧ID
+	ptImg->set_id(id);
+
 	std::vector<Eigen::Vector3f>& vNrvs = ptImg->get_vNrvs();
 	std::vector<float>& vWeights = ptImg->get_vWeights();
 
@@ -356,6 +359,11 @@ void SlamInterface::SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCal
 void SlamInterface::SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)
 {
 	_globalOptimizationPointCloudCallback = cb;
+}
+
+void SlamInterface::SetGlobalOptimizationFrameRtCallback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb)
+{
+	_globalOptimizationFrameRtCallback = cb;
 }
 
 /*---------------------------------------
