@@ -3160,7 +3160,7 @@ bool TeethSLAM::global_optimization()
 		return true;
 	}
 	else {
-		// === ContinuousRegistration Path (Existing Implementation) ===
+		// === ContinuousRegistration Path ===
 		LogInfo("Using ContinuousRegistration for global optimization");
 		
 		if (_bufferForFusion)

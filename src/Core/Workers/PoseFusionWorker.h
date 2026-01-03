@@ -39,7 +39,7 @@ public:
     //后场融合
     bool fusion_scan_backField_waitSwitch();
     //获取实时优化的delta rt
-    const std::vector<RigidMatrix>& get_deltaRts_of_regist();
+    std::vector<RigidMatrix> get_deltaRts_of_regist();
 
     // Active Trigger for Global Optimization (Waitable)
 	bool force_global_optimization(std::shared_ptr<std::promise<void>> prom);

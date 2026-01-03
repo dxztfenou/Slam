@@ -1,0 +1,774 @@
+commit 6652ffec5d1d3283e10af45422f3373992748495
+Author: xyc <xycham@126.com>
+Date:   Fri Dec 26 18:17:54 2025 +0800
+
+    by xyc 屏蔽ContinousReg和多余日志。监控全局优化对应帧对应点情况
+
+diff --git a/SlamSample/SlamSample.cpp b/SlamSample/SlamSample.cpp
+index 2757ced..b24aa9e 100644
+--- a/SlamSample/SlamSample.cpp
++++ b/SlamSample/SlamSample.cpp
+@@ -512,16 +512,16 @@ int main(int argc, char* argv[])
+ 	slam.GetFusionData(frontMeshData, true, true);
+ 	ExportPlyFile(frontMeshData,"Front.ply");
+ 
+-	// 4. 手动强行触发全局优化
+-	
+-	// 使用新的 TeethScanOptDirectImpl 全局优化方法
+-	// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
+-	LogInfo("Enabling TeethScanOptDirectImpl optimization mode...");
+-	slam.SetOptimizationMode(true);
+-	// 可选：配置参数 (simpleRate=5, maxD=5.0, centerDiff=90.0, adjMean=0.5, delThr=10.0, accurate=true, leastNum=10)
+-	slam.ConfigureTeethScanOptDirectImpl(5, 5.0, 90.0, 0.5, 10.0, true, 10);
+-
+-	slam.GlobalOptimization();
++	//// 4. 手动强行触发全局优化
++	//std::this_thread::sleep_for(std::chrono::milliseconds(15000));
++	//// 使用新的 TeethScanOptDirectImpl 全局优化方法
++	//// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
++	//LogInfo("Enabling TeethScanOptDirectImpl optimization mode...");
++	//slam.SetOptimizationMode(true);
++	//// 可选：配置参数 (simpleRate=5, maxD=5.0, centerDiff=90.0, adjMean=0.5, delThr=10.0, accurate=true, leastNum=10)
++	//slam.ConfigureTeethScanOptDirectImpl(5, 5.0, 90.0, 0.5, 10.0, true, 10);
++
++	//slam.GlobalOptimization();
+ 
+ 	// 5. 停止SLAM系统（可选暂停）
+ 	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
+diff --git a/src/Core/FusionAlgoManagerTeeth.cpp b/src/Core/FusionAlgoManagerTeeth.cpp
+index 6a1dc71..a3e2e64 100644
+--- a/src/Core/FusionAlgoManagerTeeth.cpp
++++ b/src/Core/FusionAlgoManagerTeeth.cpp
+@@ -47,7 +47,9 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
+ 
+ 	_fusionTrackWorker = new FusionTrackWorker(this);
+ 	_addFrameWorker = new AddFrameWorker(this);
+-	_poseFusionWorker = new PoseFusionWorker(this);
++	// [修改] 不创建 PoseFusionWorker，完全禁用后场融合
++	// _poseFusionWorker = new PoseFusionWorker(this);
++	_poseFusionWorker = nullptr;
+ 
+ 	if (!pFusionParam->is_leagal()) {
+ 		return false;
+@@ -156,16 +158,15 @@ bool FusionAlgoManagerTeeth::release()
+ 
+ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
+ {
+-	if (!_addFrameWorker || !_fusionTrackWorker) return true;
++	if (!_fusionTrackWorker) return true;
+ 
+ 	auto start = std::chrono::steady_clock::now();
+ 	auto stallStart = std::chrono::steady_clock::now(); // Track stall duration
+ 	bool stallDetected = false;
+ 
+ 	while (true) {
+-		// Strict Drain Check:
+-		// 1. AddFrameWorker input buffer must be empty
+-		bool isAddFrameInputEmpty = _addFrameWorker->is_buffer_empty();
++        // [修改] 移除 AddFrameWorker 检查，只检查 FusionTrackWorker
++		// bool isAddFrameInputEmpty = _addFrameWorker->is_buffer_empty();
+ 
+ 		// 2. FusionTrackWorker input buffer must be empty
+ 		bool isFusionBufferEmpty = true;
+@@ -177,27 +178,23 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
+ 		int activeCount = _fusionTrackWorker->get_active_count();
+ 		bool isFusionIdle = (activeCount == 0);
+ 
+-		if (isAddFrameInputEmpty && isFusionBufferEmpty) {
+-			if (isFusionIdle) {
+-				return true; // Clean exit
+-			}
++		// [修改] 只检查 FusionBuffer 和 ActiveCount
++		if (isFusionBufferEmpty && isFusionIdle) {
++			return true; // Clean exit
++		}
+ 
+-			// Force Drain Logic:
+-			// If buffers are empty but ActiveCount > 0 for too long, we assume leak/stall and force exit.
+-			if (!stallDetected) {
+-				stallStart = std::chrono::steady_clock::now(); // Start stall timer
+-				stallDetected = true;
+-			}
+-			else {
+-				auto now = std::chrono::steady_clock::now();
+-				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - stallStart).count() > 5000) {
+-					LogWarn("Finish Wait: Force Drain triggered! Buffers empty but ActiveCount={}. Proceeding with shutdown.", activeCount);
+-					return true; // Force exit
+-				}
+-			}
++		// Force Drain Logic:
++		// If buffers are empty but ActiveCount > 0 for too long, we assume leak/stall and force exit.
++		if (!stallDetected) {
++			stallStart = std::chrono::steady_clock::now(); // Start stall timer
++			stallDetected = true;
+ 		}
+ 		else {
+-			stallDetected = false; // Reset if buffers become non-empty
++			auto now = std::chrono::steady_clock::now();
++			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - stallStart).count() > 5000) {
++				LogWarn("Finish Wait: Force Drain triggered! Buffers empty but ActiveCount={}. Proceeding with shutdown.", activeCount);
++				return true; // Force exit
++			}
+ 		}
+ 
+ 		if (timeout_ms >= 0) {
+@@ -205,8 +202,8 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
+ 			// [DEBUG] Log status every 1s if stuck
+ 			static auto lastLog = now;
+ 			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastLog).count() > 1000) {
+-				LogInfo("Finish Wait: AFEmpty={} FBuffEmpty={} ActiveCount={}",
+-					isAddFrameInputEmpty, isFusionBufferEmpty, activeCount);
++				LogInfo("Finish Wait: FBuffEmpty={} ActiveCount={}",
++					isFusionBufferEmpty, activeCount);
+ 				lastLog = now;
+ 			}
+ 
+@@ -229,8 +226,9 @@ void FusionAlgoManagerTeeth::fusion_start()
+ 		return;
+ 	}
+ 
+-	if (_poseFusionWorker == nullptr)
+-		_poseFusionWorker = new PoseFusionWorker(this);
++	// [修改] 不创建 PoseFusionWorker，禁用后场融合
++	// if (_poseFusionWorker == nullptr)
++	// 	_poseFusionWorker = new PoseFusionWorker(this);
+ 
+ 	if (_fusionBuffer == nullptr) {
+ 		_fusionBuffer = std::make_unique<SlamBuffer<ScanData>>(5);
+@@ -238,17 +236,23 @@ void FusionAlgoManagerTeeth::fusion_start()
+ 
+ 	_fusionBuffer->ini(5);
+ 
+-	//开始时，需要判断是否有锁定区域，如果有，扫描期间禁止前后场切换
+-	_poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
+-	_addFrameWorker->set_stop(false);
++	// [修改] 禁用后场融合
++	// _poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
++	
++	// [修改] 不启动 AddFrameWorker 线程，或者设置为停止状态
++	// _addFrameWorker->set_stop(false);
++	if (_addFrameWorker) {
++		_addFrameWorker->set_stop(true);  // 禁用 AddFrameWorker
++	}
+ 
+ 	if (!_fusionTrackThread) {
+ 		_fusionTrackThread = new std::thread([this]() { _fusionTrackWorker->fusion_operator(); });
+ 	}
+ 
+-	if (!_addFrameThread) {
+-		_addFrameThread = new std::thread([this]() { _addFrameWorker->addFrame_operator(); });
+-	}
++	// [修改] 不启动 AddFrameWorker 线程
++	// if (!_addFrameThread) {
++	// 	_addFrameThread = new std::thread([this]() { _addFrameWorker->addFrame_operator(); });
++	// }
+ 
+ 	fusion_parallel_start_teeth(_pFusionTrack);
+ }
+@@ -268,8 +272,31 @@ void FusionAlgoManagerTeeth::fusion_end()
+ 	if (!is_algorithim_initialized()) {
+ 		return;
+ 	}
+-
++    
+ 	stop_scan_i();
++
++	// [新增] 跟踪完成后，进行全局优化
++	LogInfo("FusionAlgoManagerTeeth: Tracking finished, starting global optimization...");
++	
++	// 确保所有帧都已记录
++	wait_for_processing(5000);  // 等待处理完成，最多等待5秒
++	
++	// [修改] 强制使用 TeethScanOptDirectImpl 模式（因为已禁用 PoseFusionWorker，ContinuousRegistration 模式无法工作）
++	LogInfo("FusionAlgoManagerTeeth: Force using TeethScanOptDirectImpl mode for global optimization...");
++	set_optimization_mode(true);
++	// [修改] 调整参数以提高成功率：更宽松的参数设置
++	// simpleRate=3（降低采样率，保留更多点），maxDistance=15.0（增加搜索范围），
++	// adjMeanDisThr=0.2（更宽松的匹配阈值），leastNum=3（降低最少对应关系要求）
++	// 这些参数更适合少量帧或数据质量较差的情况
++	LogInfo("FusionAlgoManagerTeeth: Configuring TeethScanOptDirectImpl with relaxed parameters for small frame count...");
++	configure_teeth_scan_opt_direct_impl(3, 15.0, 90.0, 0.2, 10.0, true, 3);
++	
++	// 调用全局优化（此时跟踪已停止，不需要暂停/恢复）
++	if (global_optimization()) {
++		LogInfo("FusionAlgoManagerTeeth: Global optimization completed successfully.");
++	} else {
++		LogWarn("FusionAlgoManagerTeeth: Global optimization failed.");
++	}
+ }
+ 
+ void FusionAlgoManagerTeeth::reset_scan()
+@@ -335,14 +362,16 @@ void FusionAlgoManagerTeeth::update_scanCloud()
+ 
+ void FusionAlgoManagerTeeth::pause_scan_i()
+ {
+-	_poseFusionWorker->enable_back_field_fusion(false);
++    // [修改] 移除 PoseFusionWorker 相关调用
++	// _poseFusionWorker->enable_back_field_fusion(false);
+ 
+ 	_fusionTrackWorker->pause_fusion();
+ 	while (!_fusionTrackWorker->is_pause_fusion())
+ 	{
+ 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+ 	}
+-	_poseFusionWorker->switch_scan_fields_ifNeeded();
++	// [修改] 移除前后场切换
++	// _poseFusionWorker->switch_scan_fields_ifNeeded();
+ }
+ 
+ void FusionAlgoManagerTeeth::restart_scan_i()
+@@ -354,17 +383,15 @@ void FusionAlgoManagerTeeth::restart_scan_i()
+ void FusionAlgoManagerTeeth::stop_scan_i()
+ {
+ 	LogInfo("FusionAlgoManagerTeeth::stop_scan_i called");
+-	if (_poseFusionWorker || _fusionTrackWorker || _addFrameWorker ||
+-		_fusionTrackThread || _addFrameThread) {
++	if (_fusionTrackWorker || _fusionTrackThread) {
+ 		if (_fusionTrackWorker) {
+ 			LogInfo("Calling _fusionTrackWorker->end_fusion(true)...");
+ 			_fusionTrackWorker->end_fusion(true);
+ 			LogInfo("_fusionTrackWorker->end_fusion(true) returned");
+ 		}
++		// [修改] 移除 AddFrameWorker 相关逻辑（如果存在则停止，但不等待）
+ 		if (_addFrameWorker) {
+-			LogInfo("Calling _addFrameWorker->set_stop(true)...");
+ 			_addFrameWorker->set_stop(true);
+-			LogInfo("_addFrameWorker->set_stop(true) returned");
+ 		}
+ 	}
+ 
+@@ -377,24 +404,26 @@ void FusionAlgoManagerTeeth::stop_scan_i()
+ 		LogInfo("_fusionTrackThread joined");
+ 	}
+ 
+-	if (_addFrameThread)
+-	{
+-		LogInfo("Joining _addFrameThread...");
+-		_addFrameThread->join();
+-		delete _addFrameThread;
+-		_addFrameThread = nullptr;
+-		LogInfo("_addFrameThread joined");
+-	}
++	// [修改] 移除 AddFrameThread 相关逻辑（因为不再启动该线程）
++	// if (_addFrameThread)
++	// {
++	// 	LogInfo("Joining _addFrameThread...");
++	// 	_addFrameThread->join();
++	// 	delete _addFrameThread;
++	// 	_addFrameThread = nullptr;
++	// 	LogInfo("_addFrameThread joined");
++	// }
+ 
+ 	//线程已退出，读取一次最终数据避免并发
+ 	update_scanMesh_i();
+ 	update_scanCloud_i();
+ 
+-	if (_poseFusionWorker != nullptr)
+-	{
+-		delete _poseFusionWorker;
+-		_poseFusionWorker = nullptr;
+-	}
++	// [修改] 移除 PoseFusionWorker 相关逻辑（因为不再使用）
++	// if (_poseFusionWorker != nullptr)
++	// {
++	// 	delete _poseFusionWorker;
++	// 	_poseFusionWorker = nullptr;
++	// }
+ 	LogInfo("FusionAlgoManagerTeeth::stop_scan_i finished");
+ }
+ 
+@@ -545,26 +574,36 @@ bool  FusionAlgoManagerTeeth::global_optimization()
+ 
+     if (_useTeethScanOptDirectImpl)
+     {
+-        // [Thread Safety] Pause tracking thread before running DirectImpl optimization
+-        // This prevents race conditions on _rangeImgs and IcpBaseOnCam usage
+-        LogInfo("FusionAlgoManagerTeeth: Pausing tracking for Global Optimization...");
+-        fusion_pause();
++        // [修改] 检查跟踪是否还在运行，如果已停止则不需要暂停/恢复
++        bool isTrackingActive = (_fusionTrackThread != nullptr);
+         
+-        // Wait for threads to actually settle
+-        std::this_thread::sleep_for(std::chrono::milliseconds(200));
++        if (isTrackingActive) {
++            // [Thread Safety] Pause tracking thread before running DirectImpl optimization
++            // This prevents race conditions on _rangeImgs and IcpBaseOnCam usage
++            LogInfo("FusionAlgoManagerTeeth: Pausing tracking for Global Optimization...");
++            fusion_pause();
++            
++            // Wait for threads to actually settle
++            std::this_thread::sleep_for(std::chrono::milliseconds(200));
++        } else {
++            LogInfo("FusionAlgoManagerTeeth: Tracking already stopped, skipping pause/resume.");
++        }
+ 
+         // Execute optimization in main thread
+         bool ret = fusion_global_optimization(_pFusionTrack);
+ 
+-        // Resume tracking
+-        LogInfo("FusionAlgoManagerTeeth: Resuming tracking after Global Optimization.");
+-        fusion_start();
++        if (isTrackingActive) {
++            // Resume tracking
++            LogInfo("FusionAlgoManagerTeeth: Resuming tracking after Global Optimization.");
++            fusion_start();
++        }
+         return ret;
+     }
+     else
+     {
+-        // Old mode uses worker callback mechanism, so we don't pause explicitly
+-        return fusion_global_optimization(_pFusionTrack);
++        // [修改] ContinuousRegistration 模式已禁用，因为 PoseFusionWorker 被禁用
++        LogWarn("FusionAlgoManagerTeeth: ContinuousRegistration mode is disabled (PoseFusionWorker disabled). Use TeethScanOptDirectImpl instead.");
++        return false;
+     }
+ }
+ 
+diff --git a/src/Core/TeethSlam.cpp b/src/Core/TeethSlam.cpp
+index 1f838f1..4879227 100644
+--- a/src/Core/TeethSlam.cpp
++++ b/src/Core/TeethSlam.cpp
+@@ -3011,6 +3011,10 @@ bool TeethSLAM::global_optimization()
+ 		std::vector<RangeImage*> historicalFrames;
+ 		if (_fusionMgr) {
+ 			_fusionMgr->get_record_track_result(historicalFrames);
++			LogInfo("TeethSLAM::global_optimization: Retrieved {} frames from FusionAlgoManagerTeeth", historicalFrames.size());
++		} else {
++			LogError("TeethSLAM::global_optimization: _fusionMgr is nullptr!");
++			return false;
+ 		}
+ 
+ 		if (historicalFrames.empty()) {
+@@ -3021,6 +3025,17 @@ bool TeethSLAM::global_optimization()
+ 		// Convert to const pointers as required by TeethScanOpt interface
+ 		std::vector<const RangeImage*> constFrames(historicalFrames.begin(), historicalFrames.end());
+ 
++		// Log frame poses for debugging
++		LogInfo("TeethSLAM::global_optimization: Frame poses summary:");
++		for (size_t i = 0; i < constFrames.size(); ++i) {
++			if (constFrames[i]) {
++				auto trans = constFrames[i]->get_rigidMatrix().get_translation();
++				LogInfo("  Frame {}: Translation=[{:.3f}, {:.3f}, {:.3f}], ValidPoints={}", 
++					i, trans.x(), trans.y(), trans.z(), 
++					constFrames[i]->get_vn());
++			}
++		}
++
+ 		// Step 2: Prepare output containers
+ 		std::vector<RigidMatrix> deltaRigids;
+ 		std::vector<bool> isDel;
+diff --git a/src/Core/Workers/FusionTrackWorker.cpp b/src/Core/Workers/FusionTrackWorker.cpp
+index 39d1539..b10ce4a 100644
+--- a/src/Core/Workers/FusionTrackWorker.cpp
++++ b/src/Core/Workers/FusionTrackWorker.cpp
+@@ -103,11 +103,17 @@ bool FusionTrackWorker::fusion_operator()
+ 			// Give a small grace period for the last frame to move from AddFrameWorker to PoseFusionWorker
+ 			std::this_thread::sleep_for(std::chrono::milliseconds(200));
+ 
+-			bool needFinalSwitch = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+-			LogInfo("FusionTrackWorker: Shutdown drain complete. Forcing final optimization switch? {}", needFinalSwitch ? "YES" : "Forced-YES");
++			// [修改] 检查 PoseFusionWorker 是否存在
++			bool needFinalSwitch = false;
++			if (_parentPtr->get_poseFusionWorker_handle()) {
++				needFinalSwitch = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
++				LogInfo("FusionTrackWorker: Shutdown drain complete. Forcing final optimization switch? {}", needFinalSwitch ? "YES" : "Forced-YES");
+ 
+-			// We force it anyway because check_need_switch might be lagging or user wants FULL coverage
+-			_parentPtr->get_poseFusionWorker_handle()->switch_fields();
++				// We force it anyway because check_need_switch might be lagging or user wants FULL coverage
++				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
++			} else {
++				LogInfo("FusionTrackWorker: Shutdown drain complete. PoseFusionWorker disabled, skipping switch_fields.");
++			}
+ 
+ 			// [FIX] Phase 2: Pause algorithm and wait for full idle
+ 			auto pauseStart = std::chrono::steady_clock::now();
+@@ -194,14 +200,21 @@ bool FusionTrackWorker::fusion_operator()
+ 				while (!check_fusionAlgo_Pause())
+ 					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+ 
+-				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
++				// [修改] 检查 PoseFusionWorker 是否存在
++				if (_parentPtr->get_poseFusionWorker_handle()) {
++					_parentPtr->get_poseFusionWorker_handle()->switch_fields();
++				}
+ 
+ 				set_fusionAlgo_pause(false);
+ 			}
+ 		}
+ 
+ 		// Check if PoseFusionWorker requested a switch
+-		bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
++		// [修改] 检查 PoseFusionWorker 是否存在
++		bool need = false;
++		if (_parentPtr->get_poseFusionWorker_handle()) {
++			need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
++		}
+ 
+ 		if (need) {
+ 			// Drain pending frames BEFORE pausing
+@@ -233,7 +246,10 @@ bool FusionTrackWorker::fusion_operator()
+ 				while (!check_fusionAlgo_Pause())
+ 					std::this_thread::sleep_for(std::chrono::milliseconds(5));
+ 
+-				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
++				// [修改] 检查 PoseFusionWorker 是否存在
++				if (_parentPtr->get_poseFusionWorker_handle()) {
++					_parentPtr->get_poseFusionWorker_handle()->switch_fields();
++				}
+ 
+ 				set_fusionAlgo_pause(false);
+ 			}
+@@ -370,9 +386,29 @@ void FusionTrackWorker::DoFusionSuccess(ptrScanData buildFusionData)
+ 	bool thisIsNeed = fusionData->_isNeed;
+ 
+ 	ReturnDataFusionTeeth* returnDataFusion = dynamic_cast<ReturnDataFusionTeeth*>(buildFusionData->get_fusion_return_data());
++	ReturnDataRebuildTeeth* returnDataRebuild = dynamic_cast<ReturnDataRebuildTeeth*>(buildFusionData->get_rebuild_return_data());
++
++	// [修改] 只记录成功融合进 TSDF volume 的帧（_isNeed=true）
++	// 只有这些帧才真正融合到了 TSDF volume 中，用于全局优化
++	if (thisIsNeed && returnDataRebuild && returnDataRebuild->get_PointImage_ptr() && returnDataFusion) {
++		PointImage* pImg = returnDataRebuild->get_PointImage_ptr();
++		RigidMatrix rt = returnDataFusion->_currentFramRT;
++		
++		// 直接调用 record_track_result，将 PointImage 和 RT 转换为 RangeImage 并记录
++		_parentPtr->record_track_result(pImg, rt);
++		LogInfo("FusionTrackWorker: Recorded frame fused into TSDF volume (isNeed={}, frameId={})", 
++			thisIsNeed, fusionData->get_frameId());
++	} else {
++		// 不记录 _isNeed=false 的帧（这些帧没有融合进 TSDF volume）
++		if (returnDataRebuild && returnDataFusion) {
++			LogInfo("FusionTrackWorker: Skipping frame (isNeed={}, frameId={}) - not fused into TSDF volume", 
++				thisIsNeed, fusionData->get_frameId());
++		}
++	}
+ 
+-	_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
+-	_parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
++	// [修改] 不再调用 AddFrameWorker
++	// _parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
++	// _parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
+ 
+ 	_countConsecutiveTrackFail = 0;
+ }
+@@ -426,12 +462,13 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
+ 		LogWarn("FusionTrackWorker: Consecutive failure limit (10000) reached. Dropping current frame to prevent livelock.");
+ 		// Do NOT call addNextFrame. The frame is consumed (CompleteFrame was already called).
+ 
++		// [修改] 移除 AddFrameWorker 相关的等待逻辑
+ 		// Ensure AddFrameWorker state is consistent
+-		while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
+-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+-		}
++		// while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
++		// 	std::this_thread::sleep_for(std::chrono::milliseconds(1));
++		// }
+ 		// Treat as "handled" so AddFrameWorker isn't blocked (though we don't send *this* frame back)
+-		_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
++		// _parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
+ 
+ 		// [FIX] REMOVED RECURSIVE CALL: CompleteFrame(FAILED) caused Stack Overflow.
+ 		// The active count was ALREADY decremented in the caller (CompleteFrame).
+@@ -440,18 +477,20 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
+ 		_countConsecutiveTrackFail = 0;
+ 		return;
+ 	}
+-
+-	while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk())
+-	{
+-		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+-	}
+-	_parentPtr->get_addFrameWorker_handle()->set_successFlag(false);
++	// [修改] 移除 AddFrameWorker 相关的等待逻辑
++	// while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk())
++	// {
++	// 	std::this_thread::sleep_for(std::chrono::milliseconds(1));
++	// }
++	// _parentPtr->get_addFrameWorker_handle()->set_successFlag(false);
+ 	// [FIX] Disable Retry Loop: Do NOT put the same bad frame back.
+ 	// _parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
+ 
+ 	// Instead, we just let it go. The upstream will feed the NEXT frame.
+ 	// But we must tell AddFrameWorker we are "done" with this one (even though it failed).
+-	_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
++	// _parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
++
++	_countConsecutiveTrackFail = 0;
+ }
+ 
+ bool FusionTrackWorker::check_lockArea_exist()
+@@ -515,7 +554,10 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
+ 
+ 			if (currentFrameFusionSuccess && isValidFrameWhenLockData)
+ 			{
+-				_parentPtr->get_poseFusionWorker_handle()->add_frame_to_group(buildFusionData, fusionSuccess);
++				// [修改] 检查 PoseFusionWorker 是否存在
++				if (_parentPtr->get_poseFusionWorker_handle()) {
++					_parentPtr->get_poseFusionWorker_handle()->add_frame_to_group(buildFusionData, fusionSuccess);
++				}
+ 				// ZhouDev1204:REMOVED RECURSIVE CALL: CompleteFrame(buildFusionData, SUCCESS);
+ 			}
+ 			else
+@@ -656,7 +698,8 @@ void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
+ 
+ 	switch (status) {
+ 	case SUCCESS:
+-		if (isStopping) break;
++		// [修改] 即使正在停止，也要记录成功融合的帧，以便全局优化使用
++		// 确保所有成功融合的帧都被记录，不管是否正在停止
+ 		DoFusionSuccess(frame);
+ 		break;
+ 
+diff --git a/src/Registration/Abstraction/Registrations/ElementBasedRegistration.cpp b/src/Registration/Abstraction/Registrations/ElementBasedRegistration.cpp
+index b9d43da..79628d5 100644
+--- a/src/Registration/Abstraction/Registrations/ElementBasedRegistration.cpp
++++ b/src/Registration/Abstraction/Registrations/ElementBasedRegistration.cpp
+@@ -11,6 +11,7 @@
+ #include <commonTool.h>
+ #include <RangeData.h>
+ #include <Abstraction/Finders/FinderForRangeImage.h>
++#include <Log.h>  // [新增] 用于直接使用 LogInfo
+ #ifndef NO_TBB_SORT
+ #include <tbb/parallel_sort.h>
+ #endif
+@@ -847,6 +848,12 @@ using namespace RegistrationTest;
+ 		auto& groupInfo = m_grouper->group_info();
+ 		std::vector<int> sToGroup;
+ 		gen_site_to_group(sToGroup);
++		// [新增] 诊断日志：输出初始状态信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
++		{
++			std::string msg = "ElementBasedRegistration::gen_mat: Starting, innerCounter=" + std::to_string(m_innerCounter) + ", groupInfo.size()=" + std::to_string(groupInfo.size()) + ", silence=" + (_silence ? "true" : "false");
++			log(msg);
++			LogInfo(msg.c_str());
++		}
+ 		//gen running pairs
+ 		std::vector<bool> active(sToGroup.size(), false);
+ 		for (auto& g : groupInfo)
+@@ -941,8 +948,13 @@ using namespace RegistrationTest;
+ 			__s = e;
+ 			++__sz;
+ 		}
+-		if (m_buffer.runningClass.size() < 2)
++		if (m_buffer.runningClass.size() < 2) {
++			// [新增] 诊断日志：runningClass 大小不足
++			std::string msg = "ElementBasedRegistration::gen_mat: m_buffer.runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + " < 2, returning -1";
++			log(msg);
++			LogInfo(msg.c_str());
+ 			return -1;
++		}
+ 		for(int i = 1; i < m_buffer.runningClass.size(); ++i)
+ 		{
+ 			int s = m_buffer.runningClass[i - 1];
+@@ -980,8 +992,21 @@ using namespace RegistrationTest;
+ 		std::mutex mtx;
+ 		bool calFrameCover = false;
+ 		std::function<bool(int, int, CorrPointErrorType_e&, float&)> filter;
++		// [新增] 诊断日志：输出准备信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
++		{
++			std::string msg = "ElementBasedRegistration::gen_mat: About to process " + std::to_string(pairSz) + " pairs, frame_size=" + std::to_string(m_finder->frame_size()) + ", innerCounter=" + std::to_string(m_innerCounter);
++			log(msg);
++			LogInfo(msg.c_str());
++		}
+ 		auto tbb_func = [&](uint64_t s, uint64_t e)
+ 		{
++			// [新增] 在 lambda 函数的最开始就输出日志，确保能看到是否被调用
++			{
++				std::string msg = "tbb_func: LAMBDA ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e);
++				LogInfo(msg.c_str());
++				// 强制刷新（如果可能）
++				std::flush(std::cout);
++			}
+ 			//buffer
+ 			array<Matrix<double, 6, 1>, 2> buffer61;
+ 			array<double, 2> dBuffer;
+@@ -1003,12 +1028,22 @@ using namespace RegistrationTest;
+ 			}
+ 			auto& finderBuf = *pFinderBuf;
+ 			//loop
++			// [新增] 强制输出日志，确保能看到循环是否执行
++			{
++				std::string msg = "tbb_func: ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e) + ", runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", innerCounter=" + std::to_string(m_innerCounter);
++				LogInfo(msg.c_str());
++			}
+ 			for (size_t iii = s; iii < e; ++iii)
+ 			{
+ 				if (m_interrupt())
+ 					break;
+ 				auto s = m_buffer.runningClass[iii];
+ 				auto e = m_buffer.runningClass[iii + 1];
++				// [新增] 强制输出前几个 block 的日志
++				if (iii < 5) {
++					std::string msg = "tbb_func: Processing block " + std::to_string(iii) + ", block_s=" + std::to_string(s) + ", block_e=" + std::to_string(e) + ", pairs_in_block=" + std::to_string(e - s);
++					LogInfo(msg.c_str());
++				}
+ 				for(auto jjj = s; jjj < e; ++jjj)
+ 				{
+ 					auto& dstBuffer = m_buffer.data[iii];
+@@ -1021,6 +1056,27 @@ using namespace RegistrationTest;
+ 					auto& buffer = dstBuffer;
+ 					auto& gI = sToGroup[sI];
+ 					auto& gJ = sToGroup[sJ];
++					// [新增] 强制输出前几个帧对的日志
++					if (jjj < s + 5) {
++						std::string msg = "tbb_func: Processing pair jjj=" + std::to_string(jjj) + " (pairId=" + std::to_string(pairId) + "), sI=" + std::to_string(sI) + ", sJ=" + std::to_string(sJ) + ", gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ", active[sI]=" + (active[sI] ? "true" : "false") + ", active[sJ]=" + (active[sJ] ? "true" : "false");
++						LogInfo(msg.c_str());
++					}
++								// [新增] 诊断日志：记录为什么某些帧对被跳过（注意：m_innerCounter 可能是 0 或 1，取决于调用路径）
++					if (m_innerCounter <= 1) {
++						if (!active[sI] || !active[sJ]) {
++							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: frame not active (active[" + std::to_string(sI) + "]=" + (active[sI] ? "true" : "false") + ", active[" + std::to_string(sJ) + "]=" + (active[sJ] ? "true" : "false") + ")";
++							log(msg);
++							LogInfo(msg.c_str()); // 直接使用 LogInfo 确保输出
++						} else if (gI < 0 || gJ < 0) {
++							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: invalid group (gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ")";
++							log(msg);
++							LogInfo(msg.c_str());
++						} else if (gI == gJ) {
++							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: same group (gI=gJ=" + std::to_string(gI) + ")";
++							log(msg);
++							LogInfo(msg.c_str());
++						}
++					}
+ 					if (!active[sI] || !active[sJ] || gI < 0 || gJ < 0 || gI == gJ)
+ 					{
+ 						buffer.valid = false;
+@@ -1028,6 +1084,12 @@ using namespace RegistrationTest;
+ 					}
+ 					if (m_groupCut->is_cutted(gI, gJ))
+ 					{
++						// [新增] 诊断日志：记录被 groupCut 切断的帧对
++						if (m_innerCounter <= 1) {
++							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: groupCut cutted (gI=" + std::to_string(gI) + ", gJ=" + std::to_string(gJ) + ")";
++							log(msg);
++							LogInfo(msg.c_str());
++						}
+ 						buffer.valid = false;
+ 						continue;
+ 					}
+@@ -1036,6 +1098,12 @@ using namespace RegistrationTest;
+ 					if (filter)
+ 					{
+ 						auto b = filter(sI, sJ, filterE, filterCoef);
++						// [新增] 诊断日志：记录被 filter 过滤掉的帧对
++						if (m_innerCounter <= 1 && !b) {
++							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: filtered out by filter function";
++							log(msg);
++							LogInfo(msg.c_str());
++						}
+ 						if (!b)
+ 							continue;
+ 					}
+@@ -1056,6 +1124,17 @@ using namespace RegistrationTest;
+ 							&& t.errorType != CorrPointErrorType_e::TYPE_MIX_DIS)
+ 							continue;
+ 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
++						// [新增] 记录每对帧的对应点数量，用于调试全局优化
++						if (m_innerCounter <= 1) {
++							std::string msg = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "]: " + std::to_string(sPts.size()) + " correspondence points found.";
++							log(msg);
++							LogInfo(msg.c_str());
++							if (sPts.size() < 3) {
++								std::string msg2 = "Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "] skipped: too few correspondence points (" + std::to_string(sPts.size()) + " < 3)";
++								log(msg2);
++								LogInfo(msg2.c_str());
++							}
++						}
+ 						if (sPts.size() < 3)
+ 							continue;
+ 						if (m_pCorrPointCallBack&&t.errorType == CorrPointErrorType_e::TYPE_NORMAL_DIS)
+@@ -1205,6 +1284,10 @@ using namespace RegistrationTest;
+ 						if (t.errorType != CorrPointErrorType_e::TYPE_DIS && t.errorType != CorrPointErrorType_e::TYPE_NORMAL_DIS)
+ 							continue;
+ 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
++						// [新增] 记录 ref point 对应点数量
++						if (m_innerCounter <= 1 && sPts.size() > 0) {
++							log("Frame pair [" + std::to_string(sI) + ", " + std::to_string(sJ) + "]: " + std::to_string(sPts.size()) + " ref correspondence points found.");
++						}
+ 						if (sPts.size() <= 0)
+ 							continue;
+ 						if (sPts.size() < 3 && t.classType != CorrPointClass_e::CLASS_REF_WITH_ID && opt.enableRefCheck3)
+@@ -1276,12 +1359,38 @@ using namespace RegistrationTest;
+ 			}//each block
+ 		};//func
+ 
++		// [新增] 诊断日志：输出 one_round 准备信息
++		{
++			std::string msg = "ElementBasedRegistration::gen_mat: About to call one_round, runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", opt.boost=" + (opt.boost ? "true" : "false") + ", _useTBB=" + (_useTBB ? "true" : "false") + ", opt.bDentalScanning=" + (opt.bDentalScanning ? "true" : "false");
++			log(msg);
++			LogInfo(msg.c_str());
++		}
+ 		auto one_round = [&]()
+ 		{
+-				if (!opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint))
++				// [新增] 强制输出日志，确保能看到执行路径
++				{
++					std::string msg = "one_round: About to execute, boost=" + std::to_string(opt.boost ? 1 : 0) + ", useTBB=" + std::to_string(_useTBB ? 1 : 0) + ", dump=" + std::to_string((opt.dump && opt.dumpCorrPoint) ? 1 : 0);
++					LogInfo(msg.c_str());
++				}
++				// [新增] 临时禁用 TBB，强制串行执行以便调试
++				bool forceSerial = true;  // 临时设置为 true，强制串行执行
++				if (forceSerial || !opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint)) {
++					LogInfo("one_round: Calling tbb_func directly (serial execution)");
++					{
++						std::string msg = "one_round: tbb_func params: start=0, end=" + std::to_string(m_buffer.runningClass.size() - 1);
++						LogInfo(msg.c_str());
++					}
+ 					tbb_func(0, m_buffer.runningClass.size() - 1);
+-				else
++					LogInfo("one_round: tbb_func returned");
++				} else {
++					LogInfo("one_round: Calling tbb_run (parallel execution)");
++					{
++						std::string msg = "one_round: tbb_run params: start=0, end=" + std::to_string(m_buffer.runningClass.size() - 1) + ", threadN=" + std::to_string(_threadN);
++						LogInfo(msg.c_str());
++					}
+ 					RegistrationHelper::tbb_run(0, m_buffer.runningClass.size() - 1, tbb_func, _threadN);
++					LogInfo("one_round: tbb_run returned");
++				}
+ 		};
+ 		if (opt.bDentalScanning)
+ 		{
+@@ -1307,6 +1416,42 @@ using namespace RegistrationTest;
+ 		if (m_interrupt())
+ 			return -1;
+ 
++		// [新增] 在第一次迭代时输出对应点数量汇总统计
++		if (m_innerCounter <= 1) {
++			// 统计所有有效帧对的对应点数量
++			m_runnint_pairs->reset();
++			IRunningPairs::PairInfo* pInfo = 0;
++			int pairSz = m_runnint_pairs->next_buf(&pInfo, -1);
++			int totalPairs = 0;
++			int validPairs = 0;
++			int skippedByActive = 0;
++			int skippedByGroupCut = 0;
++			int skippedByFilter = 0;
++			int skippedByFewPoints = 0;
++			
++			// 重新遍历所有帧对，统计被跳过的原因
++			for (int i = 0; i < pairSz; ++i) {
++				auto& index = pInfo[i];
++				auto& buffer = m_buffer.get_data(i);
++				totalPairs++;
++				if (buffer.valid) {
++					validPairs++;
++				} else {
++					// 统计被跳过的原因（注意：这里只是粗略统计，实际原因可能更复杂）
++					// 由于 buffer.valid 可能因为多种原因被设置为 false，我们无法准确区分
++					// 但可以通过前面的日志来查看具体原因
++				}
++			}
++			log("Correspondence points summary: Total pairs=" + std::to_string(totalPairs) + ", Valid pairs=" + std::to_string(validPairs));
++			if (validPairs == 0) {
++				log("WARNING: No valid pairs found! Possible reasons:");
++				log("  1. All frame pairs were filtered out (check logs above for 'skipped' messages)");
++				log("  2. All frame pairs found < 3 correspondence points");
++				log("  3. All frame pairs were cut by groupCut");
++				log("  4. All frames are in the same group or have invalid groups");
++			}
++		}
++
+ 		//auto t1 = q.microsecond(true) / 1000.0;
+ 		return 0;
+ 	}

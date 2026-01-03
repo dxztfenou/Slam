@@ -47,9 +47,7 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 
 	_fusionTrackWorker = new FusionTrackWorker(this);
 	_addFrameWorker = new AddFrameWorker(this);
-	// [修改] 不创建 PoseFusionWorker，完全禁用后场融合
-	// _poseFusionWorker = new PoseFusionWorker(this);
-	_poseFusionWorker = nullptr;
+	_poseFusionWorker = new PoseFusionWorker(this);
 
 	if (!pFusionParam->is_leagal()) {
 		return false;
@@ -167,8 +165,9 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 	bool stallDetected = false;
 
 	while (true) {
-        // [修改] 移除 AddFrameWorker 检查，只检查 FusionTrackWorker
-		// bool isAddFrameInputEmpty = _addFrameWorker->is_buffer_empty();
+		// Strict Drain Check:
+		// 1. AddFrameWorker input buffer must be empty
+		bool isAddFrameInputEmpty = _addFrameWorker->is_buffer_empty();
 
 		// 2. FusionTrackWorker input buffer must be empty
 		bool isFusionBufferEmpty = true;
@@ -176,27 +175,31 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 			isFusionBufferEmpty = (_fusionBuffer->get_data_size() == 0);
 		}
 
-		// 3. FusionTrackWorker must be idle (Active Logic)
+		// 3. FusionTrackWorker active task count must be 0
 		int activeCount = _fusionTrackWorker->get_active_count();
 		bool isFusionIdle = (activeCount == 0);
 
-		// [修改] 只检查 FusionBuffer 和 ActiveCount
-		if (isFusionBufferEmpty && isFusionIdle) {
-			return true; // Clean exit
-		}
+		if (isAddFrameInputEmpty && isFusionBufferEmpty) {
+			if (isFusionIdle) {
+				return true; // Clean exit
+			}
 
-		// Force Drain Logic:
-		// If buffers are empty but ActiveCount > 0 for too long, we assume leak/stall and force exit.
-		if (!stallDetected) {
-			stallStart = std::chrono::steady_clock::now(); // Start stall timer
-			stallDetected = true;
+			// Force Drain Logic:
+			// If buffers are empty but ActiveCount > 0 for too long, we assume leak/stall and force exit.
+			if (!stallDetected) {
+				stallStart = std::chrono::steady_clock::now(); // Start stall timer
+				stallDetected = true;
+			}
+			else {
+				auto now = std::chrono::steady_clock::now();
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - stallStart).count() > 5000) {
+					LogWarn("Finish Wait: Force Drain triggered! Buffers empty but ActiveCount={}. Proceeding with shutdown.", activeCount);
+					return true; // Force exit
+				}
+			}
 		}
 		else {
-			auto now = std::chrono::steady_clock::now();
-			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - stallStart).count() > 5000) {
-				LogWarn("Finish Wait: Force Drain triggered! Buffers empty but ActiveCount={}. Proceeding with shutdown.", activeCount);
-				return true; // Force exit
-			}
+			stallDetected = false; // Reset if buffers become non-empty
 		}
 
 		if (timeout_ms >= 0) {
@@ -204,8 +207,8 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 			// [DEBUG] Log status every 1s if stuck
 			static auto lastLog = now;
 			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastLog).count() > 1000) {
-				LogInfo("Finish Wait: FBuffEmpty={} ActiveCount={}",
-					isFusionBufferEmpty, activeCount);
+				LogInfo("Finish Wait: AFEmpty={} FBuffEmpty={} ActiveCount={}",
+					isAddFrameInputEmpty, isFusionBufferEmpty, activeCount);
 				lastLog = now;
 			}
 
@@ -228,9 +231,8 @@ void FusionAlgoManagerTeeth::fusion_start()
 		return;
 	}
 
-	// [修改] 不创建 PoseFusionWorker，禁用后场融合
-	// if (_poseFusionWorker == nullptr)
-	// 	_poseFusionWorker = new PoseFusionWorker(this);
+	if (_poseFusionWorker == nullptr)
+		_poseFusionWorker = new PoseFusionWorker(this);
 
 	if (_fusionBuffer == nullptr) {
 		_fusionBuffer = std::make_unique<SlamBuffer<ScanData>>(5);
@@ -238,23 +240,17 @@ void FusionAlgoManagerTeeth::fusion_start()
 
 	_fusionBuffer->ini(5);
 
-	// [修改] 禁用后场融合
-	// _poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
-	
-	// [修改] 不启动 AddFrameWorker 线程，或者设置为停止状态
-	// _addFrameWorker->set_stop(false);
-	if (_addFrameWorker) {
-		_addFrameWorker->set_stop(true);  // 禁用 AddFrameWorker
-	}
+	//开始时，需要判断是否有锁定区域，如果有，扫描期间禁止前后场切换
+	_poseFusionWorker->enable_back_field_fusion(_fusionTrackWorker->check_lockArea_exist() == false);
+	_addFrameWorker->set_stop(false);
 
 	if (!_fusionTrackThread) {
 		_fusionTrackThread = new std::thread([this]() { _fusionTrackWorker->fusion_operator(); });
 	}
 
-	// [修改] 不启动 AddFrameWorker 线程
-	// if (!_addFrameThread) {
-	// 	_addFrameThread = new std::thread([this]() { _addFrameWorker->addFrame_operator(); });
-	// }
+	if (!_addFrameThread) {
+		_addFrameThread = new std::thread([this]() { _addFrameWorker->addFrame_operator(); });
+	}
 
 	fusion_parallel_start_teeth(_pFusionTrack);
 }
@@ -344,16 +340,14 @@ void FusionAlgoManagerTeeth::update_scanCloud()
 
 void FusionAlgoManagerTeeth::pause_scan_i()
 {
-    // [修改] 移除 PoseFusionWorker 相关调用
-	// _poseFusionWorker->enable_back_field_fusion(false);
+	_poseFusionWorker->enable_back_field_fusion(false);
 
 	_fusionTrackWorker->pause_fusion();
 	while (!_fusionTrackWorker->is_pause_fusion())
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 	}
-	// [修改] 移除前后场切换
-	// _poseFusionWorker->switch_scan_fields_ifNeeded();
+	_poseFusionWorker->switch_scan_fields_ifNeeded();
 }
 
 void FusionAlgoManagerTeeth::restart_scan_i()
@@ -364,16 +358,17 @@ void FusionAlgoManagerTeeth::restart_scan_i()
 
 void FusionAlgoManagerTeeth::stop_scan_i()
 {
-	LogInfo("FusionAlgoManagerTeeth::stop_scan_i called");
-	if (_fusionTrackWorker || _fusionTrackThread) {
+	if (_poseFusionWorker || _fusionTrackWorker || _addFrameWorker ||
+		_fusionTrackThread || _addFrameThread) {
 		if (_fusionTrackWorker) {
 			LogInfo("Calling _fusionTrackWorker->end_fusion(true)...");
 			_fusionTrackWorker->end_fusion(true);
 			LogInfo("_fusionTrackWorker->end_fusion(true) returned");
 		}
-		// [修改] 移除 AddFrameWorker 相关逻辑（如果存在则停止，但不等待）
 		if (_addFrameWorker) {
+			LogInfo("Calling _addFrameWorker->set_stop(true)...");
 			_addFrameWorker->set_stop(true);
+			LogInfo("_addFrameWorker->set_stop(true) returned");
 		}
 	}
 
@@ -386,26 +381,24 @@ void FusionAlgoManagerTeeth::stop_scan_i()
 		LogInfo("_fusionTrackThread joined");
 	}
 
-	// [修改] 移除 AddFrameThread 相关逻辑（因为不再启动该线程）
-	// if (_addFrameThread)
-	// {
-	// 	LogInfo("Joining _addFrameThread...");
-	// 	_addFrameThread->join();
-	// 	delete _addFrameThread;
-	// 	_addFrameThread = nullptr;
-	// 	LogInfo("_addFrameThread joined");
-	// }
+	if (_addFrameThread)
+	{
+		LogInfo("Joining _addFrameThread...");
+		_addFrameThread->join();
+		delete _addFrameThread;
+		_addFrameThread = nullptr;
+		LogInfo("_addFrameThread joined");
+	}
 
 	//线程已退出，读取一次最终数据避免并发
 	update_scanMesh_i();
 	update_scanCloud_i();
 
-	// [修改] 移除 PoseFusionWorker 相关逻辑（因为不再使用）
-	// if (_poseFusionWorker != nullptr)
-	// {
-	// 	delete _poseFusionWorker;
-	// 	_poseFusionWorker = nullptr;
-	// }
+	if (_poseFusionWorker != nullptr)
+	{
+		delete _poseFusionWorker;
+		_poseFusionWorker = nullptr;
+	}
 	LogInfo("FusionAlgoManagerTeeth::stop_scan_i finished");
 }
 
@@ -455,7 +448,7 @@ bool FusionAlgoManagerTeeth::get_scan_result(ScanResultDataTeeth* resultData)
 	return true;
 }
 
-const std::vector<RigidMatrix>& FusionAlgoManagerTeeth::get_deltaRts_of_regist()
+std::vector<RigidMatrix> FusionAlgoManagerTeeth::get_deltaRts_of_regist()
 {
 	if (_poseFusionWorker) {
 		return _poseFusionWorker->get_deltaRts_of_regist();
@@ -560,39 +553,29 @@ bool  FusionAlgoManagerTeeth::global_optimization()
 	// 通过持有这把锁，我们确保了在全局优化结束前，release() 过程中的 delete 操作必须阻塞等待。
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 
-    if (_useTeethScanOptDirectImpl)
-    {
-        // [修改] 检查跟踪是否还在运行，如果已停止则不需要暂停/恢复
-        bool isTrackingActive = (_fusionTrackThread != nullptr);
-        
-        if (isTrackingActive) {
-            // [Thread Safety] Pause tracking thread before running DirectImpl optimization
-            // This prevents race conditions on _rangeImgs and IcpBaseOnCam usage
-            LogInfo("FusionAlgoManagerTeeth: Pausing tracking for Global Optimization...");
-            fusion_pause();
-            
-            // Wait for threads to actually settle
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        } else {
-            LogInfo("FusionAlgoManagerTeeth: Tracking already stopped, skipping pause/resume.");
-        }
+	if (_useTeethScanOptDirectImpl)
+	{
+		// [Thread Safety] Pause tracking thread before running DirectImpl optimization
+		// This prevents race conditions on _rangeImgs and IcpBaseOnCam usage
+		LogInfo("FusionAlgoManagerTeeth: Pausing tracking for Global Optimization...");
+		fusion_pause();
+		
+		// Wait for threads to actually settle
+		std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
-        // Execute optimization in main thread
-        bool ret = fusion_global_optimization(_pFusionTrack);
+		// Execute optimization in main thread
+		bool ret = fusion_global_optimization(_pFusionTrack);
 
-        if (isTrackingActive) {
-            // Resume tracking
-            LogInfo("FusionAlgoManagerTeeth: Resuming tracking after Global Optimization.");
-            fusion_start();
-        }
-        return ret;
-    }
-    else
-    {
-        // [修改] ContinuousRegistration 模式已禁用，因为 PoseFusionWorker 被禁用
-        LogWarn("FusionAlgoManagerTeeth: ContinuousRegistration mode is disabled (PoseFusionWorker disabled). Use TeethScanOptDirectImpl instead.");
-        return false;
-    }
+		// Resume tracking
+		LogInfo("FusionAlgoManagerTeeth: Resuming tracking after Global Optimization.");
+		fusion_start();
+		return ret;
+	}
+	else
+	{
+		// Old mode uses worker callback mechanism, so we don't pause explicitly
+		return fusion_global_optimization(_pFusionTrack);
+	}
 }
 
 bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront)

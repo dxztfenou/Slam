@@ -145,8 +145,8 @@ bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidM
 	}
 
 	try {
-		static int frameCounter = 0;
-		int id = frameCounter++;
+		int id = _frameIndex++;
+		int correspondingId = (id == 0) ? -1 : (id - 1);
 
 		// [FIX] Convert PointImage to RangeImage because they are siblings, not parent-child.
 		// Direct cast was causing crash.
@@ -155,13 +155,13 @@ bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidM
 			PointImage_convert_to_RangeImage(*fusionFrame, rangeImg);
 			// Ensure the converted RangeImage has the correct RT
 			auto trans = toGlobalRt.get_translation();
-			LogInfo("RealtimeRegistWorker::add_frame - Assigning RT to RangeImage, id={}, Translation: [{:.3f}, {:.3f}, {:.3f}]",
-				id, trans.x(), trans.y(), trans.z());
+			LogDebug("RealtimeRegistWorker::add_frame - Assigning RT to RangeImage, id={}, correspondingId={}, Translation: [{:.3f}, {:.3f}, {:.3f}]",
+				id, correspondingId, trans.x(), trans.y(), trans.z());
 			rangeImg.set_rigidMatrix(toGlobalRt);
 		}
 
-		_realTimeReg->add_frame(&rangeImg, id);
-		LogDebug("RealtimeRegistWorker::add_frame: id={}, vCoords.size()={}", id, rangeImg.get_vCoords().size());
+		_realTimeReg->add_frame(&rangeImg, correspondingId);
+		LogDebug("RealtimeRegistWorker::add_frame: id={}, correspondingId={}, vCoords.size()={}", id, correspondingId, rangeImg.get_vCoords().size());
 		return true;
 	}
 	catch (...) {
@@ -195,7 +195,6 @@ int RealtimeRegistWorker::get_corresponding_frameId(int frameID) { return 0; }
 void RealtimeRegistWorker::delete_fast_regist_object() {}
 void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>& allRgImgs) {}
 
-// ZhouDev1204: Active Poll Implementation
 bool RealtimeRegistWorker::need_update()
 {
 	if (_isDestroying) return false;

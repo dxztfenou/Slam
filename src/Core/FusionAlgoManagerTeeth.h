@@ -65,8 +65,8 @@ public:
 	void update_scanMesh(bool isDelIsland);
 	void update_scanCloud();
 
-	//获取扫描过程实时优化后的delta rts
-	const std::vector<RigidMatrix>& get_deltaRts_of_regist();
+	//获取实时优化的delta rt
+	std::vector<RigidMatrix> get_deltaRts_of_regist();
 
 	//记录跟踪融合成功的单帧及其RT
 	void record_track_result(PointImage* pImg, RigidMatrix rt);

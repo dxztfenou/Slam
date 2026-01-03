@@ -81,4 +81,5 @@ private:
 	std::vector<RigidMatrix> _pendingDeltaRts;
 	std::vector<bool> _pendingNeedPersists;
 	bool _hasPendingUpdate{ false };
+	int _frameIndex{ 0 };
 };

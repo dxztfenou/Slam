@@ -159,7 +159,7 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	{
 		return -2;
 	}
-	LogInfo("set_data(info): this={}, info.m_localBoxs ptr={}", fmt::ptr(this), fmt::ptr(info.m_localBoxs.get()));
+	LogDebug("set_data(info): this={}, info.m_localBoxs ptr={}", fmt::ptr(this), fmt::ptr(info.m_localBoxs.get()));
 
 	m_maps = info.m_indexMaps;
 	auto ret = init(datas, refPointsNoID, rejected, rigids, opt);
@@ -645,7 +645,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		log("empty data!!");
 		return -1;
 	}
-	LogInfo("init: this={}, m_localBoxs ptr before={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
+	// LogInfo("init: this={}, m_localBoxs ptr before={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
 	printf("INIT CALL: name=%s, this=%p\n", m_name.c_str(), this);
 	bool hasMap = m_maps.get();
 	if (!m_maps.get())
@@ -654,7 +654,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		m_localBoxs = std::make_shared<std::vector<BoundingBox>>();
 	if (!m_centers.get())
 		m_centers = std::make_shared<std::vector<Eigen::Vector3d>>();
-	LogInfo("init: this={}, m_localBoxs ptr after={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
+	// LogInfo("init: this={}, m_localBoxs ptr after={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
 	if (!m_radius.get())
 		m_radius = std::make_shared<std::vector<double>>();
 	if (!m_rejected.get())

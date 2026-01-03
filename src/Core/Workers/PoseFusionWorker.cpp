@@ -106,7 +106,7 @@ void PoseFusionWorker::clear()
 	}
 }
 
-const std::vector<RigidMatrix>& PoseFusionWorker::get_deltaRts_of_regist()
+std::vector<RigidMatrix> PoseFusionWorker::get_deltaRts_of_regist()
 {
 	if (_pRealReg && !_isRealRegDestroying)
 		return _pRealReg->get_last_deltaRts(true);//需要等reg的callback返回
@@ -546,8 +546,9 @@ bool PoseFusionWorker::check_need_switch()
 	// This ensures that even if RealtimeRegistWorker thinks it has 0 frames (because they are buffered here),
 	// we force a transfer once we have a batch.
 	std::lock_guard<std::mutex> lock(_mtxForFrameBuffer);
-	// We use 50 as a safe default threshold to match the typical optimization interval.
-	if (_newAddFrameBuffer.size() >= 50) {
+	// We use switchFrameThreshold (default 50) as a safe default threshold to match the typical optimization interval.
+	int threshold = _parentPtr->get_realTimeRegParam().opt.switchFrameThreshold;
+	if (_newAddFrameBuffer.size() >= threshold) {
 		return true;
 	}
 	return false;

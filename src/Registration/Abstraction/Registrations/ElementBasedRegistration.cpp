@@ -850,9 +850,9 @@ using namespace RegistrationTest;
 		gen_site_to_group(sToGroup);
 		// [新增] 诊断日志：输出初始状态信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
 		{
-			std::string msg = "ElementBasedRegistration::gen_mat: Starting, innerCounter=" + std::to_string(m_innerCounter) + ", groupInfo.size()=" + std::to_string(groupInfo.size()) + ", silence=" + (_silence ? "true" : "false");
-			log(msg);
-			LogInfo(msg.c_str());
+			// std::string msg = "ElementBasedRegistration::gen_mat: Starting, innerCounter=" + std::to_string(m_innerCounter) + ", groupInfo.size()=" + std::to_string(groupInfo.size()) + ", silence=" + (_silence ? "true" : "false");
+			// log(msg);
+			// LogInfo(msg.c_str());
 		}
 		//gen running pairs
 		std::vector<bool> active(sToGroup.size(), false);
@@ -993,20 +993,20 @@ using namespace RegistrationTest;
 		bool calFrameCover = false;
 		std::function<bool(int, int, CorrPointErrorType_e&, float&)> filter;
 		// [新增] 诊断日志：输出准备信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
-		{
-			std::string msg = "ElementBasedRegistration::gen_mat: About to process " + std::to_string(pairSz) + " pairs, frame_size=" + std::to_string(m_finder->frame_size()) + ", innerCounter=" + std::to_string(m_innerCounter);
-			log(msg);
-			LogInfo(msg.c_str());
-		}
+		// {
+		// 	std::string msg = "ElementBasedRegistration::gen_mat: About to process " + std::to_string(pairSz) + " pairs, frame_size=" + std::to_string(m_finder->frame_size()) + ", innerCounter=" + std::to_string(m_innerCounter);
+		// 	log(msg);
+		// 	LogInfo(msg.c_str());
+		// }
 		auto tbb_func = [&](uint64_t s, uint64_t e)
 		{
 			// [新增] 在 lambda 函数的最开始就输出日志，确保能看到是否被调用
-			{
-				std::string msg = "tbb_func: LAMBDA ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e);
-				LogInfo(msg.c_str());
-				// 强制刷新（如果可能）
-				std::flush(std::cout);
-			}
+			// {
+			// 	std::string msg = "tbb_func: LAMBDA ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e);
+			// 	LogInfo(msg.c_str());
+			// 	// 强制刷新（如果可能）
+			// 	std::flush(std::cout);
+			// }
 			//buffer
 			array<Matrix<double, 6, 1>, 2> buffer61;
 			array<double, 2> dBuffer;
@@ -1029,10 +1029,10 @@ using namespace RegistrationTest;
 			auto& finderBuf = *pFinderBuf;
 			//loop
 			// [新增] 强制输出日志，确保能看到循环是否执行
-			{
-				std::string msg = "tbb_func: ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e) + ", runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", innerCounter=" + std::to_string(m_innerCounter);
-				LogInfo(msg.c_str());
-			}
+			// {
+			// 	std::string msg = "tbb_func: ENTERED, s=" + std::to_string(s) + ", e=" + std::to_string(e) + ", runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", innerCounter=" + std::to_string(m_innerCounter);
+			// 	LogInfo(msg.c_str());
+			// }
 			for (size_t iii = s; iii < e; ++iii)
 			{
 				if (m_interrupt())
@@ -1041,8 +1041,8 @@ using namespace RegistrationTest;
 				auto e = m_buffer.runningClass[iii + 1];
 				// [新增] 强制输出前几个 block 的日志
 				if (iii < 5) {
-					std::string msg = "tbb_func: Processing block " + std::to_string(iii) + ", block_s=" + std::to_string(s) + ", block_e=" + std::to_string(e) + ", pairs_in_block=" + std::to_string(e - s);
-					LogInfo(msg.c_str());
+					// std::string msg = "tbb_func: Processing block " + std::to_string(iii) + ", block_s=" + std::to_string(s) + ", block_e=" + std::to_string(e) + ", pairs_in_block=" + std::to_string(e - s);
+					// LogInfo(msg.c_str());
 				}
 				for(auto jjj = s; jjj < e; ++jjj)
 				{
@@ -1379,30 +1379,10 @@ using namespace RegistrationTest;
 		}
 		auto one_round = [&]()
 		{
-				// [新增] 强制输出日志，确保能看到执行路径
-				{
-					std::string msg = "one_round: About to execute, boost=" + std::to_string(opt.boost ? 1 : 0) + ", useTBB=" + std::to_string(_useTBB ? 1 : 0) + ", dump=" + std::to_string((opt.dump && opt.dumpCorrPoint) ? 1 : 0);
-					LogInfo(msg.c_str());
-				}
-				// [新增] 临时禁用 TBB，强制串行执行以便调试
-				bool forceSerial = true;  // 临时设置为 true，强制串行执行
-				if (forceSerial || !opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint)) {
-					LogInfo("one_round: Calling tbb_func directly (serial execution)");
-					{
-						std::string msg = "one_round: tbb_func params: start=0, end=" + std::to_string(m_buffer.runningClass.size() - 1);
-						LogInfo(msg.c_str());
-					}
+				if (!opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint))
 					tbb_func(0, m_buffer.runningClass.size() - 1);
-					LogInfo("one_round: tbb_func returned");
-				} else {
-					LogInfo("one_round: Calling tbb_run (parallel execution)");
-					{
-						std::string msg = "one_round: tbb_run params: start=0, end=" + std::to_string(m_buffer.runningClass.size() - 1) + ", threadN=" + std::to_string(_threadN);
-						LogInfo(msg.c_str());
-					}
+				else
 					RegistrationHelper::tbb_run(0, m_buffer.runningClass.size() - 1, tbb_func, _threadN);
-					LogInfo("one_round: tbb_run returned");
-				}
 		};
 		if (opt.bDentalScanning)
 		{

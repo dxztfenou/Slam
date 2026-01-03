@@ -103,16 +103,10 @@ bool FusionTrackWorker::fusion_operator()
 			// Give a small grace period for the last frame to move from AddFrameWorker to PoseFusionWorker
 			std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
-			// [修改] 检查 PoseFusionWorker 是否存在
-			bool needFinalSwitch = false;
-			if (_parentPtr->get_poseFusionWorker_handle()) {
-				needFinalSwitch = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
-				LogInfo("FusionTrackWorker: Shutdown drain complete. Forcing final optimization switch? {}", needFinalSwitch ? "YES" : "Forced-YES");
-
-				// We force it anyway because check_need_switch might be lagging or user wants FULL coverage
+			bool needFinalSwitch = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+			LogInfo("FusionTrackWorker: Shutdown drain complete. Forcing final optimization switch? {}", needFinalSwitch ? "YES" : "Skipped (Threshold not met)");
+			if (needFinalSwitch) {
 				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
-			} else {
-				LogInfo("FusionTrackWorker: Shutdown drain complete. PoseFusionWorker disabled, skipping switch_fields.");
 			}
 
 			// [FIX] Phase 2: Pause algorithm and wait for full idle
@@ -201,20 +195,14 @@ bool FusionTrackWorker::fusion_operator()
 					std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
 				// [修改] 检查 PoseFusionWorker 是否存在
-				if (_parentPtr->get_poseFusionWorker_handle()) {
-					_parentPtr->get_poseFusionWorker_handle()->switch_fields();
-				}
+				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
 
 				set_fusionAlgo_pause(false);
 			}
 		}
 
 		// Check if PoseFusionWorker requested a switch
-		// [修改] 检查 PoseFusionWorker 是否存在
-		bool need = false;
-		if (_parentPtr->get_poseFusionWorker_handle()) {
-			need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
-		}
+		bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
 
 		if (need) {
 			// Drain pending frames BEFORE pausing
@@ -247,9 +235,7 @@ bool FusionTrackWorker::fusion_operator()
 					std::this_thread::sleep_for(std::chrono::milliseconds(5));
 
 				// [修改] 检查 PoseFusionWorker 是否存在
-				if (_parentPtr->get_poseFusionWorker_handle()) {
-					_parentPtr->get_poseFusionWorker_handle()->switch_fields();
-				}
+				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
 
 				set_fusionAlgo_pause(false);
 			}
@@ -406,9 +392,8 @@ void FusionTrackWorker::DoFusionSuccess(ptrScanData buildFusionData)
 		}
 	}
 
-	// [修改] 不再调用 AddFrameWorker
-	// _parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
-	// _parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
+	_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
+	_parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
 
 	_countConsecutiveTrackFail = 0;
 }
@@ -462,13 +447,12 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 		LogWarn("FusionTrackWorker: Consecutive failure limit (10000) reached. Dropping current frame to prevent livelock.");
 		// Do NOT call addNextFrame. The frame is consumed (CompleteFrame was already called).
 
-		// [修改] 移除 AddFrameWorker 相关的等待逻辑
 		// Ensure AddFrameWorker state is consistent
-		// while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
-		// 	std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		// }
+		while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
 		// Treat as "handled" so AddFrameWorker isn't blocked (though we don't send *this* frame back)
-		// _parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
+		_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
 
 		// [FIX] REMOVED RECURSIVE CALL: CompleteFrame(FAILED) caused Stack Overflow.
 		// The active count was ALREADY decremented in the caller (CompleteFrame).
@@ -477,18 +461,17 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 		_countConsecutiveTrackFail = 0;
 		return;
 	}
-	// [修改] 移除 AddFrameWorker 相关的等待逻辑
-	// while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk())
-	// {
-	// 	std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	// }
-	// _parentPtr->get_addFrameWorker_handle()->set_successFlag(false);
+	while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk())
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	_parentPtr->get_addFrameWorker_handle()->set_successFlag(false);
 	// [FIX] Disable Retry Loop: Do NOT put the same bad frame back.
 	// _parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
 
 	// Instead, we just let it go. The upstream will feed the NEXT frame.
 	// But we must tell AddFrameWorker we are "done" with this one (even though it failed).
-	// _parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
+	_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
 
 	_countConsecutiveTrackFail = 0;
 }
@@ -554,10 +537,7 @@ void FusionTrackWorker::add_frame_after_fusion(ptrScanData buildFusionData,
 
 			if (currentFrameFusionSuccess && isValidFrameWhenLockData)
 			{
-				// [修改] 检查 PoseFusionWorker 是否存在
-				if (_parentPtr->get_poseFusionWorker_handle()) {
-					_parentPtr->get_poseFusionWorker_handle()->add_frame_to_group(buildFusionData, fusionSuccess);
-				}
+				_parentPtr->get_poseFusionWorker_handle()->add_frame_to_group(buildFusionData, fusionSuccess);
 				// ZhouDev1204:REMOVED RECURSIVE CALL: CompleteFrame(buildFusionData, SUCCESS);
 			}
 			else
@@ -698,8 +678,7 @@ void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
 
 	switch (status) {
 	case SUCCESS:
-		// [修改] 即使正在停止，也要记录成功融合的帧，以便全局优化使用
-		// 确保所有成功融合的帧都被记录，不管是否正在停止
+		if (isStopping) break;
 		DoFusionSuccess(frame);
 		break;
 
