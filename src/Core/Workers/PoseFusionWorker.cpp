@@ -3,6 +3,8 @@
 #include "FusionTrackInterface.h"
 #include "ReturnDataFusionTeeth.h"
 #include "ReturnDataRebuildTeeth.h"
+#include "ScanData.h"
+#include "FusionDataTeeth.h"
 #include "RealtimeMarchingCubes.h"
 #include "RangeImage.h"
 #include "RigidMatrix.h"
@@ -79,7 +81,8 @@ bool PoseFusionWorker::load_frames_From_Group(LoadDataTeeth* pLoadData)
 	////记录load的单片即对应的RT
 	for (int i = 0; i < allPointImages->size(); ++i)
 	{
-		_parentPtr->record_track_result((*allPointImages)[i], (*allRTs)[i]);
+		// [修正] 对于离线加载的帧，使用负数 ID 进行去重标识，避免与实时扫描 ID (>=0) 冲突
+		_parentPtr->record_track_result((*allPointImages)[i], (*allRTs)[i], -(i + 1));
 	}
 
 	return true;
@@ -188,14 +191,23 @@ bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 
 bool PoseFusionWorker::switch_fields()
 {
-	LogInfo("PoseFusionWorker: switch_fields called");
+	auto switchStartTime = std::chrono::steady_clock::now(); // 计时开始
+	
+	int totalRecordedFramesStart = 0;
+	{
+		std::vector<RangeImage*> historicalFrames;
+		_parentPtr->get_record_track_result(historicalFrames);
+		totalRecordedFramesStart = (int)historicalFrames.size();
+	}
+	LogInfo("=========== GLOBAL_OPT_START =========== Recorded frames: {}", totalRecordedFramesStart);
+
 	std::lock_guard<std::recursive_mutex> lock(_mtxForUpdata);
-	LogInfo("PoseFusionWorker: switch_fields acquired lock");
+	
 	//新拼接逻辑下，switchFields与addFrameToGroup在不同线程调用，可能导致此时frameNumInBuffer不等于实际switch时需要传入的帧数，
 	//在switchScanBackField中根据实际的Fast的帧数进行Switch;
 	int frameNumInBuffer = add_frames_from_buffer();
 
-	LogInfo("PoseFusionWorker: Calling switch_scan_back_field...");
+	LogInfo("PoseFusionWorker: Calling switch_scan_back_field with {} frames...", frameNumInBuffer);
 	bool ret = switch_scan_back_field(frameNumInBuffer);
 	LogInfo("PoseFusionWorker: switch_scan_back_field returned {}", ret);
 
@@ -234,7 +246,15 @@ bool PoseFusionWorker::switch_fields()
 		_globalOptimizationPromise = nullptr;
 	}
 
-	LogInfo("PoseFusionWorker: switch_fields finished");
+	auto switchEndTime = std::chrono::steady_clock::now();
+	auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(switchEndTime - switchStartTime).count();
+
+	// 使用更稳健的方式获取帧数
+	std::vector<RangeImage*> finalFrames;
+	_parentPtr->get_record_track_result(finalFrames);
+	int totalRecordedFrames = (int)finalFrames.size();
+
+	LogInfo("=========== GLOBAL_OPT_END =========== Recorded frames: {}, Elapsed: {} ms", totalRecordedFrames, elapsedMs);
 	return true;
 }
 
@@ -255,19 +275,26 @@ int PoseFusionWorker::add_frames_from_buffer()
 		if (!frameData.currentFrame)
 			continue;
 
+		// [修正] 从 scanData 中提取显式帧 ID 进行去重记录
+		int frameId = -1;
+		if (frameData.scanData) {
+			FusionDataTeeth* fusData = dynamic_cast<FusionDataTeeth*>(frameData.scanData->get_fusion_data());
+			if (fusData) frameId = fusData->get_frameId();
+		}
+
 		if (pRealReg)
 		{
 			if (pRealReg->add_frame(
 				frameData.currentFrame, frameData.currentPose, frameData.fusionSuccess))
 			{
 				++addFramesCount;
-				_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose);
+				_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameId);
 			}
 		}
 		else
 		{
 			++addFramesCount;
-			_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose);
+			_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameId);
 		}
 	}
 	// _newAddFrameBuffer.clear();
@@ -523,10 +550,18 @@ void PoseFusionWorker::get_frame_and_rt(int framesNum, std::vector<RangeImage*>&
 	{
 		deltaRts.push_back(deltaRTs[currIdx]);
 	}
+	// [修复思路 2] 位姿重打基准 (Pose Rebasing)
+	// 计算最后一帧优化帧的跳变增量 (Jump = Optimized / Original)
+	RigidMatrix jump; jump.set_identity();
+	if (!deltaRTs.empty() && deltaRTs.size() <= allRangeImages.size()) {
+		int lastOptIdx = (int)deltaRTs.size() - 1;
+		jump = deltaRTs.back() * allRangeImages[lastOptIdx]->get_rigidMatrix().inverse();
+	}
+
 	for (; currIdx < pImagSize; ++currIdx)
 	{
-		RigidMatrix rt; rt.set_identity();
-		deltaRts.push_back(std::move(rt));
+		// [修正] 应用 Jump 到后缀帧的原始追踪位姿上，从而消除 100 帧与 101 帧之间的层状断层。
+		deltaRts.push_back(jump * allRangeImages[currIdx]->get_rigidMatrix());
 	}
 }
 

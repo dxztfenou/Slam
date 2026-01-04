@@ -407,17 +407,23 @@ void FusionAlgoManagerTeeth::update_scanMesh_i(bool isDelIsland)
 	_fusionTrackWorker->get_scan_mesh(nullptr, _pointsWeight, isDelIsland);
 }
 
-void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt)
+void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt, int frameId)
 {
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
+	
+	// [修复] 输入端去重 (Input Pollution Fix)
+	// 检查该帧 ID 是否已经记录，防止由于前端重复分发导致的帧计数膨胀
+	if (_recordedFrameIds.count(frameId)) {
+		return;
+	}
+
 	RangeImage* rangeImg = new RangeImage;
 	PointImage_convert_to_RangeImage(*pImg, *rangeImg);
 	
-	auto trans = rt.get_translation();
-	
 	rangeImg->set_rigidMatrix(rt);
 	
-	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	_rangeImgs.push_back(rangeImg);
+	_recordedFrameIds.insert(frameId); // 标记 ID 已录入
 }
 
 bool FusionAlgoManagerTeeth::get_scan_result(ScanResultDataTeeth* resultData)
@@ -503,6 +509,7 @@ bool FusionAlgoManagerTeeth::reset_scan_i()
 	}
 
 	_rangeImgs.clear();
+	_recordedFrameIds.clear(); // [同步清理] 确保重新扫描时帧 ID 计数从零开始
 	_isScanPlant = false;
 
 	fusion_reset_parallel_teeth(get_fusiontrack_handle());

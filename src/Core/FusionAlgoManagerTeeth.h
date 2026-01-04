@@ -11,6 +11,7 @@
 #include <Eigen/Core>
 #include <vector>
 #include <mutex>
+#include <set>
 
 #include "SlamInterface.h"
 
@@ -69,7 +70,7 @@ public:
 	std::vector<RigidMatrix> get_deltaRts_of_regist();
 
 	//记录跟踪融合成功的单帧及其RT
-	void record_track_result(PointImage* pImg, RigidMatrix rt);
+	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId);
 	void get_record_track_result(std::vector<RangeImage*>& rImgs);   //@@@@@@@@@@@
 	void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
 
@@ -132,5 +133,6 @@ private:
 	pfusiontrack _pFusionTrack;//扫描跟踪融合句柄
 	std::mutex _mtxForReq;//外部请求改变状态的接口锁
 	std::recursive_mutex _mtxForRangeImgs; // 保护历史帧集合，支持递归访问以防死锁
+	std::set<int> _recordedFrameIds;      // 记录已录入的帧 ID，用于去重
 	bool _useTeethScanOptDirectImpl = false; // Track current optimization mode
 };

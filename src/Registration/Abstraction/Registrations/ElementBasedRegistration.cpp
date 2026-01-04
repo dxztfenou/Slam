@@ -949,10 +949,10 @@ using namespace RegistrationTest;
 			++__sz;
 		}
 		if (m_buffer.runningClass.size() < 2) {
-			// [新增] 诊断日志：runningClass 大小不足
-			std::string msg = "ElementBasedRegistration::gen_mat: m_buffer.runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + " < 2, returning -1";
-			log(msg);
-			LogInfo(msg.c_str());
+			// [已屏蔽] 此日志高频输出
+			// std::string msg = "ElementBasedRegistration::gen_mat: m_buffer.runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + " < 2, returning -1";
+			// log(msg);
+			// LogInfo(msg.c_str());
 			return -1;
 		}
 		for(int i = 1; i < m_buffer.runningClass.size(); ++i)
@@ -1371,12 +1371,12 @@ using namespace RegistrationTest;
 			}//each block
 		};//func
 
-		// [新增] 诊断日志：输出 one_round 准备信息
-		{
-			std::string msg = "ElementBasedRegistration::gen_mat: About to call one_round, runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", opt.boost=" + (opt.boost ? "true" : "false") + ", _useTBB=" + (_useTBB ? "true" : "false") + ", opt.bDentalScanning=" + (opt.bDentalScanning ? "true" : "false");
-			log(msg);
-			LogInfo(msg.c_str());
-		}
+		// [已屏蔽] 此日志高频输出（每次 gen_mat 调用）
+		// {
+		// 	std::string msg = "ElementBasedRegistration::gen_mat: About to call one_round, runningClass.size()=" + std::to_string(m_buffer.runningClass.size()) + ", opt.boost=" + (opt.boost ? "true" : "false") + ", _useTBB=" + (_useTBB ? "true" : "false") + ", opt.bDentalScanning=" + (opt.bDentalScanning ? "true" : "false");
+		// 	log(msg);
+		// 	LogInfo(msg.c_str());
+		// }
 		auto one_round = [&]()
 		{
 				if (!opt.boost || !this->_useTBB || (opt.dump && opt.dumpCorrPoint))

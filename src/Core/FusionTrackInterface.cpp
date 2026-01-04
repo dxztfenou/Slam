@@ -276,7 +276,6 @@ bool    fusion_global_optimization(void* pFusionTrack)
 bool    get_volume_fusion_data(void* pFusionTrack, mastercontrol::MeshData& outData, bool isMesh, bool isFront)
 {
 	if (!pFusionTrack) {
-		std::cout << "pFusionTrack NULL" << std::endl;
 		return false;
 	}
 	return static_cast<TeethSLAM*>(pFusionTrack)->get_fusion_data(outData, isMesh, isFront);

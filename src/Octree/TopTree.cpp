@@ -39,11 +39,12 @@ void TopTree::init(int topTreeDepth) {
 }
 
 void TopTree::reset_mem() {
-    index.clear();
+    int size = 1 << (3 * _topTreeDepth);
+    index.assign(size, -1);
     if (indexLock != nullptr) {
         delete[] indexLock;
-        indexLock = nullptr;
     }
+    indexLock = new tbb::spin_mutex[size];
     treeCountatomic = 0;
 }
 
