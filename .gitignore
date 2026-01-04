@@ -364,4 +364,6 @@ FodyWeavers.xsd
 /build
 /dist/include
 /.agent
+!/.agent/workflows/
 /.vscode
+/test
