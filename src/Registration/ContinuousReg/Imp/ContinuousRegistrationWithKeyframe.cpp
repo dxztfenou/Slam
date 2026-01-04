@@ -1318,7 +1318,7 @@ static uint64_t microseconds_time_since_epoch()
 		std::swap(m_isDel, del);
 		m_keyFrameFlag = keyFrameFlagLocal;
 		m_deltaRTsMtx.unlock();
-		cout << "deal: fastAlign finish";
+		cout << "deal: fastAlign finish\n";
 		if (m_requestStop)
 			return;
 		if (m_deltaRTs.size() > 0)
@@ -1327,7 +1327,7 @@ static uint64_t microseconds_time_since_epoch()
 			{
 				//cout << "fatal Error!";
 			}
-			cout << "deal: notify...";
+			cout << "deal: notify...\n";
 			if (setUpdate)
 				setUpdate(needUpdate);
 			//the call back time
@@ -1495,8 +1495,8 @@ static uint64_t microseconds_time_since_epoch()
 				}
 			}
 			auto t = q.microsecond() / 1000.0;
-			std::string str = "update cose: " + to_string(t) + "ms";
-			cout<< "deal: notify done " + str;
+			std::string str = "update cost: " + to_string(t) + "ms";
+			cout<< "deal: notify done  " + str + "\n";
 			if (needUpdate)
 			{
 				dumpPointer->start_flag("comment");

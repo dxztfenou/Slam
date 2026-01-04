@@ -37,7 +37,7 @@ void FusionTrackWorker::initialize()
 
 	_isExistLock = false;
 
-	_scanStable = true;
+	_scanStable = true;     //默认扫描稳定
 	_nextIsNeed = true;
 
 	_isLastFrameFeatureAlignSuccess = false;
@@ -59,6 +59,8 @@ bool FusionTrackWorker::fusion_operator()
 
 		// ZhouDev1204: Only enter shutdown logic if we have NO data (nullptr) or if we are just checking for stop signal
 		// If we have data, we MUST process it to clear the buffer and balance counters
+		
+		//@@@@@@@@@@与原版不同 这里的逻辑完全变了
 		if (_toStop && !buildFusionData) {
 			// [FIX] Phase 1: Drain pending frames (keep algorithm running)
 			auto drainStart = std::chrono::steady_clock::now();
@@ -136,6 +138,8 @@ bool FusionTrackWorker::fusion_operator()
 		if (!buildFusionData) {
 			// [FIX] Drain pending frames BEFORE pausing the algorithm
 			auto drainStart = std::chrono::steady_clock::now();
+
+			//与原版不同  这里为什么没有  bool ret = set_fusionAlgo_pause(true);  
 			while (true) {
 				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
 				int submitted = _countFramesSubmitted.load();
@@ -380,7 +384,7 @@ void FusionTrackWorker::DoFusionSuccess(ptrScanData buildFusionData)
 		PointImage* pImg = returnDataRebuild->get_PointImage_ptr();
 		RigidMatrix rt = returnDataFusion->_currentFramRT;
 		
-		// [修正] 传递显式帧 ID 进行输入去重，防止 220 帧输入跑成 422 帧记录的问题
+		// 直接调用 record_track_result，将 PointImage 和 RT 转换为 RangeImage 并记录
 		_parentPtr->record_track_result(pImg, rt, fusionData->get_frameId());
 		LogInfo("FusionTrackWorker: Recorded frame fused into TSDF volume (isNeed={}, frameId={})", 
 			thisIsNeed, fusionData->get_frameId());
