@@ -416,7 +416,7 @@ int main(int argc, char* argv[])
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
 	std::string path = "..\\build\\output\\Upper\\";
 	int startIdx = 0;
-	int count = 308;
+	int count = 705; 
 	std::string jsonConfigPath = "..\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
@@ -531,15 +531,15 @@ int main(int argc, char* argv[])
 
 	// 5. 停止SLAM系统（可选暂停）
 	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
-	//slam.Finish(10000);
+	slam.Finish(10000);
 	slam.Stop();
 
 	// 6. 获取输出
 
 #ifdef _CONSOLE
 	// 如果是控制台程序，等待用户回车后退出，便于查看输出
-	std::cout << "Press Enter to exit..." << std::endl;
-	std::cin.get();
+	 std::cout << "Press Enter to exit..." << std::endl;
+	 std::cin.get();
 #endif // _CONSOLE
 #endif // _GTEST
 

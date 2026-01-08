@@ -25,6 +25,7 @@ public:
 	const std::vector<RigidMatrix>& get_last_deltaRts(bool isToLock = false);
 	///最新优化返回RT，包括快速注册
 	std::vector<RigidMatrix> get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs);
+	std::vector<RigidMatrix> get_fast_regNewDeltaRts(const std::vector<RangeImage*>& allRgImgs);
 	std::vector<RigidMatrix> get_current_deltaRts();
 
 	//更新优化池的RangeImage
@@ -62,6 +63,7 @@ private:
 	void create_fast_regist_object();
 	void delete_fast_regist_object();
 	void fast_regist_new_frames(const std::vector<PointImage*>& allRgImgs);
+	void fast_regist_new_frames(const std::vector<RangeImage*>& allRgImgs);
 
 	FusionAlgoManagerTeeth* _parentPtr;
 

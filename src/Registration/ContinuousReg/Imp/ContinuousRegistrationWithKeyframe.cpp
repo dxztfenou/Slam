@@ -2183,6 +2183,30 @@ static uint64_t microseconds_time_since_epoch()
 		});
 		auto t1 = q.microsecond();
 		q.reset();
+
+#ifdef _DEBUG_OUPPUT_RT
+		// Dump RTs before optimization (world coordinate poses)
+		{
+			std::ofstream ofs("rts_before_opt.txt");
+			if (ofs.is_open())
+			{
+				for (size_t i = 0; i < rts.size(); ++i)
+				{
+					RigidMatrix worldPose;
+					if (i < datas.size() && datas[i])
+						worldPose = rts[i] * datas[i]->get_rigidMatrix();
+					else
+						worldPose = rts[i];
+					ofs << "Frame " << i << ":\n"
+						<< worldPose.get_rotation() << "\n"
+						<< worldPose.get_translation().transpose() << "\n";
+				}
+				ofs.close();
+				std::cerr << ">>> [PROVE] Dumped rts_before_opt.txt (world poses)" << std::endl;
+			}
+		}
+#endif
+
 		// LogInfo("registration() STAGE6: Starting RegistrationHelper::exec (main solver)...");
 		std::vector<std::vector<int>> regions;
 		//finder->use_radius_filter(false);
@@ -2190,6 +2214,48 @@ static uint64_t microseconds_time_since_epoch()
 			RegistrationHelper::ExecOption(3.0, 3.0, &callBack, &topObj, &regions, nullptr, 
 				reduceShift),
 			&err);
+
+		// Update local 'rts' from finder's internal optimized state
+		if (finder) {
+			for (size_t i = 0; i < rts.size(); ++i) {
+				rts[i] = finder->get_delta_rt((int)i);
+			}
+		}
+
+		// Sync back to caller's '_rts'
+		if (_rts.size() + m_fixFrames.size() == rts.size()) {
+			for (size_t i = 0; i < _rts.size(); ++i) {
+				_rts[i] = rts[i + m_fixFrames.size()];
+			}
+		}
+		else {
+			std::cerr << ">>> [ERROR] Size mismatch during RT sync: _rts=" << _rts.size()
+				<< ", m_fix=" << m_fixFrames.size() << ", rts=" << rts.size() << std::endl;
+		}
+
+#ifdef _DEBUG_OUPPUT_RT
+		// [DEBUG] Dump RTs after optimization (world coordinate poses)
+		{
+			std::ofstream ofs("D:/code/slam_frame/build/rts_after_opt.txt");
+			if (ofs.is_open())
+			{
+				for (size_t i = 0; i < rts.size(); ++i)
+				{
+					RigidMatrix worldPose;
+					if (i < datas.size() && datas[i])
+						worldPose = rts[i] * datas[i]->get_rigidMatrix();
+					else
+						worldPose = rts[i];
+					ofs << "Frame " << i << ":\n"
+						<< worldPose.get_rotation() << "\n"
+						<< worldPose.get_translation().transpose() << "\n";
+				}
+				ofs.close();
+				std::cerr << ">>> [PROVE] Dumped rts_after_opt.txt (world poses)" << std::endl;
+			}
+		}
+#endif
+
 		auto execTime = q.microsecond(true);
 			// LogInfo("registration() STAGE6: exec done, ret={}, execTime={:.1f} ms", (int)ret, execTime / 1000.0);
 		if (ret == 0)
@@ -2419,7 +2485,7 @@ static uint64_t microseconds_time_since_epoch()
 		auto deleted = grouper->deleted_frames();
 		for (auto& t : deleted)
 			isDel[t] = true;
-		rts = (rtTmp);
+		// rts = (rtTmp);  // REMOVED: rts 已在 exec 后同步，无需恢复初始值
 		for (int i = m_fixFrames.size(); i < rts.size(); ++i)
 		{
 			_rts[i - m_fixFrames.size()] = rts[i];

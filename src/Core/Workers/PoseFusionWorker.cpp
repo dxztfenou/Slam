@@ -10,6 +10,8 @@
 #include "RigidMatrix.h"
 #include "Log.h"
 #include <utility>
+#include <vector>
+#include <iostream>
 
 PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 {
@@ -116,11 +118,11 @@ std::vector<RigidMatrix> PoseFusionWorker::get_deltaRts_of_regist()
 	return std::vector<RigidMatrix>();
 }
 
-// 辅助函数：安全获取 _pRealReg 指针
 RealtimeRegistWorker* PoseFusionWorker::get_real_reg_safe()
 {
-	if (_isRealRegDestroying)
+	if (_isRealRegDestroying.load(std::memory_order_acquire)) {
 		return nullptr;
+	}
 	return _pRealReg.get();
 }
 
@@ -346,6 +348,56 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	std::vector<RigidMatrix> DeltaRTs;
 	get_frame_and_rt(-1, allPointImages, DeltaRTs);
 
+	// 显式从 RealtimeRegistWorker 获取 FastReg 算出的 deltaRTs，并计算绝对世界位姿 (World Poses)
+	// 原版 Bug 修复：ini_volume 需要绝对位姿，传入 Delta 会导致所有帧在原点堆叠 ("千层饼")
+	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		const std::vector<RigidMatrix>& fastRegRTs = pRealReg->get_current_deltaRts();
+		
+		if (!fastRegRTs.empty()) {
+			std::vector<RigidMatrix> worldRTs;
+			worldRTs.reserve(allPointImages.size());
+
+			// 1. 对于已优化的帧：World = Delta * Original
+			size_t optCount = std::min(fastRegRTs.size(), allPointImages.size());
+			for (size_t i = 0; i < optCount; ++i) {
+				if (allPointImages[i]) {
+					// rts[i] 是 delta，datas[i] 是 original
+					worldRTs.push_back(fastRegRTs[i] * allPointImages[i]->get_rigidMatrix());
+				} else {
+					worldRTs.push_back(fastRegRTs[i]); // Fallback
+				}
+			}
+
+			// 2. 对于超出优化范围的帧（尾部）：使用最后一个 Delta 继续跟随，保持连续性
+			if (allPointImages.size() > optCount) {
+				const RigidMatrix& lastDelta = fastRegRTs.back();
+				for (size_t i = optCount; i < allPointImages.size(); ++i) {
+					if (allPointImages[i]) {
+						worldRTs.push_back(lastDelta * allPointImages[i]->get_rigidMatrix());
+					} else {
+						// 应该不会发生，保持该位置
+						RigidMatrix id; id.set_identity();
+						worldRTs.push_back(id); 
+					}
+				}
+			}
+
+			// 更新我们传递给 ini_volume 的 RT 集合
+			DeltaRTs = worldRTs;
+			LogInfo("PoseFusionWorker: Converted DeltaRTs to WorldRTs for reconstruction (size={})", DeltaRTs.size());
+		} else {
+			LogWarn("PoseFusionWorker: FastReg RTs empty, reconstructing with original poses.");
+			// 如果没有优化结果，至少使用原始位姿，而不是 Identity (空 DeltaRTs 在 get_frame_and_rt 中被初始化了吗? 
+			// get_frame_and_rt 初始化了前半部分 Delta(Identity) 和后半部分 Identity? 
+			// 最好在这里显式重置为原始位姿以防万一
+			DeltaRTs.clear();
+			for(auto* img : allPointImages) {
+				if(img) DeltaRTs.push_back(img->get_rigidMatrix());
+			}
+		}
+	}
+
 	// [FIX] Convert RangeImage* to PointImage* for ini_volume_and_fusion_all_frame_teeth
 	std::vector<PointImage> tempPointImages(allPointImages.size());
 	std::vector<PointImage*> allPointImages_dummy;
@@ -393,7 +445,7 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	_parentPtr->get_fusionTrackWorker_handle()->enable_reSynchDeltaInfo();
 
 	// 清理快速注册对象 (防止 race condition)
-	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
+	pRealReg = get_real_reg_safe();
 	if (pRealReg) {
 		pRealReg->cleanup_fast_reg();
 		// [FIX] Apply the pending optimization update now that the switch is complete
@@ -421,6 +473,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallelNum)
 {
 	{
+		LogInfo("Fast regist");
 		std::vector<RangeImage*> resourceRangeImages;
 		_parentPtr->get_record_track_result(resourceRangeImages);
 
@@ -429,12 +482,13 @@ void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallel
 			return;
 
 		int sizeOldRegFrame = (int)pRealReg->get_current_deltaRts().size();
-		const std::vector<RigidMatrix>& deltaRT_new = pRealReg->get_fast_regNewDeltaRts(std::vector<PointImage*>());
+		const std::vector<RigidMatrix>& deltaRT_new = pRealReg->get_fast_regNewDeltaRts(resourceRangeImages);
 
 		int faseRegSize = (int)deltaRT_new.size() - sizeOldRegFrame;
 		if (deleteFrameNum >= 0 && faseRegSize >= 0)
 		{
 			deleteFrameNum = faseRegSize;
+			std::cout << "deleteFrameNum= " << deleteFrameNum << "is modified to fastedSize= " << faseRegSize << std::endl;
 		}
 	}
 	delete_frame_noisy_points(deleteFrameNum, parallelNum);
