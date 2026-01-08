@@ -367,3 +367,4 @@ FodyWeavers.xsd
 !/.agent/workflows/
 /.vscode
 /test
+/scripts
