@@ -274,8 +274,14 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	pScanData->set_fusion_data(pFusionData);
 	pScanData->set_fusion_return_data(new ReturnDataFusionTeeth());
 
-	if (pSlamBuffer)
+	if (pSlamBuffer) {
+		// [Branch_1229:帧计数逻辑修改] 在放入缓冲区之前，增加待处理帧计数器
+		FusionTrackWorker* worker = _fusionMgr->get_fusionTrackWorker_handle();
+		if (worker) {
+			worker->increment_pending_frames();
+		}
 		pSlamBuffer->put(pScanData);
+	}
 
 	// 旧版兼容回调
 	if (_cloudCallback)

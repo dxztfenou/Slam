@@ -52,7 +52,7 @@ public:
 	// Getters for status monitoring
 	int get_fusionSuccessNum() const { return _fusionSuccessNum; }
 	int get_fusionFailedNum() const { return _fusionFailedNum; }
-	int get_countFramesSubmitted() const { return _countFramesSubmitted; }
+
 
 private:
 	// 统一的帧生命周期结束处理函数
@@ -117,11 +117,30 @@ private:
 	int _countConsecutiveTrackFail;
 
 	//记录提交给 TeethSLAM 的帧数，用于防止提前退出
-	std::atomic<int> _countFramesSubmitted;
+	// [Branch_1229:帧计数逻辑修改] 全局原子计数器：跟踪系统内的帧数（缓冲中 + 处理中）
+	// 提交时增加，ActiveFrameGuard 析构时减少。
+	std::atomic<int> _pendingFrames{ 0 };
 
-	// [Active Logic] Number of frames currently in processing pipeline (Submitted - Completed)
-	std::atomic<int> _activeFrameCount{ 0 };
+	// [Branch_1229:帧计数逻辑修改] 用于自动帧计数的 RAII 守卫
+	class ActiveFrameGuard {
+	public:
+		explicit ActiveFrameGuard(std::atomic<int>& counter, bool shouldCount)
+			: _counter(counter), _active(shouldCount) {}
+		~ActiveFrameGuard() {
+			if (_active) _counter--;
+		}
+		ActiveFrameGuard(const ActiveFrameGuard&) = delete;
+		ActiveFrameGuard& operator=(const ActiveFrameGuard&) = delete;
+		ActiveFrameGuard(ActiveFrameGuard&& other) noexcept
+			: _counter(other._counter), _active(other._active) {
+			other._active = false;
+		}
+	private:
+		std::atomic<int>& _counter;
+		bool _active;
+	};
 
 public:
-	int get_active_count() { return _activeFrameCount.load(); }
+	int get_pending_frames() { return _pendingFrames.load(); }
+	void increment_pending_frames() { _pendingFrames++; }
 };

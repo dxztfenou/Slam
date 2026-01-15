@@ -176,7 +176,7 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 		}
 
 		// 3. FusionTrackWorker active task count must be 0
-		int activeCount = _fusionTrackWorker->get_active_count();
+		int activeCount = _fusionTrackWorker->get_pending_frames();
 		bool isFusionIdle = (activeCount == 0);
 
 		if (isAddFrameInputEmpty && isFusionBufferEmpty) {

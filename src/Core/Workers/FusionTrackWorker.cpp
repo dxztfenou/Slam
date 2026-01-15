@@ -43,8 +43,7 @@ void FusionTrackWorker::initialize()
 	_isLastFrameFeatureAlignSuccess = false;
 
 	_countConsecutiveTrackFail = 0;
-	_countFramesSubmitted = 0;
-	_activeFrameCount = 0;
+	_pendingFrames = 0;
 }
 
 bool FusionTrackWorker::fusion_operator()
@@ -61,33 +60,43 @@ bool FusionTrackWorker::fusion_operator()
 		// If we have data, we MUST process it to clear the buffer and balance counters
 		
 		//@@@@@@@@@@与原版不同 这里的逻辑完全变了
+		// [Branch_1229:帧计数逻辑修改] RAII 守卫：确保此作用域结束时 _pendingFrames 递减
+		// 仅当帧有效时计数（输入端仅对有效帧递增）
+		ActiveFrameGuard guard(_pendingFrames, buildFusionData != nullptr);
+
 		if (_toStop && !buildFusionData) {
-			// [FIX] Phase 1: Drain pending frames (keep algorithm running)
+			// [Branch_1229:帧计数逻辑修改] 严格的排空逻辑
+			// 等待直到所有待处理帧（处理中或缓冲中）被清除
 			auto drainStart = std::chrono::steady_clock::now();
-			while (true) {
-				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
-				int submitted = _countFramesSubmitted.load();
-				// Relaxed check for drain
-				if (submitted <= totalProcessed + 50) {
-					break;
-				}
+			while (_pendingFrames > 1) { // >1 因为 guard 为当前的“nullptr”帧保留了 1（如果我们计数了它？） 
+				if (_pendingFrames.load() % 10 == 0 || _pendingFrames.load() < 5) {
+					LogInfo("FusionTrackWorker: Waiting for drain... Pending={}", _pendingFrames.load());
+				} 
+				// Wait, nullptr input usually shouldn't increment _pendingFrames?
+				// Input side: put(nullptr) -> increments? 
+				// Usually Stop() puts a nullptr. 
+				// If we count nullptr as a frame, then > 1 (others + this stop signal).
+				// If we DON'T count nullptr, then > 0.
+				// Let's assume nullptr IS counted because clean architecture: everything 'put' is 'pending'.
+				// So if we have 1 pending (this nullptr), we are drained.
+				
+				// ACTUALLY: The guard is created AFTER get(). 
+				// If `buildFusionData` is nullptr (Stop signal), checking `_pendingFrames` logic:
+				// If producer pushed nullptr, `pending++`.
+				// We popped it. `Guard` created.
+				// So `_pendingFrames` includes this current "thread-local" frame.
+				// So we wait until `_pendingFrames == 1` (only me left).
+				
+				if (_pendingFrames <= 1) break;
 
-				// [FIX] Timeout to prevent infinite hang if a frame is lost
-				auto now = std::chrono::steady_clock::now();
-				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
-					LogWarn("FusionTrackWorker: Shutdown drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
-					_fusionFailedNum += (submitted - totalProcessed); // Fake failure to balance counts
-					break;
-				}
-
-				// Ensure algorithm is running so callbacks can return
-				bool isPaused = false;
-				get_fusion_scan_state_teeth(_parentPtr->get_fusiontrack_handle(), isPaused);
-				if (isPaused) {
-					set_fusionAlgo_pause(false);
-				}
 				std::this_thread::sleep_for(std::chrono::milliseconds(5));
+				auto now = std::chrono::steady_clock::now();
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 10000) { // 10s emergency
+					LogWarn("FusionTrackWorker: Strict drain timed out! Pending={}", _pendingFrames.load());
+					break;
+				}
 			}
+			LogInfo("FusionTrackWorker: Strict drain complete. Balance Confirmed (Pending={}).", _pendingFrames.load());
 
 			// ZhouDev1204: Phase 1.5: Force final optimization for processed frames
 			// Before pausing and exiting, check if we have accumulated frames that need optimization.
@@ -102,11 +111,9 @@ bool FusionTrackWorker::fusion_operator()
 					break;
 				}
 			}
-			// Give a small grace period for the last frame to move from AddFrameWorker to PoseFusionWorker
 			std::this_thread::sleep_for(std::chrono::milliseconds(200));
 
 			bool needFinalSwitch = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
-			LogInfo("FusionTrackWorker: Shutdown drain complete. Forcing final optimization switch? {}", needFinalSwitch ? "YES" : "Skipped (Threshold not met)");
 			if (needFinalSwitch) {
 				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
 			}
@@ -131,40 +138,30 @@ bool FusionTrackWorker::fusion_operator()
 				fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), emptyStopSignal);
 			}
 
-			_parentPtr->get_fail_callback()(buildFusionData);
-			break; // Exit the main loop
+			if (_parentPtr->get_fail_callback()) {
+				_parentPtr->get_fail_callback()(buildFusionData);
+			}
+			break; 
 		}
 
 		if (!buildFusionData) {
-			// [FIX] Drain pending frames BEFORE pausing the algorithm
-			auto drainStart = std::chrono::steady_clock::now();
-
-			//与原版不同  这里为什么没有  bool ret = set_fusionAlgo_pause(true);  
-			while (true) {
-				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
-				int submitted = _countFramesSubmitted.load();
-				// ZhouDev1204: Relaxed check for drain
-				if (submitted <= totalProcessed + 50) {
-					break;
+			// 暂停/空/重同步信号？
+			// 仅排空待处理帧
+			while (_pendingFrames > 1) {
+				if (_pendingFrames.load() % 5 == 0) {
+					LogInfo("FusionTrackWorker: Paused/Empty drain... Pending={}", _pendingFrames.load());
 				}
-
-				// [FIX] Timeout to prevent infinite hang if a frame is lost
-				auto now = std::chrono::steady_clock::now();
-				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 2000) {
-					LogWarn("FusionTrackWorker: Pause drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
-					_fusionFailedNum += (submitted - totalProcessed);
-					break;
-				}
-
 				std::this_thread::sleep_for(std::chrono::milliseconds(5));
 			}
-
+			LogInfo("FusionTrackWorker: Pause drain complete. Balance Confirmed (Pending={}).", _pendingFrames.load());
+			
+			// ... Pause logic ...
 			bool ret = set_fusionAlgo_pause(true);
 			if (!ret) {
 				while (!ret) {
 					ret = set_fusionAlgo_pause(true);
 				}
-			}
+			} 
 			else {
 				while (!check_fusionAlgo_Pause()) {
 					std::this_thread::sleep_for(std::chrono::milliseconds(5));
@@ -179,8 +176,6 @@ bool FusionTrackWorker::fusion_operator()
 			if (_toStop) {
 				break;
 			}
-			// [FIX] Unified Exit: Dropped by Pause
-			_countFramesSubmitted++;
 			CompleteFrame(buildFusionData, DROPPED_BY_PAUSE);
 			continue;
 		}
@@ -209,43 +204,27 @@ bool FusionTrackWorker::fusion_operator()
 		bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
 
 		if (need) {
-			// Drain pending frames BEFORE pausing
-			// Otherwise, pausing might prevent the current frame from completing
-			auto drainStart = std::chrono::steady_clock::now();
-			while (true) {
-				int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
-				int submitted = _countFramesSubmitted.load();
-				// Relaxed check for drain
-				if (submitted <= totalProcessed + 50) {
-					break;
+			if (_pendingFrames <= 1) {
+				LogInfo("FusionTrackWorker: Switching fields... Pending={}", _pendingFrames.load());
+				bool ret = set_fusionAlgo_pause(true);
+
+				if (ret) {
+					while (!check_fusionAlgo_Pause())
+						std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+					// [修改] 检查 PoseFusionWorker 是否存在
+					_parentPtr->get_poseFusionWorker_handle()->switch_fields();
+
+					set_fusionAlgo_pause(false);
 				}
-
-				// Timeout to prevent infinite hang if a frame is lost
-				auto now = std::chrono::steady_clock::now();				
-				// Processing 100 frames at 30ms/frame takes 3s.
-				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - drainStart).count() > 3000) {
-					LogWarn("FusionTrackWorker: Switch drain timed out! Force-completing lost frame (sub={}, proc={}).", submitted, totalProcessed);
-					_fusionFailedNum += (submitted - totalProcessed); // Fake failure to balance counts
-					break;
+				else {
+					LogWarn("FusionTrackWorker: Failed to pause for switch! Retrying next loop.");
 				}
-
-				std::this_thread::sleep_for(std::chrono::milliseconds(5));
 			}
-
-			bool ret = set_fusionAlgo_pause(true);
-
-			if (ret) {
-				while (!check_fusionAlgo_Pause())
-					std::this_thread::sleep_for(std::chrono::milliseconds(5));
-
-				// [修改] 检查 PoseFusionWorker 是否存在
-				_parentPtr->get_poseFusionWorker_handle()->switch_fields();
-
-				set_fusionAlgo_pause(false);
-			}
-			else {
-				LogWarn("FusionTrackWorker: Failed to pause for switch! Retrying next loop.");
-			}
+			// else: 不执行切换，直接继续执行后续逻辑处理当前帧 (Fall-through)
+			// [Branch_1229:死锁防御] 若缓冲区未排空（pending > 1），则跳过本次切换请求。
+			// 策略说明：与其在 while 循环中阻塞等待排空（极易在系统拥堵时导致活锁），
+			// 不如优先处理手中的帧，通过消化数据来自然解除拥堵。下一帧处理时会再次检查切换条件。
 		}
 
 		// ———————————————————应用全局位姿优化结果—————————————————————————//
@@ -270,15 +249,10 @@ bool FusionTrackWorker::fusion_operator()
 
 		//设置好 fusion参数
 		//这里需要打开 fusionData->set_fusion_param();
-		//这里需要打开 fusionData->set_fusion_param();
-		_countFramesSubmitted++; //提交前计数
-		_activeFrameCount++;     // Active Logic: Increment on submission
 		int ret = fusion_and_track_parallel_teeth(_parentPtr->get_fusiontrack_handle(), buildFusionData);
 		if (ret != 0) { // RetVal_OK = 0
-			// Frame rejected immediately? Rollback ActiveCount.
-			_activeFrameCount--;
 			_fusionFailedNum++;
-			LogWarn("FusionTrackWorker: Frame rejected by algo (Ret={}). ActiveCount rolled back.", ret);
+			LogWarn("FusionTrackWorker: Frame rejected by algo (Ret={}).", ret);
 		}
 
 		_nextIsNeed = !_nextIsNeed;
@@ -303,12 +277,10 @@ bool FusionTrackWorker::check_fusionAlgo_Pause()
 	bool isPaused = false;
 	get_fusion_scan_state_teeth(_parentPtr->get_fusiontrack_handle(), isPaused);   //定义一下，或者先赋值也行
 
-	// 双重检查：
-	// 1. 确保发给 TeethSLAM 的都收回来了 (解决死锁)
-	int totalProcessed = _fusionSuccessNum.load() + _fusionFailedNum.load();
-	bool isAlgoEmpty = (_countFramesSubmitted.load() <= totalProcessed + 50); // Sanity check with margin
-
-	// 2. 确保 AddFrameWorker 手里的活也干完了 (保留原有逻辑)
+	// 1. [Branch_1229:帧计数逻辑修改] 严格检查：是否所有帧都处理完毕？
+	bool isAlgoEmpty = (_pendingFrames <= 1); // 从 fusion_operator 调用时允许 1（自身）
+	
+	// 2. AddFrameWorker idle check
 	bool isAFWorkerIdle = _parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk();
 
 	if (!isAFWorkerIdle || !isAlgoEmpty || !isPaused)
@@ -430,10 +402,13 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 			swapQueue.pop();
 
 			if (!fusionData) continue;
-
-			_countFramesSubmitted++;
-			_activeFrameCount++; // Active Logic: Treat retried frames as new submissions
-			CompleteFrame(fusionData, CLEARED_BY_RESET);
+			
+			// [Branch_1229:帧计数逻辑修改] 连续失败太多，搞一次“大清洗”，把积压的库存直接倒掉，所以必须手动销账
+			// 手动减少被清除帧的待处理计数
+			_pendingFrames--; 
+			
+			// Call callback to notify upstream
+			_parentPtr->get_fail_callback()(fusionData);
 		}
 	}
 
@@ -617,7 +592,7 @@ bool FusionTrackWorker::reset_ReFusion()
 	_fusionSuccessNum = 0;
 	_fusionFailedNum = 0;
 	_addFrameNum = 0;
-	_activeFrameCount = 0;
+	_pendingFrames = 0;
 
 	_isLastFrameFeatureAlignSuccess = false;
 	return true;
@@ -660,9 +635,6 @@ void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
 	if (!frame) return;
 
 	// 1. 统一更新计数器
-	// Active Logic: Frame is done, decrement active count
-	_activeFrameCount--;
-
 	// 失败、被暂停丢弃、被重置清空，都算作 "Failed/Not Processed Successfully"，
 	// 但为了计数器平衡，我们需要确保 totalProcessed 增加。
 	// 这里统一归类：

@@ -546,11 +546,11 @@ int main(int argc, char* argv[])
 
 	// 6. 获取输出
 
-#ifdef _CONSOLE
-	// 如果是控制台程序，等待用户回车后退出，便于查看输出
-	 std::cout << "Press Enter to exit..." << std::endl;
-	 std::cin.get();
-#endif // _CONSOLE
+//#ifdef _CONSOLE
+//	// 如果是控制台程序，等待用户回车后退出，便于查看输出
+//	 std::cout << "Press Enter to exit..." << std::endl;
+//	 std::cin.get(); 
+//#endif // _CONSOLE
 #endif // _GTEST
 
 	return 0;
