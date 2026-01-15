@@ -396,14 +396,14 @@ void FusionTrackWorker::DoFusionSuccess(ptrScanData buildFusionData)
 		
 		// 直接调用 record_track_result，将 PointImage 和 RT 转换为 RangeImage 并记录
 		_parentPtr->record_track_result(pImg, rt);
-		LogInfo("FusionTrackWorker: Recorded frame fused into TSDF volume (isNeed={}, frameId={})", 
-			thisIsNeed, fusionData->get_frameId());
+		//LogInfo("FusionTrackWorker: Recorded frame fused into TSDF volume (isNeed={}, frameId={})", 
+		//	thisIsNeed, fusionData->get_frameId());
 	} else {
 		// 不记录 _isNeed=false 的帧（这些帧没有融合进 TSDF volume）
-		if (returnDataRebuild && returnDataFusion) {
-			LogInfo("FusionTrackWorker: Skipping frame (isNeed={}, frameId={}) - not fused into TSDF volume", 
-				thisIsNeed, fusionData->get_frameId());
-		}
+		//if (returnDataRebuild && returnDataFusion) {
+		//	LogInfo("FusionTrackWorker: Skipping frame (isNeed={}, frameId={}) - not fused into TSDF volume", 
+		//		thisIsNeed, fusionData->get_frameId());
+		//}
 	}
 
 	// [修改] 不再调用 AddFrameWorker

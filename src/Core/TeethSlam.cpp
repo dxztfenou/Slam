@@ -1626,7 +1626,7 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 	RetVal icpFailResult = _pIcpFine->realTime_icp_and_check_teeth(referFrame, currentFrameCloud, _rtTwoFrame, _groudIcpResult, frameId, _viewBox, 0, 1, 0);
 	bool isStable = _pIcpFine->get_isStable_icp();
 	residual = _pIcpFine->get_residual();
-	LogDebug("FineRegist Debug: frameId={}, result={}, isStable={}, residual={}", frameId, (int)icpFailResult, isStable, residual);
+	//LogDebug("FineRegist Debug: frameId={}, result={}, isStable={}, residual={}", frameId, (int)icpFailResult, isStable, residual);
 
 	if (RetVal_OK != icpFailResult)
 	{

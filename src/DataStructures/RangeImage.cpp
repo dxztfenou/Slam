@@ -1139,7 +1139,7 @@ int RangeImage_convert_to_PointImage(const RangeImage& range, PointImage& point)
 
 int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 {
-	LogDebug("Entering PointImage_convert_to_RangeImage");
+	//LogDebug("Entering PointImage_convert_to_RangeImage");
 	range.clear();
 	range.set_rigidMatrix(point.get_rt());
 	range.set_cameraInParam(point.get_camPar());

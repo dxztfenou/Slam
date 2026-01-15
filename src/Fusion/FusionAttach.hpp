@@ -604,7 +604,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
     const Eigen::Vector3f& rayDirectGlobal = viewPoint.transform_normal(rayDirect);
 
     float timeBegin(0), timeEnd(0);
-    //该像素射出的光线在全局坐标系下的方向
+
     if (ifGuild)
     {
         const Eigen::Vector3f& pointTemp = guildFrame.get_vCoord(pN);
@@ -633,7 +633,6 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
     Eigen::Vector3i beginVolume;
     octreeObject.global_to_local(rayStart + timeBegin * rayDirectGlobal, beginVolume);
 
-    //如果查找起始点已经超出体块位置则放弃该点的计算
     if (beginVolume(0) <= 0 || beginVolume(0) >= volumeLimit ||
         beginVolume(1) <= 0 || beginVolume(1) >= volumeLimit ||
         beginVolume(2) <= 0 || beginVolume(2) >= volumeLimit)
@@ -643,9 +642,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
 
     float tsdf = get_tsdf_value(octreeObject, beginVolume);
     float tsdfPre(0), weight(0);
-    //timeBegin += timestep;
 
-    //在空间中顺序查找，直到该光线和距离场相交得到一个点
     for (; timeBegin <= timeEnd; timeBegin += timestep)
     {
         tsdfPre = tsdf;
@@ -659,12 +656,14 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
 
         tsdf = get_tsdf_value(octreeObject, beginVolume);
 
-        //if (tsdfPre > 0.f && tsdf < 0.f)
         if (tsdfPre * tsdf < 0.f)
             break;
     }
 
-    //三线性插值求空间中远点tsdf值
+    // 没找到满足条件的点
+    if (timeBegin > timeEnd)
+        return;
+
     bool bFound(false);
     bool isLock(false);
     Eigen::Vector3f temp;
@@ -690,10 +689,8 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
         }
     }
 
-    //三线性插值求空间中近点tsdf值
     float weightNear(0);
     float tsdfNear = interpolate_trilineary_teeth(octreeObject, rayStart + timeBegin * rayDirectGlobal, volumeLimit, weightNear, isLock);
-
     if (!bFound && !isnan(tsdfNear) && tsdfPre * tsdfNear < 0.f)
     {
         float weightNearNear(0);
@@ -717,7 +714,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
     {
         float iter = tsdfNear / (tsdfNear - tsdfFar);
         float iterValue = timeBegin + iter * timestep;
-        const Eigen::Vector3f& temp = rayStart + rayDirectGlobal * iterValue;
+        temp = rayStart + rayDirectGlobal * iterValue;
         if (!std::isnan(temp(0)))
         {
             bFound = true;
