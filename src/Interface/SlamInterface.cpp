@@ -193,7 +193,7 @@ void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {
 /*---------------------------------------
  * 添加帧（帧ID：外部调用者赋值）
  ---------------------------------------*/
-bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id)
+bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, cv::Mat& imgMask, int id)
 {
 	PointImage* ptImg = new PointImage();
 
@@ -219,6 +219,10 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	const cv::Vec3f* pDepth = imgDepth.ptr<cv::Vec3f>(0);
 	const cv::Vec3f* pNorm = imgNorm.ptr<cv::Vec3f>(0);
 	const cv::Vec3b* pColor = imgColor.ptr<cv::Vec3b>(0);
+	
+	// Check if mask is valid and compatible
+	bool hasMask = !imgMask.empty() && imgMask.rows == rows && imgMask.cols == cols && imgMask.type() == CV_8UC1;
+	const uchar* pMask = hasMask ? imgMask.ptr<uchar>(0) : nullptr;
 
 	for (int v = 0; v < rows; ++v)
 	{
@@ -239,6 +243,15 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 
 			Eigen::Vector3f color(pColor[m][2] / 255.0f, pColor[m][1] / 255.0f, pColor[m][0] / 255.0f);
 			ptImg->set_vColor(m, color);
+
+			// AI Flag Setting from Mask
+			if (hasMask) {
+				uchar maskVal = pMask[m];
+				if (maskVal > 0) {
+					// Assuming maskVal maps directly to AI Flag (1=Teeth, 2=Gum)
+					ptImg->get_vFlag(m).set_ai_flag(maskVal);
+				}
+			}
 		}
 	}
 

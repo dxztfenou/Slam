@@ -1997,14 +1997,14 @@ static uint64_t microseconds_time_since_epoch()
 					datas.push_back(nullptr);
 					continue;
 				}
-			if (t.data.get())
+		if (t.data.get())
+		{
+			if (t.data->get_vCoords().size() < 20)
 			{
-				if (t.data->get_vCoords().size() < 20)
-				{
-					datas.push_back(nullptr);
-					continue;
-				}
+				datas.push_back(nullptr);
+				continue;
 			}
+		}
 			datas.push_back(t.data.get());
 			++num;
 		}
@@ -2187,7 +2187,7 @@ static uint64_t microseconds_time_since_epoch()
 #ifdef _DEBUG_OUPPUT_RT
 		// Dump RTs before optimization (world coordinate poses)
 		{
-			std::ofstream ofs("rts_before_opt.txt");
+			std::ofstream ofs("D:/code/slam_frame/build/rts_before_opt.txt");
 			if (ofs.is_open())
 			{
 				for (size_t i = 0; i < rts.size(); ++i)

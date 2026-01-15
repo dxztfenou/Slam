@@ -1083,7 +1083,7 @@ int RangeImage_convert_to_PointImage(const RangeImage& range, PointImage& point)
 	point.set_camPar(range.get_cameraInParam());
 	point.set_sampleX(range.point_sample_X());
 	point.set_sampleY(range.point_sample_Y());
-	point.set_leftupcoor(Eigen::Vector2f(0.0f, 0.0f));//左上角坐标取值（0，0），不取默认值
+	point.set_leftupcoor(Eigen::Vector2f(-0.5f, -0.5f));
 
 	point.ini(range.get_width(), range.get_height());
 
@@ -1231,6 +1231,15 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 		}
 	}
 	range.set_vUVs(vUVs);
+
+	// Copy VertexFlags (AI Info) if enabled
+	if (point.is_enable_vFlag())
+	{
+		range.enable_vFlag();
+		std::vector<VertexFlag> vFlags;
+		point.get_vFlags(vFlags);
+		range.set_vFlags(vFlags);
+	}
 
 	return 0;
 }

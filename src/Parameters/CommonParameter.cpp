@@ -14,7 +14,7 @@ void CommonParameter::set_default_parameter()
     outputPath = " ";
     edgePointWeight = 0.1f;
     camPar.set_param(0, 0, 0, 0);
-    leftUpCoor = Eigen::Vector2f(0.0f, 0.0f);
+    leftUpCoor = Eigen::Vector2f(-0.5f, -0.5f);
     texSampleRata = 3;
 }
 

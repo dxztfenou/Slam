@@ -537,6 +537,9 @@ bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int paralle
 			bool ret(false);
 			if (rangeImages[i]->get_vn() < 2500)
 				ret = true;
+			// Sync updated frame data (and RTs!) to RealtimeRegistWorker
+			// This ensures Registration has the valid RTs that Fusion uses, fixing Identity logs.
+			pRealReg->updata_frame_data(i, *rangeImages[i]);
 		}
 	}
 	return true;

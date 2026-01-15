@@ -87,7 +87,7 @@ public:
 
     // ===== 数据输入/输出,相机参数设置 =====
     void SetCameraMatrix(cv::Mat& cameraparam);
-    bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id);
+    bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, cv::Mat& imgMask, int id);
     void OutputPointClouds(std::vector<Eigen::Vector3f>& points,
         std::vector<Eigen::Vector3f>& normals,
         std::vector<Eigen::Vector3f>& colors,

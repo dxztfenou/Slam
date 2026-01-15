@@ -162,6 +162,7 @@ void FeedFrames(SlamInterface& slam, int startIdx, int count, std::function<void
 		std::filesystem::path fileDepth = folder / "0.exr";
 		std::filesystem::path fileNorm = folder / "1.exr";
 		std::filesystem::path fileColor = folder / "2.png";
+		std::filesystem::path fileMask = folder / "3.png"; 
 
 		if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
 			LogInfo("Skip frame {}: missing files", i);
@@ -171,13 +172,17 @@ void FeedFrames(SlamInterface& slam, int startIdx, int count, std::function<void
 		cv::Mat imgDepth = cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED);
 		cv::Mat imgNorm = cv::imread(fileNorm.string(), cv::IMREAD_UNCHANGED);
 		cv::Mat imgColor = cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED);
+		cv::Mat imgMask;
+		if (std::filesystem::exists(fileMask)) {
+			imgMask = cv::imread(fileMask.string(), cv::IMREAD_UNCHANGED);
+		}
 
 		if (imgDepth.empty() || imgNorm.empty()) {
 			continue;
 		}
 
 		int id = i - startIdx;
-		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);
+		slam.InputFrameMat(imgDepth, imgColor, imgNorm, imgMask, id);
 
 		if (id % 10 == 0) {
 			LogInfo("Fed frame id={}", id);
@@ -480,6 +485,7 @@ int main(int argc, char* argv[])
 		std::filesystem::path fileDepth = folder / "0.exr";
 		std::filesystem::path fileNorm = folder / "1.exr";
 		std::filesystem::path fileColor = folder / "2.png";
+		std::filesystem::path fileMask = folder / "3.png"; // New mask file
 
 		if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
 			LogError("Skip frame {}: missing files ({}, {})", i, fileDepth.string(), fileNorm.string());
@@ -489,6 +495,10 @@ int main(int argc, char* argv[])
 		cv::Mat imgDepth = cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED);
 		cv::Mat imgNorm = cv::imread(fileNorm.string(), cv::IMREAD_UNCHANGED);
 		cv::Mat imgColor = cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED);
+		cv::Mat imgMask;
+		if (std::filesystem::exists(fileMask)) {
+			imgMask = cv::imread(fileMask.string(), cv::IMREAD_UNCHANGED);
+		}
 
 		if (imgDepth.empty() || imgNorm.empty()) {
 			LogError("Skip frame {}: failed to read EXR images.", i);
@@ -497,7 +507,7 @@ int main(int argc, char* argv[])
 
 		// 序列中的ID从0开始
 		int id = i - startIdx;
-		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);
+		slam.InputFrameMat(imgDepth, imgColor, imgNorm, imgMask, id);
 
 		if (id % 10 == 0) {
 			LogInfo("Fed frame id={}", id);
