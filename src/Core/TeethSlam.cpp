@@ -2146,12 +2146,21 @@ void TeethSLAM::track_and_fusion_thread_function()
 #endif
 	std::list<Eigen::Vector3f> pose, norm;
 
+	std::chrono::high_resolution_clock::time_point t_frame0 = std::chrono::high_resolution_clock::now();
+	std::chrono::high_resolution_clock::time_point t1, t2, t3, t4, t5, t6, t7, t8;
+
 	while (_bufferCurrentFrame.PopFrontEv(currFrame))
 	{
 		try {
 			//根据SLAM 控制加速消费，只留最新一帧
 			// ZhouDev1211: Re-enabled queue clearing logic.
-			if (get_framequeue_clearflg())
+
+			std::cout << "read frame time: "
+				<< std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::high_resolution_clock::now() - t8).count() << " us\n";
+			t1 = std::chrono::high_resolution_clock::now();
+
+			//if (get_framequeue_clearflg())
+			if (0)
 			{
 				int dummyFrameNum = 0;
 				while (_bufferCurrentFrame.Size() > 1)
@@ -2201,6 +2210,8 @@ void TeethSLAM::track_and_fusion_thread_function()
 				}
 			}
 
+			t2 = std::chrono::high_resolution_clock::now();
+
 			FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(currFrame->get_fusion_data());
 			ReturnDataFusionTeeth* retFusionData = dynamic_cast<ReturnDataFusionTeeth*>(currFrame->get_fusion_return_data());
 			ReturnDataRebuildTeeth* returnDataBuild = dynamic_cast<ReturnDataRebuildTeeth*>(currFrame->get_rebuild_return_data());
@@ -2242,6 +2253,8 @@ void TeethSLAM::track_and_fusion_thread_function()
 				_dataForTrack._globalPos = globalPos;
 				_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
 			}
+
+			t3 = std::chrono::high_resolution_clock::now();
 
 			const PointImage& referFrame = _dataForTrack._referFrame;
 			PointImage currentFrameCloud = *returnDataBuild->get_PointImage_ptr();
@@ -2350,6 +2363,8 @@ void TeethSLAM::track_and_fusion_thread_function()
 			// }
 			/////降低AI分割后搞权重 seeorigin
 
+			t4 = std::chrono::high_resolution_clock::now();
+
 			//<***********track***********
 			int deletedFrameNum;
 			if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
@@ -2406,6 +2421,9 @@ void TeethSLAM::track_and_fusion_thread_function()
 				_icpIniPosition.set_identity();
 				LogInfo("First frame detected, skipping rough track.");
 			}
+
+			t5 = std::chrono::high_resolution_clock::now();
+
 			//LogInfo("track_and_fusion_thread_function start");
 
 			///<进行精拼接
@@ -2427,6 +2445,8 @@ void TeethSLAM::track_and_fusion_thread_function()
 				_rtTwoFrame.set_identity();
 				LogInfo("First frame detected, skipping fine track and forcing success.");
 			}
+
+			t6 = std::chrono::high_resolution_clock::now();
 
 			if (icpFineResult)
 			{
@@ -2473,6 +2493,8 @@ void TeethSLAM::track_and_fusion_thread_function()
 			}
 
 			//LogInfo("track_and_fusion_thread_function end");
+
+			t7 = std::chrono::high_resolution_clock::now();
 
 			if (0)
 			{
@@ -2588,6 +2610,17 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 				_bufferForFusion->put(dataForShow);
 			}
+
+			t8 = std::chrono::high_resolution_clock::now();
+
+			std::cout << "t2- t1: " << std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() << " us\n"
+				<< "t3 - t2: " << std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() << " us\n"
+				<< "t4 - t3: " << std::chrono::duration_cast<std::chrono::microseconds>(t4 - t3).count() << " us\n"
+				<< "t5 - t4: " << std::chrono::duration_cast<std::chrono::microseconds>(t5 - t4).count() << " us\n"
+				<< "t6 - t5: " << std::chrono::duration_cast<std::chrono::microseconds>(t6 - t5).count() << " us\n"
+				<< "t7 - t6: " << std::chrono::duration_cast<std::chrono::microseconds>(t7 - t6).count() << " us\n"
+				<< "t8 - t7: " << std::chrono::duration_cast<std::chrono::microseconds>(t8 - t7).count() << " us\n"
+				<< "t8 - t1: " << std::chrono::duration_cast<std::chrono::microseconds>(t8 - t1).count() << " us\n";
 		}
 		catch (...)
 		{
