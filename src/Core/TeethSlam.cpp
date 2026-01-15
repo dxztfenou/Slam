@@ -1836,6 +1836,7 @@ void TeethSLAM::rayCast(const PointImage& currFrame, const RigidMatrix& currRt)
 //<*******光线投射为下一帧跟踪准备参考帧数据*********
 {
 	//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("Raycast");
+#if 0
 	if (!_isRangeScan && !_isLocalRange)
 	{
 		_dataForTrack._referFrame = currFrame; //<raycast 没有检测到点用当前帧的数据
@@ -1843,9 +1844,14 @@ void TeethSLAM::rayCast(const PointImage& currFrame, const RigidMatrix& currRt)
 		//_dataForTrack._referFrame.setZero();
 	}
 	else
+	{
 		_dataForTrack._referFrame.setZero();
-	_lockForChangeMesh.lock();
-	_lockForRayCast.lock();
+	}
+#endif
+	_dataForTrack._referFrame.setZero();
+
+	//_lockForChangeMesh.lock();
+	//_lockForRayCast.lock();
 	if (_isScanPlant)
 	{
 		raycast(_projectGuid, currRt, _dataForTrack._referFrame, true);
@@ -1860,8 +1866,8 @@ void TeethSLAM::rayCast(const PointImage& currFrame, const RigidMatrix& currRt)
 		_fusionAttach->raycast_teeth(_volumeFront->_pFusion->get_fusion_tree(), _projectGuid, currRt,
 			_dataForTrack._referFrame, ifGuide, _viewBox, _normalRange, _disThread, _rayCastDis, false);
 	}
-	_lockForRayCast.unlock();
-	_lockForChangeMesh.unlock();
+	//_lockForRayCast.unlock();
+	//_lockForChangeMesh.unlock();
 	_dataForTrack._referFrame.to_ori_coor();
 }
 
