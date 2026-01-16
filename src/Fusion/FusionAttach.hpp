@@ -186,8 +186,6 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
     //resultFrame.disable_vColor(); resultFrame.enable_vColor();//为了debug可视化
     RigidMatrix rtLocal = viewPoint;
     bool isTbb = 1;
-    std::chrono::high_resolution_clock::time_point t1, t2, t3;
-    t1 = std::chrono::high_resolution_clock::now();
     if (isTbb)
     {
 #if 0
@@ -206,7 +204,6 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
             float timeStep = octreeObject.get_pointDis() * 0.5;
             Eigen::Vector3f rayStart = viewPoint.get_translation().cast<float>();
 
-
             tbb::global_control gc(tbb::global_control::max_allowed_parallelism, _codeNumSet);
             std::vector<int> indices(guildFrameNum);
             std::iota(indices.begin(), indices.end(), 0);
@@ -223,7 +220,6 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
         raycast_exact_point(octreeObject, guideFrame, rtLocal, resultFrame);
         resultFrame.set_rt(viewPoint);
     }
-    t2 = std::chrono::high_resolution_clock::now();
     if (usePCA)
     {
         resultFrame.update_VNrv(normalRange, normalRange + 1, disThread);
@@ -232,9 +228,6 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
     {
         count_normal_cross_parallel(resultFrame, disThread);
     }
-    t3 = std::chrono::high_resolution_clock::now();
-    std::cout << "raycast_teeth step1 time: " << std::chrono::duration_cast<std::chrono::microseconds>(t2 - t1).count() << " ms" << std::endl
-        << "raycast_teeth step2 time: " << std::chrono::duration_cast<std::chrono::microseconds>(t3 - t2).count() << " ms" << std::endl;
 
     return RetVal_OK;
 }
