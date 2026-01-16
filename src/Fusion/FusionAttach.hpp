@@ -668,8 +668,22 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
     bool isLock(false);
     Eigen::Vector3f temp;
 
-    float weightFar(0);
+    float weightFar(0), weightNear(0);
     float tsdfFar = interpolate_trilineary_teeth(octreeObject, rayStart + (timeBegin + timestep) * rayDirectGlobal, volumeLimit, weightFar, isLock);
+    float tsdfNear = interpolate_trilineary_teeth(octreeObject, rayStart + timeBegin * rayDirectGlobal, volumeLimit, weightNear, isLock);
+
+    if (!bFound && !isnan(tsdfNear) && !isnan(tsdfFar) && tsdfNear * tsdfFar < 0.f)
+    {
+        float iter = tsdfNear / (tsdfNear - tsdfFar);
+        float iterValue = timeBegin + iter * timestep;
+        const Eigen::Vector3f& temp = rayStart + rayDirectGlobal * iterValue;
+        if (!std::isnan(temp(0)))
+        {
+            bFound = true;
+            GET_WEIGHT(tsdfNear, weightNear, tsdfFar, weightFar);
+        }
+    }
+
     if (!bFound && !isnan(tsdfFar) && tsdfFar * tsdfPre > 0.f)
     {
         float weightFarFar(0);
@@ -689,8 +703,6 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
         }
     }
 
-    float weightNear(0);
-    float tsdfNear = interpolate_trilineary_teeth(octreeObject, rayStart + timeBegin * rayDirectGlobal, volumeLimit, weightNear, isLock);
     if (!bFound && !isnan(tsdfNear) && tsdfPre * tsdfNear < 0.f)
     {
         float weightNearNear(0);
@@ -707,18 +719,6 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
                 bFound = true;
                 GET_WEIGHT(tsdfNear, weightNear, tsdfNearNear, weightNearNear);
             }
-        }
-    }
-
-    if (!bFound && !isnan(tsdfNear) && !isnan(tsdfFar) && tsdfNear * tsdfFar < 0.f)
-    {
-        float iter = tsdfNear / (tsdfNear - tsdfFar);
-        float iterValue = timeBegin + iter * timestep;
-        temp = rayStart + rayDirectGlobal * iterValue;
-        if (!std::isnan(temp(0)))
-        {
-            bFound = true;
-            GET_WEIGHT(tsdfNear, weightNear, tsdfFar, weightFar);
         }
     }
 
