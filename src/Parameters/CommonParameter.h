@@ -29,6 +29,9 @@ public:
     RigidMatrix            cam2texRT;            //<深度相机到纹理相机刚体矩阵
     int                    texSampleRata;        //<纹理图采样率
     Eigen::Vector2f        leftUpCoor;          //<输入帧左上角坐标
+    int                    frameIslandThre;     //<输入帧去孤岛阈值
+    int                    frameIslandRange;    //<输入帧去孤岛搜索范围
+    float                  frameIslandDist;     //<输入帧去孤岛判定距离
 
 private:
     CameraInParam        camPar;                //<重建相机的相机参数

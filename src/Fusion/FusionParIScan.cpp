@@ -10,11 +10,15 @@ FusionParIScan::FusionParIScan()
 FusionParIScan::FusionParIScan(
 	FusionParameter& fusionParam,
 	TrackParameter& trackParam,
-	CommonParameter& commonParam
+	CommonParameter& commonParam,
+	RealtimeRegistPar& realTimeRegPar,
+	DeleteIslandPar& deleteIslandPar
 )
 	: _fusionParam(fusionParam)
 	, _trackParam(trackParam)
 	, _commonParam(commonParam)
+	, _realTimeRegPar(realTimeRegPar)
+	, _deleteIsLandPara(deleteIslandPar)
 {
 	_fusionAlgoManager = std::unique_ptr<FusionAlgoManagerTeeth>(new FusionAlgoManagerTeeth());
 }

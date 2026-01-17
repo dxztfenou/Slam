@@ -16,6 +16,9 @@ void CommonParameter::set_default_parameter()
     camPar.set_param(0, 0, 0, 0);
     leftUpCoor = Eigen::Vector2f(-0.5f, -0.5f);
     texSampleRata = 3;
+    frameIslandThre = 2000;
+    frameIslandRange = 3;
+    frameIslandDist = 0.3f;
 }
 
 std::ostream& CommonParameter::Print(std::ostream& o) const {
@@ -29,6 +32,9 @@ std::ostream& CommonParameter::Print(std::ostream& o) const {
     o << "outputPath = " << parSet.outputPath << std::endl;
     o << "campar = " << parSet.camPar.get_cx() << "\t" << parSet.camPar.get_cy() << "\t" << parSet.camPar.get_fx() << "\t" << parSet.camPar.get_fy() << std::endl;
     o << "leftUpCoor = " << parSet.leftUpCoor(0) << "\t" << parSet.leftUpCoor(1) << std::endl;
+    o << "frameIslandThre = " << parSet.frameIslandThre << std::endl;
+    o << "frameIslandRange = " << parSet.frameIslandRange << std::endl;
+    o << "frameIslandDist = " << parSet.frameIslandDist << std::endl;
 
     return o;
 }

@@ -368,3 +368,4 @@ FodyWeavers.xsd
 /.vscode
 /test
 /scripts
+/dist/lib/RelWithDebInfo

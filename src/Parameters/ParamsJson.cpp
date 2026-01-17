@@ -130,103 +130,172 @@ CameraInParam cam_or(const json& j, const char* key, const CameraInParam& defVal
 
 } // namespace json_util
 
-static void apply_to(FusionParameter& p, const json& j) {
-    try {
-        if (j.contains("treeDepth")) p.treeDepth = j["treeDepth"].get<int>();
-        if (j.contains("pointDis")) p.pointDis = static_cast<float>(j["pointDis"].get<double>());
-        if (j.contains("fusionDataSize")) p.fusionDataSize = json_util::to_vec2i(j["fusionDataSize"], p.fusionDataSize);
-        if (j.contains("currPointOffsetShow")) p.currPointOffsetShow = static_cast<float>(j["currPointOffsetShow"].get<double>());
-        if (j.contains("viewBox")) p.viewBox = json_util::to_vec2f(j["viewBox"], p.viewBox);
-        if (j.contains("fusionLimitNum")) p.fusionLimitNum = j["fusionLimitNum"].get<int>();
-        if (j.contains("fusionLimitNumFeature")) p.fusionLimitNumFeature = j["fusionLimitNumFeature"].get<int>();
-        if (j.contains("colorInvaildPoint")) p.colorInvaildPoint = json_util::to_vec3f(j["colorInvaildPoint"], p.colorInvaildPoint);
-        if (j.contains("codeNumSet")) p.codeNumSet = j["codeNumSet"].get<int>();
-        if (j.contains("colorImageRange")) p.colorImageRange = json_util::to_vec4i(j["colorImageRange"], p.colorImageRange);
-        if (j.contains("colorImagePar")) p.colorImagePar = json_util::mat3d_or(j["colorImagePar"], p.colorImagePar);
-        if (j.contains("tranLeftToColor")) p.tranLeftToColor = json_util::rigid_or(j, "tranLeftToColor", p.tranLeftToColor);
-        if (j.contains("colorImageSize")) p.colorImageSize = json_util::to_vec2i(j["colorImageSize"], p.colorImageSize);
-        if (j.contains("velocityThre")) p.velocityThre = static_cast<float>(j["velocityThre"].get<double>());
-        if (j.contains("repeatFrameRate")) p.repeatFrameRate = static_cast<float>(j["repeatFrameRate"].get<double>());
-        if (j.contains("fusionSampleRata")) p.fusionSampleRata = j["fusionSampleRata"].get<int>();
-        if (j.contains("frequencyOfDeleteIsland")) p.frequencyOfDeleteIsland = j["frequencyOfDeleteIsland"].get<int>();
-        if (j.contains("fusionRange")) p.fusionRange = j["fusionRange"].get<int>();
-        if (j.contains("fusionGroupSizeLimit")) p.fusionGroupSizeLimit = j["fusionGroupSizeLimit"].get<int>();
-        if (j.contains("FusionWithTexture")) p.FusionWithTexture = j["FusionWithTexture"].get<bool>();
+#include "Log.h" // Ensure Log.h is in include path
 
-        // nested color fusion param
-        if (j.contains("colorFusionPar") && j["colorFusionPar"].is_object()) {
-            const auto& cj = j["colorFusionPar"];
-            if (cj.contains("moulageColor")) p.colorFusionPar.moulageColor = json_util::to_vec3f(cj["moulageColor"], p.colorFusionPar.moulageColor);
-            if (cj.contains("texSampleRata")) p.colorFusionPar.texSampleRata = cj["texSampleRata"].get<int>();
-            if (cj.contains("cam2texRT")) p.colorFusionPar.cam2texRT = json_util::rigid_or(cj, "cam2texRT", p.colorFusionPar.cam2texRT);
-            if (cj.contains("texImgSize")) p.colorFusionPar.texImgSize = json_util::to_vec2i(cj["texImgSize"], p.colorFusionPar.texImgSize);
-            if (cj.contains("texCamPar")) {
+// [Helper] Safe parameter reading with type validation and error logging
+template <typename T>
+static void read_param(const json& j, const char* key, T& target) {
+    if (!j.contains(key)) return; // Key missing: use default
+
+    if (j[key].is_null()) return; // Null: use default
+
+    try {
+        target = j[key].get<T>();
+    }
+    catch (const std::exception& e) {
+        // Log warning and keep default value
+        LogWarn("Config Warning: Parameter '{}' exists but has invalid type/format. Using default value. Error: {}", key, e.what());
+    }
+}
+
+// [Helper] Safe parameter reading with converter
+template <typename T, typename Func>
+static void read_param_convert(const json& j, const char* key, T& target, Func converter) {
+    if (!j.contains(key)) return;
+    if (j[key].is_null()) return;
+
+    try {
+        target = converter(j[key], target);
+    }
+    catch (const std::exception& e) {
+         LogWarn("Config Warning: Parameter '{}' exists but has invalid type/format. Using default value. Error: {}", key, e.what());
+    }
+}
+
+static void apply_to(FusionParameter& p, const json& j) {
+    read_param(j, "treeDepth", p.treeDepth);
+    read_param(j, "pointDis", p.pointDis);
+    read_param_convert(j, "fusionDataSize", p.fusionDataSize, json_util::to_vec2i);
+    read_param(j, "currPointOffsetShow", p.currPointOffsetShow);
+    read_param_convert(j, "viewBox", p.viewBox, json_util::to_vec2f);
+    read_param(j, "fusionLimitNum", p.fusionLimitNum);
+    read_param(j, "fusionLimitNumFeature", p.fusionLimitNumFeature);
+    read_param_convert(j, "colorInvaildPoint", p.colorInvaildPoint, json_util::to_vec3f);
+    read_param(j, "codeNumSet", p.codeNumSet);
+    read_param_convert(j, "colorImageRange", p.colorImageRange, json_util::to_vec4i);
+    read_param_convert(j, "colorImagePar", p.colorImagePar, json_util::mat3d_or); // mat3d_or handles key internally? No, mat3d_or(j, def) reads j directly.
+   
+    
+    if (j.contains("tranLeftToColor")) {
+        try { p.tranLeftToColor = json_util::rigid_or(j, "tranLeftToColor", p.tranLeftToColor); } 
+        catch (std::exception& e) { LogWarn("Config Warning: tranLeftToColor invalid. {}", e.what()); }
+    }
+
+    read_param_convert(j, "colorImageSize", p.colorImageSize, json_util::to_vec2i);
+    read_param(j, "velocityThre", p.velocityThre);
+    read_param(j, "repeatFrameRate", p.repeatFrameRate);
+    read_param(j, "fusionSampleRata", p.fusionSampleRata);
+    read_param(j, "frequencyOfDeleteIsland", p.frequencyOfDeleteIsland);
+    read_param(j, "fusionRange", p.fusionRange);
+    read_param(j, "fusionGroupSizeLimit", p.fusionGroupSizeLimit);
+    read_param(j, "FusionWithTexture", p.FusionWithTexture);
+
+    if (j.contains("colorFusionPar") && j["colorFusionPar"].is_object()) {
+        const auto& cj = j["colorFusionPar"];
+        read_param_convert(cj, "moulageColor", p.colorFusionPar.moulageColor, json_util::to_vec3f);
+        read_param(cj, "texSampleRata", p.colorFusionPar.texSampleRata);
+        
+        if (cj.contains("cam2texRT")) {
+             try { p.colorFusionPar.cam2texRT = json_util::rigid_or(cj, "cam2texRT", p.colorFusionPar.cam2texRT); }
+             catch(std::exception& e) { LogWarn("Config Warning: colFusion cam2texRT invalid. {}", e.what()); }
+        }
+
+        read_param_convert(cj, "texImgSize", p.colorFusionPar.texImgSize, json_util::to_vec2i);
+
+        if (cj.contains("texCamPar")) {
+             try { 
                 CameraInParam tmp = json_util::cam_or(cj, "texCamPar", p.colorFusionPar.get_texcamPar());
                 p.colorFusionPar.set_TexCameraInparam(tmp);
-            }
+             } catch(std::exception& e) { LogWarn("Config Warning: texCamPar invalid. {}", e.what()); }
         }
-    } catch (...) {}
+    }
 }
 
 static void apply_to(TrackParameter& p, const json& j) {
-    try {
-        if (j.contains("icpIterNum")) p.icpIterNum = j["icpIterNum"].get<int>();
-        if (j.contains("icpInterNumFixed")) p.icpInterNumFixed = j["icpInterNumFixed"].get<int>();
-        if (j.contains("icpDis")) p.icpDis = json_util::to_vec2f(j["icpDis"], p.icpDis);
-        if (j.contains("icpDisFeature")) p.icpDisFeature = json_util::to_vec2f(j["icpDisFeature"], p.icpDisFeature);
-        if (j.contains("icpDisAvgThread")) p.icpDisAvgThread = static_cast<float>(j["icpDisAvgThread"].get<double>());
-        if (j.contains("icpDisAvgThreadMax")) p.icpDisAvgThreadMax = static_cast<float>(j["icpDisAvgThreadMax"].get<double>());
-        if (j.contains("icpDisAvgFeatureThread")) p.icpDisAvgFeatureThread = static_cast<float>(j["icpDisAvgFeatureThread"].get<double>());
-        if (j.contains("icpRataRay")) p.icpRataRay = json_util::to_vec2f(j["icpRataRay"], p.icpRataRay);
-        if (j.contains("icpRataRayMax")) p.icpRataRayMax = static_cast<float>(j["icpRataRayMax"].get<double>());
-        if (j.contains("icpRataRayFeature")) p.icpRataRayFeature = json_util::to_vec2f(j["icpRataRayFeature"], p.icpRataRayFeature);
-        if (j.contains("icpParticleSize")) p.icpParticleSize = static_cast<float>(j["icpParticleSize"].get<double>());
-        if (j.contains("icpPoorDisRate")) p.icpPoorDisRate = static_cast<float>(j["icpPoorDisRate"].get<double>());
-        if (j.contains("disUniform")) p.disUniform = static_cast<float>(j["disUniform"].get<double>());
-        if (j.contains("particleTrackPtAfterSample")) p.particleTrackPtAfterSample = j["particleTrackPtAfterSample"].get<int>();
-        if (j.contains("particleCubeDistribution")) p.particleCubeDistribution = json_util::to_vec3i(j["particleCubeDistribution"], p.particleCubeDistribution);
-        if (j.contains("particleEllipsoid")) p.particleEllipsoid = j["particleEllipsoid"].get<bool>();
-        if (j.contains("particleTrackCorrDelRate")) p.particleTrackCorrDelRate = static_cast<float>(j["particleTrackCorrDelRate"].get<double>());
-        if (j.contains("planeRateForTrack")) p.planeRateForTrack = static_cast<float>(j["planeRateForTrack"].get<double>());
-        if (j.contains("planeRateForFeatureAlign")) p.planeRateForFeatureAlign = static_cast<float>(j["planeRateForFeatureAlign"].get<double>());
-        if (j.contains("use_cuda")) p.use_cuda = j["use_cuda"].get<bool>();
-        if (j.contains("raycast_sample")) p.raycast_sample = j["raycast_sample"].get<bool>();
-    } catch (...) {}
+    read_param(j, "icpIterNum", p.icpIterNum);
+    read_param(j, "icpInterNumFixed", p.icpInterNumFixed);
+    read_param_convert(j, "icpDis", p.icpDis, json_util::to_vec2f);
+    read_param_convert(j, "icpDisFeature", p.icpDisFeature, json_util::to_vec2f);
+    read_param(j, "icpDisAvgThread", p.icpDisAvgThread);
+    read_param(j, "icpDisAvgThreadMax", p.icpDisAvgThreadMax);
+    read_param(j, "icpDisAvgFeatureThread", p.icpDisAvgFeatureThread);
+    read_param_convert(j, "icpRataRay", p.icpRataRay, json_util::to_vec2f);
+    read_param(j, "icpRataRayMax", p.icpRataRayMax);
+    read_param_convert(j, "icpRataRayFeature", p.icpRataRayFeature, json_util::to_vec2f);
+    read_param(j, "icpParticleSize", p.icpParticleSize);
+    read_param(j, "icpPoorDisRate", p.icpPoorDisRate);
+    read_param(j, "disUniform", p.disUniform);
+    read_param(j, "particleTrackPtAfterSample", p.particleTrackPtAfterSample);
+    read_param_convert(j, "particleCubeDistribution", p.particleCubeDistribution, json_util::to_vec3i);
+    
+    read_param(j, "particleEllipsoid", p.particleEllipsoid);
+    read_param(j, "particleTrackCorrDelRate", p.particleTrackCorrDelRate);
+    read_param(j, "planeRateForTrack", p.planeRateForTrack);
+    read_param(j, "planerateforfeaturealign", p.planeRateForFeatureAlign);
+    read_param(j, "use_cuda", p.use_cuda);
+    read_param(j, "raycast_sample", p.raycast_sample);
 }
 
 static void apply_to(CommonParameter& p, const json& j) {
-    try {
-        if (j.contains("imageSize")) p.imageSize = json_util::to_vec2i(j["imageSize"], p.imageSize);
-        if (j.contains("colorImageSize")) p.colorImageSize = json_util::to_vec2i(j["colorImageSize"], p.colorImageSize);
-        if (j.contains("sampleRata")) p.sampleRata = j["sampleRata"].get<int>();
-        if (j.contains("rawPointDis")) p.rawPointDis = static_cast<float>(j["rawPointDis"].get<double>());
-        if (j.contains("outputPath")) p.outputPath = j["outputPath"].get<std::string>();
-        if (j.contains("edgePointWeight")) p.edgePointWeight = static_cast<float>(j["edgePointWeight"].get<double>());
-        if (j.contains("cam2texRT")) p.cam2texRT = json_util::rigid_or(j, "cam2texRT", p.cam2texRT);
-        if (j.contains("texSampleRata")) p.texSampleRata = j["texSampleRata"].get<int>();
-        if (j.contains("camPar")) {
+    read_param_convert(j, "imageSize", p.imageSize, json_util::to_vec2i);
+    read_param_convert(j, "colorImageSize", p.colorImageSize, json_util::to_vec2i);
+    read_param(j, "sampleRata", p.sampleRata);
+    read_param(j, "rawPointDis", p.rawPointDis);
+    read_param(j, "outputPath", p.outputPath);
+    read_param(j, "edgePointWeight", p.edgePointWeight);
+    
+    if (j.contains("cam2texRT")) {
+         try { p.cam2texRT = json_util::rigid_or(j, "cam2texRT", p.cam2texRT); } 
+         catch (std::exception& e) { LogWarn("Config Warning: cam2texRT invalid. {}", e.what()); }
+    }
+
+    read_param(j, "texSampleRata", p.texSampleRata);
+
+    if (j.contains("camPar")) {
+        try {
             CameraInParam tmp = json_util::cam_or(j, "camPar", p.get_camPar());
             p.set_cameraInparam(tmp);
-        }
-        if (j.contains("leftUpCoor")) p.leftUpCoor = json_util::to_vec2f(j["leftUpCoor"], p.leftUpCoor);
+        } catch(std::exception& e) { LogWarn("Config Warning: camPar invalid. {}", e.what()); }
     }
-    catch (...) {}
+
+    read_param_convert(j, "leftUpCoor", p.leftUpCoor, json_util::to_vec2f);
+    read_param(j, "frameIslandThre", p.frameIslandThre);
+    read_param(j, "frameIslandRange", p.frameIslandRange);
+    read_param(j, "frameIslandDist", p.frameIslandDist);
+}
+
+static void apply_to(DeleteIslandPar& p, const json& j) {
+    read_param(j, "rayCastDeleteNoiseFreq", p.rayCastDeleteNoiseFreq);
+    read_param(j, "showDataDeleteIslandFreq", p.showDataDeleteIslandFreq);
+    read_param(j, "showDataDeleteIslandNumTH", p.showDataDeleteIslandNumTH);
+    p.setFlag = true;
 }
 
 void from_json(const json& j, FusionParameter& p) { apply_to(p, j); }
 void from_json(const json& j, TrackParameter& p) { apply_to(p, j); }
 void from_json(const json& j, CommonParameter& p) { apply_to(p, j); }
+void from_json(const json& j, DeleteIslandPar& p) { apply_to(p, j); }
 
 bool LoadAlgParamsFromJson(
     const json& root,
     FusionParameter& fusionPar,
     TrackParameter& trackPar,
     CommonParameter& commonPar,
+    RealtimeRegistPar& realTimePar,
+    DeleteIslandPar& deletePar,
     std::string* errMsg) {
     try {
         if (root.contains("fusion") && root["fusion"].is_object()) fusionPar = root["fusion"].get<FusionParameter>();
         if (root.contains("track") && root["track"].is_object()) trackPar = root["track"].get<TrackParameter>();
         if (root.contains("common") && root["common"].is_object()) commonPar = root["common"].get<CommonParameter>();
+        
+        if (root.contains("realTimeReg") && root["realTimeReg"].is_object()) {
+            realTimePar = root["realTimeReg"].get<RealtimeRegistPar>();
+        }
+        if (root.contains("deleteIsland") && root["deleteIsland"].is_object()) {
+            deletePar = root["deleteIsland"].get<DeleteIslandPar>();
+        }
+
         return true;
     } catch (const std::exception& e) {
         if (errMsg) *errMsg = e.what();
@@ -239,6 +308,8 @@ bool LoadAlgParamsFromFile(
     FusionParameter& fusionPar,
     TrackParameter& trackPar,
     CommonParameter& commonPar,
+    RealtimeRegistPar& realTimePar,
+    DeleteIslandPar& deletePar,
     std::string* errMsg) {
     try {
         std::ifstream ifs(jsonPath);
@@ -248,7 +319,7 @@ bool LoadAlgParamsFromFile(
         }
         json root;
         ifs >> root;
-        return LoadAlgParamsFromJson(root, fusionPar, trackPar, commonPar, errMsg);
+        return LoadAlgParamsFromJson(root, fusionPar, trackPar, commonPar, realTimePar, deletePar, errMsg);
     } catch (const std::exception& e) {
         if (errMsg) *errMsg = e.what();
         return false;
@@ -260,12 +331,44 @@ bool LoadAlgParamsFromString(
     FusionParameter& fusionPar,
     TrackParameter& trackPar,
     CommonParameter& commonPar,
+    RealtimeRegistPar& realTimePar,
+    DeleteIslandPar& deletePar,
     std::string* errMsg) {
     try {
         json root = json::parse(jsonText);
-        return LoadAlgParamsFromJson(root, fusionPar, trackPar, commonPar, errMsg);
+        return LoadAlgParamsFromJson(root, fusionPar, trackPar, commonPar, realTimePar, deletePar, errMsg);
     } catch (const std::exception& e) {
         if (errMsg) *errMsg = e.what();
         return false;
     }
 }
+
+
+
+static void apply_to(ContinuousRegistrationOption& p, const json& j) {
+    read_param(j, "combineDistance", p.combineDistance);
+    read_param(j, "threadSafe", p.threadSafe);
+    read_param(j, "simpleRate", p.simpleRate);
+    read_param(j, "updateDis", p.updateDis);
+    read_param(j, "leastUpdateThre", p.leastUpdateThre);
+    read_param(j, "maxUpdateThre", p.maxUpdateThre);
+    read_param(j, "isIntraoral", p.isIntraoral);
+    read_param(j, "reduceShift", p.reduceShift);
+    read_param(j, "useGInfo", p.useGInfo);
+    read_param(j, "selectFirstIfFramesTooMuch", p.selectFirstIfFramesTooMuch);
+    read_param(j, "switchFrameThreshold", p.switchFrameThreshold);
+}
+
+static void apply_to(RealtimeRegistPar& p, const json& j) {
+    read_param(j, "bEnable", p.bEnable);
+    read_param(j, "isApplayRealtimeReg", p.isApplayRealtimeReg);
+    apply_to(p.opt, j);
+
+    // Nested parsing (legacy support)
+    if (j.contains("option") && j["option"].is_object()) {
+        apply_to(p.opt, j["option"]);
+    }
+}
+
+void from_json(const json& j, ContinuousRegistrationOption& p) { apply_to(p, j); }
+void from_json(const json& j, RealtimeRegistPar& p) { apply_to(p, j); }

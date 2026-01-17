@@ -8,10 +8,12 @@
 #include "CommonParameter.h"
 #include "CameraInParam.h"
 #include "RigidMatrix.h"
+#include "GlobalRegistration/GlobalRegistPar.h"
+#include "DeleteIslandPar.h"
 
 namespace json_util {
 
-// »ù´¡È¡Öµ£¨´æÔÚÔòÈ¡²¢×ª»»£¬²»´æÔÚ·µ»ØÄ¬ÈÏ£©
+// åŸºç¡€å–å€¼ï¼ˆå­˜åœ¨åˆ™å–å¹¶è½¬æ¢ï¼Œä¸å­˜åœ¨è¿”å›é»˜è®¤ï¼‰
 template <typename T>
 inline T get_or(const nlohmann::json& j, const char* key, const T& defVal) {
  if (!j.is_object()) return defVal;
@@ -28,7 +30,7 @@ Eigen::Vector3d vec3d_or(const nlohmann::json& j, const char* key, const Eigen::
 Eigen::Vector4i vec4i_or(const nlohmann::json& j, const char* key, const Eigen::Vector4i& defVal);
 Eigen::Matrix3d mat3d_or(const nlohmann::json& j, const Eigen::Matrix3d& defVal);
 
-// ÎŞ key µÄÖ±½Ó½âÎö£¨Êı×é£©
+// æ—  key çš„ç›´æ¥è§£æï¼ˆæ•°ç»„ï¼‰
 Eigen::Vector2i to_vec2i(const nlohmann::json& j, const Eigen::Vector2i& defVal);
 Eigen::Vector2f to_vec2f(const nlohmann::json& j, const Eigen::Vector2f& defVal);
 Eigen::Vector3f to_vec3f(const nlohmann::json& j, const Eigen::Vector3f& defVal);
@@ -42,28 +44,37 @@ CameraInParam cam_or(const nlohmann::json& j, const char* key, const CameraInPar
 
 } // namespace json_util
 
-// ADL from_jsonÊÊÅä£¨·Ç³ÉÔ±£¬È«¾ÖÃüÃû¿Õ¼ä£©
+// ADL from_jsoné€‚é…ï¼ˆéæˆå‘˜ï¼Œå…¨å±€å‘½åç©ºé—´ï¼‰
 void from_json(const nlohmann::json& j, FusionParameter& p);
 void from_json(const nlohmann::json& j, TrackParameter& p);
 void from_json(const nlohmann::json& j, CommonParameter& p);
+void from_json(const nlohmann::json& j, ContinuousRegistrationOption& p);
+void from_json(const nlohmann::json& j, RealtimeRegistPar& p);
+void from_json(const nlohmann::json& j, DeleteIslandPar& p);
 
-// ¼ÓÔØÎÄ¼ş¹¤¾ß
+// åŠ è½½æ–‡ä»¶å·¥å…·
 bool LoadAlgParamsFromFile(const std::filesystem::path& jsonPath,
  FusionParameter& fusionPar,
  TrackParameter& trackPar,
  CommonParameter& commonPar,
+ RealtimeRegistPar& realTimePar,
+ DeleteIslandPar& deletePar,
  std::string* errMsg = nullptr);
 
-//Ö±½Ó´Ó JSON ¶ÔÏó¼ÓÔØ£¨¹©Ç°¶ËÈí¼şÄÚ´æ´«²Î£©
+//ç›´æ¥ä» JSON å¯¹è±¡åŠ è½½ï¼ˆä¾›å‰ç«¯è½¯ä»¶å†…å­˜ä¼ å‚ï¼‰
 bool LoadAlgParamsFromJson(const nlohmann::json& root,
  FusionParameter& fusionPar,
  TrackParameter& trackPar,
  CommonParameter& commonPar,
+ RealtimeRegistPar& realTimePar,
+ DeleteIslandPar& deletePar,
  std::string* errMsg = nullptr);
 
-// ´Ó JSON ×Ö·û´®¼ÓÔØ£¨ÀıÈç socket/¹ÜµÀ´«ÊäµÄÎÄ±¾£©
+// ä» JSON å­—ç¬¦ä¸²åŠ è½½ï¼ˆæ”¯æŒ socket/åŠ å¯†æ•°æ®ç­‰æ–‡æœ¬ï¼‰
 bool LoadAlgParamsFromString(const std::string& jsonText,
  FusionParameter& fusionPar,
  TrackParameter& trackPar,
  CommonParameter& commonPar,
+ RealtimeRegistPar& realTimePar,
+ DeleteIslandPar& deletePar,
  std::string* errMsg = nullptr);

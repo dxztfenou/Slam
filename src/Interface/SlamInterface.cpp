@@ -40,15 +40,20 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 	FusionParameter fusionPar;    fusionPar.set_default_parameter();
 	TrackParameter trackPar;      trackPar.set_default_parameter();
 	CommonParameter commonPar;    commonPar.set_default_parameter();
+	RealtimeRegistPar regPar;
+	DeleteIslandPar deletePar = { 0, 0, 0, false }; 
 
-	// 2) 如果提供了JSON配置，从JSON字符串加载参数并覆盖默认值
+	// 2) 如果提供了JSON配置，从JSON字符串加载参数并覆盖默认值 (一次性加载所有参数)
 	if (!jsonConfig.empty()) {
 		std::string err;
-		if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, &err)) {
+		if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, regPar, deletePar, &err)) {
 			// 继续使用默认参数
-			LogError("SlamInterface Init: Failed to load params from JSON: ");
+			LogError("SlamInterface Init: Failed to load params from JSON: " + err);
 		}
 	}
+
+	// 3)组装 FusionParIScan，并设置实时/删孤岛参数 (构造时传入所有参数)
+	FusionParIScan allPar(fusionPar, trackPar, commonPar, regPar, deletePar);
 
 	if (print) {
 		// 打印当前配置参数到控制台
@@ -60,12 +65,6 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 
 	// 保存 CommonParameter 供 InputFrameMat 使用
 	_commonParam = new CommonParameter(commonPar);
-
-	// 3)组装 FusionParIScan，并设置实时/删孤岛参数
-	ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
-	FusionParIScan allPar(fusionPar, trackPar, commonPar);
-	allPar.set_realTimeRegPar(true, opt, true);
-	allPar.set_deleteIsLandPara(0, 0, 0);
 
 	// 4) 初始化算法
 	if (!_fusionMgr->ini(&allPar)) {
@@ -259,7 +258,7 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	pWCloud->enable_vWeight();
 	pWCloud->set_vWeights(ptImg->get_vWeights());
 
-	ptImg->delete_island(3, 0.3, 2000);
+	ptImg->delete_island(_commonParam->frameIslandRange, _commonParam->frameIslandDist, _commonParam->frameIslandThre);
 
 	ReturnDataRebuildTeeth* pRebuildRetData = new ReturnDataRebuildTeeth();
 	pRebuildRetData->set_picture_id(id);
@@ -292,6 +291,15 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	}
 
 	return true;
+}
+
+/*---------------------------------------
+ * 添加帧（兼容接口，无AI_Flag mask）
+ ---------------------------------------*/
+bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id)
+{
+	cv::Mat imgMask; // Empty mask
+	return InputFrameMat(imgDepth, imgColor, imgNorm, imgMask, id);
 }
 
 /*---------------------------------------
