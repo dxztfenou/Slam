@@ -52,7 +52,7 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 		}
 	}
 
-	// 3)组装 FusionParIScan，并设置实时/删孤岛参数 (构造时传入所有参数)
+	// 3)组装 FusionParIScan
 	FusionParIScan allPar(fusionPar, trackPar, commonPar, regPar, deletePar);
 
 	if (print) {
