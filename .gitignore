@@ -369,3 +369,6 @@ FodyWeavers.xsd
 /test
 /scripts
 /dist/lib/RelWithDebInfo
+/reference_old_logic
+/src - bk
+*.ply
