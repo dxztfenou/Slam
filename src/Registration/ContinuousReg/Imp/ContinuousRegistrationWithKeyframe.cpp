@@ -1596,9 +1596,9 @@ static uint64_t microseconds_time_since_epoch()
 			addedNum = added;
 		}
 
-		if (validSize < 300)
+		if (validSize < 30)
 			return;
-		if (validSize - m_lastSelectorSize < 100)
+		if (validSize - m_lastSelectorSize < 10)
 			return;
 		m_lastSelectorSize = validSize;
 		RegistrationObject silience;
