@@ -257,6 +257,16 @@ bool FusionTrackWorker::fusion_operator()
 
 		_nextIsNeed = !_nextIsNeed;
 		_mtxFusion.unlock();
+
+		// ZhouDev: [FIX DEADLOCK] Out-of-source Sync Trigger
+		// After the algorithm call returns, we are in a safe state to block for optimization 
+		// because the FusionTrackWorker thread is now available to respond to 'switch_fields' 
+		// requests (which release the semaphore). 
+		// This keeps the optimization SYNCHRONOUS but eliminates the self-lock pulse.
+		if (auto pPoseWorker = _parentPtr->get_poseFusionWorker_handle()) {
+			// Trigger a sync check. If pending update exists, it will block here until optimized.
+			pPoseWorker->force_global_optimization(nullptr);
+		}
 	}
 
 	//前台线程结束了，通知后台线程也结束吧

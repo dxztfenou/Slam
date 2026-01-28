@@ -9,5 +9,6 @@ struct AddFrameData
     PointImage* currentFrame;
     RigidMatrix currentPose;
     bool fusionSuccess = false;
+    int frameId = -1;
     ptrScanData scanData; // Keep ScanData alive
 };

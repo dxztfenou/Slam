@@ -409,19 +409,11 @@ bool ExportPlyFile(const MeshData& mesh, std::string fileName)
 
 int main(int argc, char* argv[])
 {
-#ifdef _GTEST //如果定义了_GTEST宏，则执行测试
-	// 初始化LOG组件
-	InitializeLog(LogLevel::Info);
-
-	// 执行测试
-	::testing::InitGoogleTest(&argc, argv);
-	return RUN_ALL_TESTS();
-
-#else
+#ifndef _SINGLE_FRAME_TEST
 	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
-	std::string path = "..\\build\\output\\Upper\\";
-	int startIdx = 0;
-	int count = 705; 
+	std::string path = "D:\\Data\\output260128_CastModel_bareEquip_01\\Upper\\";
+	int startIdx = 7;
+	int count = 1141-7;
 	std::string jsonConfigPath = "..\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
@@ -458,9 +450,9 @@ int main(int argc, char* argv[])
 	}
 	// 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
 	cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) <<
-		1., 0., 0., -2.3893329238891602e+02, 0., 1., 0.,
-		-1.9939433288574219e+02, 0., 0., 0., 3.2562522524005180e+03, 0.,
-		0., -5.5791725126553046e-02, 3.3814527033762431e+01); // 来源于相机标定的4*4 Q矩阵
+		1., 0., 0., -9.1115505218505859e+01, 0., 1., 0.,
+		-2.2150330162048340e+02, 0., 0., 0., 3.1070187837016779e+03, 0.,
+		0., -5.5154631403425775e-02, 4.9149376141469332e+01); // 来源于相机标定的4*4 Q矩阵
 	slam.SetCameraMatrix(cameraParamsQ);
 
 	// 可选1.2 注册点云回调（另外也可以后续主动调用SlamInterface::SaveMesh()）
@@ -551,7 +543,84 @@ int main(int argc, char* argv[])
 //	 std::cout << "Press Enter to exit..." << std::endl;
 //	 std::cin.get(); 
 //#endif // _CONSOLE
-#endif // _GTEST
+
+#else
+	std::string path = "D:\\Data\\output260127_StandardMetal_SingleFrame\\Upper\\";
+	int targetFrameId = 113;
+
+	if (argc >= 2) path = argv[1];
+	if (argc >= 3) targetFrameId = std::stoi(argv[2]);
+
+	if (!InitializeLog(LogLevel::Info)) return -1;
+
+	LogInfo(">>> SINGLE FRAME RAW VERIFICATION <<<");
+	LogInfo("Target Frame: {}", targetFrameId);
+	std::filesystem::path folder = std::filesystem::path(path) / std::to_string(targetFrameId);
+	std::filesystem::path fileXYZ = folder / "0.exr"; // Assuming 0.exr contains XYZ data
+
+	if (!std::filesystem::exists(fileXYZ)) {
+		LogError("File not found: {}", fileXYZ.string());
+		return -1;
+	}
+
+	LogInfo("Loading EXR: {}", fileXYZ.string());
+	cv::Mat xyzMap = cv::imread(fileXYZ.string(), cv::IMREAD_UNCHANGED);
+
+	if (xyzMap.empty()) {
+		LogError("Failed to load image.");
+		return -1;
+	}
+
+	LogInfo("Image loaded. Size: {}x{}, Channels: {}, Depth: {}",
+		xyzMap.cols, xyzMap.rows, xyzMap.channels(), xyzMap.depth());
+
+	if (xyzMap.channels() != 3) {
+		LogError("Expected 3 channels (XYZ) but got {}. This tool currently expects pre-computed coord maps.", xyzMap.channels());
+		return -1;
+	}
+
+	// Create Output PLY
+	std::string outName = (folder / ("SingleFrameRaw_" + std::to_string(targetFrameId) + ".ply")).string();
+	std::ofstream ply(outName);
+	if (!ply.is_open()) {
+		LogError("Failed to create output file: {}", outName);
+		return -1;
+	}
+
+	// Count valid points first (optional, but good for header)
+	std::vector<cv::Vec3f> validPoints;
+	validPoints.reserve(xyzMap.rows * xyzMap.cols);
+
+	for (int y = 0; y < xyzMap.rows; y++) {
+		for (int x = 0; x < xyzMap.cols; x++) {
+			cv::Vec3f point = xyzMap.at<cv::Vec3f>(y, x);
+			// Check for validity (not 0,0,0 and not inf/nan)
+			if (std::abs(point[0]) < 1e-6 && std::abs(point[1]) < 1e-6 && std::abs(point[2]) < 1e-6) continue;
+			if (std::isinf(point[0]) || std::isnan(point[0])) continue;
+
+			validPoints.push_back(point);
+		}
+	}
+
+	LogInfo("Found {} valid points.", validPoints.size());
+
+	// Write PLY Header
+	ply << "ply\n";
+	ply << "format ascii 1.0\n";
+	ply << "element vertex " << validPoints.size() << "\n";
+	ply << "property float x\n";
+	ply << "property float y\n";
+	ply << "property float z\n";
+	ply << "end_header\n";
+
+	// Write Data
+	for (const auto& p : validPoints) {
+		ply << p[0] << " " << p[1] << " " << p[2] << "\n";
+	}
+
+	ply.close();
+	LogInfo("Saved raw point cloud to: {}", outName);
 
 	return 0;
+#endif
 }

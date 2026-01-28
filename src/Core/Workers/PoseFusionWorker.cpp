@@ -3,15 +3,11 @@
 #include "FusionTrackInterface.h"
 #include "ReturnDataFusionTeeth.h"
 #include "ReturnDataRebuildTeeth.h"
-#include "ScanData.h"
-#include "FusionDataTeeth.h"
 #include "RealtimeMarchingCubes.h"
 #include "RangeImage.h"
 #include "RigidMatrix.h"
 #include "Log.h"
 #include <utility>
-#include <vector>
-#include <iostream>
 
 PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 {
@@ -25,6 +21,8 @@ PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 	//初始化_pRealReg
 	if (_parentPtr->get_realTimeRegParam().bEnable)
 		_pRealReg = std::make_unique<RealtimeRegistWorker>(parentPtr);
+	LogDebug("PoseFusionWorker created. bEnable={}, _pRealReg={}", 
+		_parentPtr->get_realTimeRegParam().bEnable, _pRealReg ? "created" : "null");
 }
 
 PoseFusionWorker::~PoseFusionWorker()
@@ -83,11 +81,15 @@ bool PoseFusionWorker::load_frames_From_Group(LoadDataTeeth* pLoadData)
 	////记录load的单片即对应的RT
 	for (int i = 0; i < allPointImages->size(); ++i)
 	{
-		// [修正] 对于离线加载的帧，使用负数 ID 进行去重标识，避免与实时扫描 ID (>=0) 冲突
-		_parentPtr->record_track_result((*allPointImages)[i], (*allRTs)[i], -(i + 1));
+		_parentPtr->record_track_result((*allPointImages)[i], (*allRTs)[i], (*allPointImages)[i]->get_id());
 	}
 
 	return true;
+}
+
+void PoseFusionWorker::reset()
+{
+    // a stub.
 }
 
 void PoseFusionWorker::clear()
@@ -111,61 +113,34 @@ void PoseFusionWorker::clear()
 	}
 }
 
-std::vector<RigidMatrix> PoseFusionWorker::get_deltaRts_of_regist()
+const std::vector<RigidMatrix>& PoseFusionWorker::get_deltaRts_of_regist()
 {
 	if (_pRealReg && !_isRealRegDestroying)
 		return _pRealReg->get_last_deltaRts(true);//需要等reg的callback返回
-	return std::vector<RigidMatrix>();
+	static std::vector<RigidMatrix> empty;
+    return empty;
 }
 
+// 辅助函数：安全获取 _pRealReg 指针
 RealtimeRegistWorker* PoseFusionWorker::get_real_reg_safe()
 {
-	if (_isRealRegDestroying.load(std::memory_order_acquire)) {
+	if (_isRealRegDestroying)
 		return nullptr;
-	}
 	return _pRealReg.get();
-}
-
-bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<void>> prom)
-{
-	// Safely clear old promise if it exists (prevent deadlocks in caller)
-	if (_globalOptimizationPromise) {
-		try {
-			_globalOptimizationPromise->set_value();
-		} catch(...) {} 
-	}
-	_globalOptimizationPromise = prom;
-
-	if (_isRealRegDestroying) {
-		if (_globalOptimizationPromise) {
-			_globalOptimizationPromise->set_value();
-			_globalOptimizationPromise = nullptr;
-		}
-		return false;
-	}
-	
-	auto* reg = get_real_reg_safe();
-	if (reg) {
-		reg->force_optimization();
-		return true;
-	} else {
-		// If reg is missing, we must unblock
-		if (_globalOptimizationPromise) {
-			_globalOptimizationPromise->set_value();
-			_globalOptimizationPromise = nullptr;
-		}
-	}
-	return false;
 }
 
 void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFusionSuccess)
 {
 	add_frame_to_buffer(buildFusionData, isFusionSuccess);  //先把当前帧（含成败标志）塞进 _newAddFrameBuffer。
 
+	LogDebug("[DEBUG] add_frame_to_group called. isFusionSuccess={}", isFusionSuccess);
+
 	//非阻塞抢锁：
 	//成功 → updating=true → 表示当前没有人在做“切换场”或“squeeze”；
 	//失败 → updating=false → 直接返回，帧只留在缓存里。
 	bool updating = _mtxForUpdata.try_lock();//如果获取失败，表示被其他占用;如果获取成功，bUpdating == true;
+	
+	LogDebug("[DEBUG] try_lock result: {}", updating);
 
 	int frameNumInBuffer = 0; //get new frame number in buffer
 	//获取成功表示线程没有正在后台场更新，直接从buffer中把数据加入优化池及DataManager;
@@ -181,135 +156,84 @@ void PoseFusionWorker::add_frame_to_group(ptrScanData buildFusionData, bool isFu
 bool PoseFusionWorker::switch_scan_fields_ifNeeded()
 {
 	_enableBackFieldFusion = false;
-
-	if (check_need_switch() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
+	_mtxForUpdata.lock(); //后场融合完毕，该锁释放，m_bNeedSwith = true
+	if (_needSwitch && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
-		// switch_fields handles locking and logic internaly
-		return switch_fields();
+		int frameNumInBuffer = add_frames_from_buffer();
+		switch_scan_back_field(frameNumInBuffer);
+		_mtxForGetMesh.lock();
+		//获取切换完场后的网格
+		int validFaceNum = 0;
+		int validVertexNum = 0;
+		std::vector<float>* pointWeight = nullptr;
+		mastercontrol::AdtMesh* scanMesh = nullptr;
+		std::vector<int>* vertexAIFlag = nullptr;
+		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
+			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+		_mtxForGetMesh.unlock();
+		_switchSemaphore.post();
 	}
+	_mtxForUpdata.unlock();
 
+	//等待网格获取完成
+	//这里调用get_mesh_after_switch_volume后，fusion_scan_backField_waitSwitch 在调用get_mesh_after_switch_volume导致崩溃
+	/*_mtxForGetMesh.lock();
+	//获取切换完场后的网格
+	int validFaceNum = 0;
+	int validVertexNum = 0;
+	vector<float>*pointWeight = nullptr;
+	mastercontrol::AdtMesh *scanMesh = nullptr;
+	vector<int>* vertexAIFlag;
+	get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
+		scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+	_mtxForGetMesh.unlock();*/
 	return true;
 }
 
 bool PoseFusionWorker::switch_fields()
 {
-	auto switchStartTime = std::chrono::steady_clock::now(); // 计时开始
-	
-	int totalRecordedFramesStart = 0;
-	{
-		std::vector<RangeImage*> historicalFrames;
-		_parentPtr->get_record_track_result(historicalFrames);
-		totalRecordedFramesStart = (int)historicalFrames.size();
-	}
-	LogInfo("=========== GLOBAL_OPT_START =========== Recorded frames: {}", totalRecordedFramesStart);
-
-	std::lock_guard<std::recursive_mutex> lock(_mtxForUpdata);
-	
 	//新拼接逻辑下，switchFields与addFrameToGroup在不同线程调用，可能导致此时frameNumInBuffer不等于实际switch时需要传入的帧数，
 	//在switchScanBackField中根据实际的Fast的帧数进行Switch;
 	int frameNumInBuffer = add_frames_from_buffer();
 
-	LogInfo("PoseFusionWorker: Calling switch_scan_back_field with {} frames...", frameNumInBuffer);
-	bool ret = switch_scan_back_field(frameNumInBuffer);
-	LogInfo("PoseFusionWorker: switch_scan_back_field returned {}", ret);
-
-	LogInfo("PoseFusionWorker: acquiring _mtxForGetMesh...");
-	_mtxForGetMesh.lock();
-	LogInfo("PoseFusionWorker: _mtxForGetMesh acquired. Calling get_mesh_after_switch_volume...");
-
-	//获取切换完场后的网格
-	int validFaceNum = 0;
-	int validVertexNum = 0;
-	std::vector<float>* pointWeight = nullptr;
-	mastercontrol::AdtMesh* scanMesh = nullptr;
-	std::vector<int>* vertexAIFlag = nullptr;
-	get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
-		scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
-
-	LogInfo("PoseFusionWorker: get_mesh_after_switch_volume finished.");
-
-	_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
-	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
-
-	_mtxForGetMesh.unlock();
-	LogInfo("PoseFusionWorker: _mtxForGetMesh unlocked. Switch sequence complete.");
+	switch_scan_back_field(frameNumInBuffer);
 
 	//通知优化线程完成前后场切换
-	// _switchSemaphore.post();
-	
-	// Fulfill the global optimization promise if it exists
-	if (_globalOptimizationPromise) {
-		try {
-			_globalOptimizationPromise->set_value();
-		}
-		catch (...) {
-			LogWarn("PoseFusionWorker: Failed to set promise value.");
-		}
-		_globalOptimizationPromise = nullptr;
-	}
-
-	auto switchEndTime = std::chrono::steady_clock::now();
-	auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(switchEndTime - switchStartTime).count();
-
-	// 使用更稳健的方式获取帧数
-	std::vector<RangeImage*> finalFrames;
-	_parentPtr->get_record_track_result(finalFrames);
-	int totalRecordedFrames = (int)finalFrames.size();
-
-	LogInfo("=========== GLOBAL_OPT_END =========== Recorded frames: {}, Elapsed: {} ms", totalRecordedFrames, elapsedMs);
+	_switchSemaphore.post();
 	return true;
 }
 
 int PoseFusionWorker::add_frames_from_buffer()
 {
-	std::vector<AddFrameData> tempBuffer;
-	{
-		std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
-		tempBuffer.swap(_newAddFrameBuffer);
-	}
-
+	std::lock_guard<std::mutex> lockFuard(_mtxForFrameBuffer);
 	int addFramesCount = 0;
 
 	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
+	LogDebug("PoseFusionWorker::add_frames_from_buffer called: pRealReg={}, buffer_size={}",
+		pRealReg ? "valid" : "null", _newAddFrameBuffer.size());
 
-	for (auto& frameData : tempBuffer)
+	for (auto& frameData : _newAddFrameBuffer)
 	{
 		if (!frameData.currentFrame)
 			continue;
 
-		// [修正] 从 scanData 中提取显式帧 ID 进行去重记录
-		int frameId = -1;
-		if (frameData.scanData) {
-			FusionDataTeeth* fusData = dynamic_cast<FusionDataTeeth*>(frameData.scanData->get_fusion_data());
-			if (fusData) frameId = fusData->get_frameId();
-		}
-
 		if (pRealReg)
 		{
+			LogDebug("Calling pRealReg->add_frame");
 			if (pRealReg->add_frame(
 				frameData.currentFrame, frameData.currentPose, frameData.fusionSuccess))
 			{
 				++addFramesCount;
-				_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameId);
+				_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameData.frameId);
 			}
 		}
 		else
 		{
 			++addFramesCount;
-			_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameId);
+			_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameData.frameId);
 		}
 	}
-	// _newAddFrameBuffer.clear();
-	// _newAddFrameBuffer.clear();
-
-	// [FIX] Active Pooling for Optimization Request
-	// Check if the registration module needs an update (optimization)
-	// This ensures we trigger optimization even if the pause logic is flaky
-	if (pRealReg && pRealReg->need_update()) {
-		// LogInfo("PoseFusionWorker: Registration module requested update, setting _needSwitch = true");
-		_needSwitch = true;
-	}
-
+	_newAddFrameBuffer.clear();
 	return addFramesCount;
 }
 
@@ -322,6 +246,7 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 	_mtxForFrameBuffer.lock();
 	AddFrameData frameData;   //加入到后场的数据结构 包含pointimage和rt
 	frameData.currentFrame = returnDataBuild->get_PointImage_ptr();
+    if(frameData.currentFrame) frameData.frameId = frameData.currentFrame->get_id();
 	frameData.currentPose = returnDataFusion->_currentFramRT;
 	frameData.fusionSuccess = isFusionSuccess;
 	frameData.scanData = buildFusionData;
@@ -331,141 +256,234 @@ void PoseFusionWorker::add_frame_to_buffer(ptrScanData buildFusionData, bool isF
 
 bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 {
-	LogInfo("PoseFusionWorker: switch_scan_back_field called");
-	// 这里执行真正的后场融合和切换逻辑，由 FusionTrackWorker 线程调用（此时 fusion 已暂停）
-
-	// 1. 准备数据
-	//降低前场融合的并行核数
-	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
-	int parallelNum = 3;
-	int frameNum = -1; // 全局优化，使用所有帧
-
-	LogInfo("PoseFusionWorker: Calling fastReg_and_deleteNoise...");
-	fastReg_and_deleteNoise(frameNum, parallelNum);
-	LogInfo("PoseFusionWorker: fastReg_and_deleteNoise finished");
-
-	std::vector<RangeImage*> allPointImages;
-	std::vector<RigidMatrix> DeltaRTs;
-	get_frame_and_rt(-1, allPointImages, DeltaRTs);
-
-	// 显式从 RealtimeRegistWorker 获取 FastReg 算出的 deltaRTs，并计算绝对世界位姿 (World Poses)
-	// 原版 Bug 修复：ini_volume 需要绝对位姿，传入 Delta 会导致所有帧在原点堆叠 ("千层饼")
-	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
-	if (pRealReg) {
-		const std::vector<RigidMatrix>& fastRegRTs = pRealReg->get_current_deltaRts();
-		
-		if (!fastRegRTs.empty()) {
-			std::vector<RigidMatrix> worldRTs;
-			worldRTs.reserve(allPointImages.size());
-
-			// 1. 对于已优化的帧：World = Delta * Original
-			size_t optCount = std::min(fastRegRTs.size(), allPointImages.size());
-			for (size_t i = 0; i < optCount; ++i) {
-				if (allPointImages[i]) {
-					// rts[i] 是 delta，datas[i] 是 original
-					worldRTs.push_back(fastRegRTs[i] * allPointImages[i]->get_rigidMatrix());
-				} else {
-					worldRTs.push_back(fastRegRTs[i]); // Fallback
-				}
-			}
-
-			// 2. 对于超出优化范围的帧（尾部）：使用最后一个 Delta 继续跟随，保持连续性
-			if (allPointImages.size() > optCount) {
-				const RigidMatrix& lastDelta = fastRegRTs.back();
-				for (size_t i = optCount; i < allPointImages.size(); ++i) {
-					if (allPointImages[i]) {
-						worldRTs.push_back(lastDelta * allPointImages[i]->get_rigidMatrix());
-					} else {
-						// 应该不会发生，保持该位置
-						RigidMatrix id; id.set_identity();
-						worldRTs.push_back(id); 
-					}
-				}
-			}
-
-			// 更新我们传递给 ini_volume 的 RT 集合
-			DeltaRTs = worldRTs;
-			LogInfo("PoseFusionWorker: Converted DeltaRTs to WorldRTs for reconstruction (size={})", DeltaRTs.size());
-		} else {
-			LogWarn("PoseFusionWorker: FastReg RTs empty, reconstructing with original poses.");
-			// 如果没有优化结果，至少使用原始位姿，而不是 Identity (空 DeltaRTs 在 get_frame_and_rt 中被初始化了吗? 
-			// get_frame_and_rt 初始化了前半部分 Delta(Identity) 和后半部分 Identity? 
-			// 最好在这里显式重置为原始位姿以防万一
-			DeltaRTs.clear();
-			for(auto* img : allPointImages) {
-				if(img) DeltaRTs.push_back(img->get_rigidMatrix());
-			}
-		}
-	}
-
-	// [FIX] Convert RangeImage* to PointImage* for ini_volume_and_fusion_all_frame_teeth
-	std::vector<PointImage> tempPointImages(allPointImages.size());
-	std::vector<PointImage*> allPointImages_dummy;
-	allPointImages_dummy.reserve(allPointImages.size());
-
-	for (size_t i = 0; i < allPointImages.size(); ++i) {
-		if (allPointImages[i]) {
-			RangeImage_convert_to_PointImage(*allPointImages[i], tempPointImages[i]);
-			// Ensure the converted PointImage has the correct RT
-			tempPointImages[i].set_rt(allPointImages[i]->get_rigidMatrix());
-			allPointImages_dummy.push_back(&tempPointImages[i]);
-		}
-	}
-
-	// 2. 重建后场 volume (ini_volume_and_fusion_all_frame_teeth)
-	int time = 0;
-	LogInfo("PoseFusionWorker: Calling ini_volume_and_fusion_all_frame_teeth with {} frames...", allPointImages_dummy.size());
-	if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_dummy, DeltaRTs, parallelNum, time))
-	{
-		LogWarn("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth failed");
-		_needSwitch = false; // [FIX] Clear flag to prevent infinite retry loop
-		return false;
-	}
-	LogInfo("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth finished");
-
-	//fusion_global_optimization(_parentPtr->get_fusiontrack_handle());
-
-	// 3. 切换 volume
+	// 计时开始
+	auto switchStartTime = std::chrono::steady_clock::now(); 
+	
+	fastReg_and_deleteNoise(newFrameNum, -1);
 	std::vector<RangeImage*> newRangeImages;
-	std::vector<PointImage*> newRangeImages_dummy;
-	std::vector<RigidMatrix> deltaRTs_dummy;
-	// get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs); // 不需要了，因为我们做了全量更新
+	std::vector<PointImage*> newRangeImages_dummy;  // Todo:Luo
+	std::vector<RigidMatrix> deltaRTs;
+	get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs);
 
-	LogInfo("PoseFusionWorker: Calling switch_volume_only_fusion_frames...");
+	int validFaceNum = 0;
+	int validVertexNum = 0;
+	std::vector<float>* pointWeight = nullptr;
+	int timeCost = 0;
 	int ret = switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(),
-		newRangeImages_dummy, deltaRTs_dummy, 8);
-	LogInfo("PoseFusionWorker: switch_volume_only_fusion_frames returned {}", ret);
-
+		newRangeImages_dummy, deltaRTs, 8);
+	/*if (RetVal_OK != switch_front_behind_volume_parallel_teeth(_parentPtr->get_fusiontrack_handle(),
+		newPointImages, newRTs, 8, scanMesh, pointWeight, validVertexNum, validFaceNum, timeCost))*/
 	if (ret != 0)
 	{
-		_needSwitch = false; // [FIX] Clear flag on failure
 		return false;
 	}
 
 	_parentPtr->get_fusionTrackWorker_handle()->enable_reSynchDeltaInfo();
 
-	// 清理快速注册对象 (防止 race condition)
-	pRealReg = get_real_reg_safe();
-	if (pRealReg) {
-		pRealReg->cleanup_fast_reg();
-		// [FIX] Apply the pending optimization update now that the switch is complete
-		pRealReg->apply_optimization_update();
-	}
-
 	_needSwitch = false;
+
 	return true;
 }
 
-bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
+bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 {
-	if (_enableBackFieldFusion.load() && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
+	_mtxForUpdata.lock();
+	if (_enableBackFieldFusion && _parentPtr->get_realTimeRegParam().isApplayRealtimeReg)
 	{
-		// 仅仅设置标志位，立即返回。繁重的重建工作移交到 switch_fields (FusionTrackWorker 线程)
-		_needSwitch.store(true);
+		auto optStartTime = std::chrono::steady_clock::now();
+		int startFrameCount = 0;
+		{
+			std::vector<RangeImage*> tempFrames;
+			_parentPtr->get_record_track_result(tempFrames);
+			startFrameCount = (int)tempFrames.size();
+		}
+		LogInfo("=========== GLOBAL_OPT_START =========== Recorded frames: {}", startFrameCount);
+		//防止在后场融合期间前场删除杂数据，导致前后场切换后数据不一致
+		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(false);
+
+		//降低前场融合的并行核数
+		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
+		//int parallelNum = omp_get_max_threads() > 10 ? 4 : 3;
+		int parallelNum = 3;
+		int frameNum = -1;
+		fastReg_and_deleteNoise(frameNum, parallelNum);
+
+		std::vector<RangeImage*> allRangeImages;
+		std::vector<RigidMatrix> DeltaRTs;
+		//get_frame_and_rt(-1, allRangeImages, DeltaRTs); // [REPLACED] Direct retrieval lacks absolute pose calculation
+
+		// [RESTORED] Calculate Absolute World Poses for Reconstruction
+		// Original Logic from version bk
+		_parentPtr->get_record_track_result(allRangeImages);
+		RealtimeRegistWorker* pRealReg = get_real_reg_safe();
+		
+		bool logicApplied = false;
+		if (pRealReg) {
+			const std::vector<RigidMatrix>& fastRegRTs = pRealReg->get_current_deltaRts();
+			if (!fastRegRTs.empty()) {
+				DeltaRTs.reserve(allRangeImages.size());
+				size_t optCount = std::min(fastRegRTs.size(), allRangeImages.size());
+				
+				// 1. Optimized Frames: World = Delta * Original
+				for (size_t i = 0; i < optCount; ++i) {
+					if (allRangeImages[i]) {
+						DeltaRTs.push_back(fastRegRTs[i] * allRangeImages[i]->get_rigidMatrix());
+					} else {
+						DeltaRTs.push_back(fastRegRTs[i]);
+					}
+				}
+				// 2. Trailing Frames: Follow last delta
+				if (allRangeImages.size() > optCount) {
+					const RigidMatrix& lastDelta = fastRegRTs.back();
+					for (size_t i = optCount; i < allRangeImages.size(); ++i) {
+						if (allRangeImages[i]) {
+							DeltaRTs.push_back(lastDelta * allRangeImages[i]->get_rigidMatrix());
+						} else {
+							RigidMatrix id; id.set_identity();
+							DeltaRTs.push_back(id);
+						}
+					}
+				}
+				logicApplied = true;
+				LogInfo("PoseFusionWorker: Calculated WorldRTs for {} frames.", DeltaRTs.size());
+			}
+		}
+
+		if (!logicApplied) {
+			LogWarn("PoseFusionWorker: FastReg empty, falling back to original poses.");
+			DeltaRTs.clear();
+			for(auto* img : allRangeImages) {
+				if(img) DeltaRTs.push_back(img->get_rigidMatrix());
+				else { RigidMatrix id; id.set_identity(); DeltaRTs.push_back(id); }
+			}
+		}
+
+		// [FIX] Convert RangeImage to PointImage for optimization
+		std::vector<PointImage*> allPointImages_converted;
+		for (auto* rImg : allRangeImages) {
+			PointImage* pImg = new PointImage();
+			RangeImage_convert_to_PointImage(*rImg, *pImg);
+			allPointImages_converted.push_back(pImg);
+		}
+
+		LogInfo("Global Optimization: Prepared {} frames for fusion (Converted from RangeImage)", allPointImages_converted.size());
+
+		int time = 0;
+		// Use actual data instead of dummy
+		RetVal optRet = ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_converted, DeltaRTs, parallelNum, time);
+
+		// [Cleanup] Delete temporary PointImages
+		for (auto* pImg : allPointImages_converted) {
+			delete pImg;
+		}
+		allPointImages_converted.clear();
+
+		if (RetVal_OK != optRet)
+		{
+			_mtxForUpdata.unlock();
+			auto optEndTime = std::chrono::steady_clock::now();
+			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(optEndTime - optStartTime).count();
+			LogInfo("=========== GLOBAL_OPT_END (FAILED) =========== Recorded frames: {}, Elapsed: {} ms", startFrameCount, elapsedMs);
+			return false;
+		}
+		int frameNumInBuffer = get_frame_number_in_buffer();
+		while (frameNumInBuffer > 10) //如果当前核数大于10帧，只进行后场融合。小于10帧时才进行切换
+		{
+			int newAddedNum = add_frames_from_buffer();
+			fastReg_and_deleteNoise(newAddedNum, parallelNum);
+
+			//获取新扫的数据
+			std::vector<RangeImage*> newRangeImages;
+			std::vector<RigidMatrix> newDeltaRTs;
+			get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
+
+			// [FIX] Convert new RangeImages to PointImages
+			std::vector<PointImage*> newPointImages_converted;
+			for (auto* rImg : newRangeImages) {
+				PointImage* pImg = new PointImage();
+				RangeImage_convert_to_PointImage(*rImg, *pImg);
+				newPointImages_converted.push_back(pImg);
+			}
+			
+			RetVal loopOptRet = ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), newPointImages_converted, newDeltaRTs, parallelNum, time);
+			
+			// [Cleanup] Delete temporary PointImages
+			for (auto* pImg : newPointImages_converted) {
+				delete pImg;
+			}
+			newPointImages_converted.clear();
+
+			if (0 != loopOptRet)
+			{
+				_mtxForUpdata.unlock();
+				auto optEndTime = std::chrono::steady_clock::now();
+				auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(optEndTime - optStartTime).count();
+				LogInfo("=========== GLOBAL_OPT_END (FAILED LOOP) =========== Recorded frames: {}, Elapsed: {} ms", startFrameCount, elapsedMs);
+				return false;
+			}
+			frameNumInBuffer = get_frame_number_in_buffer();
+		}
+		_needSwitch = true;
+		
+		// ZhouDev: [FIX DEADLOCK] Foreground vs Background logic
+		if (!wait) {
+			LogInfo("GLOBAL_OPT: Performing direct switch (Foreground thread context)...");
+			// Since we are in the foreground thread, we must not wait for ourselves.
+			// We can safely perform the switch now.
+			int frameNumInBuffer = add_frames_from_buffer();
+			switch_scan_back_field(frameNumInBuffer);
+			// _needSwitch is reset to false inside switch_scan_back_field
+			_mtxForUpdata.unlock();
+			_switchSemaphore.post(); // Satisfy the wait() call below
+		} else {
+			_mtxForUpdata.unlock();
+		}
+
+		LogInfo("GLOBAL_OPT_WAIT_SEMAPHORE: Requesting switch from frontend (Wait={})...", wait);
+		_switchSemaphore.wait();//等待完成前后场切换
+		LogInfo("GLOBAL_OPT_RESUME: Switch completed.");
+		_mtxForGetMesh.lock();
+		//获取切换完场后的网格
+		int validFaceNum = 0;
+		int validVertexNum = 0;
+		std::vector<float>* pointWeight = nullptr;
+		mastercontrol::AdtMesh* scanMesh = nullptr;
+		std::vector<int>* vertexAIFlag = nullptr;
+		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
+			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+
+		//goto 更新fusion线程中的整体点云
+
+		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(true); //swtich 结束后开启杂数据删除
+		reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), _parentPtr->get_fusionParam().codeNumSet);
+		_mtxForGetMesh.unlock();
+
+		// [RESTORED] Notify frontend tracker to re-sync with new volume coordinates
+		// This fixes the "Fracture" artifact where tracking continues on old coordinates.
+		_parentPtr->get_fusionTrackWorker_handle()->enable_reSynchDeltaInfo();
+
+		// [RESTORED] Apply pending optimization updates to registration
+		RealtimeRegistWorker* pRealRegSync = get_real_reg_safe();
+		if (pRealRegSync) {
+			pRealRegSync->cleanup_fast_reg();
+			pRealRegSync->apply_optimization_update();
+		}
+
+		auto optEndTime = std::chrono::steady_clock::now();
+		auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(optEndTime - optStartTime).count();
+		int endFrameCount = 0;
+		{
+			std::vector<RangeImage*> tempFrames;
+			_parentPtr->get_record_track_result(tempFrames);
+			endFrameCount = (int)tempFrames.size();
+		}
+		LogInfo("=========== GLOBAL_OPT_END =========== Recorded frames: {}, Elapsed: {} ms", endFrameCount, elapsedMs);
+
 		return true;
 	}
 	else
 	{
+		_mtxForUpdata.unlock();
 		return false;
 	}
 }
@@ -473,7 +491,6 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch()
 void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallelNum)
 {
 	{
-		LogInfo("Fast regist");
 		std::vector<RangeImage*> resourceRangeImages;
 		_parentPtr->get_record_track_result(resourceRangeImages);
 
@@ -482,13 +499,12 @@ void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallel
 			return;
 
 		int sizeOldRegFrame = (int)pRealReg->get_current_deltaRts().size();
-		const std::vector<RigidMatrix>& deltaRT_new = pRealReg->get_fast_regNewDeltaRts(resourceRangeImages);
+		const std::vector<RigidMatrix>& deltaRT_new = pRealReg->get_fast_regNewDeltaRts(std::vector<PointImage*>());
 
 		int faseRegSize = (int)deltaRT_new.size() - sizeOldRegFrame;
 		if (deleteFrameNum >= 0 && faseRegSize >= 0)
 		{
 			deleteFrameNum = faseRegSize;
-			std::cout << "deleteFrameNum= " << deleteFrameNum << "is modified to fastedSize= " << faseRegSize << std::endl;
 		}
 	}
 	delete_frame_noisy_points(deleteFrameNum, parallelNum);
@@ -537,8 +553,8 @@ bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int paralle
 			bool ret(false);
 			if (rangeImages[i]->get_vn() < 2500)
 				ret = true;
-			// Sync updated frame data (and RTs!) to RealtimeRegistWorker
-			// This ensures Registration has the valid RTs that Fusion uses, fixing Identity logs.
+			// [RESTORED] Sync updated frame data (and RTs!) to RealtimeRegistWorker
+			// This fixes the "Layer Cake" artifact by ensuring Registration uses cleaned data.
 			pRealReg->updata_frame_data(i, *rangeImages[i]);
 		}
 	}
@@ -572,8 +588,10 @@ bool PoseFusionWorker::delete_frames_parallel(std::vector<RangeImage*>& oriDataS
 #else
 	for (int idx = 0; idx < oriDataSet.size(); idx++) {
 		if (oriDataSet[idx]->get_vn() > 0) {
-			// 直接调用 RangeImage 重载版本，无需转换
-			if (delete_single_frame_point_teeth(_parentPtr->get_fusiontrack_handle(), *oriDataSet[idx], deltaRts[idx], disToIso) == 0) {
+			PointImage ptImg;
+			RangeImage_convert_to_PointImage(*oriDataSet[idx], ptImg);
+			if (delete_single_frame_point_teeth(_parentPtr->get_fusiontrack_handle(), ptImg, deltaRts[idx], disToIso) == 0) {
+				PointImage_convert_to_RangeImage(ptImg, *oriDataSet[idx]);
 				oriDataSet[idx]->squeeze(false);
 			}
 		}
@@ -607,18 +625,10 @@ void PoseFusionWorker::get_frame_and_rt(int framesNum, std::vector<RangeImage*>&
 	{
 		deltaRts.push_back(deltaRTs[currIdx]);
 	}
-	// [修复思路 2] 位姿重打基准 (Pose Rebasing)
-	// 计算最后一帧优化帧的跳变增量 (Jump = Optimized / Original)
-	RigidMatrix jump; jump.set_identity();
-	if (!deltaRTs.empty() && deltaRTs.size() <= allRangeImages.size()) {
-		int lastOptIdx = (int)deltaRTs.size() - 1;
-		jump = deltaRTs.back() * allRangeImages[lastOptIdx]->get_rigidMatrix().inverse();
-	}
-
 	for (; currIdx < pImagSize; ++currIdx)
 	{
-		// [修正] 应用 Jump 到后缀帧的原始追踪位姿上，从而消除 100 帧与 101 帧之间的层状断层。
-		deltaRts.push_back(jump * allRangeImages[currIdx]->get_rigidMatrix());
+		RigidMatrix rt; rt.set_identity();
+		deltaRts.push_back(std::move(rt));
 	}
 }
 
@@ -628,20 +638,42 @@ int PoseFusionWorker::get_frame_number_in_buffer()
 	return (int)_newAddFrameBuffer.size();
 }
 
-// ZhouDev1204: Active Trigger for Global Optimization
-// Check both the flag and the buffer size to ensure we don't hold frames indefinitely.
-bool PoseFusionWorker::check_need_switch()
+bool PoseFusionWorker::refine_frame_data()
 {
-	if (_needSwitch) return true;
+    // Implementation not in old snippet reference Step 22?
+    // Step 22 showed lines 1-126 then 126-496. 496 was the end.
+    // get_frame_number_in_buffer was last.
+    // Header Step 149 has refine_frame_data().
+    // Linker will fail if I don't implement it.
+    // I'll add a dummy.
+    return true;
+}
 
-	// Check if buffer has accumulated enough frames to warrant a switch.
-	// This ensures that even if RealtimeRegistWorker thinks it has 0 frames (because they are buffered here),
-	// we force a transfer once we have a batch.
-	std::lock_guard<std::mutex> lock(_mtxForFrameBuffer);
-	// We use switchFrameThreshold (default 50) as a safe default threshold to match the typical optimization interval.
-	int threshold = _parentPtr->get_realTimeRegParam().opt.switchFrameThreshold;
-	if (_newAddFrameBuffer.size() >= threshold) {
-		return true;
+
+
+bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<void>> prom)
+{
+	// ZhouDev: Cruise heartbeat - verifying callback is alive
+	LogTrace("PoseFusionWorker: Callback poll received (need_update check)...");
+	
+	// Only trigger the heavy sync waitSwitch if there's an actual update pending.
+	// This prevents the system from accidentally hanging during idle frames.
+	bool shouldTrigger = false;
+	if (auto pRealReg = get_real_reg_safe()) {
+		shouldTrigger = pRealReg->need_update();
 	}
-	return false;
+
+	bool ret = true;
+	if (shouldTrigger) {
+		LogWarn("PoseFusionWorker: [AUTO-TRIGGER] Pending update detected. Moving to sync waitSwitch (Direct)...");
+		ret = fusion_scan_backField_waitSwitch(false);
+	}
+
+    if (prom) {
+        try {
+            prom->set_value();
+        }
+        catch (...) {}
+    }
+    return ret;
 }

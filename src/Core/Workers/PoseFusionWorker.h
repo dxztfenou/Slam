@@ -4,12 +4,10 @@
 #include "ScanData.h"
 #include "RealtimeRegistWorker.h"
 #include "Semaphore.h"
-#include "Log.h"
-#include <utility>
-#include <future>
 #include <mutex>
 #include <memory>
 #include <atomic>
+#include <future>
 
 class FusionAlgoManagerTeeth;
 
@@ -35,14 +33,15 @@ public:
     //停止扫描时对pointImage进行洗单片
     bool refine_frame_data();
     //检查是否需要进行前后场切换
-    bool check_need_switch();
+    bool check_need_switch() { return _needSwitch; }
     //后场融合
-    bool fusion_scan_backField_waitSwitch();
+    bool fusion_scan_backField_waitSwitch(bool wait = true);
     //获取实时优化的delta rt
-    std::vector<RigidMatrix> get_deltaRts_of_regist();
+    const std::vector<RigidMatrix>& get_deltaRts_of_regist();
 
-    // Active Trigger for Global Optimization (Waitable)
-	bool force_global_optimization(std::shared_ptr<std::promise<void>> prom);
+    // Active Trigger for Global Optimization (Waitable) - Added for compatibility
+    bool force_global_optimization(std::shared_ptr<std::promise<void>> prom);
+
 private:
     //前台场完成fusion后，当前帧会被加入到buffer中，然后后续可以一直从buffer中获取
 	void add_frame_to_buffer(ptrScanData buildFusionData, bool isFusionSuccess);
@@ -81,9 +80,8 @@ private:
 
 	std::recursive_mutex _mtxForUpdata;//  增量网格的读写锁
 
-	std::atomic<bool> _enableBackFieldFusion;
-	std::atomic<bool> _needSwitch;
+	volatile bool _enableBackFieldFusion; // Reverted to volatile bool from atomic in old logic (wait, old logic used volatile bool in step 149)
+	volatile bool _needSwitch;
 	Semaphore _switchSemaphore;
 	std::mutex _mtxForGetMesh;//暂停时，如果需要switch需要等待获取完网格
-	std::shared_ptr<std::promise<void>> _globalOptimizationPromise = nullptr;
 };

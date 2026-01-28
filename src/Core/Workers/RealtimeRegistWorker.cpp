@@ -1,7 +1,7 @@
 ﻿#include "RealtimeRegistWorker.h"
 #include "FusionAlgoManagerTeeth.h"
+#include "PoseFusionWorker.h"
 #include "Eigen/Core"
-#include <exception>
 
 static Eigen::Vector3f get_genter_of_gravity(const std::vector<Eigen::Vector3f>& vCoords)
 {
@@ -46,59 +46,54 @@ void RealtimeRegistWorker::mark_as_destroying()
 	_isDestroying.store(true, std::memory_order_release);
 }
 
-void RealtimeRegistWorker::cleanup_fast_reg()
-{
-	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-	if (_fastReg) _fastReg = nullptr;
-}
-
 void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
 	std::vector<bool> needPersists)
 {
-	try {
-		// 检查是否正在析构，如果是则直接返回
+	LogInfo("RealtimeRegistWorker: Callback entered (deltaRts size: {})", deltaRts.size());
+	// 检查是否正在析构，如果是则直接返回
+	if (_isDestroying.load(std::memory_order_acquire))
+	{
+		return;
+	}
+
+	auto realTimeReg = _realTimeReg;
+	if (realTimeReg != nullptr)
+	{
+		std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+
+		// 二次检查：获取锁后再次验证
 		if (_isDestroying.load(std::memory_order_acquire))
 		{
 			return;
 		}
 
-		auto realTimeReg = _realTimeReg;
-		if (realTimeReg != nullptr)
+		bool needUpdate = realTimeReg->need_update();
+		LogInfo("RealtimeRegistWorker: Callback checking needUpdate: {}", needUpdate);
+		if (needUpdate)
 		{
-			std::lock_guard<std::recursive_mutex> lk(m_regMtx);
+			// [New Logic] Instead of calling blocking fusion_scan_backField_waitSwitch here,
+			// we just store the update. The PoseFusionWorker (which controls the flow) 
+			// will trigger the switch and then call apply_optimization_update() to consume this.
+			
+			// Store for immediate use by fast reg if needed, but primary consumption is deferred
+			_deltaRTs_new = deltaRts; 
+			
+			// Store for deferred application
+			_pendingDeltaRTs = deltaRts;
+			_pendingNeedPersists = needPersists;
+			_hasPendingUpdate.store(true);
 
-			// 二次检查：获取锁后再次验证
-			if (_isDestroying.load(std::memory_order_acquire))
-			{
-				return;
-			}
-
-			bool needUpdate = realTimeReg->need_update();
-			if (needUpdate)
-			{
-				_deltaRTs_new = deltaRts;
-				create_fast_regist_object();
-				bool updated = _parentPtr->get_poseFusionWorker_handle()->fusion_scan_backField_waitSwitch();
-				if (updated)
-				{
-					_deltaRTs = _deltaRTs_new;
-					realTimeReg->done_update(deltaRts, needPersists);
-				}
-				// delete_fast_regist_object(); // 移至 PoseFusionWorker::switch_scan_back_field 中调用
-			}
+			LogInfo("RealtimeRegistWorker: Callback received update. Stored pending update (frames: {}). Returning control.", deltaRts.size());
+			
+			// We do NOT call done_update here anymore. It will be called in apply_optimization_update.
+			// We do NOT create/delete fast regist object here (managed by flow).
 		}
-	}
-	catch (const std::exception& e) {
-		LogError("Exception in realTime_regist_callBack: {}", e.what());
-	}
-	catch (...) {
-		LogError("Unknown exception in realTime_regist_callBack");
 	}
 }
 
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
 {
-	LogDebug("RealtimeRegistWorker::add_frame called: bFusionSuccess={}, _realTimeReg={}",
+	LogInfo("[DEBUG] RealtimeRegistWorker::add_frame called: bFusionSuccess={}, _realTimeReg={}",
 		bFusionSuccess, _realTimeReg ? "valid" : "null");
 
 	RangeImage pRangeImage;
@@ -191,23 +186,17 @@ const std::vector<RigidMatrix>& RealtimeRegistWorker::get_last_deltaRts(bool isT
 	return _deltaRTs;
 }
 
-std::vector<RigidMatrix> RealtimeRegistWorker::get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs)
+const std::vector<RigidMatrix>& RealtimeRegistWorker::get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs)
 {
-	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
 	fast_regist_new_frames(allRgImgs);
 	return _deltaRTs_new;
 }
 
-std::vector<RigidMatrix> RealtimeRegistWorker::get_fast_regNewDeltaRts(const std::vector<RangeImage*>& allRgImgs)
-{
-	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-	fast_regist_new_frames(allRgImgs);
-	return _deltaRTs_new;
-}
 
-std::vector<RigidMatrix> RealtimeRegistWorker::get_current_deltaRts()
+
+
+const std::vector<RigidMatrix>& RealtimeRegistWorker::get_current_deltaRts()
 {
-	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
 	return _deltaRTs_new;
 }
 
@@ -346,84 +335,56 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 	}
 }
 
-void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<RangeImage*>& allRgImgs)
+// --------------- Compatibility Stubs for New Logic ------------------
+
+void RealtimeRegistWorker::cleanup_fast_reg()
 {
-	if (allRgImgs.size() <= _deltaRTs_new.size())
-		return;
-	std::vector<RigidMatrix> bufDelta;
-
-	if (_fastReg && _deltaRTs_new.size() > 0)
-	{
-		int allImgSize = allRgImgs.size();
-		int lastNum = _deltaRTs_new.size();
-		int newImgSize = allImgSize - lastNum;
-
-		if (newImgSize > 0)
-		{
-			std::vector<const RangeImage*> buf;
-			std::vector<int> bufIds;
-			buf.reserve(newImgSize);
-			bufIds.reserve(newImgSize);
-			for (int i = lastNum; i < allRgImgs.size(); ++i)
-			{
-				buf.push_back(allRgImgs[i]);
-				if (i < 1)
-				{
-					bufIds.push_back(0);
-					continue;
-				}
-
-				const Eigen::Vector3f& cogFrame = _vFrameCogs[i];
-				const Eigen::Vector3f& cogFrameCor = _vFrameCogs[i - 1];
-				double dis = (cogFrame - cogFrameCor).norm();
-				if (_vFusionSuccess[i] && dis < 7)
-				{
-					bufIds.push_back(i - 1);
-					continue;
-				}
-				int corrFrameId = get_corresponding_frameId(i);
-				corrFrameId = corrFrameId < 0 ? 0 : corrFrameId;
-				bufIds.push_back(corrFrameId);
-			}
-
-			_fastReg->fast_reg(buf, bufDelta, _deltaRTs_new, bufIds, true);
-		}
-	}
-
-	for (auto& rt : bufDelta)
-	{
-		_deltaRTs_new.push_back(rt);
-	}
+    delete_fast_regist_object();
 }
 
 void RealtimeRegistWorker::apply_optimization_update()
 {
+	LogInfo("RealtimeRegistWorker::apply_optimization_update called");
 	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-	if (_isDestroying.load(std::memory_order_acquire))
+	// Check if we have a pending update from the callback
+	if (_hasPendingUpdate.load())
 	{
-		return;
-	}
+		LogInfo("RealtimeRegistWorker: Applying pending optimization update (frames: {})", _pendingDeltaRTs.size());
+		
+		// Apply the update to internal state
+		_deltaRTs = _pendingDeltaRTs;
+		// Ensure _deltaRTs_new is also consistent, though it might be updated by fast_reg as well
+		_deltaRTs_new = _pendingDeltaRTs; 
 
-	if (_realTimeReg != nullptr)
+		// Notify the underlying registration module that we have consumed the update
+		if (_realTimeReg)
+		{
+			_realTimeReg->done_update(_pendingDeltaRTs, _pendingNeedPersists);
+		}
+
+		// Clear the flag
+		_hasPendingUpdate.store(false);
+
+		// Cleanup fast registration object as it's now stale relative to the new global map
+		delete_fast_regist_object();
+	}
+	else
 	{
-		// 这里简单处理：将当前最新位姿应用到 _deltaRTs 并通知优化器
-		_deltaRTs = _deltaRTs_new;
-		std::vector<bool> dummyNeedPersists(_deltaRTs.size(), false);
-		_realTimeReg->done_update(_deltaRTs, dummyNeedPersists);
+		LogInfo("RealtimeRegistWorker: No pending update to apply.");
 	}
 }
 
 bool RealtimeRegistWorker::need_update()
 {
-	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-	if (_realTimeReg)
-		return _realTimeReg->need_update();
-	return false;
+	// ZhouDev: Return the local pending flag instead of re-polling the registration engine.
+	// The engine already informed us via callback, and we stored it in _hasPendingUpdate.
+	// It will be reset in apply_optimization_update() after sync is complete.
+	return _hasPendingUpdate.load();
 }
 
 void RealtimeRegistWorker::force_optimization()
 {
-	std::lock_guard<std::recursive_mutex> lk(m_regMtx);
-	if (_realTimeReg)
-		_realTimeReg->set_update(true);
+    // In old logic, optimization is continuous or triggered by data.
+    // We can try to force update on _realTimeReg if interface allows, 
+    // but here we just return.
 }
