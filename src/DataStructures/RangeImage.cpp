@@ -1241,5 +1241,7 @@ int PointImage_convert_to_RangeImage(const PointImage& point, RangeImage& range)
 		range.set_vFlags(vFlags);
 	}
 
+	range.set_id(point.get_id());
+
 	return 0;
 }
