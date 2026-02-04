@@ -119,7 +119,7 @@
 		"showDataDeleteIslandNumTH": 0
 	},
 	"realTimeReg": {
-		"bEnable": true,
+		"bEnable": false,
 		"isApplayRealtimeReg": true,
 		"leastUpdateThre": 80,
 		"maxUpdateThre": 500,
