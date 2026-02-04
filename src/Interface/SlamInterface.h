@@ -76,7 +76,6 @@ public:
     bool Init(const std::string& jsonConfig = "", bool print = false);
     bool Start();
     bool Pause();
-    bool Resume();  // 暂停后恢复扫描
     bool Finish(int timeout_ms = -1);
     bool Stop();
     bool GlobalOptimization();

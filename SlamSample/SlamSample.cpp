@@ -522,9 +522,9 @@ int main(int argc, char* argv[])
 				ShowMeshVTK(pauseMeshData, "Paused - will close and resume in few seconds", pauseDuration);
 				ExportPlyFile(pauseMeshData, "Paused.ply");
 
-				// 3.5.5. 调用 Resume() 重新启动 SLAM 处理
-				slam.Resume();
-				LogInfo(">>> [PauseTest] Resuming frame input...");
+				// 3.5.5. 调用 Start() (现在具备智能恢复功能) 重新启动 SLAM 处理
+				slam.Start();
+				LogInfo(">>> [PauseTest] Resumed frame input via Start()...");
 			}
 		}
 	}

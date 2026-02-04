@@ -86,6 +86,13 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
  ---------------------------------------*/
 bool SlamInterface::Start()
 {
+	// 如果已经在运行（即：处于启动或暂停状态），则执行恢复逻辑
+	if (_isRunning) {
+		LogInfo("SlamInterface---> Start called while running, resuming existing session.");
+		_fusionMgr->fusion_resume();
+		return true;
+	}
+
 	// Register callbacks with _fusionMgr before starting
 	// This allows callbacks set after Init() but before Start() to be properly registered
 	_fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
@@ -95,7 +102,9 @@ bool SlamInterface::Start()
 	_fusionMgr->fusion_start();
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
 	pSlamBuffer = _fusionMgr->get_fusion_buffer();
-	LogInfo("SlamInterface---> start.");
+	
+	_isRunning = true;
+	LogInfo("SlamInterface---> Start: New scan session initiated.");
 	return true;
 }
 
@@ -110,16 +119,6 @@ bool SlamInterface::Pause()
 	return true;
 }
 
-/*---------------------------------------
- * 暂停后恢复扫描
- ---------------------------------------*/
-bool SlamInterface::Resume()
-{
-	_fusionMgr->fusion_resume();
-
-	LogInfo("SlamInterface---> Resume.");
-	return true;
-}
 
 bool SlamInterface::Finish(int timeout_ms)
 {
