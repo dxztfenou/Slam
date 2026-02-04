@@ -110,6 +110,17 @@ bool SlamInterface::Pause()
 	return true;
 }
 
+/*---------------------------------------
+ * 暂停后恢复扫描
+ ---------------------------------------*/
+bool SlamInterface::Resume()
+{
+	_fusionMgr->fusion_resume();
+
+	LogInfo("SlamInterface---> Resume.");
+	return true;
+}
+
 bool SlamInterface::Finish(int timeout_ms)
 {
 	if (!_fusionMgr) return false;
@@ -156,7 +167,7 @@ bool SlamInterface::GlobalOptimization()
 
 /*---------------------------------------
  * 设置全局优化模式
- * @param useTeethScanOptDirectImpl: true=使用新方法, false=原方法
+ * @param useTeethScanOptDirectImpl: true=DirectImpl方法, false=标志位方法
  ---------------------------------------*/
 void SlamInterface::SetOptimizationMode(bool useTeethScanOptDirectImpl)
 {

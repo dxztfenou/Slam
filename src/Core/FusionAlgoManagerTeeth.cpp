@@ -264,6 +264,15 @@ void FusionAlgoManagerTeeth::fusion_pause()
 	update_scanMesh_i();
 }
 
+void FusionAlgoManagerTeeth::fusion_resume()
+{
+	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+
+	restart_scan_i();
+
+	LogInfo("FusionAlgoManagerTeeth: Resumed scanning.");
+}
+
 void FusionAlgoManagerTeeth::fusion_end()
 {
 	std::lock_guard<std::mutex> lockGuard(_mtxForReq);

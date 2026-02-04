@@ -2664,10 +2664,6 @@ void TeethSLAM::fusion_thread_function()
 			if (_successCallBack) {
 				_successCallBack(currFrame);
 			}
-
-			// ZhouDev: Internal Trigger REMOVED.
-			// Re-logic: Triggering sync-global-opt from INSIDE the fusion call caused self-lock.
-			// We move this check to FusionTrackWorker level (after this call returns).
 		}
 		else {
 			// [Lifecycle] Tracking failed (Failure Path)

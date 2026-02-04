@@ -35,6 +35,7 @@ public:
 
 	void fusion_start();
 	void fusion_pause();
+	void fusion_resume();  // 暂停后恢复扫描
 	void fusion_end();
 
 	void reset_scan();

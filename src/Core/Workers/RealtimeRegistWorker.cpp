@@ -71,31 +71,29 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 		LogInfo("RealtimeRegistWorker: Callback checking needUpdate: {}", needUpdate);
 		if (needUpdate)
 		{
-			// [New Logic] Instead of calling blocking fusion_scan_backField_waitSwitch here,
-			// we just store the update. The PoseFusionWorker (which controls the flow) 
-			// will trigger the switch and then call apply_optimization_update() to consume this.
+			// 不在此处调用阻塞式的fusion_scan_backField_waitSwitch，
+			// 而是仅存储更新结果。由流程主控方PoseFusionWorker负责触发切换，并调用
+			// apply_optimization_update()来消费这些数据。
 			
-			// Store for immediate use by fast reg if needed, but primary consumption is deferred
 			_deltaRTs_new = deltaRts; 
-			
-			// Store for deferred application
 			_pendingDeltaRTs = deltaRts;
 			_pendingNeedPersists = needPersists;
 			_hasPendingUpdate.store(true);
 
 			LogInfo("RealtimeRegistWorker: Callback received update. Stored pending update (frames: {}). Returning control.", deltaRts.size());
 			
-			// We do NOT call done_update here anymore. It will be called in apply_optimization_update.
-			// We do NOT create/delete fast regist object here (managed by flow).
+			// 此处不再调用 done_update，该调用已移至 apply_optimization_update()中执行。
+			// 此处不再创建或销毁快速配准对象（由流程主控方统一管理）。
 		}
 	}
 }
 
 bool RealtimeRegistWorker::add_frame(const PointImage* fusionFrame, const RigidMatrix& toGlobalRt, bool bFusionSuccess)
 {
-	LogInfo("[DEBUG] RealtimeRegistWorker::add_frame called: bFusionSuccess={}, _realTimeReg={}",
-		bFusionSuccess, _realTimeReg ? "valid" : "null");
-
+	// 仅在出错时打印日志，避免刷屏
+	if (!bFusionSuccess || !_realTimeReg) {
+		LogWarn("RealtimeRegistWorker::add_frame: bFusionSuccess={}, _realTimeReg={}", bFusionSuccess, _realTimeReg ? "valid" : "null");
+	}
 	RangeImage pRangeImage;
 	PointImage_convert_to_RangeImage(*fusionFrame, pRangeImage);
 	pRangeImage.set_rigidMatrix(toGlobalRt);
@@ -277,6 +275,11 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 		return;
 	std::vector<RigidMatrix> bufDelta;
 
+	// Initialization of FastReg object
+	if (!_fastReg) {
+		create_fast_regist_object();
+	}
+
 	if (_fastReg && _deltaRTs_new.size() > 0)
 	{
 		int allPImgSize = allRgImgs.size();
@@ -335,8 +338,6 @@ void RealtimeRegistWorker::fast_regist_new_frames(const std::vector<PointImage*>
 	}
 }
 
-// --------------- Compatibility Stubs for New Logic ------------------
-
 void RealtimeRegistWorker::cleanup_fast_reg()
 {
     delete_fast_regist_object();
@@ -380,11 +381,4 @@ bool RealtimeRegistWorker::need_update()
 	// The engine already informed us via callback, and we stored it in _hasPendingUpdate.
 	// It will be reset in apply_optimization_update() after sync is complete.
 	return _hasPendingUpdate.load();
-}
-
-void RealtimeRegistWorker::force_optimization()
-{
-    // In old logic, optimization is continuous or triggered by data.
-    // We can try to force update on _realTimeReg if interface allows, 
-    // but here we just return.
 }

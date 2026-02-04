@@ -33,15 +33,12 @@ public:
 	// 标记对象正在析构，用于阻止新的回调操作
 	void mark_as_destroying();
 
-    // --------------- Compatibility Stubs for New Logic ------------------
 	// 清理快速注册对象
 	void cleanup_fast_reg();
 	// 应用挂起的优化更新 (由 PoseFusionWorker 在切换场完成后调用)
 	void apply_optimization_update();
-	// ZhouDev1204:Expose need_update for active polling by PoseFusionWorker
+	// Expose need_update for active polling by PoseFusionWorker
 	bool need_update();
-	// 强制触发一次优化
-	void force_optimization();
     // --------------------------------------------------------------------
 
 private:
@@ -73,10 +70,10 @@ private:
 	//最新优化返回RT，包括快速注册
 	std::vector<RigidMatrix> _deltaRTs_new;   //参与优化返回的位姿，但还没有用到fusion中。fastreg和全局reg都会更新这些位姿势
 
-	// [New] Pending update storage for deferred application
+	// 暂存待应用的位姿增量矩阵集合。回调收到优化结果后先存于此待主控流程调用apply_optimization_update()时再正式应用
 	std::vector<RigidMatrix> _pendingDeltaRTs;
-	//std::vector<bool> _pendingValidFrames; // Not strictly needed if not used in done_update but kept for completeness matching callback signature
-	std::vector<bool> _pendingNeedPersists;
+	//std::vector<bool> _pendingValidFrames; // 如果 done_update 中不使用该参数，则实际上不需要存储。
+	std::vector<bool> _pendingNeedPersists;// 暂存待应用的"是否需要持久化"标记
 	std::atomic<bool> _hasPendingUpdate{ false };
 	//用于实时持续优化
 	std::vector<Eigen::Vector3f> _vFrameCogs;

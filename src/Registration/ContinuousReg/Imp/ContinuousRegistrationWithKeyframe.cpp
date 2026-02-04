@@ -1596,10 +1596,19 @@ static uint64_t microseconds_time_since_epoch()
 			addedNum = added;
 		}
 
-		if (validSize < 30)
+
+		if (validSize < 30) {
+			if (validSize % 10 == 0) {
+				LogInfo("[KEYFRAME_S] Skip keyframe selection: validSize {} < 30", validSize);
+			}
 			return;
+		}
+
 		if (validSize - m_lastSelectorSize < 10)
 			return;
+
+		LogInfo("[KEYFRAME_S] Starting keyframe selection: validSize {}, lastSelectorSize {}", validSize, m_lastSelectorSize);
+
 		m_lastSelectorSize = validSize;
 		RegistrationObject silience;
 		silience.set_silience(true);

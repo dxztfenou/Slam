@@ -33,7 +33,7 @@ public:
     //停止扫描时对pointImage进行洗单片
     bool refine_frame_data();
     //检查是否需要进行前后场切换
-    bool check_need_switch() { return _needSwitch; }
+    bool check_need_switch();
     //后场融合
     bool fusion_scan_backField_waitSwitch(bool wait = true);
     //获取实时优化的delta rt
@@ -80,7 +80,7 @@ private:
 
 	std::recursive_mutex _mtxForUpdata;//  增量网格的读写锁
 
-	volatile bool _enableBackFieldFusion; // Reverted to volatile bool from atomic in old logic (wait, old logic used volatile bool in step 149)
+	volatile bool _enableBackFieldFusion; // 为了与原始版本兼容，从原子锁改为了volatile
 	volatile bool _needSwitch;
 	Semaphore _switchSemaphore;
 	std::mutex _mtxForGetMesh;//暂停时，如果需要switch需要等待获取完网格
