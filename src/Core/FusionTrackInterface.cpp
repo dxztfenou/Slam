@@ -280,3 +280,13 @@ bool    get_volume_fusion_data(void* pFusionTrack, mastercontrol::MeshData& outD
 	}
 	return static_cast<TeethSLAM*>(pFusionTrack)->get_fusion_data(outData, isMesh, isFront);
 }
+
+void set_global_optimization_framert_call_back_teeth(void* pFusionTrack, mastercontrol::GlobalOptimizationFrameRtCallbackPtr cbFun)
+{
+	if (!pFusionTrack) {
+		std::cout << "pFusionTrack NULL" << std::endl;
+		return;
+	}
+
+	static_cast<TeethSLAM*>(pFusionTrack)->register_global_optimization_framert_callback(cbFun);
+}

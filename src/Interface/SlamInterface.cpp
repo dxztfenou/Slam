@@ -98,6 +98,8 @@ bool SlamInterface::Start()
 	_fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
 	_fusionMgr->set_tracking_status_call_back(_trackingCallback);
 	_fusionMgr->set_global_optimization_pointcloud_call_back(_globalOptimizationPointCloudCallback);
+	_fusionMgr->set_global_optimization_framert_call_back(_globalOptimizationFrameRtCallback);
+
 
 	_fusionMgr->fusion_start();
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
@@ -218,6 +220,9 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	ptImg->enable_vWeight();
 	ptImg->enable_vNormal();
 	ptImg->enable_vColor();
+
+	//对应扫描帧ID
+	ptImg->set_id(id);
 
 	std::vector<Eigen::Vector3f>& vNrvs = ptImg->get_vNrvs();
 	std::vector<float>& vWeights = ptImg->get_vWeights();
@@ -393,6 +398,11 @@ void SlamInterface::SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCal
 void SlamInterface::SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)
 {
 	_globalOptimizationPointCloudCallback = cb;
+}
+
+void SlamInterface::SetGlobalOptimizationFrameRtCallback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb)
+{
+	_globalOptimizationFrameRtCallback = cb;
 }
 
 /*---------------------------------------

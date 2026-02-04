@@ -1844,6 +1844,7 @@ void TeethSLAM::rayCast(const PointImage& currFrame, const RigidMatrix& currRt)
 //<*******光线投射为下一帧跟踪准备参考帧数据*********
 {
 	//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("Raycast");
+#if 0
 	if (!_isRangeScan && !_isLocalRange)
 	{
 		_dataForTrack._referFrame = currFrame; //<raycast 没有检测到点用当前帧的数据
@@ -1851,9 +1852,14 @@ void TeethSLAM::rayCast(const PointImage& currFrame, const RigidMatrix& currRt)
 		//_dataForTrack._referFrame.setZero();
 	}
 	else
+	{
 		_dataForTrack._referFrame.setZero();
-	_lockForChangeMesh.lock();
-	_lockForRayCast.lock();
+	}
+#endif
+	_dataForTrack._referFrame.setZero();
+
+	//_lockForChangeMesh.lock();
+	//_lockForRayCast.lock();
 	if (_isScanPlant)
 	{
 		raycast(_projectGuid, currRt, _dataForTrack._referFrame, true);
@@ -1868,8 +1874,8 @@ void TeethSLAM::rayCast(const PointImage& currFrame, const RigidMatrix& currRt)
 		_fusionAttach->raycast_teeth(_volumeFront->_pFusion->get_fusion_tree(), _projectGuid, currRt,
 			_dataForTrack._referFrame, ifGuide, _viewBox, _normalRange, _disThread, _rayCastDis, false);
 	}
-	_lockForRayCast.unlock();
-	_lockForChangeMesh.unlock();
+	//_lockForRayCast.unlock();
+	//_lockForChangeMesh.unlock();
 	_dataForTrack._referFrame.to_ori_coor();
 }
 
@@ -2252,7 +2258,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 			}
 
 			const PointImage& referFrame = _dataForTrack._referFrame;
-			PointImage currentFrameCloud = *returnDataBuild->get_PointImage_ptr();
+			PointImage* pCurrentFrameCloud = returnDataBuild->get_PointImage_ptr();
 
 			int ReLOC_threshold;
 			ReLOC_threshold = get_ReLOC_threshold(0);//[0]:mesh 块计数；[1]:leaf 点计数
@@ -2276,7 +2282,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 					isFeatureAlignSuccess = false;
 
 					isAlignProcess = false;
-					auto frameCloudCoords = currentFrameCloud.count_vaildNum();
+					auto frameCloudCoords = pCurrentFrameCloud->count_vaildNum();
 					// 					if (frameCloudCoords <= 60000)
 					//					if (frameCloudCoords <= 10000)
 					if (frameCloudCoords <= 60000)
@@ -2289,7 +2295,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 					// if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 10000))
 					if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 60000))
 					{
-						deletePointsOfOutDepth(*returnDataBuild->get_PointImage_ptr()); //特征拼接删除景深以外的数据
+						deletePointsOfOutDepth(*pCurrentFrameCloud); //特征拼接删除景深以外的数据
 						isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
 						isAlignProcess = true;
 					}
@@ -2363,7 +2369,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 			if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
 			{
 				//"Rough track"
-				_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, currentFrameCloud, _icpIniPosition, fusionData->get_frameId());
+				_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, *pCurrentFrameCloud, _icpIniPosition, fusionData->get_frameId());
 
 				/*		cout << "Frame ID: " << fusionData->get_frameId()
 							<< ", PF success\n Pos.R:\n" << _icpIniPosition.get_rotation()
@@ -2403,14 +2409,14 @@ void TeethSLAM::track_and_fusion_thread_function()
 					continue;
 				}
 #else
-				deletedFrameNum = currentFrameCloud.count_vaildNum();
+				deletedFrameNum = pCurrentFrameCloud->count_vaildNum();
 				_groudIcpResult = _icpIniPosition;
 #endif
 			}
 			else
 			{
 				// 首帧直接设置默认值
-				deletedFrameNum = currentFrameCloud.count_vaildNum();
+				deletedFrameNum = pCurrentFrameCloud->count_vaildNum();
 				_icpIniPosition.set_identity();
 				LogInfo("First frame detected, skipping rough track.");
 			}
@@ -2424,9 +2430,9 @@ void TeethSLAM::track_and_fusion_thread_function()
 			if (!isFirstFrame) // 非首帧才进行精拼接
 			{
 				if (!_isScanPlant || 0)
-					icpFineResult = fine_regist(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+					icpFineResult = fine_regist(referFrame, *pCurrentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
 				else
-					icpFineResult = fine_regist_nonRigid(referFrame, currentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+					icpFineResult = fine_regist_nonRigid(referFrame, *pCurrentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
 			}
 			else
 			{
@@ -2447,9 +2453,9 @@ void TeethSLAM::track_and_fusion_thread_function()
 				// 将计算好的全局RT赋值给returnDataFusion，供后续PoseFusionWorker使用
 				retFusionData->_currentFramRT = _volumeFront->_rtRecord.back();
 				
-				get_projectguid_thread(_rtTwoFrame, currentFrameCloud, referFrame, _projectGuid);
+				get_projectguid_thread(_rtTwoFrame, *pCurrentFrameCloud, referFrame, _projectGuid);
 
-				_framePre = currentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
+				_framePre = *pCurrentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
 				_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
 				//std::cout << "_rtTwoFrame:\n" << _rtTwoFrame.get_rotation()(0) << " " << _rtTwoFrame.get_rotation()(1) << " " << _rtTwoFrame.get_rotation()(2) << " " << _rtTwoFrame.get_translation()(0) << "\n"
 				//	<< _rtTwoFrame.get_rotation()(3) << " " << _rtTwoFrame.get_rotation()(4) << " " << _rtTwoFrame.get_rotation()(5) << " " << _rtTwoFrame.get_translation()(1) << "\n"
@@ -2485,8 +2491,8 @@ void TeethSLAM::track_and_fusion_thread_function()
 			if (0)
 			{
 				// pointCloudcb
-				std::list<Eigen::Vector3f> myCurrentPose(currentFrameCloud.get_vCoords().begin(), currentFrameCloud.get_vCoords().end());
-				std::list<Eigen::Vector3f> myCurrentNorm(currentFrameCloud.get_vNrvs().begin(), currentFrameCloud.get_vNrvs().end());
+				std::list<Eigen::Vector3f> myCurrentPose(pCurrentFrameCloud->get_vCoords().begin(), pCurrentFrameCloud->get_vCoords().end());
+				std::list<Eigen::Vector3f> myCurrentNorm(pCurrentFrameCloud->get_vNrvs().begin(), pCurrentFrameCloud->get_vNrvs().end());
 
 				auto itPose = myCurrentPose.begin();
 				auto itNorm = myCurrentNorm.begin();
@@ -3006,6 +3012,9 @@ void TeethSLAM::get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vecto
 bool TeethSLAM::global_optimization()
 {
 	// Branch based on optimization mode flag
+	std::vector<int> frameIds;
+	std::vector<Eigen::Matrix4f> frameRts;
+
 	if (_useTeethScanOptDirectImpl) {
 		// === TeethScanOptDirectImpl Path ===
 		LogInfo("Using TeethScanOptDirectImpl for global optimization");
@@ -3130,6 +3139,8 @@ bool TeethSLAM::global_optimization()
 
 					ptsImgs.push_back((PointImage*)r); // 使用 C 风格强转解决同基类指针转换
 					rts.push_back(r->get_rigidMatrix());
+					frameIds.push_back(r->get_id());
+					frameRts.push_back(r->get_rigidMatrix().matrixf());
 				}
 
 				if (anyCorrupted) {
@@ -3156,6 +3167,7 @@ bool TeethSLAM::global_optimization()
 					auto& vNormal = std::get<2>(optimizedData);
 					LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
 					// 修正：取消解引用，直接调用 (尝试 C2064 报错修复)
+					if (_globalOptimizationFrameRtCallback) _globalOptimizationFrameRtCallback(frameIds, frameRts);
 					_globalOptimizationPointCloudCallback(vCoord, vNormal);
 				}
 			} else {
@@ -3266,6 +3278,11 @@ bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, b
 		}
 	}
 	return true;
+}
+
+void TeethSLAM::register_global_optimization_framert_callback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb)
+{
+	_globalOptimizationFrameRtCallback = cb;
 }
 
 

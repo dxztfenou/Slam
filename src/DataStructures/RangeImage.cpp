@@ -1085,6 +1085,8 @@ int RangeImage_convert_to_PointImage(const RangeImage& range, PointImage& point)
 	point.set_sampleY(range.point_sample_Y());
 	point.set_leftupcoor(Eigen::Vector2f(-0.5f, -0.5f));
 
+	point.set_id(range.get_id());
+
 	point.ini(range.get_width(), range.get_height());
 
 	std::vector<Eigen::Vector3f> vCoords;

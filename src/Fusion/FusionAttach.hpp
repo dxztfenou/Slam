@@ -58,6 +58,10 @@ public:
         const RigidMatrix& viewPoint, PointImage& resultFrame, const bool ifGuild,
         const Eigen::Vector2f& viewBox, const int pN, const float guildDis, bool isStaticLineScan);
 
+    void raycast_exactPoint_teeth_foreach(const int pN, const Octree<LeafData>& octreeObject, const PointImage& guildFrame,
+        const RigidMatrix& viewPoint, const bool ifGuild,
+        const Eigen::Vector2f& viewBox, const float guildDis, bool isStaticLineScan, int volumeLimit, float timestep, const Eigen::Vector3f rayStart, PointImage& resultFrame);
+
     //void raycast_exactCloud_tbb(const Octree<LeafData>& octreeObject, const Cloud& guildCloud,
     //    const RigidMatrix& viewPoint, Cloud& resultCloud, const float guildDis, const int pN);
 
@@ -184,6 +188,7 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
     bool isTbb = 1;
     if (isTbb)
     {
+#if 0
         tbb::task_arena threadLimit(_codeNumSet);
         threadLimit.execute([&]
             {
@@ -193,6 +198,21 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
                             ifGuide, viewBox, pN, guildDis, isStaticLineScan);
                     }, tbb::auto_partitioner());
             });
+#endif
+        {
+            int volumeLimit = (1 << octreeObject.get_tree_depth()) - 2;
+            float timeStep = octreeObject.get_pointDis() * 0.5;
+            Eigen::Vector3f rayStart = viewPoint.get_translation().cast<float>();
+
+            tbb::global_control gc(tbb::global_control::max_allowed_parallelism, _codeNumSet);
+            std::vector<int> indices(guildFrameNum);
+            std::iota(indices.begin(), indices.end(), 0);
+            std::for_each(std::execution::par_unseq, indices.begin(), indices.end(),
+            [&](int pN) {
+                this->raycast_exactPoint_teeth_foreach(pN, octreeObject, guideFrame, rtLocal,
+                        ifGuide, viewBox, guildDis, isStaticLineScan, volumeLimit, timeStep, rayStart, resultFrame);
+            });
+        }
         resultFrame.set_rt(viewPoint);
     }
     else
@@ -564,6 +584,157 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_tbb(const Octree<LeafData>
             return;
         }
     }
+}
+
+template<class LeafData>
+void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, const Octree<LeafData>& octreeObject, const PointImage& guildFrame,
+    const RigidMatrix& viewPoint, const bool ifGuild, const Eigen::Vector2f& viewBox,
+    const float guildDis, bool isStaticLineScan, int volumeLimit, float timestep, const Eigen::Vector3f rayStart, PointImage& resultFrame)
+{
+    Eigen::Vector3f rayDirect = resultFrame.get_ray_direct(pN);
+    float ray = rayDirect.norm();
+    rayDirect.normalize();
+    const Eigen::Vector3f& rayDirectGlobal = viewPoint.transform_normal(rayDirect);
+
+    float timeBegin(0), timeEnd(0);
+
+    if (ifGuild)
+    {
+        const Eigen::Vector3f& pointTemp = guildFrame.get_vCoord(pN);
+        if (pointTemp(2) < 1e-5 || std::isnan(pointTemp(2)))
+        {
+            return;
+        }
+        else
+        {
+            float Dis = pointTemp.norm();
+            timeBegin = Dis - guildDis * timestep;
+            timeEnd = Dis + guildDis * timestep;
+        }
+    }
+    else
+    {
+        timeBegin = viewBox(0) * ray;
+        timeEnd = viewBox(1) * ray;
+        get_raycast_box(timeBegin, timeEnd, rayStart, rayDirect, octreeObject);
+        if (timeBegin > timeEnd)
+        {
+            return;
+        }
+    }
+
+    Eigen::Vector3i beginVolume;
+    octreeObject.global_to_local(rayStart + timeBegin * rayDirectGlobal, beginVolume);
+
+    if (beginVolume(0) <= 0 || beginVolume(0) >= volumeLimit ||
+        beginVolume(1) <= 0 || beginVolume(1) >= volumeLimit ||
+        beginVolume(2) <= 0 || beginVolume(2) >= volumeLimit)
+    {
+        return;
+    }
+
+    float tsdf = get_tsdf_value(octreeObject, beginVolume);
+    float tsdfPre(0), weight(0);
+
+    for (; timeBegin <= timeEnd; timeBegin += timestep)
+    {
+        tsdfPre = tsdf;
+        octreeObject.global_to_local(rayStart + (timeBegin + timestep) * rayDirectGlobal, beginVolume);
+        if (beginVolume(0) <= 0 || beginVolume(0) >= volumeLimit ||
+            beginVolume(1) <= 0 || beginVolume(1) >= volumeLimit ||
+            beginVolume(2) <= 0 || beginVolume(2) >= volumeLimit)
+        {
+            return;
+        }
+
+        tsdf = get_tsdf_value(octreeObject, beginVolume);
+
+        if (tsdfPre * tsdf < 0.f)
+            break;
+    }
+
+    // 没找到满足条件的点
+    if (timeBegin > timeEnd)
+        return;
+
+    bool bFound(false);
+    bool isLock(false);
+    Eigen::Vector3f temp;
+
+    float weightFar(0), weightNear(0);
+    float tsdfFar = interpolate_trilineary_teeth(octreeObject, rayStart + (timeBegin + timestep) * rayDirectGlobal, volumeLimit, weightFar, isLock);
+    float tsdfNear = interpolate_trilineary_teeth(octreeObject, rayStart + timeBegin * rayDirectGlobal, volumeLimit, weightNear, isLock);
+
+    if (!bFound && !isnan(tsdfNear) && !isnan(tsdfFar) && tsdfNear * tsdfFar < 0.f)
+    {
+        float iter = tsdfNear / (tsdfNear - tsdfFar);
+        float iterValue = timeBegin + iter * timestep;
+        const Eigen::Vector3f& temp = rayStart + rayDirectGlobal * iterValue;
+        if (!std::isnan(temp(0)))
+        {
+            bFound = true;
+            GET_WEIGHT(tsdfNear, weightNear, tsdfFar, weightFar);
+        }
+    }
+
+    if (!bFound && !isnan(tsdfFar) && tsdfFar * tsdfPre > 0.f)
+    {
+        float weightFarFar(0);
+        float tsdfFarFar = interpolate_trilineary_teeth(octreeObject, rayStart + (timeBegin + timestep * 2) * rayDirectGlobal, volumeLimit, weightFarFar, isLock);
+
+        if (!std::isnan(tsdfFarFar) && tsdfFar * tsdfFarFar < 0.f)
+        {
+            float iter = tsdfFar / (tsdfFar - tsdfFarFar);
+            float iterValue = timeBegin + timestep + iter * timestep;
+            temp = rayStart + rayDirectGlobal * iterValue;
+
+            if (!std::isnan(temp(0)))
+            {
+                bFound = true;
+                GET_WEIGHT(tsdfFar, weightFar, tsdfFarFar, weightFarFar);
+            }
+        }
+    }
+
+    if (!bFound && !isnan(tsdfNear) && tsdfPre * tsdfNear < 0.f)
+    {
+        float weightNearNear(0);
+        float tsdfNearNear = interpolate_trilineary_teeth(octreeObject, rayStart + (timeBegin - timestep) * rayDirectGlobal, volumeLimit, weightNearNear, isLock);
+
+        if (!std::isnan(tsdfNearNear) && tsdfNear * tsdfNearNear < 0.f)
+        {
+            float iter = tsdfNearNear / (tsdfNearNear - tsdfNear);
+            float iterValue = timeBegin - timestep + iter * timestep;
+            temp = rayStart + rayDirectGlobal * iterValue;
+
+            if (!std::isnan(temp(0)))
+            {
+                bFound = true;
+                GET_WEIGHT(tsdfNear, weightNear, tsdfNearNear, weightNearNear);
+            }
+        }
+    }
+
+    if (bFound)
+    {
+        resultFrame.set_vCoord(pN, temp);
+        if (!isStaticLineScan)
+        {
+            resultFrame.set_vWeight(pN, weight);
+        }
+        else
+        {
+            resultFrame.get_vFlag(pN).Selected = isLock;
+            resultFrame.set_vWeight(pN, isLock ? 200 : 1);
+        }
+    }
+    else
+    {
+        //resultFrame.get_vCoord(pN).setZero();
+        resultFrame.set_vWeight(pN, 0);
+    }
+
+    return;
 }
 
 #if 0

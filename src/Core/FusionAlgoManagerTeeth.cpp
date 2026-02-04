@@ -619,3 +619,11 @@ void FusionAlgoManagerTeeth::configure_teeth_scan_opt_direct_impl(int simpleRate
 			simpleRate, maxDistance, centerDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
 	}
 }
+
+void FusionAlgoManagerTeeth::set_global_optimization_framert_call_back(mastercontrol::GlobalOptimizationFrameRtCallbackPtr globalOptimizationFrameRtCallBack)
+{
+	if (_pFusionTrack)
+	{
+		set_global_optimization_framert_call_back_teeth(_pFusionTrack, globalOptimizationFrameRtCallBack);
+	}
+}

@@ -58,6 +58,9 @@ namespace mastercontrol
     //0 depth 1 normal 2 color
     using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>,int>;
     using   GlobalOptimizationPointCloudCallbackPtr = std::function<void(std::vector<Eigen::Vector3f>& vertices, std::vector<Eigen::Vector3f>& normals)>;
+
+    using   GlobalOptimizationFrameRtCallbackPtr = std::function<void(std::vector<int>& frameIds, std::vector<Eigen::Matrix4f>& frameRts)>;
+
 }
 
 /**********************************************************************
@@ -103,6 +106,7 @@ public:
     void SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb);
     void SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb);
     void SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
+    void SetGlobalOptimizationFrameRtCallback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb);
 
     //主动读取前台场或者后台场SLAM数据
     bool GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
@@ -121,6 +125,7 @@ private:
     mastercontrol::TrackingStatusCallBack _trackingCallback = nullptr;
     mastercontrol::MCChunkColorMeshCallBack _chunkColorMeshCallback = nullptr;
     mastercontrol::GlobalOptimizationPointCloudCallbackPtr _globalOptimizationPointCloudCallback = nullptr;
+    mastercontrol::GlobalOptimizationFrameRtCallbackPtr _globalOptimizationFrameRtCallback = nullptr;
 
     // ===== 内部状态 =====
     bool _isRunning = false;
