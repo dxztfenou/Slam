@@ -40,15 +40,20 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 	FusionParameter fusionPar;    fusionPar.set_default_parameter();
 	TrackParameter trackPar;      trackPar.set_default_parameter();
 	CommonParameter commonPar;    commonPar.set_default_parameter();
+	RealtimeRegistPar regPar;
+	DeleteIslandPar deletePar = { 0, 0, 0, false }; 
 
-	// 2) 如果提供了JSON配置，从JSON字符串加载参数并覆盖默认值
+	// 2) 如果提供了JSON配置，从JSON字符串加载参数并覆盖默认值 (一次性加载所有参数)
 	if (!jsonConfig.empty()) {
 		std::string err;
-		if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, &err)) {
+		if (!LoadAlgParamsFromString(jsonConfig, fusionPar, trackPar, commonPar, regPar, deletePar, &err)) {
 			// 继续使用默认参数
-			LogError("SlamInterface Init: Failed to load params from JSON: ");
+			LogError("SlamInterface Init: Failed to load params from JSON: " + err);
 		}
 	}
+
+	// 3)组装 FusionParIScan
+	FusionParIScan allPar(fusionPar, trackPar, commonPar, regPar, deletePar);
 
 	if (print) {
 		// 打印当前配置参数到控制台
@@ -60,12 +65,6 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 
 	// 保存 CommonParameter 供 InputFrameMat 使用
 	_commonParam = new CommonParameter(commonPar);
-
-	// 3)组装 FusionParIScan，并设置实时/删孤岛参数
-	ContinuousRegistration::Option opt = ContinuousRegistration::Option::defaul();
-	FusionParIScan allPar(fusionPar, trackPar, commonPar);
-	allPar.set_realTimeRegPar(true, opt, true);
-	allPar.set_deleteIsLandPara(0, 0, 0);
 
 	// 4) 初始化算法
 	if (!_fusionMgr->ini(&allPar)) {
@@ -87,6 +86,13 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
  ---------------------------------------*/
 bool SlamInterface::Start()
 {
+	// 如果已经在运行（即：处于启动或暂停状态），则执行恢复逻辑
+	if (_isRunning) {
+		LogInfo("SlamInterface---> Start called while running, resuming existing session.");
+		_fusionMgr->fusion_resume();
+		return true;
+	}
+
 	// Register callbacks with _fusionMgr before starting
 	// This allows callbacks set after Init() but before Start() to be properly registered
 	_fusionMgr->set_chunk_mesh_call_back(_chunkColorMeshCallback);
@@ -98,7 +104,9 @@ bool SlamInterface::Start()
 	_fusionMgr->fusion_start();
 	// 获取融合缓冲区指针// 需要在 fusion_start 之后获取，因为 fusion_buffer 在 ini 过程中创建
 	pSlamBuffer = _fusionMgr->get_fusion_buffer();
-	LogInfo("SlamInterface---> start.");
+	
+	_isRunning = true;
+	LogInfo("SlamInterface---> Start: New scan session initiated.");
 	return true;
 }
 
@@ -112,6 +120,7 @@ bool SlamInterface::Pause()
 	LogInfo("SlamInterface---> Pause.");
 	return true;
 }
+
 
 bool SlamInterface::Finish(int timeout_ms)
 {
@@ -159,7 +168,7 @@ bool SlamInterface::GlobalOptimization()
 
 /*---------------------------------------
  * 设置全局优化模式
- * @param useTeethScanOptDirectImpl: true=使用新方法, false=原方法
+ * @param useTeethScanOptDirectImpl: true=DirectImpl方法, false=标志位方法
  ---------------------------------------*/
 void SlamInterface::SetOptimizationMode(bool useTeethScanOptDirectImpl)
 {
@@ -195,7 +204,7 @@ void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {
 /*---------------------------------------
  * 添加帧（帧ID：外部调用者赋值）
  ---------------------------------------*/
-bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id)
+bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, cv::Mat& imgMask, int id)
 {
 	PointImage* ptImg = new PointImage();
 
@@ -224,6 +233,10 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	const cv::Vec3f* pDepth = imgDepth.ptr<cv::Vec3f>(0);
 	const cv::Vec3f* pNorm = imgNorm.ptr<cv::Vec3f>(0);
 	const cv::Vec3b* pColor = imgColor.ptr<cv::Vec3b>(0);
+	
+	// Check if mask is valid and compatible
+	bool hasMask = !imgMask.empty() && imgMask.rows == rows && imgMask.cols == cols && imgMask.type() == CV_8UC1;
+	const uchar* pMask = hasMask ? imgMask.ptr<uchar>(0) : nullptr;
 
 	for (int v = 0; v < rows; ++v)
 	{
@@ -244,6 +257,15 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 
 			Eigen::Vector3f color(pColor[m][2] / 255.0f, pColor[m][1] / 255.0f, pColor[m][0] / 255.0f);
 			ptImg->set_vColor(m, color);
+
+			// AI Flag Setting from Mask
+			if (hasMask) {
+				uchar maskVal = pMask[m];
+				if (maskVal > 0) {
+					// Assuming maskVal maps directly to AI Flag (1=Teeth, 2=Gum)
+					ptImg->get_vFlag(m).set_ai_flag(maskVal);
+				}
+			}
 		}
 	}
 
@@ -251,7 +273,7 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	pWCloud->enable_vWeight();
 	pWCloud->set_vWeights(ptImg->get_vWeights());
 
-	ptImg->delete_island(3, 0.3, 2000);
+	ptImg->delete_island(_commonParam->frameIslandRange, _commonParam->frameIslandDist, _commonParam->frameIslandThre);
 
 	ReturnDataRebuildTeeth* pRebuildRetData = new ReturnDataRebuildTeeth();
 	pRebuildRetData->set_picture_id(id);
@@ -266,8 +288,14 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	pScanData->set_fusion_data(pFusionData);
 	pScanData->set_fusion_return_data(new ReturnDataFusionTeeth());
 
-	if (pSlamBuffer)
+	if (pSlamBuffer) {
+		// [Branch_1229:帧计数逻辑修改] 在放入缓冲区之前，增加待处理帧计数器
+		FusionTrackWorker* worker = _fusionMgr->get_fusionTrackWorker_handle();
+		if (worker) {
+			worker->increment_pending_frames();
+		}
 		pSlamBuffer->put(pScanData);
+	}
 
 	// 旧版兼容回调
 	if (_cloudCallback)
@@ -278,6 +306,15 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 	}
 
 	return true;
+}
+
+/*---------------------------------------
+ * 添加帧（兼容接口，无AI_Flag mask）
+ ---------------------------------------*/
+bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id)
+{
+	cv::Mat imgMask; // Empty mask
+	return InputFrameMat(imgDepth, imgColor, imgNorm, imgMask, id);
 }
 
 /*---------------------------------------

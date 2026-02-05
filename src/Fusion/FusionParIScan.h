@@ -16,7 +16,7 @@ class FusionParIScan
 {
 public:
     FusionParIScan();
-    FusionParIScan(FusionParameter& fusionParam, TrackParameter& trackParam, CommonParameter& commonParam);
+    FusionParIScan(FusionParameter& fusionParam, TrackParameter& trackParam, CommonParameter& commonParam, RealtimeRegistPar& realTimeRegPar, DeleteIslandPar& deleteIslandPar);
 
     ~FusionParIScan();
 

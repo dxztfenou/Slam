@@ -423,7 +423,7 @@ static uint64_t microseconds_time_since_epoch()
 		unlock();
 		if (!is_alive())
 			return RetVal_FATAL_ERROR;
-		LogInfo("RegContinousWithKeyFrame::add_frame: correspondingId={}, m_idx={}, imgs.size()={}", correspondingId, m_idx, imgs.size());
+		// LogInfo("RegContinousWithKeyFrame::add_frame: correspondingId={}, m_idx={}, imgs.size()={}", correspondingId, m_idx, imgs.size());
 		return RetVal_OK;
 	}
 
@@ -565,7 +565,7 @@ static uint64_t microseconds_time_since_epoch()
 	{
 		if (!b)
 			return;
-		LogInfo("RegContinousWithKeyFrame::set_update called (needs global opt)");
+		// LogInfo("RegContinousWithKeyFrame::set_update called (needs global opt)");
 		update_mtx.lock();
 		m_needUpdate = true;
 		update_mtx.unlock();
@@ -1062,7 +1062,7 @@ static uint64_t microseconds_time_since_epoch()
 		else
 			fast_aligin_f(local, rts, last, del, nullptr, isIntraoral);
 
-		LogInfo("t1: %fms, t2: %fms, t3: %fms", t1 / 1000.0, t2 / 1000.0, t3 / 1000.0);
+		// LogInfo("t1: %fms, t2: %fms, t3: %fms", t1 / 1000.0, t2 / 1000.0, t3 / 1000.0);
 
 		deltaRTs = rts;
 
@@ -1171,9 +1171,9 @@ static uint64_t microseconds_time_since_epoch()
 		{   
 			// 全局配准
 			auto startReg = microseconds_time_since_epoch();
-			LogInfo("RegContinousWithKeyframeWorker::deal_next calling registration()...");
+			LogDebug("RegContinousWithKeyframeWorker::deal_next calling registration()...");
 			registration(rts, lastRT, del, m_buf, m_extInfo, m_adjDis, b1, keyFrameFlagLocal, &m_corrPointCallBack, m_opt.isIntraoral, m_opt.updateDis, m_fixFrames, m_fixFramesEx, m_opt.reduceShift, m_opt.useGInfo, m_ginfo);
-			LogInfo("RegContinousWithKeyframeWorker::deal_next registration() finished, needUpdate(b1)={}", (int)b1);
+			LogDebug("RegContinousWithKeyframeWorker::deal_next registration() finished, needUpdate(b1)={}", (int)b1);
 			str += "needUpdate: " + to_string(b1) + "\n";
 
 			// 更新普通帧的变换矩阵（基于关键帧）
@@ -1198,7 +1198,7 @@ static uint64_t microseconds_time_since_epoch()
 
 		//m_bFastAlign = false;
 		// 再次拉取数据，对新增帧执行快速对齐。
-		LogInfo("fastAligning");
+		// LogInfo("fastAligning");
 		if (pull_data(keyFrameFlagLocal))
 		{
 			//修正关键帧被删除带来的删除链
@@ -1318,7 +1318,7 @@ static uint64_t microseconds_time_since_epoch()
 		std::swap(m_isDel, del);
 		m_keyFrameFlag = keyFrameFlagLocal;
 		m_deltaRTsMtx.unlock();
-		cout << "deal: fastAlign finish";
+		cout << "deal: fastAlign finish\n";
 		if (m_requestStop)
 			return;
 		if (m_deltaRTs.size() > 0)
@@ -1327,7 +1327,7 @@ static uint64_t microseconds_time_since_epoch()
 			{
 				//cout << "fatal Error!";
 			}
-			cout << "deal: notify...";
+			cout << "deal: notify...\n";
 			if (setUpdate)
 				setUpdate(needUpdate);
 			//the call back time
@@ -1344,7 +1344,7 @@ static uint64_t microseconds_time_since_epoch()
 								for (auto& s : t)
 									if (!infos.frameInfo[s].isKey)
 									{
-										LogInfo("1111111111111");
+										// LogInfo("1111111111111");
 									}
 							std::vector<int> keyToG(infos.frameInfo.size(), -1);
 							for (auto& t : infos.keyFrameGroup)
@@ -1356,7 +1356,7 @@ static uint64_t microseconds_time_since_epoch()
 								{
 									if (keyToG[a] != keyToG[t[0]])
 									{
-										LogInfo("22222222222222");
+										// LogInfo("22222222222222");
 									}
 								}
 							}
@@ -1366,7 +1366,7 @@ static uint64_t microseconds_time_since_epoch()
 									continue;
 								if (keyToG[i] >= 0)
 									continue;
-								LogInfo("333333333333333");
+								// LogInfo("333333333333333");
 							}
 							m_test = infos.keyFrameGroup;
 							return;
@@ -1457,7 +1457,7 @@ static uint64_t microseconds_time_since_epoch()
 				}
 				m_cbCahe.cal_sum();
 				m_bInCallBack = true;
-				LogInfo("RegContinousWithKeyframeWorker::deal_next invoking callback (completion signal)");
+				// LogInfo("RegContinousWithKeyframeWorker::deal_next invoking callback (completion signal)");
 				m_callBack(m_cbCahe);
 				m_bInCallBack = false;
 				//TODO do with flag
@@ -1495,8 +1495,8 @@ static uint64_t microseconds_time_since_epoch()
 				}
 			}
 			auto t = q.microsecond() / 1000.0;
-			std::string str = "update cose: " + to_string(t) + "ms";
-			cout<< "deal: notify done " + str;
+			std::string str = "update cost: " + to_string(t) + "ms";
+			cout<< "deal: notify done  " + str + "\n";
 			if (needUpdate)
 			{
 				dumpPointer->start_flag("comment");
@@ -1596,10 +1596,19 @@ static uint64_t microseconds_time_since_epoch()
 			addedNum = added;
 		}
 
-		if (validSize < 300)
+
+		if (validSize < 30) {
+			if (validSize % 10 == 0) {
+				LogInfo("[KEYFRAME_S] Skip keyframe selection: validSize {} < 30", validSize);
+			}
 			return;
-		if (validSize - m_lastSelectorSize < 100)
+		}
+
+		if (validSize - m_lastSelectorSize < 10)
 			return;
+
+		LogInfo("[KEYFRAME_S] Starting keyframe selection: validSize {}, lastSelectorSize {}", validSize, m_lastSelectorSize);
+
 		m_lastSelectorSize = validSize;
 		RegistrationObject silience;
 		silience.set_silience(true);
@@ -1849,7 +1858,7 @@ static uint64_t microseconds_time_since_epoch()
 		bool useGInfo,
 		std::vector<std::vector<int>>& ginfos)
 	{
-		LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, _rts.size()={}", m_fixFrames.size(), _rts.size());
+		// LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, _rts.size()={}", m_fixFrames.size(), _rts.size());
 		{
 			pCPCB->set_dis_thre(updateDisThre);
 		}
@@ -1872,7 +1881,7 @@ static uint64_t microseconds_time_since_epoch()
 				++validSize;
 		if (validSize < 50)
 		{
-			LogInfo("registration(): validSize={} < 50, returning early (no optimization)", validSize);
+			// LogInfo("registration(): validSize={} < 50, returning early (no optimization)", validSize);
 			_rts.assign(m_buf.size(), RigidMatrix());
 			_isDel.assign(m_buf.size(), false);
 			return;
@@ -1957,7 +1966,7 @@ static uint64_t microseconds_time_since_epoch()
 		}
 
 		auto fastAlignTime = q.microsecond(true);
-		LogInfo("registration() STAGE1: fast_align done, took {:.1f} ms", fastAlignTime / 1000.0);
+		// LogInfo("registration() STAGE1: fast_align done, took {:.1f} ms", fastAlignTime / 1000.0);
 		while (_isDel.size() < m_buf.size())
 		{
 			_isDel.push_back(false);
@@ -1997,14 +2006,14 @@ static uint64_t microseconds_time_since_epoch()
 					datas.push_back(nullptr);
 					continue;
 				}
-			if (t.data.get())
+		if (t.data.get())
+		{
+			if (t.data->get_vCoords().size() < 20)
 			{
-				if (t.data->get_vCoords().size() < 20)
-				{
-					datas.push_back(nullptr);
-					continue;
-				}
+				datas.push_back(nullptr);
+				continue;
 			}
+		}
 			datas.push_back(t.data.get());
 			++num;
 		}
@@ -2028,7 +2037,7 @@ static uint64_t microseconds_time_since_epoch()
 		//if(reduceShift)
 		//	finder->use_point_dis(true); //点距离虽然稳定，但是非常难收敛（优化不动）！
 		auto finderTime = q.microsecond(true);
-		LogInfo("registration() STAGE2: finder init done, took {:.1f} ms", finderTime / 1000.0);
+		// LogInfo("registration() STAGE2: finder init done, took {:.1f} ms", finderTime / 1000.0);
 		
 		ExpandGrouper::Option optG;
 		optG.noDeltaRT = false;
@@ -2068,7 +2077,7 @@ static uint64_t microseconds_time_since_epoch()
 			useGInfo ? &tmpGinfos : nullptr, false);  // useRefWithId = false
 		finder->update_percentage(90.0);
 		auto grouperTime = q.microsecond(true);
-		LogInfo("registration() STAGE3: grouper done, groups={}, took {:.1f} ms", grouper->group_info().size(), grouperTime / 1000.0);
+		// LogInfo("registration() STAGE3: grouper done, groups={}, took {:.1f} ms", grouper->group_info().size(), grouperTime / 1000.0);
 		if(useGInfo){
 			auto& info = grouper->group_info();
 			auto startid = 0;
@@ -2082,7 +2091,7 @@ static uint64_t microseconds_time_since_epoch()
 				{
 					total += 1.0;
 				}
-			LogInfo("%f, %i, %i\n", total / ginfos.size(), ginfos.size(), finder->frame_size());
+			// LogInfo("%f, %i, %i\n", total / ginfos.size(), ginfos.size(), finder->frame_size());
 		}
 
 		//update rt
@@ -2096,7 +2105,7 @@ static uint64_t microseconds_time_since_epoch()
 		finder->update_search_radius(3.0);
 		IRunningPairs* pairs = new DynamicAppendPairs(finder, grouper, optPairs, &topObj);
 		auto pairsTime = q.microsecond(true);
-		LogInfo("registration() STAGE4: pairs done, pairs_size={}, took {:.1f} ms", pairs->pairs_size(), pairsTime / 1000.0);
+		// LogInfo("registration() STAGE4: pairs done, pairs_size={}, took {:.1f} ms", pairs->pairs_size(), pairsTime / 1000.0);
 
 		// gourp cut
 		IGroupCut* groupCut = nullptr;
@@ -2107,7 +2116,9 @@ static uint64_t microseconds_time_since_epoch()
 			groupCut = p;
 			groupCut->update(grouper, pairs);
 			if (pairs->pairs_size() >= 8000)
-				LogInfo(" CuttingNeighbors\n");
+			{
+				// LogInfo(" CuttingNeighbors\n");
+			}
 			else
 				groupCut = new NullGroupCut(&topObj);
 			bool graphTest = true;
@@ -2127,7 +2138,7 @@ static uint64_t microseconds_time_since_epoch()
 			return;
 		}
 		auto cutTime = q.microsecond(true);
-		LogInfo("registration() STAGE5: groupCut done, took {:.1f} ms", cutTime / 1000.0);
+		// LogInfo("registration() STAGE5: groupCut done, took {:.1f} ms", cutTime / 1000.0);
 
 		// solver
 		IMatSolver* solver = new SparseSolver(&topObj);
@@ -2181,15 +2192,81 @@ static uint64_t microseconds_time_since_epoch()
 		});
 		auto t1 = q.microsecond();
 		q.reset();
-		LogInfo("registration() STAGE6: Starting RegistrationHelper::exec (main solver)...");
+
+#ifdef _DEBUG_OUPPUT_RT
+		// Dump RTs before optimization (world coordinate poses)
+		{
+			std::ofstream ofs("D:/code/slam_frame/build/rts_before_opt.txt");
+			if (ofs.is_open())
+			{
+				for (size_t i = 0; i < rts.size(); ++i)
+				{
+					RigidMatrix worldPose;
+					if (i < datas.size() && datas[i])
+						worldPose = rts[i] * datas[i]->get_rigidMatrix();
+					else
+						worldPose = rts[i];
+					ofs << "Frame " << i << ":\n"
+						<< worldPose.get_rotation() << "\n"
+						<< worldPose.get_translation().transpose() << "\n";
+				}
+				ofs.close();
+				std::cerr << ">>> [PROVE] Dumped rts_before_opt.txt (world poses)" << std::endl;
+			}
+		}
+#endif
+
+		// LogInfo("registration() STAGE6: Starting RegistrationHelper::exec (main solver)...");
 		std::vector<std::vector<int>> regions;
 		//finder->use_radius_filter(false);
 		auto ret = RegistrationHelper::exec(matGen, grouper, finder, pairs, groupCut, solver, con,
 			RegistrationHelper::ExecOption(3.0, 3.0, &callBack, &topObj, &regions, nullptr, 
 				reduceShift),
 			&err);
+
+		// Update local 'rts' from finder's internal optimized state
+		if (finder) {
+			for (size_t i = 0; i < rts.size(); ++i) {
+				rts[i] = finder->get_delta_rt((int)i);
+			}
+		}
+
+		// Sync back to caller's '_rts'
+		if (_rts.size() + m_fixFrames.size() == rts.size()) {
+			for (size_t i = 0; i < _rts.size(); ++i) {
+				_rts[i] = rts[i + m_fixFrames.size()];
+			}
+		}
+		else {
+			std::cerr << ">>> [ERROR] Size mismatch during RT sync: _rts=" << _rts.size()
+				<< ", m_fix=" << m_fixFrames.size() << ", rts=" << rts.size() << std::endl;
+		}
+
+#ifdef _DEBUG_OUPPUT_RT
+		// [DEBUG] Dump RTs after optimization (world coordinate poses)
+		{
+			std::ofstream ofs("D:/code/slam_frame/build/rts_after_opt.txt");
+			if (ofs.is_open())
+			{
+				for (size_t i = 0; i < rts.size(); ++i)
+				{
+					RigidMatrix worldPose;
+					if (i < datas.size() && datas[i])
+						worldPose = rts[i] * datas[i]->get_rigidMatrix();
+					else
+						worldPose = rts[i];
+					ofs << "Frame " << i << ":\n"
+						<< worldPose.get_rotation() << "\n"
+						<< worldPose.get_translation().transpose() << "\n";
+				}
+				ofs.close();
+				std::cerr << ">>> [PROVE] Dumped rts_after_opt.txt (world poses)" << std::endl;
+			}
+		}
+#endif
+
 		auto execTime = q.microsecond(true);
-			LogInfo("registration() STAGE6: exec done, ret={}, execTime={:.1f} ms", (int)ret, execTime / 1000.0);
+			// LogInfo("registration() STAGE6: exec done, ret={}, execTime={:.1f} ms", (int)ret, execTime / 1000.0);
 		if (ret == 0)
 		{
 			CorrPointCallBack* p = dynamic_cast<CorrPointCallBack*>(pCPCB);
@@ -2404,7 +2481,7 @@ static uint64_t microseconds_time_since_epoch()
 		}		
 		auto secondRoundTime = q.microsecond(true);
 
-		if(true)
+		if(false)
 			LogInfo(" fastAlignTime cost: %f \n finderTime cost: %f \n\
  grouperTime cost: %f \n pairsTime cost: %f \n\
  cutTime cost: %f \n execTime cost: %f \n\
@@ -2417,7 +2494,7 @@ static uint64_t microseconds_time_since_epoch()
 		auto deleted = grouper->deleted_frames();
 		for (auto& t : deleted)
 			isDel[t] = true;
-		rts = (rtTmp);
+		// rts = (rtTmp);  // REMOVED: rts 已在 exec 后同步，无需恢复初始值
 		for (int i = m_fixFrames.size(); i < rts.size(); ++i)
 		{
 			_rts[i - m_fixFrames.size()] = rts[i];

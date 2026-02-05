@@ -704,6 +704,7 @@ const mastercontrol::AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std:
 RetVal TeethSLAM::switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt,
 	const std::vector<unsigned char*>* colorImageSet, const int codeNum)
 {
+	LogInfo("TeethSLAM::switch_volume_only_fusion_frames: ENTER. frames={}, rt={}", pointImageSet.size(), rt.size());
 	size_t pointImageSize = pointImageSet.size();
 	RetVal ret = fusion_frames_in_behind_volume(pointImageSet, rt, colorImageSet, codeNum);
 	if (ret != RetVal_OK)
@@ -756,7 +757,10 @@ RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>&
 
 	///<这里不对场进行清空操作，是因为这个函数可能会被多次调用，为了在后续暂停的时候只有尽量少的帧数据需要重新融合
 	int rtSize = rt.size();
-	_volumeBehind->_rtRecord.reserve(_volumeBehind->_rtRecord.size() + rtSize);
+	// [修复] 后端清理 (Processing-side Residual Fix)
+	// 确保每次融合前清空旧的位姿记录，防止由于历史残余导致的帧计数累加和点云“增肥”
+	_volumeBehind->_rtRecord.clear(); 
+	_volumeBehind->_rtRecord.reserve(rtSize);
 	for (int rtId = 0; rtId < rtSize; rtId++)
 	{
 		_volumeBehind->_rtRecord.push_back(rt[rtId]);
@@ -793,6 +797,10 @@ RetVal TeethSLAM::ini_volume_and_fusion_all_frame(std::vector<PointImage*>& poin
 	LogInfo("ini_volume_and_fusion_all_frame: Resetting behind volume before fusion...");
 	_volumeBehind->reset();
 	
+	// 强制同步坐标原点。坐标系原点一致是保证场切换后追踪不丢失的前提。
+	// 继承前台场的 treeShift，防止后台场重建时因 get_shift 产生坐标阶跃。
+	_volumeBehind->_pFusion->set_shift(_volumeFront->_pFusion->get_treeShift());
+
 	///< 在这个函数操作的时候已经默认后台场在场切换过程中被清理干净
 	RetVal ret = fusion_frames_in_behind_volume(pointImageSet, rt, colorImageSet, codeNum);
 	if (ret != RetVal_OK) {
@@ -3172,7 +3180,7 @@ bool TeethSLAM::global_optimization()
 		return true;
 	}
 	else {
-		// === ContinuousRegistration Path (Existing Implementation) ===
+		// === ContinuousRegistration Path ===
 		LogInfo("Using ContinuousRegistration for global optimization");
 		
 		if (_bufferForFusion)

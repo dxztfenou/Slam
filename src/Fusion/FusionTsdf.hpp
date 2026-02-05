@@ -903,7 +903,9 @@ inline int FusionTsdf<T>::fusion_all_frames_parallel_teeth(
 					const Eigen::Vector3f centerPosition = (volumeId.cast<float>() + Eigen::Vector3f(0.5f, 0.5f, 0.5f)) * pointDis;
 					const Eigen::Vector3f& centerPosToPointPos = centerPosition - localPointPosition;
 
-					bool isCreateFlag(false);
+					// Zhou fix:Enable node creation since we are rebuilding the map from scratch
+					// //即使 Octree 结构有效，传递 false 也会阻止新节点的创建。对于 "从零开始重建" 的全局优化逻辑，这必须为 true
+					bool isCreateFlag(true);
 					int centerLeafId = 0;
 					MiddleTree::middleTreeNode* pCenterMidTree = nullptr;
 					typename Leaf<T>::LeafNode* pCenterNode = _octreeObject.get_node_and_midtree_parallel(volumeId, isCreateFlag, centerLeafId, &pCenterMidTree);

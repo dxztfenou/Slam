@@ -13,6 +13,21 @@
 #include <opencv2/opencv.hpp>
 #include "Log.h"
 
+// VTK 直接引用 (轻量级网格显示)
+#include <vtkSmartPointer.h>
+#include <vtkPoints.h>
+#include <vtkCellArray.h>
+#include <vtkPolyData.h>
+#include <vtkPolyDataMapper.h>
+#include <vtkActor.h>
+#include <vtkRenderer.h>
+#include <vtkRenderWindow.h>
+#include <vtkRenderWindowInteractor.h>
+#include <vtkInteractorStyleTrackballCamera.h>
+#include <vtkProperty.h>
+#include <vtkCommand.h>
+#include <vtkCallbackCommand.h>
+
 #ifdef _GTEST
 #include <gtest/gtest.h>
 #endif // _GTEST
@@ -31,7 +46,7 @@ enum class LogLevel {
 
 /// @brief 初始化日志系统，包含文件轮转功能
 /// @param logLevel 日志级别，默认为 Info
-/// @param maxLogFiles 保留的最大日志文件数，也是最大天数，默认为 10
+/// @param maxLogFiles 保留的最大日志文件数，默认为 10
 /// @return 成功返回 true，失败返回 false
 bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10)
 {
@@ -153,116 +168,6 @@ std::string LoadJsonConfigFromFile(const std::string& jsonFilePath)
 	return buffer.str();
 }
 
-#ifdef _GTEST
-// Helper frame feeder
-void FeedFrames(SlamInterface& slam, int startIdx, int count, std::function<void(int)> periodicAction = nullptr) {
-	std::string path = "D:\\code\\slam_frame\\build\\output\\Upper\\";
-	for (int i = startIdx; i < startIdx + count; ++i) {
-		std::filesystem::path folder = std::filesystem::path(path) / std::to_string(i);
-		std::filesystem::path fileDepth = folder / "0.exr";
-		std::filesystem::path fileNorm = folder / "1.exr";
-		std::filesystem::path fileColor = folder / "2.png";
-
-		if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
-			LogInfo("Skip frame {}: missing files", i);
-			continue;
-		}
-
-		cv::Mat imgDepth = cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED);
-		cv::Mat imgNorm = cv::imread(fileNorm.string(), cv::IMREAD_UNCHANGED);
-		cv::Mat imgColor = cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED);
-
-		if (imgDepth.empty() || imgNorm.empty()) {
-			continue;
-		}
-
-		int id = i - startIdx;
-		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);
-
-		if (id % 10 == 0) {
-			LogInfo("Fed frame id={}", id);
-		}
-		else {
-			LogDebug("Fed frame id={}", id);
-		}
-
-		if (periodicAction) periodicAction(id);
-	}
-}
-
-class SlamTest : public ::testing::Test {
-protected:
-	SlamInterface slam;
-	const int totalFrames = 500;
-
-	void SetUp() override {
-		// Init logic similar to main
-		std::string jsonConfigPath = "D:\\code\\slam_frame\\build\\algPara.json";
-		std::string jsonConfig = LoadJsonConfigFromFile(jsonConfigPath);
-		ASSERT_TRUE(slam.Init(jsonConfig, true));
-
-		cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) <<
-			1., 0., 0., -1.8486478805541992e+02, 0., 1., 0.,
-			-2.1491562461853027e+02, 0., 0., 0., 2.9533773364010653e+03, 0.,
-			0., -5.4867004763840349e-02, 3.0748767847560458e+01);
-		slam.SetCameraMatrix(cameraParamsQ);
-
-		ASSERT_TRUE(slam.Start());
-	}
-
-	void TearDown() override {
-		// slam.Stop() is called in tests usually
-	}
-};
-
-// 1. Stop Immediately
-TEST_F(SlamTest, Stop_001) {
-	LogInfo("=== TEST: StopImmediately ===");
-	FeedFrames(slam, 0, totalFrames);
-	slam.Stop();
-	LogInfo("=== TEST END: StopImmediately ===");
-}
-
-// 2. Finish with Short Timeout (1s)
-TEST_F(SlamTest, Stop_002) {
-	LogInfo("=== TEST: FinishShortTimeout ===");
-	FeedFrames(slam, 0, totalFrames);
-	slam.Finish(1000); // 1s
-	slam.Stop();
-	LogInfo("=== TEST END: FinishShortTimeout ===");
-}
-
-// 3. Finish with Long Timeout (180s)
-TEST_F(SlamTest, Stop_003) {
-	LogInfo("=== TEST: FinishLongTimeout ===");
-	FeedFrames(slam, 0, totalFrames);
-	slam.Finish(180000); // 180s
-	slam.Stop();
-	LogInfo("=== TEST END: FinishLongTimeout ===");
-}
-
-// 4. Pause and Resume(ZhouDev1210,注意，当前优先级不高，很多逻辑还没弄明白，极大概率卡死)
-TEST_F(SlamTest, Stop_Death004) {
-	LogInfo("=== TEST: PauseAndResume ===");
-	// Input 400 frames
-	FeedFrames(slam, 0, 400);
-
-	LogInfo("Pausing for 20s...");
-	slam.Pause();
-	std::this_thread::sleep_for(std::chrono::seconds(20));
-
-	LogInfo("Resuming...");
-	slam.Start(); // Resume
-
-	// Input remaining 280 frames
-	FeedFrames(slam, 400, 280);
-
-	slam.Finish(30000); // Wait a bit
-	slam.Stop();
-	LogInfo("=== TEST END: PauseAndResume ===");
-}
-#endif // _GTEST
-
 /**
  * @brief 全局优化结果回调函数，将优化后的点云保存为PLY格式的Mesh文件
  * @param points 顶点坐标集合
@@ -308,6 +213,93 @@ void SaveGlobalOptimizationMeshCallback(std::vector<Eigen::Vector3f>& points, st
 
 	ply.close();
 	LogInfo("[GlobalOptCallback] Saved point cloud to: {}", outputPath);
+}
+
+/**
+ * @brief 使用 VTK 显示 MeshData 网格 (轻量级实现，直接调用 VTK API)
+ * @param mesh 要显示的网格数据
+ * @param windowTitle 窗口标题
+ * @param autoCloseSeconds 自动关闭时间（秒），0 表示不自动关闭
+ */
+/**
+ * @brief 使用 VTK 显示 MeshData 网格 (轻量级实现，直接调用 VTK API)
+ * @param mesh 要显示的网格数据
+ * @param windowTitle 窗口标题
+ * @param autoCloseSeconds 自动关闭时间（秒），0 表示不自动关闭
+ */
+void ShowMeshVTK(const MeshData& mesh, const std::string& windowTitle = "Mesh Viewer", int autoCloseSeconds = 5)
+{
+	const auto& vertices = std::get<0>(mesh);
+	const auto& faces = std::get<3>(mesh);
+
+	if (vertices.empty()) {
+		LogWarn("[VTK] No mesh data (vertices: 0)");
+		return;
+	}
+
+	LogInfo("[VTK] Preparing: {} vertices, {} faces, auto-close: {}s", 
+			vertices.size(), faces.size(), autoCloseSeconds);
+
+	auto points = vtkSmartPointer<vtkPoints>::New();
+	points->SetNumberOfPoints(vertices.size());
+	for (size_t i = 0; i < vertices.size(); ++i) {
+		points->SetPoint(i, vertices[i][0], vertices[i][1], vertices[i][2]);
+	}
+
+	auto cells = vtkSmartPointer<vtkCellArray>::New();
+	for (const auto& f : faces) {
+		cells->InsertNextCell(3);
+		cells->InsertCellPoint(f[0]);
+		cells->InsertCellPoint(f[1]);
+		cells->InsertCellPoint(f[2]);
+	}
+
+	auto polyData = vtkSmartPointer<vtkPolyData>::New();
+	polyData->SetPoints(points);
+	polyData->SetPolys(cells);
+
+	auto mapper = vtkSmartPointer<vtkPolyDataMapper>::New();
+	mapper->SetInputData(polyData);
+
+	auto actor = vtkSmartPointer<vtkActor>::New();
+	actor->SetMapper(mapper);
+	actor->GetProperty()->SetColor(0.8, 0.8, 0.9);
+	actor->GetProperty()->SetEdgeVisibility(false);
+
+	auto renderer = vtkSmartPointer<vtkRenderer>::New();
+	renderer->AddActor(actor);
+	renderer->SetBackground(0.1, 0.1, 0.15);
+	renderer->ResetCamera();
+
+	auto renderWindow = vtkSmartPointer<vtkRenderWindow>::New();
+	renderWindow->AddRenderer(renderer);
+	renderWindow->SetSize(1280, 960);
+	renderWindow->SetWindowName(windowTitle.c_str());
+
+	auto interactor = vtkSmartPointer<vtkRenderWindowInteractor>::New();
+	interactor->SetRenderWindow(renderWindow);
+	interactor->SetInteractorStyle(vtkSmartPointer<vtkInteractorStyleTrackballCamera>::New());
+	
+	interactor->Initialize(); // 必须在设置定时器前
+
+	if (autoCloseSeconds > 0) {
+		auto timerCallback = vtkSmartPointer<vtkCallbackCommand>::New();
+		timerCallback->SetCallback([](vtkObject* caller, unsigned long, void*, void*) {
+			auto* iren = static_cast<vtkRenderWindowInteractor*>(caller);
+			LogInfo("[VTK] Callback: Closing window via TerminateApp...");
+			iren->TerminateApp(); 
+		});
+		interactor->AddObserver(vtkCommand::TimerEvent, timerCallback);
+		interactor->CreateOneShotTimer(autoCloseSeconds * 1000);
+	}
+
+	renderWindow->Render();
+	LogInfo("[VTK] Window initialized and rendered. Starting interactor...");
+	interactor->Start();
+
+	// 退出循环后显式清理
+	renderWindow->Finalize();
+	LogInfo("[VTK] Visualization window finalized and closed");
 }
 
 bool ExportPlyFile(const MeshData& mesh, std::string fileName)
@@ -404,24 +396,20 @@ bool ExportPlyFile(const MeshData& mesh, std::string fileName)
 
 int main(int argc, char* argv[])
 {
-#ifdef _GTEST //如果定义了_GTEST宏，则执行测试
-	// 初始化LOG组件
-	InitializeLog(LogLevel::Info);
+	// 0.1 运行参数: 帧目录 起始索引 帧数量 配置文件路径，等等
+	std::string path = "D:\\Data\\output260128_CastModel_bareEquip_04\\Upper\\";
+	std::string jsonConfigPath = "..\\build\\algPara.json";	//算法参数配置文件路径
+	int startIdx = 0;	//起始ID
+	int step = 2;		//步长
+	int endIdx = 1500;	//结束ID	
+	int nFPS = 22;		//模拟输入帧率
+	int pauseIdx = 800; //暂停帧ID（如果为0则不暂停）
+	int pauseDuration = 10; // 暂停持续时间（秒）
 
-	// 执行测试
-	::testing::InitGoogleTest(&argc, argv);
-	return RUN_ALL_TESTS();
-
-#else
-	// 0.1 命令行参数: 帧目录 起始索引 帧数量 配置文件路径
-	std::string path = "..\\build\\output\\Upper\\";
-	int startIdx = 0;
-	int count = 165;
-	std::string jsonConfigPath = "..\\build\\algPara.json";
 	if (argc >= 4) {
 		path = argv[1];
 		startIdx = std::stoi(argv[2]);
-		count = std::stoi(argv[3]);
+		endIdx = std::stoi(argv[3]);
 	}
 	if (argc >= 5) {
 		jsonConfigPath = argv[4];
@@ -453,13 +441,11 @@ int main(int argc, char* argv[])
 	}
 	// 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
 	cv::Mat cameraParamsQ = (cv::Mat_<double>(4, 4) <<
-		1., 0., 0., -2.3893329238891602e+02, 0., 1., 0.,
-		-1.9939433288574219e+02, 0., 0., 0., 3.2562522524005180e+03, 0.,
-		0., -5.5791725126553046e-02, 3.3814527033762431e+01); // 来源于相机标定的4*4 Q矩阵
+		1, 0, 0, 52.06142997741699,
+		0, 1, 0, -221.489465713501,
+		0, 0, 0, 3202.82728194167,
+		0, 0, -0.05515463140342577, 31.56884695474645); 
 	slam.SetCameraMatrix(cameraParamsQ);
-
-	// 可选1.2 注册点云回调（另外也可以后续主动调用SlamInterface::SaveMesh()）
-	slam.SetGlobalOptimizationPointCloudCallback(SaveGlobalOptimizationMeshCallback);
 
 	// 2. 启动SLAM系统
 	if (!slam.Start()) {
@@ -475,11 +461,13 @@ int main(int argc, char* argv[])
 #endif // _CONSOLE
 
 	// 3. 逐帧输入数据
-	for (int i = startIdx; i < startIdx + count; ++i) {
+	int id = 0;
+	for (int i = startIdx; i <= endIdx; i = i + step) {
 		std::filesystem::path folder = std::filesystem::path(path) / std::to_string(i);
 		std::filesystem::path fileDepth = folder / "0.exr";
 		std::filesystem::path fileNorm = folder / "1.exr";
 		std::filesystem::path fileColor = folder / "2.png";
+		std::filesystem::path fileMask = folder / "3.png"; // New mask file
 
 		if (!std::filesystem::exists(fileDepth) || !std::filesystem::exists(fileNorm)) {
 			LogError("Skip frame {}: missing files ({}, {})", i, fileDepth.string(), fileNorm.string());
@@ -489,6 +477,10 @@ int main(int argc, char* argv[])
 		cv::Mat imgDepth = cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED);
 		cv::Mat imgNorm = cv::imread(fileNorm.string(), cv::IMREAD_UNCHANGED);
 		cv::Mat imgColor = cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED);
+		cv::Mat imgMask;
+		if (std::filesystem::exists(fileMask)) {
+			imgMask = cv::imread(fileMask.string(), cv::IMREAD_UNCHANGED);
+		}
 
 		if (imgDepth.empty() || imgNorm.empty()) {
 			LogError("Skip frame {}: failed to read EXR images.", i);
@@ -496,8 +488,8 @@ int main(int argc, char* argv[])
 		}
 
 		// 序列中的ID从0开始
-		int id = i - startIdx;
-		slam.InputFrameMat(imgDepth, imgColor, imgNorm, id);
+		id++;
+		slam.InputFrameMat(imgDepth, imgColor, imgNorm, imgMask, id);
 
 		if (id % 10 == 0) {
 			LogInfo("Fed frame id={}", id);
@@ -505,44 +497,59 @@ int main(int argc, char* argv[])
 		else {
 			LogDebug("Fed frame id={}", id);
 		}
+
+		// 为了观察后台优化器的多次触发，手动降低输入速度，模拟帧率为nFPS
+		std::this_thread::sleep_for(std::chrono::milliseconds(1000 / nFPS));
+
+		// 3.5 Pause 功能：当帧ID首次超过 pauseIdx 时，模拟用户暂停扫描，等待一段时间后模拟用户恢复
+		static bool hasPaused = false;
+		if (pauseIdx) {
+			if (!hasPaused && i > pauseIdx) {
+				hasPaused = true;
+				LogInfo(">>> [PauseTest] Pausing at frame i={}, id={}", i, id);
+
+				// 3.5.1. 调用 Pause() 通知 SLAM 系统扫描暂停
+				slam.Pause();
+
+				// 3.5.2. 等待一小段时间让后台处理完成
+				std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+
+				// 3.5.3. 获取当前点云数据
+				mastercontrol::MeshData pauseMeshData;
+				slam.GetFusionData(pauseMeshData, true, true);
+
+				// 3.5.4. VTK 显示（pauseDuration秒后自动关闭）并保存到磁盘
+				ShowMeshVTK(pauseMeshData, "Paused - will close and resume in few seconds", pauseDuration);
+				ExportPlyFile(pauseMeshData, "Paused.ply");
+
+				// 3.5.5. 调用 Start() (现在具备智能恢复功能) 重新启动 SLAM 处理
+				slam.Start();
+				LogInfo(">>> [PauseTest] Resumed frame input via Start()...");
+			}
+		}
 	}
 
-    //保存前台场点云数据
+	//// 4. 手动强行触发全局优化(本功能仅作保留项，非产品正常功能)
+	////保存优化前点云数据
+	//std::this_thread::sleep_for(std::chrono::milliseconds(10000)); // 等待一段时间，等待SLAM线程运行
+	//mastercontrol::MeshData frontMeshData;
+	//slam.GetFusionData(frontMeshData, true, true);
+	//ExportPlyFile(frontMeshData, "Front.ply");
+	//slam.SetOptimizationMode(false); //true:使用DirectImpl，false:使用标记位置换触发优化
+	//// 可选：配置参数 (仅当上一句Mode为true时有效)
+	//slam.ConfigureTeethScanOptDirectImpl(5, 10.0, 90.0, 5.0, 10.0, true, 0, 1000);
+	//LogInfo("Triggering global optimization by force");
+	//slam.GlobalOptimization();
+
+	//保存优化后点云数据
 	std::this_thread::sleep_for(std::chrono::milliseconds(10000)); // 等待一段时间，等待SLAM线程运行
-	mastercontrol::MeshData frontMeshData;
-	slam.GetFusionData(frontMeshData, true, true);
-	ExportPlyFile(frontMeshData,"Front.ply");
-
-	// 4. 手动强行触发全局优化
-
-	// 使用新的 TeethScanOptDirectImpl 全局优化方法
-	// 如果需要回退到旧方法，请注释掉下面两行或将 SetOptimizationMode 设为 false
-	LogInfo("Enabling TeethScanOptDirectImpl optimization mode...");
-	slam.SetOptimizationMode(true);
-	// 可选：配置参数 (simpleRate=5, maxD=5.0, centerDiff=90.0, adjMean=0.5, delThr=10.0, accurate=true, leastNum=10)
-	slam.ConfigureTeethScanOptDirectImpl(5, 10.0, 90.0, 5.0, 10.0, true, 0, 1000);
-
-	slam.GlobalOptimization();
-
-	//保存后台场点云数据
-	std::this_thread::sleep_for(std::chrono::milliseconds(10000)); // 等待一段时间，等待SLAM线程运行
-	mastercontrol::MeshData behindMeshData;
-	slam.GetFusionData(behindMeshData, true, false);
-	ExportPlyFile(behindMeshData, "Behind.ply");
-
-	// 5. 停止SLAM系统（可选暂停）
+	mastercontrol::MeshData AftOptMeshData;
+	slam.GetFusionData(AftOptMeshData, true, true);
+	ShowMeshVTK(AftOptMeshData, "Self destroying in few seconds", 5);// VTK 可视化显示融合后的网格, 几秒后自动关闭窗口
+	ExportPlyFile(AftOptMeshData, "AftOpt.ply");// 保存到磁盘
+	// 5. 停止SLAM系统
 	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
 	slam.Finish(10000);
 	slam.Stop();
 
-	// 6. 获取输出
-
-#ifdef _CONSOLE
-	// 如果是控制台程序，等待用户回车后退出，便于查看输出
-	std::cout << "Press Enter to exit..." << std::endl;
-	std::cin.get();
-#endif // _CONSOLE
-#endif // _GTEST
-
-	return 0;
 }

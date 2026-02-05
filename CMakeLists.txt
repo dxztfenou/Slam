@@ -112,6 +112,7 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
     InteractionStyle
     RenderingCore
     RenderingOpenGL2
+    RenderingFreeType
     IOGeometry
     IOLegacy
     IOPLY
@@ -520,6 +521,7 @@ if(SLAMSAMPLE_SOURCES)
     target_include_directories(SlamSample PRIVATE
         ${DIST_INCLUDE_DIR}
         ${OpenCV_INCLUDE_DIRS}
+        ${VTK_INCLUDE_DIRS}
         ${THIRDPARTY}/spdlog/include
         ${THIRDPARTY}/Log/include
         ${GTEST_INCLUDE_DIRS}
@@ -536,6 +538,7 @@ if(SLAMSAMPLE_SOURCES)
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
+        ${VTK_LIBRARIES}   # Link to VTK libraries for visualization
         GTest::gtest
         GTest::gtest_main
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>

@@ -1,0 +1,136 @@
+{
+	"fusion": {
+		"treeDepth": 13,
+		"pointDis": 0.2,
+		"fusionDataSize": [
+			424,
+			400
+		],
+		"currPointOffsetShow": 0.1,
+		"viewBox": [
+			90.0,
+			115.0
+		],
+		"fusionLimitNum": 3000,
+		"fusionLimitNumFeature": 3000,
+		"colorInvaildPoint": [
+			0.0,
+			0.0,
+			0.0
+		],
+		"fusionSampleRata": 2,
+		"colorImageRange": [
+			0,
+			0,
+			0,
+			0
+		],
+		"colorImagePar": [
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0,
+			0
+		],
+		"frequencyOfDeleteIsland": 30,
+		"FusionWithTexture": false
+	},
+	"track": {
+		"icpIterNum": 15,
+		"icpInterNumFixed": 1,
+		"icpDis": [
+			5.0,
+			200.0
+		],
+		"icpDisFeature": [
+			5.0,
+			200.0
+		],
+		"icpDisAvgThread": 0.6,
+		"icpDisAvgFeatureThread": 0.6,
+		"icpRataRay": [
+			0.2,
+			0.4
+		],
+		"icpRataRayFeature": [
+			0.5,
+			0.5
+		],
+		"icpParticleSize": 10.0,
+		"disUniform": 0.3,
+		"icpDisAvgThreadMax": 0.06,
+		"icpRataRayMax": 0.5,
+		"use_cuda": false,
+		"raycast_sample": false
+	},
+	"common": {
+		"imageSize": [
+			424,
+			400
+		],
+		"colorImageSize": [
+			1920,
+			1080
+		],
+		"sampleRata": 2,
+		"rawPointDis": 0.2,
+		"outputPath": "./debug",
+		"edgePointWeight": 0.1,
+		"cam2texRT": {
+			"rot": [
+				1,
+				0,
+				0,
+				0,
+				1,
+				0,
+				0,
+				0,
+				1
+			],
+			"trans": [
+				0,
+				0,
+				0
+			]
+		},
+		"texSampleRata": 1,
+		"camPar": {
+			"fx": 3114.5987,
+			"fy": 3114.5987,
+			"cx": 199.63,
+			"cy": 259.62
+		},
+		"leftUpCoor": [
+			-0.5,
+			-0.5
+		],
+		"frameIslandThre": 2000,
+		"frameIslandRange": 3,
+		"frameIslandDist": 0.3
+	},
+	"deleteIsland": {
+		"rayCastDeleteNoiseFreq": 0,
+		"showDataDeleteIslandFreq": 0,
+		"showDataDeleteIslandNumTH": 0
+	},
+	"realTimeReg": {
+		"bEnable": true,
+		"isApplayRealtimeReg": true,
+		"leastUpdateThre": 80,
+		"maxUpdateThre": 200,
+		"updateDis": 0.3,
+		"combineDistance": 0.02,
+		"simpleRate": 4,
+		"threadSafe": false,
+		"isIntraoral": false,
+		"reduceShift": true,
+		"useGInfo": false,
+		"selectFirstIfFramesTooMuch": true,
+		"switchFrameThreshold": 50
+	}
+}

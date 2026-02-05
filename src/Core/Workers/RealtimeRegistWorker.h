@@ -24,8 +24,8 @@ public:
 	//获取上一轮优化后优化池中单帧的RT
 	const std::vector<RigidMatrix>& get_last_deltaRts(bool isToLock = false);
 	///最新优化返回RT，包括快速注册
-	std::vector<RigidMatrix> get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs);
-	std::vector<RigidMatrix> get_current_deltaRts();
+	const std::vector<RigidMatrix>& get_fast_regNewDeltaRts(const std::vector<PointImage*>& allRgImgs);
+	const std::vector<RigidMatrix>& get_current_deltaRts();
 
 	//更新优化池的RangeImage
 	bool updata_frame_data(int idx, const RangeImage& rgImage);
@@ -35,15 +35,11 @@ public:
 
 	// 清理快速注册对象
 	void cleanup_fast_reg();
-
 	// 应用挂起的优化更新 (由 PoseFusionWorker 在切换场完成后调用)
 	void apply_optimization_update();
-
-	// ZhouDev1204:Expose need_update for active polling by PoseFusionWorker
+	// Expose need_update for active polling by PoseFusionWorker
 	bool need_update();
-
-	// 强制触发一次优化
-	void force_optimization();
+    // --------------------------------------------------------------------
 
 private:
 	//优化池的实时callback，这里的设置是在m_reg通知需要update的时候 去进行后场融合
@@ -63,6 +59,7 @@ private:
 	void delete_fast_regist_object();
 	void fast_regist_new_frames(const std::vector<PointImage*>& allRgImgs);
 
+
 	FusionAlgoManagerTeeth* _parentPtr;
 
 	ContinuousRegistration::Instance _realTimeReg;
@@ -72,13 +69,14 @@ private:
 	std::vector<RigidMatrix> _deltaRTs;
 	//最新优化返回RT，包括快速注册
 	std::vector<RigidMatrix> _deltaRTs_new;   //参与优化返回的位姿，但还没有用到fusion中。fastreg和全局reg都会更新这些位姿势
+
+	// 暂存待应用的位姿增量矩阵集合。回调收到优化结果后先存于此待主控流程调用apply_optimization_update()时再正式应用
+	std::vector<RigidMatrix> _pendingDeltaRTs;
+	//std::vector<bool> _pendingValidFrames; // 如果 done_update 中不使用该参数，则实际上不需要存储。
+	std::vector<bool> _pendingNeedPersists;// 暂存待应用的"是否需要持久化"标记
+	std::atomic<bool> _hasPendingUpdate{ false };
 	//用于实时持续优化
 	std::vector<Eigen::Vector3f> _vFrameCogs;
 	//每帧融合成功标志
 	std::vector<bool> _vFusionSuccess;
-
-	// 挂起的优化数据
-	std::vector<RigidMatrix> _pendingDeltaRts;
-	std::vector<bool> _pendingNeedPersists;
-	bool _hasPendingUpdate{ false };
 };

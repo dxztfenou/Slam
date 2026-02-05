@@ -106,17 +106,31 @@
 			"cy": 259.62
 		},
 		"leftUpCoor": [
-			0.0,
-			0.0
-		]
+			-0.5,
+			-0.5
+		],
+		"frameIslandThre": 2000,
+		"frameIslandRange": 3,
+		"frameIslandDist": 0.3
+	},
+	"deleteIsland": {
+		"rayCastDeleteNoiseFreq": 0,
+		"showDataDeleteIslandFreq": 0,
+		"showDataDeleteIslandNumTH": 0
 	},
 	"realTimeReg": {
-		"bEnable": true,
+		"bEnable": false,
 		"isApplayRealtimeReg": true,
 		"leastUpdateThre": 80,
 		"maxUpdateThre": 500,
 		"updateDis": 0.3,
 		"combineDistance": 0.02,
-		"simpleRate": 4
+		"simpleRate": 4,
+		"threadSafe": false,
+		"isIntraoral": false,
+		"reduceShift": true,
+		"useGInfo": false,
+		"selectFirstIfFramesTooMuch": true,
+		"switchFrameThreshold": 50
 	}
 }
