@@ -357,6 +357,7 @@ static void apply_to(ContinuousRegistrationOption& p, const json& j) {
     read_param(j, "useGInfo", p.useGInfo);
     read_param(j, "selectFirstIfFramesTooMuch", p.selectFirstIfFramesTooMuch);
     read_param(j, "switchFrameThreshold", p.switchFrameThreshold);
+    read_param(j, "minSeedZThre", p.minSeedZThre);
 }
 
 static void apply_to(RealtimeRegistPar& p, const json& j) {

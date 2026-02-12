@@ -84,6 +84,7 @@ struct ContinuousRegistrationOption
 	bool useGInfo = false;			//< 是否对关键进行分组。旧版本没有
 	bool selectFirstIfFramesTooMuch = true;		//< 帧数过多时，优化流程，先选关键帧。
 	int switchFrameThreshold = 50;				//< 后台帧数累积到强制自行优化与切换阈值
+	double minSeedZThre = 55.0;            //< 种子点最小Z轴过滤阈值
 	static ContinuousRegistrationOption defaul() { return ContinuousRegistrationOption(); }
 };
 

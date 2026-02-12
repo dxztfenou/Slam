@@ -83,12 +83,22 @@
 		/// @brief 当前缓存的帧数量
 		int data_size();
 
+		// Seed 可视化调试：开启后每次 select() 会保存 globalSeeds 与 frameToSeedIds
+		void set_debug_dump_seeds(bool enable);
+		const std::vector<Eigen::Vector3f>& get_debug_global_seeds() const;
+		const std::map<int, std::vector<int>>& get_debug_frame_to_seed_ids() const;
+		void set_min_seed_z_thre(double thre){ m_minSeedZThre = thre; }
 	private:
 		/// @brief 生成 frame->seedId 映射：每个 seed 对应唯一的全局 ID
 		std::map<int, std::vector<int>> gen_frame_to_seed();
 
 	private:
 		std::vector<Data> m_datas; ///< 所有帧的缓存池（按 id 下标）
+
+		bool m_debugDumpSeeds = false;
+		std::vector<Eigen::Vector3f> m_debugGlobalSeeds;
+		std::map<int, std::vector<int>> m_debugFrameToSeedIds;
+		double m_minSeedZThre = 0.0;
 	};
 
 #endif

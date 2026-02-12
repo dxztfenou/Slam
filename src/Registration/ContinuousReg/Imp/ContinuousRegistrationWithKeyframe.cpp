@@ -747,6 +747,10 @@ static uint64_t microseconds_time_since_epoch()
 			for (auto& t : m_fixFrames)
 				m_fixFramesEx.add_frame(t);
 		}
+
+		// Seed 可视化调试：默认开启，可在运行时通过 regDebug 覆盖
+		regDebug.set_property("ContinuousRegistration::dumpSeeds", "true");
+		regDebug.set_property("ContinuousRegistration::dumpSeedsPath", "./");
 	}
 
 	RegContinousWithKeyframeWorker::~RegContinousWithKeyframeWorker()
@@ -868,7 +872,8 @@ static uint64_t microseconds_time_since_epoch()
 	
 	
 	RetVal RegContinousWithKeyframeWorker::init_frames(std::vector<const RegContinuousS::DataCap*> frames, ContinuousRegistration::CallBackInfo& infos)
-	{		
+	{
+		m_selector.set_min_seed_z_thre(m_opt.minSeedZThre);
 		infos = ContinuousRegistration::CallBackInfo();
 		lock_guard<mutex> lck(m_initMtx);
 		m_pParallelAccess->push(frames);
@@ -1461,20 +1466,19 @@ static uint64_t microseconds_time_since_epoch()
 				m_callBack(m_cbCahe);
 				m_bInCallBack = false;
 				//TODO do with flag
+				int deleteN = 0; // Fix: undeclared identifier
 				std::vector<RegContinuousS::DataCap> _hasDelete;
 				for (auto& t : m_buf)
 				{
 					bool edited = false;
 					if (!t.data)
-						continue;
+						continue; 
 					if (!t.data->is_enable_vFlag())
 						continue;
 					int deleteN = 0;
 					for (auto& v : t.data->get_vFlags())
 						if (v.Deleted)
 							++deleteN;
-					if (deleteN <= 0)
-						continue;
 					std::shared_ptr<RangeImage> pData;
 					if (deleteN + 1000 > t.data->get_vn())
 					{
@@ -1568,6 +1572,7 @@ static uint64_t microseconds_time_since_epoch()
 
 	void RegContinousWithKeyframeWorker::select_key_frame(const std::vector<RigidMatrix>& rts, int& addedNum, std::vector<RegContinuousS::KeyFrameFlag>& keyFrameFlag, std::vector<bool>& del)
 	{
+		m_selector.set_min_seed_z_thre(m_opt.minSeedZThre);
 		auto selectorSize = m_selector.data_size();
 		auto validSize = m_buf.size();
 		for (int i = selectorSize; i < validSize; ++i)
@@ -1645,7 +1650,85 @@ static uint64_t microseconds_time_since_epoch()
 		{
 			return finder.has_connection(s1, s2);
 		};
+
+		bool dumpSeeds = regDebug.get_property_b("ContinuousRegistration::dumpSeeds");
+		m_selector.set_debug_dump_seeds(dumpSeeds);
+
+
 		m_selector.select(isConnect);
+
+		if (dumpSeeds)
+		{
+			std::string dumpPath = regDebug.get_property("ContinuousRegistration::dumpSeedsPath");
+			if (!dumpPath.empty())
+			{
+				const auto& globalSeeds = m_selector.get_debug_global_seeds();
+				std::fstream fs;
+				fs.open(dumpPath + "/seeds_global.ply", std::ios_base::out);
+				if (fs.is_open())
+				{
+					fs << "ply\nformat ascii 1.0\nelement vertex " << globalSeeds.size() << "\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
+					for (const auto& p : globalSeeds)
+						fs << p[0] << " " << p[1] << " " << p[2] << "\n";
+					fs.close();
+				}
+				const auto& frameToSeedIds = m_selector.get_debug_frame_to_seed_ids();
+
+				// 种子坏点( z < 75 )
+				// 种子坏点( z < 55.0 ) - 验证源码级过滤后的结果
+				{
+					// 1. Calculate unique total bad points directly from global seeds
+					int uniqueBadTotal = 0;
+					double checkThre = m_opt.minSeedZThre;
+					for (const auto& p : globalSeeds)
+					{
+						if (p[2] < checkThre)
+						{
+							uniqueBadTotal++;
+						}
+					}
+
+					// 2. Log per-frame bad point references
+					for (const auto& kv : frameToSeedIds)
+					{
+						int frameId = kv.first;
+						const auto& seeds = kv.second;
+						int badCount = 0;
+						for (int seedId : seeds)
+						{
+							if (seedId >= 0 && seedId < globalSeeds.size())
+							{
+								const auto& p = globalSeeds[seedId];
+								if (p[2] < checkThre)
+								{
+									badCount++;
+								}
+							}
+						}
+						
+						if (badCount > 0)
+						{
+							LogWarn("Frame {} references {} bad points (z < {})", frameId, badCount, checkThre);
+						}
+					}
+					
+				}
+				fs.open(dumpPath + "/seeds_frame_to_ids.txt", std::ios_base::out);
+				if (fs.is_open())
+				{
+					for (const auto& t : frameToSeedIds)
+					{
+						fs << "frame " << t.first << ":";
+						for (auto id : t.second)
+							fs << " " << id;
+						fs << "\n";
+					}
+					fs.close();
+				}
+			}
+		}
+		m_selector.set_debug_dump_seeds(false);
+
 		auto keys = m_selector.keyframes();
 		auto lastSize = keyFrameFlag.size();
 		while (keyFrameFlag.size() < validSize)
