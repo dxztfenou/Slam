@@ -16,6 +16,7 @@
 			bool skipZeroGroup = false;
 			bool noRefCheck = false;
 			bool alWaysUseAllCorrType = false;
+			double searchRadius = 0.0;
 		};
 		struct DTP{
 			Eigen::Vector3d dir;

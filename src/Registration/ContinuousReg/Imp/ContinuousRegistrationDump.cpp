@@ -859,6 +859,7 @@ using namespace std;
 		double dis = 0.3;
 		bool reduceShift = false;
 		bool useGInfo = false;
+		GroupingOption groupingOpt;
 		for (int i = 0; i < id; ++i)
 		{
 			auto act = Actions[i].get();
@@ -1016,7 +1017,7 @@ using namespace std;
 			auto tmp = is_type<registration_point>(p);
 			auto local1 = tmp->groups;
 			RegContinousWithKeyframeWorker::registration(rts, lastRT, isDel, data, ext, adj, needUpdate, m_keyFrameFlag, &cc, isIntraoral, dis, m_fixFrames, ex2, reduceShift,
-				useGInfo,local1);
+				useGInfo, groupingOpt, local1);
 		}
 		std::cout << "needUpdate: " << (int)needUpdate << endl;
 

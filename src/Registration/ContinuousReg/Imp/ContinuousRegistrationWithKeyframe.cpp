@@ -1,5 +1,6 @@
 #include "ContinuousRegistration.h"
 #include "ContinuousRegistrationWithKeyframe.h"
+#include "Abstraction/Groupers/TeethScanGrouper.h"
 #include <Abstraction/AllHeader.h>
 #include <commonTool.h>
 #include <fstream>
@@ -747,10 +748,6 @@ static uint64_t microseconds_time_since_epoch()
 			for (auto& t : m_fixFrames)
 				m_fixFramesEx.add_frame(t);
 		}
-
-		// Seed 可视化调试：默认开启，可在运行时通过 regDebug 覆盖
-		regDebug.set_property("ContinuousRegistration::dumpSeeds", "true");
-		regDebug.set_property("ContinuousRegistration::dumpSeedsPath", "./");
 	}
 
 	RegContinousWithKeyframeWorker::~RegContinousWithKeyframeWorker()
@@ -872,8 +869,7 @@ static uint64_t microseconds_time_since_epoch()
 	
 	
 	RetVal RegContinousWithKeyframeWorker::init_frames(std::vector<const RegContinuousS::DataCap*> frames, ContinuousRegistration::CallBackInfo& infos)
-	{
-		m_selector.set_min_seed_z_thre(m_opt.minSeedZThre);
+	{		
 		infos = ContinuousRegistration::CallBackInfo();
 		lock_guard<mutex> lck(m_initMtx);
 		m_pParallelAccess->push(frames);
@@ -1101,13 +1097,12 @@ static uint64_t microseconds_time_since_epoch()
 				LogInfo("RegContinousWithKeyframeWorker::deal_next called with FORCE RUN");
 			}
 		}
-		// Log the buffer state (reduced to Trace level to avoid log spam)
-		LogTrace("deal_next: m_buf.size()={}, m_deltaRTs.size()={}", m_buf.size(), m_deltaRTs.size());
+		// LogTrace("deal_next: m_buf.size()={}, m_deltaRTs.size()={}", m_buf.size(), m_deltaRTs.size());
 		if(m_buf.size() < 30) {
-			// Only log periodically to avoid spam (every 10 calls or on first call)
+			// Only log periodically to avoid log spam
 			static int skipCounter = 0;
 			if (skipCounter++ % 10 == 0) {
-				LogTrace("deal_next: m_buf.size()={} < 30, returning early (no optimization)", m_buf.size());
+				LogInfo("deal_next: m_buf.size()={} < 30, returning early (no optimization)", m_buf.size());
 			}
 			return;
 		}
@@ -1164,9 +1159,11 @@ static uint64_t microseconds_time_since_epoch()
 				continue;
 			++diffSz;
 		}
+		LogInfo("deal_next: diffSz={}, selectFirstIfFramesTooMuch={}", diffSz, m_opt.selectFirstIfFramesTooMuch);
 		// 如果新帧太多（>=500），跳过全局配准
 		if (diffSz >= 500 && m_opt.selectFirstIfFramesTooMuch)
 		{
+			LogInfo("deal_next: diffSz >= 500 && selectFirstIfFramesTooMuch is TRUE. SKIPPING REGISTRATION.");
 			while (rts.size() < m_buf.size())
 				rts.push_back(RigidMatrix());
 			while (del.size() < m_buf.size())
@@ -1177,7 +1174,7 @@ static uint64_t microseconds_time_since_epoch()
 			// 全局配准
 			auto startReg = microseconds_time_since_epoch();
 			LogDebug("RegContinousWithKeyframeWorker::deal_next calling registration()...");
-			registration(rts, lastRT, del, m_buf, m_extInfo, m_adjDis, b1, keyFrameFlagLocal, &m_corrPointCallBack, m_opt.isIntraoral, m_opt.updateDis, m_fixFrames, m_fixFramesEx, m_opt.reduceShift, m_opt.useGInfo, m_ginfo);
+			registration(rts, lastRT, del, m_buf, m_extInfo, m_adjDis, b1, keyFrameFlagLocal, &m_corrPointCallBack, m_opt.isIntraoral, m_opt.updateDis, m_fixFrames, m_fixFramesEx, m_opt.reduceShift, m_opt.useGInfo, m_opt.grouping, m_ginfo);
 			LogDebug("RegContinousWithKeyframeWorker::deal_next registration() finished, needUpdate(b1)={}", (int)b1);
 			str += "needUpdate: " + to_string(b1) + "\n";
 
@@ -1466,19 +1463,20 @@ static uint64_t microseconds_time_since_epoch()
 				m_callBack(m_cbCahe);
 				m_bInCallBack = false;
 				//TODO do with flag
-				int deleteN = 0; // Fix: undeclared identifier
 				std::vector<RegContinuousS::DataCap> _hasDelete;
 				for (auto& t : m_buf)
 				{
 					bool edited = false;
 					if (!t.data)
-						continue; 
+						continue;
 					if (!t.data->is_enable_vFlag())
 						continue;
 					int deleteN = 0;
 					for (auto& v : t.data->get_vFlags())
 						if (v.Deleted)
 							++deleteN;
+					if (deleteN <= 0)
+						continue;
 					std::shared_ptr<RangeImage> pData;
 					if (deleteN + 1000 > t.data->get_vn())
 					{
@@ -1572,7 +1570,6 @@ static uint64_t microseconds_time_since_epoch()
 
 	void RegContinousWithKeyframeWorker::select_key_frame(const std::vector<RigidMatrix>& rts, int& addedNum, std::vector<RegContinuousS::KeyFrameFlag>& keyFrameFlag, std::vector<bool>& del)
 	{
-		m_selector.set_min_seed_z_thre(m_opt.minSeedZThre);
 		auto selectorSize = m_selector.data_size();
 		auto validSize = m_buf.size();
 		for (int i = selectorSize; i < validSize; ++i)
@@ -1650,85 +1647,7 @@ static uint64_t microseconds_time_since_epoch()
 		{
 			return finder.has_connection(s1, s2);
 		};
-
-		bool dumpSeeds = regDebug.get_property_b("ContinuousRegistration::dumpSeeds");
-		m_selector.set_debug_dump_seeds(dumpSeeds);
-
-
 		m_selector.select(isConnect);
-
-		if (dumpSeeds)
-		{
-			std::string dumpPath = regDebug.get_property("ContinuousRegistration::dumpSeedsPath");
-			if (!dumpPath.empty())
-			{
-				const auto& globalSeeds = m_selector.get_debug_global_seeds();
-				std::fstream fs;
-				fs.open(dumpPath + "/seeds_global.ply", std::ios_base::out);
-				if (fs.is_open())
-				{
-					fs << "ply\nformat ascii 1.0\nelement vertex " << globalSeeds.size() << "\nproperty float x\nproperty float y\nproperty float z\nend_header\n";
-					for (const auto& p : globalSeeds)
-						fs << p[0] << " " << p[1] << " " << p[2] << "\n";
-					fs.close();
-				}
-				const auto& frameToSeedIds = m_selector.get_debug_frame_to_seed_ids();
-
-				// 种子坏点( z < 75 )
-				// 种子坏点( z < 55.0 ) - 验证源码级过滤后的结果
-				{
-					// 1. Calculate unique total bad points directly from global seeds
-					int uniqueBadTotal = 0;
-					double checkThre = m_opt.minSeedZThre;
-					for (const auto& p : globalSeeds)
-					{
-						if (p[2] < checkThre)
-						{
-							uniqueBadTotal++;
-						}
-					}
-
-					// 2. Log per-frame bad point references
-					for (const auto& kv : frameToSeedIds)
-					{
-						int frameId = kv.first;
-						const auto& seeds = kv.second;
-						int badCount = 0;
-						for (int seedId : seeds)
-						{
-							if (seedId >= 0 && seedId < globalSeeds.size())
-							{
-								const auto& p = globalSeeds[seedId];
-								if (p[2] < checkThre)
-								{
-									badCount++;
-								}
-							}
-						}
-						
-						if (badCount > 0)
-						{
-							LogWarn("Frame {} references {} bad points (z < {})", frameId, badCount, checkThre);
-						}
-					}
-					
-				}
-				fs.open(dumpPath + "/seeds_frame_to_ids.txt", std::ios_base::out);
-				if (fs.is_open())
-				{
-					for (const auto& t : frameToSeedIds)
-					{
-						fs << "frame " << t.first << ":";
-						for (auto id : t.second)
-							fs << " " << id;
-						fs << "\n";
-					}
-					fs.close();
-				}
-			}
-		}
-		m_selector.set_debug_dump_seeds(false);
-
 		auto keys = m_selector.keyframes();
 		auto lastSize = keyFrameFlag.size();
 		while (keyFrameFlag.size() < validSize)
@@ -1736,10 +1655,37 @@ static uint64_t microseconds_time_since_epoch()
 
 		cout << validSize << ": " << keys.size() << endl;
 
-		for (auto&k :keys)
-		{
-			keyFrameFlag[k].isKeyframe = true;
+
+		// [FIXED] Strategy C: Enforce minimum interval between keyframes (e.g., 10 frames)
+		// Find the last known keyframe index
+		int lastKeyFrameIdx = -1;
+		for (int i = (int)keyFrameFlag.size() - 1; i >= 0; --i) {
+			if (keyFrameFlag[i].isKeyframe) {
+				lastKeyFrameIdx = i;
+				break;
+			}
 		}
+
+		LogInfo("[KEYFRAME_S] Candidates: {}, LastKeyFrame: {}", keys.size(), lastKeyFrameIdx);
+		
+		int addedCount = 0;
+		for (auto& k : keys)
+		{
+			// Verify bounds just in case
+			if (k >= keyFrameFlag.size()) continue;
+
+			// Check distance
+			if (lastKeyFrameIdx != -1 && (k - lastKeyFrameIdx < 10)) {
+				// Too close to previous keyframe, skip
+				continue;
+			}
+			
+			keyFrameFlag[k].isKeyframe = true;
+			lastKeyFrameIdx = k; // Update last keyframe
+			addedCount++;
+		}
+		LogInfo("[KEYFRAME_S] Added {} new keyframes after filtering.", addedCount);
+
 		for (int i = lastSize; i < keyFrameFlag.size(); ++i)
 		{
 			auto& flag = keyFrameFlag[i];
@@ -1760,6 +1706,44 @@ static uint64_t microseconds_time_since_epoch()
 		dumpPointer->record_keyframes(keyFrameFlag);
 
 		return;
+	}
+	
+	// Helper function for Representative Frame Strategy (A: Group Tail + Keyframe Weighted)
+	static int select_representative(const std::vector<int>& group,
+		const std::vector<RegContinuousS::KeyFrameFlag>& keyFlags)
+	{
+		// 1. Priority: Last Keyframe in the group (to maximize overlap with next group)
+		for (int i = group.size() - 1; i >= 0; --i)
+		{
+			// [FIXED] Bounds check to prevent crash (0xC0000005)
+			int idx = group[i];
+			if (idx >= 0 && idx < keyFlags.size()) {
+				if (keyFlags[idx].isKeyframe)
+					return idx;
+			}
+		}
+		// 2. Fallback: Last frame in the group
+		return group.back();
+	}
+
+	// Helper function for Group Member Update Strategy (B: Relative Pose Following)
+	static void apply_group_update(
+		const std::vector<int>& group,
+		int repFrame,
+		const RigidMatrix& rep_delta,
+		const std::vector<RigidMatrix>& original_rts,
+		std::vector<RigidMatrix>& delta_rts)
+	{
+		// Strategy B: member_new = rep_new * inv(rep_old) * member_old
+		// Since rep_new = rep_delta * rep_old
+		// member_new = (rep_delta * rep_old) * inv(rep_old) * member_old
+		//            = rep_delta * member_old
+		// So the delta for all members is practically the same as rep_delta.
+		
+		for (int fid : group)
+		{
+			delta_rts[fid] = rep_delta;
+		}
 	}
 
 	void RegContinousWithKeyframeWorker::solve_init_mat(
@@ -1939,9 +1923,11 @@ static uint64_t microseconds_time_since_epoch()
 		FinderForRangeImage::ImageExtraInfo& m_fixFramesEx,
 		bool reduceShift,
 		bool useGInfo,
+		const GroupingOption& groupingOpt,
 		std::vector<std::vector<int>>& ginfos)
 	{
-		// LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, _rts.size()={}", m_fixFrames.size(), _rts.size());
+		std::vector<RegContinuousS::DataCap> local_buf = inbuf;
+		LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, _rts.size()={}", m_fixFrames.size(), _rts.size());
 		{
 			pCPCB->set_dis_thre(updateDisThre);
 		}
@@ -1953,20 +1939,22 @@ static uint64_t microseconds_time_since_epoch()
 		testV1 = 0;
 		needUpdate = 0;
 		int validSize = 0;
-		auto m_buf = inbuf;
+		// auto m_buf = inbuf; // Moved to top
 		for (int i = 0; i < keyFrameFlag.size(); ++i)
 		{
 			if (!keyFrameFlag[i].isKeyframe)
-				m_buf[i].data = nullptr;
+				local_buf[i].data = nullptr;
+			else
+				LogInfo("Frame {} is KeyFrame", i); // [ADDED] Log KeyFrame
 		}
-		for (auto& t : m_buf)
+		for (auto& t : local_buf)
 			if (t.data)
 				++validSize;
-		if (validSize < 50)
+		if (validSize < 15)
 		{
-			// LogInfo("registration(): validSize={} < 50, returning early (no optimization)", validSize);
-			_rts.assign(m_buf.size(), RigidMatrix());
-			_isDel.assign(m_buf.size(), false);
+			LogInfo("registration(): validSize={} < 15, returning early (no optimization)", validSize);
+			_rts.assign(local_buf.size(), RigidMatrix());
+			_isDel.assign(local_buf.size(), false);
 			return;
 		}
 		CQueryPerformance q;
@@ -1976,7 +1964,7 @@ static uint64_t microseconds_time_since_epoch()
 		if (m_fixFrames.size() == 0)
 		{
 			std::vector<RegContinuousS::DataCap2> fBuf;
-			for (auto& t : m_buf)
+			for (auto& t : local_buf)
 			{
 				RegContinuousS::DataCap2 buf;
 				buf.data = t.data.get();
@@ -1989,18 +1977,18 @@ static uint64_t microseconds_time_since_epoch()
 		}
 		else
 		{
-			while (_rts.size() < m_buf.size())
+			while (_rts.size() < local_buf.size())
 				_rts.push_back(RigidMatrix());
 		}
 		std::vector<std::pair<int, int>> chains;
 		std::vector<bool> chainsFlag;
-		chainsFlag.assign(m_buf.size() *m_buf.size(), false);
+		chainsFlag.assign(local_buf.size() *local_buf.size(), false);
 		if (true)
 		{
-			for (int i = 0; i < m_buf.size(); ++i)
+			for (int i = 0; i < local_buf.size(); ++i)
 			{
 				auto s = i;
-				auto e = m_buf[i].correspondingId;
+				auto e = local_buf[i].correspondingId;
 				if (e < 0)
 					continue;
 				chains.push_back(std::pair<int, int>(s, e));
@@ -2013,7 +2001,7 @@ static uint64_t microseconds_time_since_epoch()
 						return -999;
 					if (keyFrameFlag[a].isKeyframe)
 						return a;
-					a = m_buf[a].correspondingId;
+					a = local_buf[a].correspondingId;
 					continue;
 				}
 				return -999;
@@ -2042,15 +2030,15 @@ static uint64_t microseconds_time_since_epoch()
 			{
 				if (t.first < 0 || t.second < 0)
 					continue;
-				chainsFlag[t.first * m_buf.size() + t.second] = true;
-				chainsFlag[t.second * m_buf.size() + t.first] = true;
+				chainsFlag[t.first * local_buf.size() + t.second] = true;
+				chainsFlag[t.second * local_buf.size() + t.first] = true;
 			}
 
 		}
 
 		auto fastAlignTime = q.microsecond(true);
 		// LogInfo("registration() STAGE1: fast_align done, took {:.1f} ms", fastAlignTime / 1000.0);
-		while (_isDel.size() < m_buf.size())
+		while (_isDel.size() < local_buf.size())
 		{
 			_isDel.push_back(false);
 		}
@@ -2065,7 +2053,7 @@ static uint64_t microseconds_time_since_epoch()
 		rtTmp = rts;
 		//全局拼接
 		RegistrationObject topObj;
-		topObj.set_silience(true);
+		topObj.set_silience(false); // ENABLED LOGGING
 		topObj.set_use_tbb(false);
 
 		if (regDebug.get_property_b("RegContinousWorker::registration"))
@@ -2080,9 +2068,9 @@ static uint64_t microseconds_time_since_epoch()
 		finder->set_init_radius(6.0);
 		std::vector<const RangeImage*> datas = m_fixFrames;
 		int num = 0;
-		for (auto& t : m_buf)
+		for (auto& t : local_buf)
 		{
-			int id = &t - &m_buf.front();
+			int id = &t - &local_buf.front();
 			if (id < keyFrameFlag.size())
 				if (!keyFrameFlag[id].isKeyframe || isDel[id])
 				{
@@ -2121,14 +2109,18 @@ static uint64_t microseconds_time_since_epoch()
 		//	finder->use_point_dis(true); //点距离虽然稳定，但是非常难收敛（优化不动）！
 		auto finderTime = q.microsecond(true);
 		// LogInfo("registration() STAGE2: finder init done, took {:.1f} ms", finderTime / 1000.0);
-		
-		ExpandGrouper::Option optG;
-		optG.noDeltaRT = false;
-		optG.errThre = m_adjDis;
-		optG.minCorrPointNum = 30;
+
+		// [MODIFIED] Migrated to TeethScanGrouper for better grouping quality
+		TeethScanGrouper::Option optG;
+		// optG.maxDistance = m_adjDis; // maxDistance
+		optG.maxDistance = groupingOpt.maxDistance;
+		optG.adjPairNumThr = groupingOpt.adjPairNumThr;     // Default: 10
+		optG.adjMeanDisThr = groupingOpt.adjMeanDisThr;    // Default: 0.5
+		optG.centerDiffThr = groupingOpt.centerDiffThr;   // Default: 90.0
+		optG.angleDiffThr = groupingOpt.angleDiffThr;    // Default: 60.0
 		optG.defaultOption.supportMultiRegion = true;
-		optG.silence = true;
-		optG.sort = true;
+		// optG.defaultOption.silence = true; // [FIXED] DefaultGrouper has no silence option
+		
 		// 精简版：不支持标志点，使用空的 refs
 		std::vector<std::vector<RefPtsData>> refs;
 		refs.resize(datas.size());  // 空向量，不使用标志点
@@ -2155,12 +2147,11 @@ static uint64_t microseconds_time_since_epoch()
 			_fixGroup.push_back(i);
 		auto tmpGinfos = ginfos;
 		// 精简版：不支持标志点，useRefWithId = false（默认值）
-		ExpandGrouper* grouper = new ExpandGrouper(RTs0, cams, finder, validFlag, optG, &topObj,
-			m_fixFrames.size() > 0 ?  &_fixGroup :  nullptr, 
-			useGInfo ? &tmpGinfos : nullptr, false);  // useRefWithId = false
+		IGrouper* grouper = new TeethScanGrouper(RTs0, finder, validFlag, optG, &topObj,
+			useGInfo ? &tmpGinfos : nullptr);  // useRefWithId = false
 		finder->update_percentage(90.0);
 		auto grouperTime = q.microsecond(true);
-		// LogInfo("registration() STAGE3: grouper done, groups={}, took {:.1f} ms", grouper->group_info().size(), grouperTime / 1000.0);
+		LogInfo("registration() STAGE3: grouper done, groups={}, took {:.1f} ms", grouper->group_info().size(), grouperTime / 1000.0);
 		if(useGInfo){
 			auto& info = grouper->group_info();
 			auto startid = 0;
@@ -2179,6 +2170,22 @@ static uint64_t microseconds_time_since_epoch()
 
 		//update rt
 		grouper->update_center(finder);
+		// [ADDED] Log grouping info
+		// LogInfo("registration() STAGE3.5: Grouping done. Total groups: {}. First group size: {}", 
+		//	grouper->group_info().size(), 
+		//	grouper->group_info().empty() ? 0 : grouper->group_info()[0].size());
+		
+		// [ADDED] Store grouping info for UI/visualization
+		// Note: We need to access the member 'm_groupInfo' which belongs to the worker.
+		// However, 'registration' is a static function. We cannot access 'this->m_groupInfo' directly.
+		// The original design passes necessary data via arguments.
+		// To properly store m_groupInfo, we might need to pass it as an argument or handle it outside.
+		// For now, let's skip storing it in 'm_groupInfo' inside this static function 
+		// and focus on file output if needed, or rely on the return values.
+		// Checking arguments: std::vector<std::vector<int>>& regions (L251) matches the purpose?
+		// regions passed to ExecOption is for multi-region support, not exactly grouping.
+		// Conclusion: Storing to m_groupInfo is hard in static context without interface change. 
+		// We will rely on log output for verification for now.
 		//cout << "grouper size: " << grouper->group_info().size() << endl;
 		
 		// pairs
@@ -2233,6 +2240,7 @@ static uint64_t microseconds_time_since_epoch()
 		optGen.lenThre = 0.75;// TODO diff2
 		optGen.dampingCoef = 0.0;
 		//等测试后再发布
+		// optGen.bDentalScanning = true;
 		optGen.bDentalScanning = true;
 		if (regDebug.get_property_b("RegContinousWorker::registration"))
 		{
@@ -2248,9 +2256,9 @@ static uint64_t microseconds_time_since_epoch()
 				return false;
 			s -= m_fixFrames.size();
 			e -= m_fixFrames.size();
-			if (s < 0 || e < 0 || s >= m_buf.size() || e >= m_buf.size())
+			if (s < 0 || e < 0 || s >= local_buf.size() || e >= local_buf.size())
 				return false;
-			return chainsFlag[s * m_buf.size() + e];
+			return chainsFlag[s * local_buf.size() + e];
 		});
 		//matGen->set_update_quest_func([&](bool b)
 		//{
@@ -2276,7 +2284,7 @@ static uint64_t microseconds_time_since_epoch()
 		auto t1 = q.microsecond();
 		q.reset();
 
-#ifdef _DEBUG_OUPPUT_RT
+// #ifdef _DEBUG_OUPPUT_RT
 		// Dump RTs before optimization (world coordinate poses)
 		{
 			std::ofstream ofs("D:/code/slam_frame/build/rts_before_opt.txt");
@@ -2297,7 +2305,7 @@ static uint64_t microseconds_time_since_epoch()
 				std::cerr << ">>> [PROVE] Dumped rts_before_opt.txt (world poses)" << std::endl;
 			}
 		}
-#endif
+// #endif
 
 		// LogInfo("registration() STAGE6: Starting RegistrationHelper::exec (main solver)...");
 		std::vector<std::vector<int>> regions;
@@ -2306,13 +2314,61 @@ static uint64_t microseconds_time_since_epoch()
 			RegistrationHelper::ExecOption(3.0, 3.0, &callBack, &topObj, &regions, nullptr, 
 				reduceShift),
 			&err);
-
-		// Update local 'rts' from finder's internal optimized state
-		if (finder) {
-			for (size_t i = 0; i < rts.size(); ++i) {
+		
+		// [ADDED] Representative Frame Selection and Update
+		std::vector<int> representatives;
+		auto groups = grouper->group_info();
+		for (const auto& group : groups)
+		{
+			int repId = select_representative(group, keyFrameFlag);
+			representatives.push_back(repId);
+			// [ADDED] Log Representative
+			size_t groupIdx = &group - &groups.front(); // Calculate index
+			LogInfo("Group [{}]: Start={}, End={}, Size={}, Representative Frame={}", 
+				groupIdx, 
+				group.empty() ? -1 : group.front(),
+				group.empty() ? -1 : group.back(),
+				group.size(),
+				repId);
+		}
+		
+		LogInfo("RegistrationHelper::exec returned {}", (int)ret);
+		if (ret == RetVal_OK)
+		{
+			// 1. Get optimization result (delta from finder)
+			for (size_t i = 0; i < rts.size(); ++i)
 				rts[i] = finder->get_delta_rt((int)i);
+				
+			if (rts.size() > 0) {
+				LogInfo("registration(): First optimized RT translation norm: {}", rts[0].get_translation().norm());
+			}
+
+			// 2. Apply Group Synchronization
+			// For each group, use the representative's delta to update all members
+			for (size_t i = 0; i < groups.size(); ++i)
+			{
+				const auto& group = groups[i];
+				int repId = representatives[i];
+				RigidMatrix repDelta = rts[repId]; // Using the optimized delta of the representative
+				
+				// Using original RTs (rtsBackups) to calculate relative updates if needed (Strategy B simplified)
+				// Here we directly apply repDelta as per Strategy B implementation in apply_group_update
+				// Note: rtsBackups contains original RTs before this optimization round
+				apply_group_update(group, repId, repDelta, _rtsBackups, rts);
+				
+				// Sync back to Finder for consistency? 
+				// Finder stores the state for next iteration or checks. 
+				// If we modify rts here, we should ideally update finder too, but let's check finder usage.
+				// Finder's delta is updated by solver. We are overriding it here for non-rep frames.
+				for(int fid : group) {
+					if(fid != repId) {
+						finder->set_rt(fid, rts[fid]); 
+					}
+				}
 			}
 		}
+
+		LogInfo("registration() STAGE6: Exec done. reduceShift={}, err={}", reduceShift, err);
 
 		// Sync back to caller's '_rts'
 		if (_rts.size() + m_fixFrames.size() == rts.size()) {
@@ -2325,8 +2381,7 @@ static uint64_t microseconds_time_since_epoch()
 				<< ", m_fix=" << m_fixFrames.size() << ", rts=" << rts.size() << std::endl;
 		}
 
-#ifdef _DEBUG_OUPPUT_RT
-		// [DEBUG] Dump RTs after optimization (world coordinate poses)
+		// [DEBUG] Dump RTs after optimization (world coordinate poses) -> Force output
 		{
 			std::ofstream ofs("D:/code/slam_frame/build/rts_after_opt.txt");
 			if (ofs.is_open())
@@ -2346,7 +2401,6 @@ static uint64_t microseconds_time_since_epoch()
 				std::cerr << ">>> [PROVE] Dumped rts_after_opt.txt (world poses)" << std::endl;
 			}
 		}
-#endif
 
 		auto execTime = q.microsecond(true);
 			// LogInfo("registration() STAGE6: exec done, ret={}, execTime={:.1f} ms", (int)ret, execTime / 1000.0);

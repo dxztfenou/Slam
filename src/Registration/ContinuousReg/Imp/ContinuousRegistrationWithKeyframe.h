@@ -248,7 +248,8 @@
 			FinderForRangeImage::ImageExtraInfo& m_fixFramesEx,
 			bool reduceShift,
 			bool useGInfo,
-			std::vector<std::vector<int>>&);
+			const GroupingOption& groupingOpt,
+			std::vector<std::vector<int>>& ginfos);
 		// 快速拼接
 		static void fast_aligin(
 			const std::vector<RegContinuousS::DataCap2>& data,

@@ -119,18 +119,26 @@
 		"showDataDeleteIslandNumTH": 0
 	},
 	"realTimeReg": {
-		"bEnable": false,
+		"bEnable": true,
 		"isApplayRealtimeReg": true,
 		"leastUpdateThre": 80,
-		"maxUpdateThre": 500,
+		"maxUpdateThre": 200,
 		"updateDis": 0.3,
 		"combineDistance": 0.02,
+		"minSeedZThre": 55.0,
 		"simpleRate": 4,
 		"threadSafe": false,
 		"isIntraoral": false,
 		"reduceShift": true,
 		"useGInfo": false,
-		"selectFirstIfFramesTooMuch": true,
-		"switchFrameThreshold": 50
+		"selectFirstIfFramesTooMuch": false,
+		"switchFrameThreshold": 50,
+		"grouping": {
+			"adjPairNumThr": 10,
+			"adjMeanDisThr": 0.5,
+			"centerDiffThr": 10.0,
+			"angleDiffThr": 5.0,
+			"maxDistance": 5.0
+		}
 	}
 }

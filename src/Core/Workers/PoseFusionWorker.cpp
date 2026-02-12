@@ -222,6 +222,9 @@ int PoseFusionWorker::add_frames_from_buffer()
 		}
 	}
 	_newAddFrameBuffer.clear();
+	// 累加自上次优化以来的帧数，用于触发全局优化
+	_framesSinceLastOpt += addFramesCount;
+	LogTrace("PoseFusionWorker: Added {} frames. Total since last Opt: {}", addFramesCount, _framesSinceLastOpt);
 	return addFramesCount;
 }
 
@@ -247,6 +250,13 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	LogInfo("PoseFusionWorker: switch_scan_back_field called");
 	// 这里执行真正的后场融合和切换逻辑，由 FusionTrackWorker 线程调用（此时 fusion 已暂停）
 
+	// 重置累计帧数，防止重复触发
+	{
+		std::lock_guard<std::mutex> lock(_mtxForFrameBuffer);
+		LogInfo("=========== GLOBAL_OPT_START =========== Recorded frames: {}", _framesSinceLastOpt); // 显式记录触发时的帧数
+		_framesSinceLastOpt = 0;
+	}
+
 	// 1. 准备数据
 	//降低前场融合的并行核数
 	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
@@ -262,7 +272,7 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	get_frame_and_rt(-1, allPointImages, DeltaRTs);
 
 	// 显式从 RealtimeRegistWorker 获取 FastReg 算出的 deltaRTs，并计算绝对世界位姿 (World Poses)
-	// 原版 Bug 修复：ini_volume 需要绝对位姿，传入 Delta 会导致所有帧在原点堆叠 ("千层饼")
+	// ini_volume 需要绝对世界位姿；若传 delta 位姿会导致帧在原点堆叠
 	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
 	if (pRealReg) {
 		const std::vector<RigidMatrix>& fastRegRTs = pRealReg->get_current_deltaRts();
@@ -385,6 +395,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 			startFrameCount = (int)tempFrames.size();
 		}
 		LogInfo("=========== GLOBAL_OPT_START =========== Recorded frames: {}", startFrameCount);
+		LogInfo("[OPTIMIZATION_REPORT] OPT_START: FrameCount={}, Type=Global(Fusion)", startFrameCount);
 		//防止在后场融合期间前场删除杂数据，导致前后场切换后数据不一致
 		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(false);
 
@@ -562,6 +573,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 			endFrameCount = (int)tempFrames.size();
 		}
 		LogInfo("=========== GLOBAL_OPT_END =========== Recorded frames: {}, Elapsed: {} ms", endFrameCount, elapsedMs);
+		LogInfo("[OPTIMIZATION_REPORT] APPLIED: Count={}, Elapsed={}ms", endFrameCount, elapsedMs);
 
 		return true;
 	}

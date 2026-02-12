@@ -400,7 +400,7 @@ int main(int argc, char* argv[])
 	std::string path = "D:\\Data\\output260128_CastModel_bareEquip_04\\Upper\\";
 	std::string jsonConfigPath = "..\\build\\algPara.json";	//算法参数配置文件路径
 	int startIdx = 0;	//起始ID
-	int step = 2;		//步长
+	int step = 1;		//步长
 	int endIdx = 500;	//结束ID	
 	int nFPS = 22;		//模拟输入帧率
 	int pauseIdx = 0; //暂停帧ID（如果为0则不暂停）
@@ -482,8 +482,8 @@ int main(int argc, char* argv[])
 			imgMask = cv::imread(fileMask.string(), cv::IMREAD_UNCHANGED);
 		}
 
-		if (imgDepth.empty() || imgNorm.empty()) {
-			LogError("Skip frame {}: failed to read EXR images.", i);
+		if (imgDepth.empty() || imgNorm.empty() || imgColor.empty()) {
+			LogError("Skip frame {}: failed to read images.", i);
 			continue;
 		}
 

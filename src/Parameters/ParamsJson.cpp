@@ -358,6 +358,15 @@ static void apply_to(ContinuousRegistrationOption& p, const json& j) {
     read_param(j, "selectFirstIfFramesTooMuch", p.selectFirstIfFramesTooMuch);
     read_param(j, "switchFrameThreshold", p.switchFrameThreshold);
     read_param(j, "minSeedZThre", p.minSeedZThre);
+
+    if (j.contains("grouping") && j["grouping"].is_object()) {
+        const auto& g = j["grouping"];
+        read_param(g, "adjPairNumThr", p.grouping.adjPairNumThr);
+        read_param(g, "adjMeanDisThr", p.grouping.adjMeanDisThr);
+        read_param(g, "centerDiffThr", p.grouping.centerDiffThr);
+        read_param(g, "angleDiffThr", p.grouping.angleDiffThr);
+        read_param(g, "maxDistance", p.grouping.maxDistance);
+    }
 }
 
 static void apply_to(RealtimeRegistPar& p, const json& j) {

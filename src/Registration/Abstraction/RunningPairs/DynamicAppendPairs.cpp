@@ -4,6 +4,8 @@
 #include <mutex>
 #include <common/nearestSearch.h>
 #include "../RegistrationHelper.h"
+#include <iostream>
+#include <fstream>
 using namespace std;
 using namespace Eigen;
 
@@ -387,17 +389,18 @@ using namespace Eigen;
 
 	void DynamicAppendPairs::gen_neighbors(IFinder* finder, IGrouper* grouper)
 	{
+		std::ofstream ofs("debug_dap.txt", std::ios::app);
 		std::vector<int> sToGroup(finder->frame_size(), -1);
 		auto& groupInfo = grouper->group_info();
 		for (auto& g : groupInfo)
 			for (auto& s : g)
-				sToGroup[s] = &g - &groupInfo.front();
-
+				sToGroup[s] = (int)(&g - &groupInfo.front());
 		m_neighbors.clear();
 		m_neighbors.resize(finder->frame_size());
 		int ls = 0;
 		if (opt.skipZeroGroup)
 			ls = 1;
+		double min_dist_found = -1.0;
 		auto calc_center_Body = [&](uint64_t s, uint64_t e) ->void
 		{
 			std::vector<KdTree<Vector3d>::DistanceType> dis2;
@@ -406,6 +409,7 @@ using namespace Eigen;
 			{
 				if (sToGroup[id] < ls)
 					continue;
+				
 				buf.clear();
 				auto r1 = finder->frame_radiaus(id);
 				for (int i = 0; i < finder->frame_size(); ++i)
@@ -415,7 +419,11 @@ using namespace Eigen;
 					if (sToGroup[i] == sToGroup[id])
 						continue;
 					auto d2 = (finder->center(i) - finder->center(id)).squaredNorm();
-					auto rdis = finder->frame_radiaus(i) + r1;
+					
+					// 记录组间最小距离
+                    if (min_dist_found < 0 || d2 < min_dist_found) min_dist_found = d2;
+
+					auto rdis = finder->frame_radiaus(i) + r1 + opt.searchRadius;
 					if (d2 > rdis * rdis)
 						continue;
 					buf.push_back(pair<int, double>(i, d2));
@@ -427,10 +435,16 @@ using namespace Eigen;
 					m_neighbors[id].push_back(t.first);
 			}
 		};
-		if (_useTBB)
-			RegistrationHelper::tbb_run(0, finder->frame_size(), calc_center_Body);
+		// RegistrationHelper::tbb_run (或 Parallel 类) 在某些环境下可能存在任务分配失败的问题
+		// 为确保搜索逻辑百分之百执行，此处强制使用单线程
+		calc_center_Body(0, finder->frame_size());
+		
+		if(min_dist_found >= 0)
+			ofs << "[DynamicAppendPairs] Min distance between groups: " << std::sqrt(min_dist_found) << " (Required < r1+r2+" << opt.searchRadius << ")" << std::endl;
 		else
-			RegistrationHelper::tbb_run(0, finder->frame_size(), calc_center_Body, 1);
+			ofs << "[DynamicAppendPairs] No inter-group pairs checked." << std::endl;
+		
+		ofs.close();
 
 		return;
 	}

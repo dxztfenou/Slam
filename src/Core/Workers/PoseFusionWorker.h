@@ -77,6 +77,7 @@ private:
 	//用于存储fusion后的数据容器
 	std::vector<AddFrameData> _newAddFrameBuffer;
 	std::mutex _mtxForFrameBuffer;//locker for _newAddFrameBuffer
+	int _framesSinceLastOpt = 0; // 记录自上次优化以来累计处理的帧数，用于触发优化
 
 	std::recursive_mutex _mtxForUpdata;//  增量网格的读写锁
 
