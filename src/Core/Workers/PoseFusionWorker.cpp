@@ -406,118 +406,17 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 		int frameNum = -1;
 		fastReg_and_deleteNoise(frameNum, parallelNum);
 
-		std::vector<RangeImage*> allRangeImages;
-		std::vector<RigidMatrix> DeltaRTs;
-		//get_frame_and_rt(-1, allRangeImages, DeltaRTs); // [REPLACED] Direct retrieval lacks absolute pose calculation
-
-		// Calculate Absolute World Poses for Reconstruction
-		_parentPtr->get_record_track_result(allRangeImages);
-		RealtimeRegistWorker* pRealReg = get_real_reg_safe();
-		
-		bool logicApplied = false;
-		if (pRealReg) {
-			const std::vector<RigidMatrix>& fastRegRTs = pRealReg->get_current_deltaRts();
-			if (!fastRegRTs.empty()) {
-				DeltaRTs.reserve(allRangeImages.size());
-				size_t optCount = std::min(fastRegRTs.size(), allRangeImages.size());
-				
-				// 1. Optimized Frames: World = Delta * Original
-				for (size_t i = 0; i < optCount; ++i) {
-					if (allRangeImages[i]) {
-						DeltaRTs.push_back(fastRegRTs[i] * allRangeImages[i]->get_rigidMatrix());
-					} else {
-						DeltaRTs.push_back(fastRegRTs[i]);
-					}
-				}
-				// 2. Trailing Frames: Follow last delta
-				if (allRangeImages.size() > optCount) {
-					const RigidMatrix& lastDelta = fastRegRTs.back();
-					for (size_t i = optCount; i < allRangeImages.size(); ++i) {
-						if (allRangeImages[i]) {
-							DeltaRTs.push_back(lastDelta * allRangeImages[i]->get_rigidMatrix());
-						} else {
-							RigidMatrix id; id.set_identity();
-							DeltaRTs.push_back(id);
-						}
-					}
-				}
-				logicApplied = true;
-				LogInfo("PoseFusionWorker: Calculated WorldRTs for {} frames.", DeltaRTs.size());
-			}
-		}
-
-		if (!logicApplied) {
-			LogWarn("PoseFusionWorker: FastReg empty, falling back to original poses.");
-			DeltaRTs.clear();
-			for(auto* img : allRangeImages) {
-				if(img) DeltaRTs.push_back(img->get_rigidMatrix());
-				else { RigidMatrix id; id.set_identity(); DeltaRTs.push_back(id); }
-			}
-		}
-
-		// Convert RangeImage to PointImage for optimization
-		std::vector<PointImage*> allPointImages_converted;
-		for (auto* rImg : allRangeImages) {
-			PointImage* pImg = new PointImage();
-			RangeImage_convert_to_PointImage(*rImg, *pImg);
-			allPointImages_converted.push_back(pImg);
-		}
-
-		LogInfo("Global Optimization: Prepared {} frames for fusion (Converted from RangeImage)", allPointImages_converted.size());
-
-		int time = 0;
-		// Use actual data instead of dummy
-		RetVal optRet = ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_converted, DeltaRTs, parallelNum, time);
-
-		// Delete temporary PointImages
-		for (auto* pImg : allPointImages_converted) {
-			delete pImg;
-		}
-		allPointImages_converted.clear();
-
-		if (RetVal_OK != optRet)
-		{
-			_mtxForUpdata.unlock();
-			auto optEndTime = std::chrono::steady_clock::now();
-			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(optEndTime - optStartTime).count();
-			LogInfo("=========== GLOBAL_OPT_END (FAILED) =========== Recorded frames: {}, Elapsed: {} ms", startFrameCount, elapsedMs);
-			return false;
-		}
+		// [Plan B1] 跳过此处的 ini_volume_and_fusion_all_frame_teeth 调用。
+		// 原因：switch_scan_back_field 内部会先执行 _volumeBehind->reset()，
+		// 再从零进行全量重建，此处的融合结果会被完全覆盖，属于无效计算。
+		LogInfo("PoseFusionWorker: Skipping pre-rebuild (Plan B1 optimization). switch_scan_back_field will rebuild from scratch.");
+		// [Plan B1] 缓冲区排空：等待扫描缓冲帧数降至 <=10 再切换
+		// 仅保留帧入队 + 噪声删除，跳过无效的 ini_volume 调用
 		int frameNumInBuffer = get_frame_number_in_buffer();
-		while (frameNumInBuffer > 10) //如果当前核数大于10帧，只进行后场融合。小于10帧时才进行切换
+		while (frameNumInBuffer > 10)
 		{
 			int newAddedNum = add_frames_from_buffer();
 			fastReg_and_deleteNoise(newAddedNum, parallelNum);
-
-			//获取新扫的数据
-			std::vector<RangeImage*> newRangeImages;
-			std::vector<RigidMatrix> newDeltaRTs;
-			get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
-
-			// Convert new RangeImages to PointImages
-			std::vector<PointImage*> newPointImages_converted;
-			for (auto* rImg : newRangeImages) {
-				PointImage* pImg = new PointImage();
-				RangeImage_convert_to_PointImage(*rImg, *pImg);
-				newPointImages_converted.push_back(pImg);
-			}
-			
-			RetVal loopOptRet = ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), newPointImages_converted, newDeltaRTs, parallelNum, time);
-			
-			// Delete temporary PointImages
-			for (auto* pImg : newPointImages_converted) {
-				delete pImg;
-			}
-			newPointImages_converted.clear();
-
-			if (0 != loopOptRet)
-			{
-				_mtxForUpdata.unlock();
-				auto optEndTime = std::chrono::steady_clock::now();
-				auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(optEndTime - optStartTime).count();
-				LogInfo("=========== GLOBAL_OPT_END (FAILED LOOP) =========== Recorded frames: {}, Elapsed: {} ms", startFrameCount, elapsedMs);
-				return false;
-			}
 			frameNumInBuffer = get_frame_number_in_buffer();
 		}
 		_needSwitch = true;
