@@ -149,7 +149,8 @@ public:
 		const float disAvgThreadMax, const Eigen::Vector2f& IcpRataRay, const float rataRayMax, const int limitNum, const float currPointOffsetShow,
 		const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread,
 		const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform,
-		const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland);
+		const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland,
+		int minTrackPointCount);
 
 	// 成员函数 组2. get set
 	void set_texParams(const CameraInParam& texcameraInParam, const RigidMatrix& cam2texRT, const Eigen::Vector2i& texImgSize, const int texSampleRata, const Eigen::Vector3f& moulageColor);
@@ -411,6 +412,7 @@ protected:
 	Eigen::Vector2f _viewBox;//该变量用于控制光线投射的距离（0）为最短距离（1）为最长距离
 
 	int _icpLimitNum;//输入用于融合的点最小点个数限制，小于数，点太少不可靠，不进行跟踪和融合
+	int _minTrackPointCount; // 跟踪所需的最小点数阈值
 
 	RigidMatrix _icpIniPosition, _groudIcpResult;//（1）粒子跟踪后得到的位置，用于icp跟踪的初始位置（2）粗拼接結果
 	RigidMatrix _rtTwoFrame;//两帧之间求得rt的结果

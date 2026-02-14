@@ -14,6 +14,7 @@
 #include <Abstraction/Finders/FinderBaseImp.h>
 
 #include <float.h>
+#include <set>
 // 使用精简版 Pipeline（只支持 RangeImage）
 //#include "../../RegistrationPipeline_RangeImageOnly.h"
 // 如果需要使用完整版，取消下面的注释并注释掉上面的行
@@ -23,6 +24,9 @@
 #include "Viewer/viewer.h"
 
 using namespace std;
+
+// 开关：配准各阶段耗时量测。注释掉此行可禁用所有 [TIMING] 日志。
+#define DEBUG_TIME_CONSUME
 
 static const double FINE_DIS = 0.3;
 static int testV1 = 0;
@@ -1174,8 +1178,19 @@ static uint64_t microseconds_time_since_epoch()
 			// 全局配准
 			auto startReg = microseconds_time_since_epoch();
 			LogDebug("RegContinousWithKeyframeWorker::deal_next calling registration()...");
-			registration(rts, lastRT, del, m_buf, m_extInfo, m_adjDis, b1, keyFrameFlagLocal, &m_corrPointCallBack, m_opt.isIntraoral, m_opt.updateDis, m_fixFrames, m_fixFramesEx, m_opt.reduceShift, m_opt.useGInfo, m_opt.grouping, m_ginfo);
+			// [C1] 传入代表帧信息，接收新的代表帧
+			std::vector<int> newRepresentatives;
+			registration(rts, lastRT, del, m_buf, m_extInfo, m_adjDis, b1, keyFrameFlagLocal, &m_corrPointCallBack, m_opt.isIntraoral, m_opt.updateDis, m_fixFrames, m_fixFramesEx, m_opt.reduceShift, m_opt.useGInfo, m_opt.grouping, m_ginfo, 
+				m_lastRepresentatives, m_lastOptimizedMaxFrame, newRepresentatives);
 			LogDebug("RegContinousWithKeyframeWorker::deal_next registration() finished, needUpdate(b1)={}", (int)b1);
+
+			// [C1] 更新记录
+			if (!newRepresentatives.empty()) {
+				m_lastRepresentatives = newRepresentatives;
+				m_lastOptimizedMaxFrame = (int)m_buf.size() - 1;
+				LogInfo("[C1] Updated representatives: count={}, maxFrame={}", 
+					(int)m_lastRepresentatives.size(), m_lastOptimizedMaxFrame);
+			}
 			str += "needUpdate: " + to_string(b1) + "\n";
 
 			// 更新普通帧的变换矩阵（基于关键帧）
@@ -1924,7 +1939,10 @@ static uint64_t microseconds_time_since_epoch()
 		bool reduceShift,
 		bool useGInfo,
 		const GroupingOption& groupingOpt,
-		std::vector<std::vector<int>>& ginfos)
+		std::vector<std::vector<int>>& ginfos,
+		const std::vector<int>& lastRepresentatives,
+		int lastOptimizedMaxFrame,
+		std::vector<int>& outRepresentatives)
 	{
 		std::vector<RegContinuousS::DataCap> local_buf = inbuf;
 		LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, _rts.size()={}", m_fixFrames.size(), _rts.size());
@@ -2037,7 +2055,9 @@ static uint64_t microseconds_time_since_epoch()
 		}
 
 		auto fastAlignTime = q.microsecond(true);
-		// LogInfo("registration() STAGE1: fast_align done, took {:.1f} ms", fastAlignTime / 1000.0);
+#ifdef DEBUG_TIME_CONSUME
+		LogInfo("[TIMING] registration: STAGE1_fast_align = {:.1f} ms", fastAlignTime / 1000.0);
+#endif
 		while (_isDel.size() < local_buf.size())
 		{
 			_isDel.push_back(false);
@@ -2066,34 +2086,61 @@ static uint64_t microseconds_time_since_epoch()
 		finder->use_global_point(false);
 		finder->use_radius_filter(true);
 		finder->set_init_radius(6.0);
+		// [C1] 代表帧增量优化：构建 datas 数组
 		std::vector<const RangeImage*> datas = m_fixFrames;
 		int num = 0;
+		// [C1] 预构建代表帧查找集合，加速查询
+		std::set<int> repSet(lastRepresentatives.begin(), lastRepresentatives.end());
+		bool useIncrementalMode = (lastOptimizedMaxFrame >= 0 && !repSet.empty());
+		if (useIncrementalMode) {
+			LogInfo("[C1] Incremental mode: lastOptimizedMaxFrame={}, repCount={}", 
+				lastOptimizedMaxFrame, (int)repSet.size());
+		}
+
 		for (auto& t : local_buf)
 		{
 			int id = &t - &local_buf.front();
+			// 基本过滤：非关键帧 → nullptr
 			if (id < keyFrameFlag.size())
 				if (!keyFrameFlag[id].isKeyframe || isDel[id])
 				{
 					datas.push_back(nullptr);
 					continue;
 				}
-		if (t.data.get())
-		{
-			if (t.data->get_vCoords().size() < 20)
+			// 数据质量过滤
+			if (t.data.get())
 			{
-				datas.push_back(nullptr);
-				continue;
+				if (t.data->get_vCoords().size() < 20)
+				{
+					datas.push_back(nullptr);
+					continue;
+				}
 			}
-		}
+			
+			// [C1] 增量模式：对已优化过的历史帧，仅保留代表帧
+			if (useIncrementalMode && id <= lastOptimizedMaxFrame)
+			{
+				// 该帧在上一轮优化范围内，检查它是否是代表帧
+				if (repSet.find(id) == repSet.end())
+				{
+					// 不是代表帧 → 跳过，不参与本轮优化
+					datas.push_back(nullptr);
+					continue;
+				}
+				// 是代表帧 → 参与优化
+			}
+			// else: 新帧（id > lastOptimizedMaxFrame）→ 正常参与
+			
 			datas.push_back(t.data.get());
 			++num;
 		}
+		LogInfo("[C1] datas built: total_slots={}, active_frames={}", (int)datas.size(), num);
 		//cout << "frame num: " << num << endl;
 		// 精简版：不支持标志点，使用空的 refPointsNoID
 		std::vector<std::vector<Eigen::Vector3d>> refPointsNoID;  // 空向量，不使用标志点
 		FinderForRangeImage::Option opt;
-		opt.maxRadius = 1.0;
-		opt.specialRadius = 1.0;//TODO diff1
+		opt.maxRadius = 5.0;     // 牙齿宽度 8mm 的 ~60%，覆盖帧间漂移
+		opt.specialRadius = 2.0;  // 相邻帧用更小半径（帧间仅 ~1mm）
 		opt.refineRt = true;
 		
 		FinderForRangeImage::ImageExtraInfo* _localEx = &extraInfo;
@@ -2108,7 +2155,9 @@ static uint64_t microseconds_time_since_epoch()
 		//if(reduceShift)
 		//	finder->use_point_dis(true); //点距离虽然稳定，但是非常难收敛（优化不动）！
 		auto finderTime = q.microsecond(true);
-		// LogInfo("registration() STAGE2: finder init done, took {:.1f} ms", finderTime / 1000.0);
+#ifdef DEBUG_TIME_CONSUME
+		LogInfo("[TIMING] registration: STAGE2_finder_init = {:.1f} ms, datas={}", finderTime / 1000.0, datas.size());
+#endif
 
 		// [MODIFIED] Migrated to TeethScanGrouper for better grouping quality
 		TeethScanGrouper::Option optG;
@@ -2116,8 +2165,8 @@ static uint64_t microseconds_time_since_epoch()
 		optG.maxDistance = groupingOpt.maxDistance;
 		optG.adjPairNumThr = groupingOpt.adjPairNumThr;     // Default: 10
 		optG.adjMeanDisThr = groupingOpt.adjMeanDisThr;    // Default: 0.5
-		optG.centerDiffThr = groupingOpt.centerDiffThr;   // Default: 90.0
-		optG.angleDiffThr = groupingOpt.angleDiffThr;    // Default: 60.0
+		optG.centerDiffThr = 25.0;   // [E5] 原值 90.0 → 25.0，使扫描过弯时更容易分组
+		optG.angleDiffThr = 15.0;    // [E5] 原值 60.0 → 15.0，使角度变化较小时也能分组
 		optG.defaultOption.supportMultiRegion = true;
 		// optG.defaultOption.silence = true; // [FIXED] DefaultGrouper has no silence option
 		
@@ -2151,7 +2200,9 @@ static uint64_t microseconds_time_since_epoch()
 			useGInfo ? &tmpGinfos : nullptr);  // useRefWithId = false
 		finder->update_percentage(90.0);
 		auto grouperTime = q.microsecond(true);
-		LogInfo("registration() STAGE3: grouper done, groups={}, took {:.1f} ms", grouper->group_info().size(), grouperTime / 1000.0);
+#ifdef DEBUG_TIME_CONSUME
+		LogInfo("[TIMING] registration: STAGE3_grouper = {:.1f} ms, groups={}", grouperTime / 1000.0, grouper->group_info().size());
+#endif
 		if(useGInfo){
 			auto& info = grouper->group_info();
 			auto startid = 0;
@@ -2173,6 +2224,8 @@ static uint64_t microseconds_time_since_epoch()
 		// [ADDED] Log grouping info
 		// LogInfo("registration() STAGE3.5: Grouping done. Total groups: {}. First group size: {}", 
 		//	grouper->group_info().size(), 
+		//	grouper->group_info().empty() ? 0 : grouper->group_info().front(),
+		//	grouper->group_info().empty() ? 0 : grouper->group_info().back(),
 		//	grouper->group_info().empty() ? 0 : grouper->group_info()[0].size());
 		
 		// [ADDED] Store grouping info for UI/visualization
@@ -2190,12 +2243,16 @@ static uint64_t microseconds_time_since_epoch()
 		
 		// pairs
 		DynamicAppendPairs::Option optPairs;
+		optPairs.searchRadius = 35.0;  // [E5] 原值 2.0 → 35.0，覆盖组间距离(~31mm)
 		if(m_fixFrames.size() > 0)
 			optPairs.skipZeroGroup = true;
-		finder->update_search_radius(3.0);
+		finder->update_search_radius(35.0); // [E5+] Unlock radius to 35.0 for pair generation
+		LogInfo("[DEBUG] Creating DynamicAppendPairs with searchRadius={}", optPairs.searchRadius);
 		IRunningPairs* pairs = new DynamicAppendPairs(finder, grouper, optPairs, &topObj);
 		auto pairsTime = q.microsecond(true);
-		// LogInfo("registration() STAGE4: pairs done, pairs_size={}, took {:.1f} ms", pairs->pairs_size(), pairsTime / 1000.0);
+#ifdef DEBUG_TIME_CONSUME
+		LogInfo("[TIMING] registration: STAGE4_pairs = {:.1f} ms, pairs_size={}", pairsTime / 1000.0, pairs->pairs_size());
+#endif
 
 		// gourp cut
 		IGroupCut* groupCut = nullptr;
@@ -2219,8 +2276,8 @@ static uint64_t microseconds_time_since_epoch()
 				auto ml = gen_graph(gflags, grouper);
 				finder->set_special_flag(ml, grouper);
 			}
-			finder->set_opt(opt);
-			finder->update_search_radius(3.0);
+			finder->set_opt(opt);  // 恢复 opt（此时 opt.maxRadius=5.0）
+			finder->update_search_radius(opt.maxRadius);  // 确保一致性
 			finder->update_min_corr_num(10);
 		}
 		if (grouper->group_info().size() == 1)
@@ -2228,7 +2285,9 @@ static uint64_t microseconds_time_since_epoch()
 			return;
 		}
 		auto cutTime = q.microsecond(true);
-		// LogInfo("registration() STAGE5: groupCut done, took {:.1f} ms", cutTime / 1000.0);
+#ifdef DEBUG_TIME_CONSUME
+		LogInfo("[TIMING] registration: STAGE5_groupCut = {:.1f} ms", cutTime / 1000.0);
+#endif
 
 		// solver
 		IMatSolver* solver = new SparseSolver(&topObj);
@@ -2311,7 +2370,7 @@ static uint64_t microseconds_time_since_epoch()
 		std::vector<std::vector<int>> regions;
 		//finder->use_radius_filter(false);
 		auto ret = RegistrationHelper::exec(matGen, grouper, finder, pairs, groupCut, solver, con,
-			RegistrationHelper::ExecOption(3.0, 3.0, &callBack, &topObj, &regions, nullptr, 
+			RegistrationHelper::ExecOption(8.0, 1.0, &callBack, &topObj, &regions, nullptr, 
 				reduceShift),
 			&err);
 		
@@ -2331,6 +2390,9 @@ static uint64_t microseconds_time_since_epoch()
 				group.size(),
 				repId);
 		}
+		
+		// [C1] 输出本轮代表帧给调用者
+		outRepresentatives = representatives;
 		
 		LogInfo("RegistrationHelper::exec returned {}", (int)ret);
 		if (ret == RetVal_OK)
@@ -2369,6 +2431,16 @@ static uint64_t microseconds_time_since_epoch()
 		}
 
 		LogInfo("registration() STAGE6: Exec done. reduceShift={}, err={}", reduceShift, err);
+#ifdef DEBUG_TIME_CONSUME
+		{
+			auto stage6Time = q.microsecond(false);
+			LogInfo("[TIMING] registration: STAGE6_exec = {:.1f} ms, ret={}", stage6Time / 1000.0, (int)ret);
+			LogInfo("[TIMING] registration: TOTAL = {:.1f} ms (S1={:.0f} S2={:.0f} S3={:.0f} S4={:.0f} S5={:.0f} S6={:.0f})",
+				(fastAlignTime + finderTime + grouperTime + pairsTime + cutTime + stage6Time) / 1000.0,
+				fastAlignTime / 1000.0, finderTime / 1000.0, grouperTime / 1000.0,
+				pairsTime / 1000.0, cutTime / 1000.0, stage6Time / 1000.0);
+		}
+#endif
 
 		// Sync back to caller's '_rts'
 		if (_rts.size() + m_fixFrames.size() == rts.size()) {

@@ -85,4 +85,8 @@ private:
 	volatile bool _needSwitch;
 	Semaphore _switchSemaphore;
 	std::mutex _mtxForGetMesh;//暂停时，如果需要switch需要等待获取完网格
+
+	// 增量式TSDF融合状态管理
+	int _lastFusedFrameIdx = -1;
+	std::vector<RigidMatrix> _stablePoses;
 };

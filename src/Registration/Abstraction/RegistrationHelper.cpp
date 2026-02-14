@@ -302,13 +302,9 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 
 	int RegistrationHelper::tbb_run(uint64_t start, uint64_t end, std::function<void(uint64_t, uint64_t)> func, int k)
 	{
-		int num = 1;
-		if (k > 0)
-			num = k;
-
-		Parallel parallel(num);
-		parallel.process(func, start, end);
-		
+		// [FIX] Parallel execution has a race condition/lost wakeup bug.
+		// Force synchronous execution to ensure all tasks (including map initialization and pair generation) are completed.
+		func(start, end);
 		return 0;
 	}
 

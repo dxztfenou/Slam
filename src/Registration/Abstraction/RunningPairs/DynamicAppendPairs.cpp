@@ -1,4 +1,5 @@
 #include "DynamicAppendPairs.h"
+#include <DebugHelper.h>
 #include "DefaultRunningPairs.h"
 #include "../InterFaces/IGrouper.h"
 #include <mutex>
@@ -12,7 +13,9 @@ using namespace Eigen;
 	DynamicAppendPairs::DynamicAppendPairs(IFinder* finder, IGrouper* grouper, Option opt, RegistrationObject* parent)
 		:RegistrationObject(parent), opt(opt), m_finder(finder), m_grouper(grouper)
 	{
+		LogInfo("[DEBUG] DynamicAppendPairs ctor: opt.searchRadius={}", opt.searchRadius);
 		m_pairs = std::make_shared<std::vector<PairInfo>>();
+		finder->init_corr_points();
 
 		gen_neighbors(finder, grouper);
 		gen_running_pairs(m_finder, m_grouper, false, opt.skipZeroGroup);
@@ -53,6 +56,11 @@ using namespace Eigen;
 
 	int DynamicAppendPairs::gen_running_pairs(IFinder* finder, IGrouper* grouper, bool append, bool skipZeroGroup)
 	{
+		// [FIX] Ensure finder uses the correct search radius for has_connection checks
+		// Without this, Finder might use a default small radius (e.g. 0.08) while we expect 35.0
+		if (opt.searchRadius > 0.0)
+			finder->update_search_radius(opt.searchRadius);
+
 		const int conditionNum = skipZeroGroup ? 0 : -1;
 		std::vector<int> sToGroup(finder->frame_size(), -1);
 		auto& groupInfo = grouper->group_info();
@@ -89,13 +97,12 @@ using namespace Eigen;
 			else
 				cloudType = t;
 		}
-		auto is_connect_cloud = [&](int i1, int i2)->bool                  //判定点云相交
+		auto is_connect_cloud = [&](int i, int j)
 		{
-			// cloud check
-			//点对数量
-			if (!finder->has_connection(i1, i2))
-				return false;
-			return true;
+			//LOG(INFO) << "[DEBUG_CONN] calling has_connection_f(" << i << ", " << j << ")";
+			bool res = finder->has_connection(i, j);
+			//LOG(INFO) << "[DEBUG_DAP] has_connection(" << i << ", " << j << ") returned " << (res ? "TRUE" : "FALSE");
+			return res;
 		};
 		auto ref_connect = [&](int i1, int i2, set<CorrPointType>& types, IFinder::Output& datas)->bool             //判定框架点重合
 		{
@@ -207,11 +214,10 @@ using namespace Eigen;
 			}
 		};
 		{
-			_useTBB = false;
-			if (_useTBB)
-				RegistrationHelper::tbb_run(0, finder->frame_size(), calc_center_Body);
-			else
-				RegistrationHelper::tbb_run(0, finder->frame_size(), calc_center_Body, 1);
+			// Force synchronous execution to avoid Parallel/TBB issues and ensure logic runs
+			//LogInfo("[DEBUG_DAP] Checkpoint: Starting calc_center_Body synchronously. Size={}", finder->frame_size());
+			calc_center_Body(0, finder->frame_size());
+			//LogInfo("[DEBUG_DAP] Checkpoint: Finished calc_center_Body.");
 		}
 		// append 分支使用与 OnePerGroupPair 一样的逻辑
 		if (!append)
@@ -257,12 +263,14 @@ using namespace Eigen;
 					//同一组
 					if (sToGroup[i] == sToGroup[k])
 					{
+						// LogInfo("[DEBUG_DAP] Check {}->{} REJECT SAME_GROUP {}=={}", i, k, sToGroup[i], sToGroup[k]);
 						k = -1;
 						continue;
 					}
 					//已访问的组
 					if (visited[sToGroup[k]])
 					{
+						// LogInfo("[DEBUG_DAP] Check {}->{} REJECT VISITED Group {}", i, k, sToGroup[k]);
 						k = -1;
 						continue;
 					}
@@ -270,9 +278,12 @@ using namespace Eigen;
 					//已有链接
 					if (gFlags[sToGroup[i]][sToGroup[k]])
 					{
+						// LogInfo("[DEBUG_DAP] Check {}->{} REJECT GFLAGS Group {}->{}", i, k, sToGroup[i], sToGroup[k]);
 						k = -1;
 						continue;
 					}
+					
+					// LogInfo("[DEBUG_DAP] Check {}->{} Candidate Kept (OnePerGroup constraint)", i, k);
 					//pass
 					continue;
 				}
@@ -389,7 +400,6 @@ using namespace Eigen;
 
 	void DynamicAppendPairs::gen_neighbors(IFinder* finder, IGrouper* grouper)
 	{
-		std::ofstream ofs("debug_dap.txt", std::ios::app);
 		std::vector<int> sToGroup(finder->frame_size(), -1);
 		auto& groupInfo = grouper->group_info();
 		for (auto& g : groupInfo)
@@ -400,7 +410,7 @@ using namespace Eigen;
 		int ls = 0;
 		if (opt.skipZeroGroup)
 			ls = 1;
-		double min_dist_found = -1.0;
+
 		auto calc_center_Body = [&](uint64_t s, uint64_t e) ->void
 		{
 			std::vector<KdTree<Vector3d>::DistanceType> dis2;
@@ -420,9 +430,6 @@ using namespace Eigen;
 						continue;
 					auto d2 = (finder->center(i) - finder->center(id)).squaredNorm();
 					
-					// 记录组间最小距离
-                    if (min_dist_found < 0 || d2 < min_dist_found) min_dist_found = d2;
-
 					auto rdis = finder->frame_radiaus(i) + r1 + opt.searchRadius;
 					if (d2 > rdis * rdis)
 						continue;
@@ -439,12 +446,5 @@ using namespace Eigen;
 		// 为确保搜索逻辑百分之百执行，此处强制使用单线程
 		calc_center_Body(0, finder->frame_size());
 		
-		if(min_dist_found >= 0)
-			ofs << "[DynamicAppendPairs] Min distance between groups: " << std::sqrt(min_dist_found) << " (Required < r1+r2+" << opt.searchRadius << ")" << std::endl;
-		else
-			ofs << "[DynamicAppendPairs] No inter-group pairs checked." << std::endl;
-		
-		ofs.close();
-
 		return;
 	}

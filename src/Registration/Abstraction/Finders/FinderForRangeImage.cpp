@@ -221,8 +221,10 @@ bool FinderForRangeImage::has_connection(int siteid1, int siteid2)
 	// 不使用AVX，直接使用非AVX路径
 	if (opt.useCamPos)
 		return has_connection_n(siteid1, siteid2);
-	else
+	else {
+		// LogInfo("[DEBUG_CONN] calling has_connection_f({}, {})", siteid1, siteid2);
 		return has_connection_f(siteid1, siteid2);
+	}
 }
 
 bool FinderForRangeImage::need_buffer()
@@ -368,6 +370,7 @@ int FinderForRangeImage::update_search_radius(double radius)
 	if (radius < 0)
 		return -1;
 	opt.maxRadius = radius;
+	// LogInfo("[DEBUG_UPDATE] FinderForRangeImage::update_search_radius: radius={}", radius);
 	return 0;
 }
 
@@ -646,7 +649,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		return -1;
 	}
 	// LogInfo("init: this={}, m_localBoxs ptr before={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
-	printf("INIT CALL: name=%s, this=%p\n", m_name.c_str(), this);
+	// printf("INIT CALL: name=%s, this=%p\n", m_name.c_str(), this);
 	bool hasMap = m_maps.get();
 	if (!m_maps.get())
 		m_maps = std::make_shared<std::vector<std::shared_ptr<Eigen::MatrixXi>>>();
@@ -917,8 +920,10 @@ bool FinderForRangeImage::has_connection_n(int siteid1, int siteid2)
 
 bool FinderForRangeImage::has_connection_f(int siteid1, int siteid2)
 {
-	if (m_rejected->at(siteid1)[siteid2])
+	if (m_rejected->at(siteid1)[siteid2]) {
+		// LogInfo("[DEBUG_CONN] Rejected pair {} - {} (m_rejected)", siteid1, siteid2);
 		return false;
+	}
 
 	auto& srcStep = opt.simpleRate;
 	auto& maxDis = opt.maxRadius;
@@ -939,8 +944,21 @@ bool FinderForRangeImage::has_connection_f(int siteid1, int siteid2)
 	BoundingBox intersectBox;
 	auto dstCam = destImage.get_modified_camera_in_param();
 
+	// static int log_limit = 0;
+	bool do_log = false;
+	// if (maxDis > 1.0 || log_limit < 5) 
+	// {
+	// 	if (maxDis <= 1.0) log_limit++;
+	// 	do_log = true;
+	// 	LogInfo("[DEBUG_CONN] Check {}->{}, maxDis={}", siteid1, siteid2, maxDis);
+	// }
+
 	if (!FinderBaseImp::compute_surface(srcRT, srcLocalBox, dstCam,
-		destImage.get_width(), destImage.get_height(), destRT, destLocalBox, maxDis, intersectBox)) return false;
+		destImage.get_width(), destImage.get_height(), destRT, destLocalBox, maxDis, intersectBox)) 
+	{
+		// if (do_log) LogInfo("[DEBUG_CONN] compute_surface failed");
+		return false;
+	}
 
 	RigidMatrix src2destRigid = destRT.inverse() * srcRT;
 
@@ -1012,6 +1030,7 @@ bool FinderForRangeImage::has_connection_f(int siteid1, int siteid2)
 			}
 			if (k == 5)
 			{
+				// if (do_log) LogInfo("[DEBUG_CONN] Point {} iter limit reached", idx);
 				break;
 			}
 			// 下一轮的起点
@@ -1030,8 +1049,12 @@ bool FinderForRangeImage::has_connection_f(int siteid1, int siteid2)
 
 		++num;
 		if (num >= opt.minCorrPointNum)
+		{
+			// if (do_log) LogInfo("[DEBUG_CONN] Connection FOUND with {} points", num);
 			return true;
+		}
 	}
-
+	
+	// if (do_log) LogInfo("[DEBUG_CONN] Connection FAILED. Found {} points (required {})", num, opt.minCorrPointNum);
 	return false;
 }

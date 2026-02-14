@@ -30,7 +30,8 @@ TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& track
 		trackPar.icpIterNum, trackPar.icpInterNumFixed, trackPar.icpDis, trackPar.icpDisFeature, trackPar.icpDisAvgThread, trackPar.icpDisAvgThreadMax,
 		trackPar.icpRataRay, trackPar.icpRataRayMax, fusionPar.fusionLimitNum, fusionPar.currPointOffsetShow, fusionPar.viewBox, commPar.sampleRata,
 		commPar.rawPointDis, commPar.outputPath, 0.1, trackPar.icpParticleSize, 1500, 3.5, fusionPar.codeNumSet, trackPar.disUniform,
-		trackPar.icpDisAvgFeatureThread, trackPar.icpRataRayFeature, fusionPar.fusionLimitNumFeature, fusionPar.frequencyOfDeleteIsland);
+		trackPar.icpDisAvgFeatureThread, trackPar.icpRataRayFeature, fusionPar.fusionLimitNumFeature, fusionPar.frequencyOfDeleteIsland,
+		trackPar.minTrackPointCount);
 	set_texParams(commPar.get_texcamPar(), commPar.cam2texRT, commPar.colorImageSize, commPar.texSampleRata, fusionPar.colorFusionPar.moulageColor);
 }
 
@@ -64,7 +65,8 @@ TeethSLAM::~TeethSLAM()
 	}
 }
 
-void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInParam& cameraInParam, const Eigen::Vector2i& fusionImageSize, const int iterNum, const int iterNumFixed, const Eigen::Vector2f& icpDis, const Eigen::Vector2f& icpDisFeature, const float disAvgThread, const float disAvgThreadMax, const Eigen::Vector2f& IcpRataRay, const float rataRayMax, const int limitNum, const float currPointOffsetShow, const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread, const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform, const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland)
+void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInParam& cameraInParam, const Eigen::Vector2i& fusionImageSize, const int iterNum, const int iterNumFixed, const Eigen::Vector2f& icpDis, const Eigen::Vector2f& icpDisFeature, const float disAvgThread, const float disAvgThreadMax, const Eigen::Vector2f& IcpRataRay, const float rataRayMax, const int limitNum, const float currPointOffsetShow, const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread, const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform, const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland,
+	int minTrackPointCount)
 {
 	_isIniSuccess = false;
 	if (treeDepth <= 0 || pointDis <= 0)
@@ -105,7 +107,7 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	_corrDisThr = 3;///<刪除雜點時判斷是否對應點
 
 	_deleteDisIcpThread = 0.2/*0.3*/;///<判断为杂点，在后续icp中隐藏
-	_deleteDisThread = disUniform;///<判斷為雜點的閾值,并且删除的阈值
+	_deleteDisThread = disUniform;///<判斷為雜點的阈值,并且删除的阈值
 
 	_frequencyOfDeleteIsland = frequencyOfDeleteIsland;
 
@@ -124,6 +126,7 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	_volumeBehind = &_volumeSecond; _volumeBehind->reset_clean();
 
 	_icpLimitNum = limitNum;
+	_minTrackPointCount = minTrackPointCount;
 	_mapPre.ini(fusionImageSize(0), fusionImageSize(1), cameraInParam, sample); 	_mapPre.enable_vNormal();
 
 	// 增量式面片显示调用
@@ -757,7 +760,7 @@ RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>&
 
 	///<这里不对场进行清空操作，是因为这个函数可能会被多次调用，为了在后续暂停的时候只有尽量少的帧数据需要重新融合
 	int rtSize = rt.size();
-	// [修复] 后端清理 (Processing-side Residual Fix)
+	// 执行后端资源清理与状态重置
 	// 确保每次融合前清空旧的位姿记录，防止由于历史残余导致的帧计数累加和点云“增肥”
 	_volumeBehind->_rtRecord.clear(); 
 	_volumeBehind->_rtRecord.reserve(rtSize);
@@ -2283,17 +2286,15 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 					isAlignProcess = false;
 					auto frameCloudCoords = pCurrentFrameCloud->count_vaildNum();
-					// 					if (frameCloudCoords <= 60000)
-					//					if (frameCloudCoords <= 10000)
-					if (frameCloudCoords <= 60000)
+					if (frameCloudCoords <= _minTrackPointCount)
 					{
-						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
+						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", _minTrackPointCount, frameCloudCoords);
 					}
 					// ZhouDev1211: Restore Best Config (379 frames).
-					// Trigger ReLOC only after sustained failure (icpFailTime > ReLOC_threshold) and only on high-quality frames (>60000).
+					// Trigger ReLOC only after sustained failure (icpFailTime > ReLOC_threshold) and only on high-quality frames (>10000).
 					// This prevents wasting time on weak frames and allows Queue Clearing to skip bad patches efficiently.
 					// if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 10000))
-					if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 60000))
+					if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > _minTrackPointCount))
 					{
 						deletePointsOfOutDepth(*pCurrentFrameCloud); //特征拼接删除景深以外的数据
 						isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
@@ -2305,7 +2306,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 						// via the callback so FusionTrackWorker can update its counters.
 						// Otherwise, the frame is "lost" and shutdown drain will timeout.
 						LogWarn("trackFailedOperator: Skipping feature align (points={}, threshold={}). Reporting failure.",
-							frameCloudCoords, 60000);
+							frameCloudCoords, _minTrackPointCount);
 						isFeatureAlignSuccess = false;
 					}
 
@@ -2331,9 +2332,9 @@ void TeethSLAM::track_and_fusion_thread_function()
 						isFeatureAlignSuccess = false;
 						// [Lifecycle] Removed early callback. Handled in fusion thread.
 						// _failCallBack(currFrame);
-						if (frameCloudCoords <= 60000)
+						if (frameCloudCoords <= _minTrackPointCount)
 						{
-							LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
+							LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", _minTrackPointCount, frameCloudCoords);
 						}
 					}
 				};
@@ -2666,7 +2667,7 @@ void TeethSLAM::fusion_thread_function()
 				_bufferForShow->put(dataForShow);
 			}
 
-			// [FIX] Ensure lifecycle completion (Success Path)
+			// 确保生命周期正常结束
 			if (_successCallBack) {
 				_successCallBack(currFrame);
 			}
@@ -3166,7 +3167,7 @@ bool TeethSLAM::global_optimization()
 					auto& vCoord = std::get<0>(optimizedData);
 					auto& vNormal = std::get<2>(optimizedData);
 					LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
-					// 修正：取消解引用，直接调用 (尝试 C2064 报错修复)
+					// 直接关联函数对象，避免解引用错误
 					if (_globalOptimizationFrameRtCallback) _globalOptimizationFrameRtCallback(frameIds, frameRts);
 					_globalOptimizationPointCloudCallback(vCoord, vNormal);
 				}

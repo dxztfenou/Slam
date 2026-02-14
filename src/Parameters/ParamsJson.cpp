@@ -224,6 +224,7 @@ static void apply_to(TrackParameter& p, const json& j) {
     read_param_convert(j, "icpRataRayFeature", p.icpRataRayFeature, json_util::to_vec2f);
     read_param(j, "icpParticleSize", p.icpParticleSize);
     read_param(j, "icpPoorDisRate", p.icpPoorDisRate);
+    read_param(j, "minTrackPointCount", p.minTrackPointCount);
     read_param(j, "disUniform", p.disUniform);
     read_param(j, "particleTrackPtAfterSample", p.particleTrackPtAfterSample);
     read_param_convert(j, "particleCubeDistribution", p.particleCubeDistribution, json_util::to_vec3i);

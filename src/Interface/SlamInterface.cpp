@@ -129,9 +129,14 @@ bool SlamInterface::Finish(int timeout_ms)
 	if (ret) {
 		LogInfo("SlamInterface---> Finish: All frames processed.");
 	}
-	else {
-		LogInfo("SlamInterface---> Finish: Timeout reached.");
+
+	// 停止扫描后，强制执行一次全量全局优化，以修正末端累积误差
+	if (_fusionMgr) {
+		LogInfo("SlamInterface---> Finish: Triggering final global optimization...");
+		_fusionMgr->global_optimization();
+		LogInfo("SlamInterface---> Finish: Final optimization completed.");
 	}
+
 	return ret;
 }
 

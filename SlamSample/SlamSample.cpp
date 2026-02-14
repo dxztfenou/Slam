@@ -400,8 +400,8 @@ int main(int argc, char* argv[])
 	std::string path = "D:\\Data\\output260128_CastModel_bareEquip_04\\Upper\\";
 	std::string jsonConfigPath = "..\\build\\algPara.json";	//算法参数配置文件路径
 	int startIdx = 0;	//起始ID
-	int step = 1;		//步长
-	int endIdx = 500;	//结束ID	
+	int step = 2;		//步长
+	int endIdx = 1750;	//结束ID	
 	int nFPS = 22;		//模拟输入帧率
 	int pauseIdx = 0; //暂停帧ID（如果为0则不暂停）
 	int pauseDuration = 10; // 暂停持续时间（秒）
@@ -541,15 +541,15 @@ int main(int argc, char* argv[])
 	//LogInfo("Triggering global optimization by force");
 	//slam.GlobalOptimization();
 
-	//保存优化后点云数据
-	std::this_thread::sleep_for(std::chrono::milliseconds(10000)); // 等待一段时间，等待SLAM线程运行
+	// 5. 停止SLAM系统流程，并等待最终全局优化完成
+	// 延长超时时间到 60 秒，确保 1000 帧级的全局优化能稳健完成
+	LogInfo("SlamSample: Finalizing SLAM and triggering final optimization...");
+	slam.Finish(60000);
+
+	// 6. 保存最终优化后点云数据
 	mastercontrol::MeshData AftOptMeshData;
 	slam.GetFusionData(AftOptMeshData, true, true);
 	ShowMeshVTK(AftOptMeshData, "Self destroying in few seconds", 5);// VTK 可视化显示融合后的网格, 几秒后自动关闭窗口
 	ExportPlyFile(AftOptMeshData, "AftOpt.ply");// 保存到磁盘
-	// 5. 停止SLAM系统
-	std::this_thread::sleep_for(std::chrono::milliseconds(5000)); // 等待一段时间，等待SLAM线程运行
-	slam.Finish(10000);
 	slam.Stop();
-
 }
