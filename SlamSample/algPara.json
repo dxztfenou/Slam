@@ -40,6 +40,7 @@
 		"FusionWithTexture": false
 	},
 	"track": {
+		"minTrackPointCount": 10000,
 		"icpIterNum": 15,
 		"icpInterNumFixed": 1,
 		"icpDis": [
@@ -136,8 +137,8 @@
 		"grouping": {
 			"adjPairNumThr": 10,
 			"adjMeanDisThr": 0.5,
-			"centerDiffThr": 10.0,
-			"angleDiffThr": 5.0,
+			"centerDiffThr": 90.0,
+			"angleDiffThr": 60.0,
 			"maxDistance": 5.0
 		}
 	}
