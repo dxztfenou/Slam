@@ -367,6 +367,7 @@ static void apply_to(ContinuousRegistrationOption& p, const json& j) {
         read_param(g, "centerDiffThr", p.grouping.centerDiffThr);
         read_param(g, "angleDiffThr", p.grouping.angleDiffThr);
         read_param(g, "maxDistance", p.grouping.maxDistance);
+        read_param(g, "searchRadius", p.grouping.searchRadius);
     }
 }
 

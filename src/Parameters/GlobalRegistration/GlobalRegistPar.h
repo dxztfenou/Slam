@@ -71,6 +71,7 @@ struct GroupingOption
 	double centerDiffThr = 90.0;	//< 中心点距离阈值 (Split trigger)
 	double angleDiffThr = 60.0;		//< 角度差异阈值 (Split trigger)
 	double maxDistance = 5.0;		//< 最大距离 (Used in grouping logic)
+	double searchRadius = 10.0;     //< 配准对搜索半径 (Used in DynamicAppendPairs)
 };
 
 struct RegistrationCheckOption

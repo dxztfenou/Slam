@@ -2163,10 +2163,10 @@ static uint64_t microseconds_time_since_epoch()
 		TeethScanGrouper::Option optG;
 		// optG.maxDistance = m_adjDis; // maxDistance
 		optG.maxDistance = groupingOpt.maxDistance;
-		optG.adjPairNumThr = groupingOpt.adjPairNumThr;     // Default: 10
-		optG.adjMeanDisThr = groupingOpt.adjMeanDisThr;    // Default: 0.5
-		optG.centerDiffThr = 25.0;   // [E5] 原值 90.0 → 25.0，使扫描过弯时更容易分组
-		optG.angleDiffThr = 15.0;    // [E5] 原值 60.0 → 15.0，使角度变化较小时也能分组
+		optG.adjPairNumThr = groupingOpt.adjPairNumThr;     // 默认值: 10
+		optG.adjMeanDisThr = groupingOpt.adjMeanDisThr;     // 默认值: 0.5 (可由 algPara.json 覆写)
+		optG.centerDiffThr = groupingOpt.centerDiffThr;     // 恢复合理子图尺寸 (使用 JSON 配置)
+		optG.angleDiffThr = groupingOpt.angleDiffThr;       // 恢复配置 (使用 JSON 配置)
 		optG.defaultOption.supportMultiRegion = true;
 		// optG.defaultOption.silence = true; // [FIXED] DefaultGrouper has no silence option
 		
@@ -2243,10 +2243,10 @@ static uint64_t microseconds_time_since_epoch()
 		
 		// pairs
 		DynamicAppendPairs::Option optPairs;
-		optPairs.searchRadius = 35.0;  // [E5] 原值 2.0 → 35.0，覆盖组间距离(~31mm)
+		optPairs.searchRadius = groupingOpt.searchRadius;  // 从 JSON 配置读取 (取代硬编码 10.0)
 		if(m_fixFrames.size() > 0)
 			optPairs.skipZeroGroup = true;
-		finder->update_search_radius(35.0); // [E5+] Unlock radius to 35.0 for pair generation
+		finder->update_search_radius(groupingOpt.searchRadius); // Unlock radius for pair generation
 		LogInfo("[DEBUG] Creating DynamicAppendPairs with searchRadius={}", optPairs.searchRadius);
 		IRunningPairs* pairs = new DynamicAppendPairs(finder, grouper, optPairs, &topObj);
 		auto pairsTime = q.microsecond(true);

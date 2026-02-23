@@ -136,10 +136,11 @@
 		"switchFrameThreshold": 50,
 		"grouping": {
 			"adjPairNumThr": 10,
-			"adjMeanDisThr": 0.5,
-			"centerDiffThr": 90.0,
-			"angleDiffThr": 60.0,
-			"maxDistance": 5.0
+			"adjMeanDisThr": 1.2,
+			"centerDiffThr": 60.0,
+			"angleDiffThr": 45.0,
+			"maxDistance": 5.0,
+			"searchRadius": 10.0
 		}
 	}
 }
