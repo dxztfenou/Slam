@@ -235,6 +235,7 @@ static void apply_to(TrackParameter& p, const json& j) {
     read_param(j, "planerateforfeaturealign", p.planeRateForFeatureAlign);
     read_param(j, "use_cuda", p.use_cuda);
     read_param(j, "raycast_sample", p.raycast_sample);
+    read_param(j, "consecutiveFailClearThreshold", p.consecutiveFailClearThreshold);
 }
 
 static void apply_to(CommonParameter& p, const json& j) {

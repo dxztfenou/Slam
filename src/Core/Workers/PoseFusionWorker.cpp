@@ -593,15 +593,17 @@ bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int paralle
 		return false;
 	}
 
-	//updata Image in reg
+	// [origin版对比] 原版(workerorigin/poseFusionWorker.cpp)在杂点删除后仅判断 get_vn()<2500，
+	// 未调用 updata_frame_data 将清洗后的数据同步回优化池。
+	// 这导致优化池中保留"未清洗"的帧数据，当全局优化基于脏数据重建 TSDF volume 时，
+	// 产生"Layer Cake"分层伪影。此处必须同步更新，不可回退至原版做法。
 	{
 		for (int i = startIdx; i < rangeImages.size(); ++i)
 		{
 			bool ret(false);
 			if (rangeImages[i]->get_vn() < 2500)
 				ret = true;
-			// Sync updated frame data (and RTs!) to RealtimeRegistWorker
-			// This fixes the "Layer Cake" artifact by ensuring Registration uses cleaned data.
+			// 将杂点删除后的帧数据同步回优化池，确保全局优化使用清洗后的数据
 			pRealReg->updata_frame_data(i, *rangeImages[i]);
 		}
 	}
@@ -721,6 +723,18 @@ bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<vo
 	bool shouldTrigger = false;
 	if (auto pRealReg = get_real_reg_safe()) {
 		shouldTrigger = pRealReg->need_update();
+		// Pending Update 超时监控
+		// 检测异步 pending 架构是否工作正常。若 pending update 长时间未消费，
+		// 说明 force_global_optimization 触发时机可能存在系统性问题。
+		if (shouldTrigger) {
+			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::steady_clock::now() - pRealReg->get_pending_timestamp()).count();
+			// 5000ms(5秒) 硬编码超时阈值：仅作为日志告警供后续分析，无需参数化。
+			// 若频繁触发此告警，应评估是否需回退至 origin 版阻塞式回调架构。
+			if (elapsedMs > 5000) {
+				LogWarn("PoseFusionWorker: Pending optimization update stale for {} ms!", elapsedMs);
+			}
+		}
 	}
 
 	bool ret = true;

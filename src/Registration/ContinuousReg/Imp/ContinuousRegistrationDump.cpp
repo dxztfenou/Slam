@@ -1016,7 +1016,7 @@ using namespace std;
 
 			auto tmp = is_type<registration_point>(p);
 			auto local1 = tmp->groups;
-			// [FIX] Update for C1 incremental optimization signature
+			// [FIX] Update for incremental optimization signature
 			// Using dummy values to disable incremental mode during dump replay
 			std::vector<int> dummyLastReps;
 			int dummyMaxFrame = -1;

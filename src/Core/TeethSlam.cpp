@@ -701,7 +701,8 @@ const mastercontrol::AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std:
 	const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront)
 {
 	volumePointer volumePtr = isUsevolumeFront ? _volumeFront : _volumeBehind;
-	return mastercontrol::AdtMesh();
+	static mastercontrol::AdtMesh dummy;
+	return dummy;
 }
 
 RetVal TeethSLAM::switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt,
@@ -2286,15 +2287,17 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 					isAlignProcess = false;
 					auto frameCloudCoords = pCurrentFrameCloud->count_vaildNum();
-					if (frameCloudCoords <= _minTrackPointCount)
+					const int featureAlignThreshold = 10000;
+					
+					if (frameCloudCoords <= featureAlignThreshold)
 					{
-						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", _minTrackPointCount, frameCloudCoords);
+						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", featureAlignThreshold, frameCloudCoords);
 					}
 					// ZhouDev1211: Restore Best Config (379 frames).
 					// Trigger ReLOC only after sustained failure (icpFailTime > ReLOC_threshold) and only on high-quality frames (>10000).
 					// This prevents wasting time on weak frames and allows Queue Clearing to skip bad patches efficiently.
 					// if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 10000))
-					if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > _minTrackPointCount))
+					if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > featureAlignThreshold))
 					{
 						deletePointsOfOutDepth(*pCurrentFrameCloud); //特征拼接删除景深以外的数据
 						isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
@@ -2306,7 +2309,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 						// via the callback so FusionTrackWorker can update its counters.
 						// Otherwise, the frame is "lost" and shutdown drain will timeout.
 						LogWarn("trackFailedOperator: Skipping feature align (points={}, threshold={}). Reporting failure.",
-							frameCloudCoords, _minTrackPointCount);
+							frameCloudCoords, featureAlignThreshold);
 						isFeatureAlignSuccess = false;
 					}
 
@@ -2332,9 +2335,9 @@ void TeethSLAM::track_and_fusion_thread_function()
 						isFeatureAlignSuccess = false;
 						// [Lifecycle] Removed early callback. Handled in fusion thread.
 						// _failCallBack(currFrame);
-						if (frameCloudCoords <= _minTrackPointCount)
+						if (frameCloudCoords <= featureAlignThreshold)
 						{
-							LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", _minTrackPointCount, frameCloudCoords);
+							LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", featureAlignThreshold, frameCloudCoords);
 						}
 					}
 				};

@@ -4,6 +4,7 @@
 #include <Abstraction/AllHeader.h>
 #include <commonTool.h>
 #include <fstream>
+#include <iomanip>
 #include "SimpleArchiveConfig.h"
 #include "Abstraction/DebugHelper/DumpDataStructure.h"
 #include "DebugHelper.h"
@@ -27,6 +28,8 @@ using namespace std;
 
 // 开关：配准各阶段耗时量测。注释掉此行可禁用所有 [TIMING] 日志。
 #define DEBUG_TIME_CONSUME
+//// 开关：配准结果文本输出。注释掉此行可禁用所有 [DUMP_RT] 日志和TXT输出。
+//#define DEBUG_DUMP_RT_TXT
 
 static const double FINE_DIS = 0.3;
 static int testV1 = 0;
@@ -1009,7 +1012,7 @@ static uint64_t microseconds_time_since_epoch()
 		FinderForRangeImage::ImageExtraInfo& extra,
 		std::vector<RigidMatrix>& deltaRTs,
 		const std::vector<int>& correspondingId,
-		std::vector<RegContinuousS::KeyFrameFlag> keyFrameFlag,
+		std::vector<RegContinuousS::KeyFrameFlag> m_keyFrameFlag,
 		int simpleRate,
 		bool isIntraoral,
 		std::vector<RigidMatrix> rts,
@@ -1060,7 +1063,7 @@ static uint64_t microseconds_time_since_epoch()
 		outDel = del;
 		if (fine || m_fixFrames.size() > 0)
 		{
-			fast_aligin(local, rts, last, outDel, extra, keyFrameFlag, isIntraoral, parallel, m_fixFrames, m_fixFramesEx, true);
+			fast_aligin(local, rts, last, outDel, extra, m_keyFrameFlag, isIntraoral, parallel, m_fixFrames, m_fixFramesEx, true);
 			t3 = q.microsecond();
 			q.reset();
 		}
@@ -1178,17 +1181,17 @@ static uint64_t microseconds_time_since_epoch()
 			// 全局配准
 			auto startReg = microseconds_time_since_epoch();
 			LogDebug("RegContinousWithKeyframeWorker::deal_next calling registration()...");
-			// [C1] 传入代表帧信息，接收新的代表帧
+			// 传入代表帧信息，接收新的代表帧
 			std::vector<int> newRepresentatives;
 			registration(rts, lastRT, del, m_buf, m_extInfo, m_adjDis, b1, keyFrameFlagLocal, &m_corrPointCallBack, m_opt.isIntraoral, m_opt.updateDis, m_fixFrames, m_fixFramesEx, m_opt.reduceShift, m_opt.useGInfo, m_opt.grouping, m_ginfo, 
 				m_lastRepresentatives, m_lastOptimizedMaxFrame, newRepresentatives);
 			LogDebug("RegContinousWithKeyframeWorker::deal_next registration() finished, needUpdate(b1)={}", (int)b1);
 
-			// [C1] 更新记录
+			// 更新代表帧记录
 			if (!newRepresentatives.empty()) {
 				m_lastRepresentatives = newRepresentatives;
 				m_lastOptimizedMaxFrame = (int)m_buf.size() - 1;
-				LogInfo("[C1] Updated representatives: count={}, maxFrame={}", 
+				LogInfo("Updated representatives: count={}, maxFrame={}", 
 					(int)m_lastRepresentatives.size(), m_lastOptimizedMaxFrame);
 			}
 			str += "needUpdate: " + to_string(b1) + "\n";
@@ -1530,7 +1533,7 @@ static uint64_t microseconds_time_since_epoch()
 		m_forceRun = true;
 	}
 
-	bool RegContinousWithKeyframeWorker::pull_data(const std::vector<RegContinuousS::KeyFrameFlag>& keyFrameFlag)
+	bool RegContinousWithKeyframeWorker::pull_data(const std::vector<RegContinuousS::KeyFrameFlag>& m_keyFrameFlag)
 	{
 		std::lock_guard<std::mutex> lck(m_extInfoMtx);
 		auto lastSize = m_buf.size();
@@ -1550,10 +1553,10 @@ static uint64_t microseconds_time_since_epoch()
 				if (m_buf[p->currentId].data)
 				{
 					////禁止删除关键帧
-					//if (p->currentId < keyFrameFlag.size() && !p->data)
+					//if (p->currentId < m_keyFrameFlag.size() && !p->data)
 					//{
 					//	LogInfo("You are deleting keyframe!!\n");
-					//	if (keyFrameFlag[p->currentId].isKeyframe)
+					//	if (m_keyFrameFlag[p->currentId].isKeyframe)
 					//		continue;
 					//}
 					m_buf[p->currentId].data = p->data;
@@ -1583,7 +1586,7 @@ static uint64_t microseconds_time_since_epoch()
 		return true;
 	}
 
-	void RegContinousWithKeyframeWorker::select_key_frame(const std::vector<RigidMatrix>& rts, int& addedNum, std::vector<RegContinuousS::KeyFrameFlag>& keyFrameFlag, std::vector<bool>& del)
+	void RegContinousWithKeyframeWorker::select_key_frame(const std::vector<RigidMatrix>& rts, int& addedNum, std::vector<RegContinuousS::KeyFrameFlag>& m_keyFrameFlag, std::vector<bool>& del)
 	{
 		auto selectorSize = m_selector.data_size();
 		auto validSize = m_buf.size();
@@ -1664,9 +1667,9 @@ static uint64_t microseconds_time_since_epoch()
 		};
 		m_selector.select(isConnect);
 		auto keys = m_selector.keyframes();
-		auto lastSize = keyFrameFlag.size();
-		while (keyFrameFlag.size() < validSize)
-			keyFrameFlag.push_back(RegContinuousS::KeyFrameFlag());
+		auto lastSize = m_keyFrameFlag.size();
+		while (m_keyFrameFlag.size() < validSize)
+			m_keyFrameFlag.push_back(RegContinuousS::KeyFrameFlag());
 
 		cout << validSize << ": " << keys.size() << endl;
 
@@ -1674,8 +1677,8 @@ static uint64_t microseconds_time_since_epoch()
 		// [FIXED] Strategy C: Enforce minimum interval between keyframes (e.g., 10 frames)
 		// Find the last known keyframe index
 		int lastKeyFrameIdx = -1;
-		for (int i = (int)keyFrameFlag.size() - 1; i >= 0; --i) {
-			if (keyFrameFlag[i].isKeyframe) {
+		for (int i = (int)m_keyFrameFlag.size() - 1; i >= 0; --i) {
+			if (m_keyFrameFlag[i].isKeyframe) {
 				lastKeyFrameIdx = i;
 				break;
 			}
@@ -1687,7 +1690,7 @@ static uint64_t microseconds_time_since_epoch()
 		for (auto& k : keys)
 		{
 			// Verify bounds just in case
-			if (k >= keyFrameFlag.size()) continue;
+			if (k >= m_keyFrameFlag.size()) continue;
 
 			// Check distance
 			if (lastKeyFrameIdx != -1 && (k - lastKeyFrameIdx < 10)) {
@@ -1695,15 +1698,15 @@ static uint64_t microseconds_time_since_epoch()
 				continue;
 			}
 			
-			keyFrameFlag[k].isKeyframe = true;
+			m_keyFrameFlag[k].isKeyframe = true;
 			lastKeyFrameIdx = k; // Update last keyframe
 			addedCount++;
 		}
 		LogInfo("[KEYFRAME_S] Added {} new keyframes after filtering.", addedCount);
 
-		for (int i = lastSize; i < keyFrameFlag.size(); ++i)
+		for (int i = lastSize; i < m_keyFrameFlag.size(); ++i)
 		{
-			auto& flag = keyFrameFlag[i];
+			auto& flag = m_keyFrameFlag[i];
 			flag.correspondingKeyFrame = m_selector.corresponding_keyframe(i);
 			if (del[i])
 			{
@@ -1718,7 +1721,7 @@ static uint64_t microseconds_time_since_epoch()
 			}
 			flag.deltaRtFromKeyFrame = rts[i] * rts[flag.correspondingKeyFrame].inverse();
 		}
-		dumpPointer->record_keyframes(keyFrameFlag);
+		dumpPointer->record_keyframes(m_keyFrameFlag);
 
 		return;
 	}
@@ -1922,15 +1925,14 @@ static uint64_t microseconds_time_since_epoch()
 		return;
 	}
 
-	void RegContinousWithKeyframeWorker::registration(
-		std::vector<RigidMatrix>& _rts,
-		const std::vector<RigidMatrix>& _rtsBackups,
-		std::vector<bool>& _isDel,
-		const std::vector<RegContinuousS::DataCap>& inbuf,
+	void RegContinousWithKeyframeWorker::registration(std::vector<RigidMatrix>& rts,
+		const std::vector<RigidMatrix>& rtsBackups,
+		std::vector<bool>& isDel,
+		const std::vector<RegContinuousS::DataCap>& m_buf,
 		FinderForRangeImage::ImageExtraInfo& extraInfo,
 		double m_adjDis,
 		unsigned char& needUpdate,
-		std::vector<RegContinuousS::KeyFrameFlag> keyFrameFlag,
+		std::vector<RegContinuousS::KeyFrameFlag> m_keyFrameFlag,
 		CorrPointCallBack* pCPCB,
 		bool isIntraoral,
 		double updateDisThre,
@@ -1944,8 +1946,8 @@ static uint64_t microseconds_time_since_epoch()
 		int lastOptimizedMaxFrame,
 		std::vector<int>& outRepresentatives)
 	{
-		std::vector<RegContinuousS::DataCap> local_buf = inbuf;
-		LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, _rts.size()={}", m_fixFrames.size(), _rts.size());
+		std::vector<RegContinuousS::DataCap> local_buf = m_buf;
+		LogInfo("RegContinousWithKeyframeWorker::registration entry. m_fixFrames.size()={}, rts.size()={}", m_fixFrames.size(), rts.size());
 		{
 			pCPCB->set_dis_thre(updateDisThre);
 		}
@@ -1953,17 +1955,15 @@ static uint64_t microseconds_time_since_epoch()
 		//if (regDebug.get_property_b("RegContinousWorker::registration"))
 		//	p = std::shared_ptr<CQPMethod>(new CQPMethod(__FUNCTION__));
 		//regDebug.set_property("RegContinousWorker::registration", "false");
-		for (auto& t : _rts) check_rt(t);
+		for (auto& t : rts) check_rt(t);
 		testV1 = 0;
 		needUpdate = 0;
 		int validSize = 0;
-		// auto m_buf = inbuf; // Moved to top
-		for (int i = 0; i < keyFrameFlag.size(); ++i)
+		// auto m_buf = m_buf; // Moved to top
+		for (int i = 0; i < m_keyFrameFlag.size(); ++i)
 		{
-			if (!keyFrameFlag[i].isKeyframe)
+			if (!m_keyFrameFlag[i].isKeyframe)
 				local_buf[i].data = nullptr;
-			else
-				LogInfo("Frame {} is KeyFrame", i); // [ADDED] Log KeyFrame
 		}
 		for (auto& t : local_buf)
 			if (t.data)
@@ -1971,13 +1971,13 @@ static uint64_t microseconds_time_since_epoch()
 		if (validSize < 15)
 		{
 			LogInfo("registration(): validSize={} < 15, returning early (no optimization)", validSize);
-			_rts.assign(local_buf.size(), RigidMatrix());
-			_isDel.assign(local_buf.size(), false);
+			rts.assign(local_buf.size(), RigidMatrix());
+			isDel.assign(local_buf.size(), false);
 			return;
 		}
 		CQueryPerformance q;
 		// rts是最后一次拼接结果，对应的flags是Solved；rtsBackups的存在是担心新添加的帧找不到对应点
-		auto lastNum = _rts.size();
+		auto lastNum = rts.size();
 		// 使用fast_aligin计算初始deltaRT	
 		if (m_fixFrames.size() == 0)
 		{
@@ -1990,13 +1990,13 @@ static uint64_t microseconds_time_since_epoch()
 				buf.correspondingId = t.correspondingId;
 				fBuf.push_back(buf);
 			}
-			fast_aligin(fBuf, _rts, _rtsBackups, _isDel, extraInfo, keyFrameFlag, isIntraoral, false, m_fixFrames, m_fixFramesEx);
-			for (auto& t : _rts) check_rt(t);
+			fast_aligin(fBuf, rts, rtsBackups, isDel, extraInfo, m_keyFrameFlag, isIntraoral, false, m_fixFrames, m_fixFramesEx);
+			for (auto& t : rts) check_rt(t);
 		}
 		else
 		{
-			while (_rts.size() < local_buf.size())
-				_rts.push_back(RigidMatrix());
+			while (rts.size() < local_buf.size())
+				rts.push_back(RigidMatrix());
 		}
 		std::vector<std::pair<int, int>> chains;
 		std::vector<bool> chainsFlag;
@@ -2017,7 +2017,7 @@ static uint64_t microseconds_time_since_epoch()
 				{
 					if (a < 0)
 						return -999;
-					if (keyFrameFlag[a].isKeyframe)
+					if (m_keyFrameFlag[a].isKeyframe)
 						return a;
 					a = local_buf[a].correspondingId;
 					continue;
@@ -2028,9 +2028,9 @@ static uint64_t microseconds_time_since_epoch()
 			{
 				auto& s = t.first;
 				auto& e = t.second;
-				if (s < keyFrameFlag.size())
+				if (s < m_keyFrameFlag.size())
 				{
-					if (!keyFrameFlag[s].isKeyframe)
+					if (!m_keyFrameFlag[s].isKeyframe)
 					{
 						s = -1;
 						continue;
@@ -2039,7 +2039,7 @@ static uint64_t microseconds_time_since_epoch()
 					e = found(e);
 					continue;
 				}
-				if (e >= keyFrameFlag.size())
+				if (e >= m_keyFrameFlag.size())
 					continue;
 				e = found(e);
 				continue;
@@ -2058,16 +2058,16 @@ static uint64_t microseconds_time_since_epoch()
 #ifdef DEBUG_TIME_CONSUME
 		LogInfo("[TIMING] registration: STAGE1_fast_align = {:.1f} ms", fastAlignTime / 1000.0);
 #endif
-		while (_isDel.size() < local_buf.size())
+		while (isDel.size() < local_buf.size())
 		{
-			_isDel.push_back(false);
+			isDel.push_back(false);
 		}
-		std::vector<RigidMatrix> rts(m_fixFrames.size(), RigidMatrix());
-		for (auto& t : _rts)
-			rts.push_back(t);
-		std::vector<bool> isDel(m_fixFrames.size(), false);
-		for (auto t : _isDel)
-			isDel.push_back(t);
+		std::vector<RigidMatrix> rts_full(m_fixFrames.size(), RigidMatrix());
+		for (auto& t : rts)
+			rts_full.push_back(t);
+		std::vector<bool> isDel_full(m_fixFrames.size(), false);
+		for (auto t : isDel)
+			isDel_full.push_back(t);
 
 		std::vector<RigidMatrix> rtTmp;
 		rtTmp = rts;
@@ -2086,23 +2086,23 @@ static uint64_t microseconds_time_since_epoch()
 		finder->use_global_point(false);
 		finder->use_radius_filter(true);
 		finder->set_init_radius(6.0);
-		// [C1] 代表帧增量优化：构建 datas 数组
+		// 代表帧增量优化：构建 datas 数组
 		std::vector<const RangeImage*> datas = m_fixFrames;
 		int num = 0;
-		// [C1] 预构建代表帧查找集合，加速查询
+		// 预构建代表帧查找集合，加速查询
 		std::set<int> repSet(lastRepresentatives.begin(), lastRepresentatives.end());
 		bool useIncrementalMode = (lastOptimizedMaxFrame >= 0 && !repSet.empty());
 		if (useIncrementalMode) {
-			LogInfo("[C1] Incremental mode: lastOptimizedMaxFrame={}, repCount={}", 
+			LogInfo("Incremental mode enabled: lastOptimizedMaxFrame={}, repCount={}", 
 				lastOptimizedMaxFrame, (int)repSet.size());
 		}
 
 		for (auto& t : local_buf)
 		{
-			int id = &t - &local_buf.front();
+			int id = (int)(&t - &local_buf.front());
 			// 基本过滤：非关键帧 → nullptr
-			if (id < keyFrameFlag.size())
-				if (!keyFrameFlag[id].isKeyframe || isDel[id])
+			if (id < (int)m_keyFrameFlag.size())
+				if (!m_keyFrameFlag[id].isKeyframe || isDel[id])
 				{
 					datas.push_back(nullptr);
 					continue;
@@ -2117,24 +2117,22 @@ static uint64_t microseconds_time_since_epoch()
 				}
 			}
 			
-			// [C1] 增量模式：对已优化过的历史帧，仅保留代表帧
+			// 增量模式：对已优化过的历史帧，仅保留代表帧参与本次优化
 			if (useIncrementalMode && id <= lastOptimizedMaxFrame)
 			{
-				// 该帧在上一轮优化范围内，检查它是否是代表帧
-				if (repSet.find(id) == repSet.end())
+				if (id < (int)m_keyFrameFlag.size() && m_keyFrameFlag[id].isKeyframe)
 				{
-					// 不是代表帧 → 跳过，不参与本轮优化
+				}
+				else if (repSet.find(id) == repSet.end())
+				{
 					datas.push_back(nullptr);
 					continue;
 				}
-				// 是代表帧 → 参与优化
 			}
-			// else: 新帧（id > lastOptimizedMaxFrame）→ 正常参与
-			
 			datas.push_back(t.data.get());
 			++num;
 		}
-		LogInfo("[C1] datas built: total_slots={}, active_frames={}", (int)datas.size(), num);
+		LogInfo("Datas built for incremental opt: total_slots={}, active_frames={}", (int)datas.size(), num);
 		//cout << "frame num: " << num << endl;
 		// 精简版：不支持标志点，使用空的 refPointsNoID
 		std::vector<std::vector<Eigen::Vector3d>> refPointsNoID;  // 空向量，不使用标志点
@@ -2159,7 +2157,7 @@ static uint64_t microseconds_time_since_epoch()
 		LogInfo("[TIMING] registration: STAGE2_finder_init = {:.1f} ms, datas={}", finderTime / 1000.0, datas.size());
 #endif
 
-		// [MODIFIED] Migrated to TeethScanGrouper for better grouping quality
+		// Migrated to TeethScanGrouper for better grouping quality
 		TeethScanGrouper::Option optG;
 		// optG.maxDistance = m_adjDis; // maxDistance
 		optG.maxDistance = groupingOpt.maxDistance;
@@ -2168,7 +2166,7 @@ static uint64_t microseconds_time_since_epoch()
 		optG.centerDiffThr = groupingOpt.centerDiffThr;     // 恢复合理子图尺寸 (使用 JSON 配置)
 		optG.angleDiffThr = groupingOpt.angleDiffThr;       // 恢复配置 (使用 JSON 配置)
 		optG.defaultOption.supportMultiRegion = true;
-		// optG.defaultOption.silence = true; // [FIXED] DefaultGrouper has no silence option
+		// optG.defaultOption.silence = true; // DefaultGrouper has no silence option
 		
 		// 精简版：不支持标志点，使用空的 refs
 		std::vector<std::vector<RefPtsData>> refs;
@@ -2221,14 +2219,14 @@ static uint64_t microseconds_time_since_epoch()
 
 		//update rt
 		grouper->update_center(finder);
-		// [ADDED] Log grouping info
+		// Log grouping info
 		// LogInfo("registration() STAGE3.5: Grouping done. Total groups: {}. First group size: {}", 
 		//	grouper->group_info().size(), 
 		//	grouper->group_info().empty() ? 0 : grouper->group_info().front(),
 		//	grouper->group_info().empty() ? 0 : grouper->group_info().back(),
 		//	grouper->group_info().empty() ? 0 : grouper->group_info()[0].size());
 		
-		// [ADDED] Store grouping info for UI/visualization
+		// Store grouping info for UI/visualization
 		// Note: We need to access the member 'm_groupInfo' which belongs to the worker.
 		// However, 'registration' is a static function. We cannot access 'this->m_groupInfo' directly.
 		// The original design passes necessary data via arguments.
@@ -2247,7 +2245,7 @@ static uint64_t microseconds_time_since_epoch()
 		if(m_fixFrames.size() > 0)
 			optPairs.skipZeroGroup = true;
 		finder->update_search_radius(groupingOpt.searchRadius); // Unlock radius for pair generation
-		LogInfo("[DEBUG] Creating DynamicAppendPairs with searchRadius={}", optPairs.searchRadius);
+		LogDebug("Creating DynamicAppendPairs with searchRadius={}", optPairs.searchRadius);
 		IRunningPairs* pairs = new DynamicAppendPairs(finder, grouper, optPairs, &topObj);
 		auto pairsTime = q.microsecond(true);
 #ifdef DEBUG_TIME_CONSUME
@@ -2343,19 +2341,44 @@ static uint64_t microseconds_time_since_epoch()
 		auto t1 = q.microsecond();
 		q.reset();
 
-// #ifdef _DEBUG_OUPPUT_RT
+#ifdef DEBUG_DUMP_RT_TXT
 		// Dump RTs before optimization (world coordinate poses)
 		{
-			std::ofstream ofs("D:/code/slam_frame/build/rts_before_opt.txt");
+			std::ofstream ofs("rts_before_opt.txt");
 			if (ofs.is_open())
 			{
+				auto found_kf = [&](int a) {
+					while (a >= 0) {
+						if (a < m_keyFrameFlag.size() && m_keyFrameFlag[a].isKeyframe)
+							return a;
+						if (a < m_buf.size())
+							a = m_buf[a].correspondingId;
+						else
+							break;
+					}
+					return -1;
+				};
+
+				ofs << std::fixed << std::setprecision(6);
 				for (size_t i = 0; i < rts.size(); ++i)
 				{
-					RigidMatrix worldPose;
-					if (i < datas.size() && datas[i])
-						worldPose = rts[i] * datas[i]->get_rigidMatrix();
-					else
-						worldPose = rts[i];
+					RigidMatrix print_rt = rts[i];
+					int buf_idx = (int)i - (int)m_fixFrames.size();
+
+					if (buf_idx >= 0 && buf_idx < m_keyFrameFlag.size() && !m_keyFrameFlag[buf_idx].isKeyframe) {
+						int kf_idx = found_kf(buf_idx);
+						if (kf_idx >= 0 && kf_idx + m_fixFrames.size() < rts.size()) {
+							print_rt = rts[kf_idx + m_fixFrames.size()];
+						}
+					}
+
+					RigidMatrix originalPose;
+					if (i < m_buf.size() && m_buf[i].data)
+					{
+						originalPose = m_buf[i].data->get_rigidMatrix();
+					}
+					RigidMatrix worldPose = print_rt * originalPose;
+
 					ofs << "Frame " << i << ":\n"
 						<< worldPose.get_rotation() << "\n"
 						<< worldPose.get_translation().transpose() << "\n";
@@ -2364,7 +2387,7 @@ static uint64_t microseconds_time_since_epoch()
 				std::cerr << ">>> [PROVE] Dumped rts_before_opt.txt (world poses)" << std::endl;
 			}
 		}
-// #endif
+#endif
 
 		// LogInfo("registration() STAGE6: Starting RegistrationHelper::exec (main solver)...");
 		std::vector<std::vector<int>> regions;
@@ -2379,7 +2402,7 @@ static uint64_t microseconds_time_since_epoch()
 		auto groups = grouper->group_info();
 		for (const auto& group : groups)
 		{
-			int repId = select_representative(group, keyFrameFlag);
+			int repId = select_representative(group, m_keyFrameFlag);
 			representatives.push_back(repId);
 			// [ADDED] Log Representative
 			size_t groupIdx = &group - &groups.front(); // Calculate index
@@ -2391,7 +2414,7 @@ static uint64_t microseconds_time_since_epoch()
 				repId);
 		}
 		
-		// [C1] 输出本轮代表帧给调用者
+		// 输出本轮代表帧给调用者，供下次增量优化使用
 		outRepresentatives = representatives;
 		
 		LogInfo("RegistrationHelper::exec returned {}", (int)ret);
@@ -2416,7 +2439,7 @@ static uint64_t microseconds_time_since_epoch()
 				// Using original RTs (rtsBackups) to calculate relative updates if needed (Strategy B simplified)
 				// Here we directly apply repDelta as per Strategy B implementation in apply_group_update
 				// Note: rtsBackups contains original RTs before this optimization round
-				apply_group_update(group, repId, repDelta, _rtsBackups, rts);
+				apply_group_update(group, repId, repDelta, rtsBackups, rts);
 				
 				// Sync back to Finder for consistency? 
 				// Finder stores the state for next iteration or checks. 
@@ -2442,29 +2465,55 @@ static uint64_t microseconds_time_since_epoch()
 		}
 #endif
 
-		// Sync back to caller's '_rts'
-		if (_rts.size() + m_fixFrames.size() == rts.size()) {
-			for (size_t i = 0; i < _rts.size(); ++i) {
-				_rts[i] = rts[i + m_fixFrames.size()];
+		// Sync back to caller's 'rts'
+		if (rts.size() + m_fixFrames.size() == rts.size()) {
+			for (size_t i = 0; i < rts.size(); ++i) {
+				rts[i] = rts[i + m_fixFrames.size()];
 			}
 		}
 		else {
-			std::cerr << ">>> [ERROR] Size mismatch during RT sync: _rts=" << _rts.size()
+			std::cerr << ">>> [ERROR] Size mismatch during RT sync: rts=" << rts.size()
 				<< ", m_fix=" << m_fixFrames.size() << ", rts=" << rts.size() << std::endl;
 		}
 
-		// [DEBUG] Dump RTs after optimization (world coordinate poses) -> Force output
+#ifdef DEBUG_DUMP_RT_TXT
+		// [DEBUG] Dump RTs after optimization (world coordinate poses)
 		{
-			std::ofstream ofs("D:/code/slam_frame/build/rts_after_opt.txt");
+			std::ofstream ofs("rts_after_opt.txt");
 			if (ofs.is_open())
 			{
+				auto found_kf = [&](int a) {
+					while (a >= 0) {
+						if (a < m_keyFrameFlag.size() && m_keyFrameFlag[a].isKeyframe)
+							return a;
+						if (a < m_buf.size())
+							a = m_buf[a].correspondingId;
+						else
+							break;
+					}
+					return -1;
+				};
+
+				ofs << std::fixed << std::setprecision(6);
 				for (size_t i = 0; i < rts.size(); ++i)
 				{
-					RigidMatrix worldPose;
-					if (i < datas.size() && datas[i])
-						worldPose = rts[i] * datas[i]->get_rigidMatrix();
-					else
-						worldPose = rts[i];
+					RigidMatrix print_rt = rts[i];
+					int buf_idx = (int)i - (int)m_fixFrames.size();
+
+					if (buf_idx >= 0 && buf_idx < m_keyFrameFlag.size() && !m_keyFrameFlag[buf_idx].isKeyframe) {
+						int kf_idx = found_kf(buf_idx);
+						if (kf_idx >= 0 && kf_idx + m_fixFrames.size() < rts.size()) {
+							print_rt = rts[kf_idx + m_fixFrames.size()];
+						}
+					}
+
+					RigidMatrix originalPose;
+					if (i < m_buf.size() && m_buf[i].data)
+					{
+						originalPose = m_buf[i].data->get_rigidMatrix();
+					}
+					RigidMatrix worldPose = print_rt * originalPose;
+
 					ofs << "Frame " << i << ":\n"
 						<< worldPose.get_rotation() << "\n"
 						<< worldPose.get_translation().transpose() << "\n";
@@ -2473,6 +2522,7 @@ static uint64_t microseconds_time_since_epoch()
 				std::cerr << ">>> [PROVE] Dumped rts_after_opt.txt (world poses)" << std::endl;
 			}
 		}
+#endif
 
 		auto execTime = q.microsecond(true);
 			// LogInfo("registration() STAGE6: exec done, ret={}, execTime={:.1f} ms", (int)ret, execTime / 1000.0);
@@ -2487,7 +2537,7 @@ static uint64_t microseconds_time_since_epoch()
 				finder2->set_init_radius(6.0);
 				std::vector<RigidMatrix> lastPos;
 				lastPos.assign(m_fixFrames.size(), RigidMatrix());
-				for (auto& t : _rtsBackups)
+				for (auto& t : rtsBackups)
 					lastPos.push_back(t);
 				//cout << "last size: " << lastPos.size() << "\t current size: " << datas.size() << endl;
 				while (lastPos.size() < datas.size())
@@ -2706,38 +2756,38 @@ static uint64_t microseconds_time_since_epoch()
 		// rts = (rtTmp);  // REMOVED: rts 已在 exec 后同步，无需恢复初始值
 		for (int i = m_fixFrames.size(); i < rts.size(); ++i)
 		{
-			_rts[i - m_fixFrames.size()] = rts[i];
-			_isDel[i - m_fixFrames.size()] = isDel[i];
+			rts[i - m_fixFrames.size()] = rts[i];
+			isDel[i - m_fixFrames.size()] = isDel[i];
 		}
 		//std::swap(rtTmp, rts);
-		for (auto& t : _rts) check_rt(t);
+		for (auto& t : rts) check_rt(t);
 
 		//修改非关键帧的rt
-		for (int i = 0; i < keyFrameFlag.size(); ++i)
+		for (int i = 0; i < m_keyFrameFlag.size(); ++i)
 		{
-			if (keyFrameFlag[i].isKeyframe)
+			if (m_keyFrameFlag[i].isKeyframe)
 				continue;
-			if (_isDel[i])
+			if (isDel[i])
 				continue;
-			if (keyFrameFlag[i].correspondingKeyFrame < 0 || _isDel[keyFrameFlag[i].correspondingKeyFrame])
+			if (m_keyFrameFlag[i].correspondingKeyFrame < 0 || isDel[m_keyFrameFlag[i].correspondingKeyFrame])
 			{
-				_isDel[i] = true;
+				isDel[i] = true;
 				continue;
 			}
-			_rts[i] = keyFrameFlag[i].deltaRtFromKeyFrame * _rts[keyFrameFlag[i].correspondingKeyFrame];
+			rts[i] = m_keyFrameFlag[i].deltaRtFromKeyFrame * rts[m_keyFrameFlag[i].correspondingKeyFrame];
 		}
-		for (auto& t : _rts) check_rt(t);
+		for (auto& t : rts) check_rt(t);
 
 		return;
 	}
 
 	void RegContinousWithKeyframeWorker::fast_aligin(
 		const std::vector<RegContinuousS::DataCap2>& data, 
-		std::vector<RigidMatrix>& _rts, 
+		std::vector<RigidMatrix>& rts, 
 		const std::vector<RigidMatrix>& lastRt, 
-		std::vector<bool>& _isDel, 
-		const FinderForRangeImage::ImageExtraInfo& _extraInfo,
-		const std::vector<RegContinuousS::KeyFrameFlag> keyFrameFlag,
+		std::vector<bool>& isDel, 
+		const FinderForRangeImage::ImageExtraInfo& extraInfo,
+		const std::vector<RegContinuousS::KeyFrameFlag> m_keyFrameFlag,
 		bool isIntraoral, bool parallel,
 		const std::vector<const RangeImage*>& m_fixFrames,
 		const FinderForRangeImage::ImageExtraInfo& m_fixFramesEx,
@@ -2762,34 +2812,34 @@ static uint64_t microseconds_time_since_epoch()
 		RegistrationObject siliece;
 		siliece.set_silience(true);
 		siliece.set_use_tbb(parallel);
-		auto lastNum = _rts.size();
+		auto lastNum = rts.size();
 		if (lastNum == 0)
 		{
 			cout << "initial one" << endl;
-			_rts.assign(data.size(), RigidMatrix());
-			_isDel.assign(data.size(), false);
+			rts.assign(data.size(), RigidMatrix());
+			isDel.assign(data.size(), false);
 			return;
 		}
-		while (_isDel.size() != data.size())
-			_isDel.push_back(false);
+		while (isDel.size() != data.size())
+			isDel.push_back(false);
 
-		auto lastSize = _rts.size();
-		for (int i = _rts.size(); i < data.size(); ++i)
+		auto lastSize = rts.size();
+		for (int i = rts.size(); i < data.size(); ++i)
 		{
-			_isDel[i] = false;
-			_rts.push_back(RigidMatrix());
+			isDel[i] = false;
+			rts.push_back(RigidMatrix());
 		}
 
 		std::vector<RigidMatrix> lrts(m_fixFrames.size(), RigidMatrix());
-		for (auto& t : _rts)
+		for (auto& t : rts)
 			lrts.push_back(t);
 		std::vector<bool> lIsDel(m_fixFrames.size(), false);
-		for (auto t : _isDel)
+		for (auto t : isDel)
 			lIsDel.push_back(t);
 		timer();
-		FinderForRangeImage::ImageExtraInfo lextra = _extraInfo;
+		FinderForRangeImage::ImageExtraInfo lextra = extraInfo;
 		if (m_fixFrames.size() > 0)
-			lextra = FinderForRangeImage::ImageExtraInfo::combine(m_fixFramesEx, _extraInfo);
+			lextra = FinderForRangeImage::ImageExtraInfo::combine(m_fixFramesEx, extraInfo);
 		timer();
 
 		// dump
@@ -2800,9 +2850,9 @@ static uint64_t microseconds_time_since_epoch()
 			std::vector<const RangeImage*> datas = m_fixFrames;
 			for (auto& t : data)
 			{
-				if (&t - &data.front() < keyFrameFlag.size())
+				if (&t - &data.front() < m_keyFrameFlag.size())
 				{
-					if (!keyFrameFlag[&t - &data.front()].isKeyframe)
+					if (!m_keyFrameFlag[&t - &data.front()].isKeyframe)
 					{
 						datas.push_back(nullptr);
 						continue;
@@ -2868,15 +2918,15 @@ static uint64_t microseconds_time_since_epoch()
 			}
 			for (int i = 0; i < data.size(); ++i)
 			{
-				if (i < keyFrameFlag.size())
+				if (i < m_keyFrameFlag.size())
 				{
-					if (!keyFrameFlag[i].isKeyframe)
+					if (!m_keyFrameFlag[i].isKeyframe)
 					{
 						idTransFrom.push_back(-1);
 						continue;
 					}
 				}
-				if (!_isDel[i] && data[i].data)
+				if (!isDel[i] && data[i].data)
 				{
 					if (data[i].data->get_vCoords().size() < 20)
 					{
@@ -2885,13 +2935,13 @@ static uint64_t microseconds_time_since_epoch()
 					}
 
 					datas.push_back(data[i].data);
-					drt.push_back(_rts[i]);
-					tInfo.m_indexMaps->push_back(_extraInfo.m_indexMaps->at(i));
-					tInfo.m_localBoxs->push_back(_extraInfo.m_localBoxs->at(i));
-					tInfo.m_centers->push_back(_extraInfo.m_centers->at(i));
-					tInfo.m_radius->push_back(_extraInfo.m_radius->at(i));
-					tInfo.m_camDir->push_back(_extraInfo.m_camDir->at(i));
-					tInfo.m_gBuf->push_back(_extraInfo.m_gBuf->at(i));
+					drt.push_back(rts[i]);
+					tInfo.m_indexMaps->push_back(extraInfo.m_indexMaps->at(i));
+					tInfo.m_localBoxs->push_back(extraInfo.m_localBoxs->at(i));
+					tInfo.m_centers->push_back(extraInfo.m_centers->at(i));
+					tInfo.m_radius->push_back(extraInfo.m_radius->at(i));
+					tInfo.m_camDir->push_back(extraInfo.m_camDir->at(i));
+					tInfo.m_gBuf->push_back(extraInfo.m_gBuf->at(i));
 					idTransFrom.push_back(idTrans.size());
 					idTrans.push_back(i + m_fixFrames.size());
 				}
@@ -2970,14 +3020,14 @@ static uint64_t microseconds_time_since_epoch()
 					if (corrIdGlobal < 0)
 						continue;
 					if (corrIdGlobal < lastSize)
-						candicate.push_back(_rts[corrIdGlobal]);
+						candicate.push_back(rts[corrIdGlobal]);
 					else
 						candicate.push_back(lrts[corrIdGlobal]);
 					if (corrIdGlobal < lastRt.size())
 					{
 						auto inv = inverse(lastRt[corrIdGlobal]);
 						candicate.back() = candicate.back() * inv;
-						candicate.push_back(_rts[corrIdGlobal]);
+						candicate.push_back(rts[corrIdGlobal]);
 					}
 					finder.update_delta_rt(idTransFrom[i], candicate[1]);
 					//resolve	
@@ -2985,11 +3035,11 @@ static uint64_t microseconds_time_since_epoch()
 					auto corr2 = idTransFrom[corrIdGlobal + m_fixFrames.size()];
 					if (corr2 < 0)
 					{
-						if (corrIdGlobal < (int)keyFrameFlag.size())
+						if (corrIdGlobal < (int)m_keyFrameFlag.size())
 						{
-							auto key = keyFrameFlag[corrIdGlobal].correspondingKeyFrame;
-							if (key >= 0)
-								corr2 = idTransFrom[key + m_fixFrames.size()];
+							int keyId = m_keyFrameFlag[corrIdGlobal].correspondingKeyFrame;
+							if (keyId >= 0)
+								corr2 = idTransFrom[keyId + m_fixFrames.size()];
 						}
 					}
 					solve_init_mat(idTransFrom[i], idTransFrom[corrId], corr2, &finder, candicate, isIntraoral);
@@ -3028,7 +3078,7 @@ static uint64_t microseconds_time_since_epoch()
 					continue;
 				if (!data[i].data || !data[data[i].correspondingId].data)
 					continue;
-				if (_isDel[i])
+				if (isDel[i])
 					continue;
 				IRunningPairs::PairInfo pair;
 				pair.add_type(CorrPointType(CorrPointClass_e::CLASS_CLOUD, CorrPointErrorType_e::TYPE_MIX_DIS));
@@ -3113,11 +3163,11 @@ static uint64_t microseconds_time_since_epoch()
 		{
 			for (int i = m_fixFrames.size(); i < lrts.size(); ++i)
 			{
-				_rts[i - m_fixFrames.size()] = lrts[i];
+				rts[i - m_fixFrames.size()] = lrts[i];
 			}
 			for (int i = m_fixFrames.size(); i < lIsDel.size(); ++i)
 			{
-				_isDel[i - m_fixFrames.size()] = lIsDel[i];
+				isDel[i - m_fixFrames.size()] = lIsDel[i];
 			}
 		}
 		timer();
@@ -3129,9 +3179,9 @@ static uint64_t microseconds_time_since_epoch()
 			std::vector<const RangeImage*> datas = m_fixFrames;
 			for (auto& t : data)
 			{
-				if (&t - &data.front() < keyFrameFlag.size())
+				if (&t - &data.front() < m_keyFrameFlag.size())
 				{
-					if (!keyFrameFlag[&t - &data.front()].isKeyframe)
+					if (!m_keyFrameFlag[&t - &data.front()].isKeyframe)
 					{
 						datas.push_back(nullptr);
 						continue;

@@ -306,9 +306,9 @@
 		bool m_lastChanged = false;
 		std::vector<RigidMatrix> m_deltaRTs;			//< 当前rt
 		std::vector<std::vector<int>> m_ginfo, m_test;
-		// [C1] 上一轮优化的代表帧 ID 列表（全局帧 ID），用于增量优化
+		// 上一轮优化的代表帧 ID 列表（全局帧 ID），用于增量优化
 		std::vector<int> m_lastRepresentatives;
-		// [C1] 上一轮优化所覆盖的最大帧 ID，小于此值的非代表帧不参与后续优化
+		// 上一轮优化所覆盖的最大帧 ID，小于此值的非代表帧不参与后续优化
 		int m_lastOptimizedMaxFrame = -1;
 		std::vector<bool> m_isDel;						//< 删帧信息
 		std::vector<RegContinuousS::KeyFrameFlag> m_keyFrameFlag;	//< 当前关键帧相关信息

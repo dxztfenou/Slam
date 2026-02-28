@@ -6,6 +6,7 @@
 #include <vector>
 #include <mutex>
 #include <atomic>
+#include <chrono>
 #include "Log.h"
 
 class FusionAlgoManagerTeeth;
@@ -39,6 +40,8 @@ public:
 	void apply_optimization_update();
 	// Expose need_update for active polling by PoseFusionWorker
 	bool need_update();
+	// 获取 pending update 生成的时间戳，供 force_global_optimization 做超时监控
+	std::chrono::steady_clock::time_point get_pending_timestamp() const { return _pendingUpdateTimestamp; }
     // --------------------------------------------------------------------
 
 private:
@@ -75,6 +78,8 @@ private:
 	//std::vector<bool> _pendingValidFrames; // 如果 done_update 中不使用该参数，则实际上不需要存储。
 	std::vector<bool> _pendingNeedPersists;// 暂存待应用的"是否需要持久化"标记
 	std::atomic<bool> _hasPendingUpdate{ false };
+	// 记录 pending update 产生的时间戳，用于超时监控
+	std::chrono::steady_clock::time_point _pendingUpdateTimestamp;
 	//用于实时持续优化
 	std::vector<Eigen::Vector3f> _vFrameCogs;
 	//每帧融合成功标志

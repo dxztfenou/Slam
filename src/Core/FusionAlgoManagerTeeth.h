@@ -76,6 +76,7 @@ public:
 	void get_record_track_result(std::vector<RangeImage*>& rImgs);   //@@@@@@@@@@@
 	void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
 
+	const TrackParameter& get_trackParam() { return _trackParam; }
 	const RealtimeRegistPar& get_realTimeRegParam() { return _realTimeRegPar; }
 	const DeleteIslandPar& get_deleteIsLandParam() { return _deleteIsLandPar; }
 

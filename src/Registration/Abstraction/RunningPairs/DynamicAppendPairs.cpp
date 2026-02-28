@@ -13,7 +13,7 @@ using namespace Eigen;
 	DynamicAppendPairs::DynamicAppendPairs(IFinder* finder, IGrouper* grouper, Option opt, RegistrationObject* parent)
 		:RegistrationObject(parent), opt(opt), m_finder(finder), m_grouper(grouper)
 	{
-		LogInfo("[DEBUG] DynamicAppendPairs ctor: opt.searchRadius={}", opt.searchRadius);
+		LogDebug("DynamicAppendPairs ctor: opt.searchRadius={}", opt.searchRadius);
 		m_pairs = std::make_shared<std::vector<PairInfo>>();
 		finder->init_corr_points();
 

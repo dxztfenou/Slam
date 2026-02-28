@@ -71,19 +71,25 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 		LogInfo("RealtimeRegistWorker: Callback checking needUpdate: {}", needUpdate);
 		if (needUpdate)
 		{
-			// 不在此处调用阻塞式的fusion_scan_backField_waitSwitch，
-			// 而是仅存储更新结果。由流程主控方PoseFusionWorker负责触发切换，并调用
-			// apply_optimization_update()来消费这些数据。
+			// [origin版对比] 原版(workerorigin/realTimeRegistWorker.cpp)在此回调内直接执行：
+			//   create_fast_regist_object() -> fusion_scan_backField_waitSwitch() -> done_update() -> delete_fast_regist_object()
+			// 虽然逻辑自包含、不存在 pending 丢失风险，但回调线程中执行后场融合（重活）
+			// 极易导致死锁——当需要暂停前台融合 set_fusionAlgo_pause(true) 时，
+			// 若前台也在等优化结果，形成循环等待。
+			// 当前版本改为异步 pending：回调仅存储 deltaRTs，由主控线程
+			// force_global_optimization() 在融合线程空闲时触发消费。
+			// 此架构变更不可轻易回退，除非在原版基础上解决了死锁问题。
 			
 			_deltaRTs_new = deltaRts; 
 			_pendingDeltaRTs = deltaRts;
 			_pendingNeedPersists = needPersists;
+			_pendingUpdateTimestamp = std::chrono::steady_clock::now(); // 记录 pending 生成时间
 			_hasPendingUpdate.store(true);
 
 			LogInfo("RealtimeRegistWorker: Callback received update. Stored pending update (frames: {}). Returning control.", deltaRts.size());
 			
-			// 此处不再调用 done_update，该调用已移至 apply_optimization_update()中执行。
-			// 此处不再创建或销毁快速配准对象（由流程主控方统一管理）。
+			// done_update 已移至 apply_optimization_update() 中执行。
+			// FastReg 对象由流程主控方统一管理，此处不再创建或销毁。
 		}
 	}
 }

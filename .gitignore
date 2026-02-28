@@ -362,14 +362,11 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 /build
-/dist/include
+/dist
 /.agent
-!/.agent/workflows/
 /.vscode
 /test
 /scripts
-/dist/lib/RelWithDebInfo
-/reference_old_logic
 /src - bk
 *.ply
 /.agents/skills

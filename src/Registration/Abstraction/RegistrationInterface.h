@@ -798,7 +798,7 @@ public:
 	//如果参数不满足需求，则返回的实例是空实例。可通过is_null判断
 	struct Option
 	{
-		double searchRadius = 2.0;	//< 搜索半径，建议使用默认值 [1.0,4.0]
+		double searchRadius = 10.0;	//< 搜索半径，建议使用默认值 [1.0,4.0]
 		int maxIterTime = 4;		//< 最大迭代次数，两帧拼接不需要太多次迭代，默认值即可, [1,10]
 		double convergence = 1.0e-5;//< 收敛条件，建议使用默认值,(0, 0.01]
 		int seedNum = 2000;			//< 随机采样数量，>=1000

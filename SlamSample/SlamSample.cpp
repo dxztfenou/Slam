@@ -221,12 +221,6 @@ void SaveGlobalOptimizationMeshCallback(std::vector<Eigen::Vector3f>& points, st
  * @param windowTitle 窗口标题
  * @param autoCloseSeconds 自动关闭时间（秒），0 表示不自动关闭
  */
-/**
- * @brief 使用 VTK 显示 MeshData 网格 (轻量级实现，直接调用 VTK API)
- * @param mesh 要显示的网格数据
- * @param windowTitle 窗口标题
- * @param autoCloseSeconds 自动关闭时间（秒），0 表示不自动关闭
- */
 void ShowMeshVTK(const MeshData& mesh, const std::string& windowTitle = "Mesh Viewer", int autoCloseSeconds = 5)
 {
 	const auto& vertices = std::get<0>(mesh);
@@ -401,7 +395,7 @@ int main(int argc, char* argv[])
 	std::string jsonConfigPath = "..\\build\\algPara.json";	//算法参数配置文件路径
 	int startIdx = 0;	//起始ID
 	int step = 2;		//步长
-	int endIdx = 1750;	//结束ID	
+	int endIdx = 1300;	//结束ID	
 	int nFPS = 22;		//模拟输入帧率
 	int pauseIdx = 0; //暂停帧ID（如果为0则不暂停）
 	int pauseDuration = 10; // 暂停持续时间（秒）
