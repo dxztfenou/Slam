@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "FusionParIScan.h"
 #include "LoadDataTeeth.h"
 #include "ScanResultDataTeeth.h"
@@ -89,6 +89,9 @@ public:
 	
 	//读取SLAM 前台场或后台场数据 outData:输出的数据  isMesh:网格或点云  isFront:前台场或者后台场
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+	bool save_tsdf_volume(const std::string& path);
+	bool load_tsdf_volume(const std::string& path);
+	bool clear_tsdf_volume();
 
 private:
 	void pause_scan_i();

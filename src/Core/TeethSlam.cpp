@@ -1,4 +1,4 @@
-﻿#include "TeethSlam.h"
+#include "TeethSlam.h"
 #include "ReLOC_utils.h"
 #include "ReLOC.h"
 #include "Log.h"
@@ -3287,6 +3287,48 @@ bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, b
 void TeethSLAM::register_global_optimization_framert_callback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb)
 {
 	_globalOptimizationFrameRtCallback = cb;
+}
+
+#include <fstream>
+
+bool TeethSLAM::save_volume_teeth(const std::string& path)
+{
+	if (_volumeFront && _volumeFront->_pFusion)
+	{
+		std::ofstream ofs(path, std::ios::binary);
+		if (!ofs.is_open()) {
+			std::cout << "[TeethSLAM] Failed to open TSDF file for WRITING: " << path << std::endl;
+			return false;
+		}
+		_volumeFront->_pFusion->save_whole_tree(ofs);
+		return true;
+	}
+	return false;
+}
+
+bool TeethSLAM::load_volume_teeth(const std::string& path)
+{
+	if (_volumeFront && _volumeFront->_pFusion)
+	{
+		std::ifstream ifs(path, std::ios::binary);
+		if (!ifs.is_open()) {
+			std::cout << "[TeethSLAM] Failed to open TSDF file for READING: " << path << std::endl;
+			return false;
+		}
+		_volumeFront->_pFusion->read_whole_tree(ifs);
+		return true;
+	}
+	return false;
+}
+
+bool TeethSLAM::clear_tsdf_volume()
+{
+	if (_volumeFront && _volumeFront->_pFusion)
+	{
+		_volumeFront->_pFusion->clear();
+		return true;
+	}
+	return false;
 }
 
 

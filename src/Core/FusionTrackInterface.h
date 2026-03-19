@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "ScanData.h"
 #include "CommonParameter.h"
 #include "TrackParameter.h"
@@ -78,3 +78,6 @@ bool    fusion_global_optimization(void* pFusionTrack);
 
 //get fusion data
 bool	get_volume_fusion_data(void* pFusionTrack, mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+	bool	fusion_save_volume_teeth(void* pFusionTrack, const char* path);
+	bool	fusion_load_volume_teeth(void* pFusionTrack, const char* path);
+	bool	fusion_clear_volume_teeth(void* pFusionTrack);

@@ -1,4 +1,4 @@
-﻿#include "FusionAlgoManagerTeeth.h"
+#include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
 #include "RangeImage.h"
 #include "Log.h"
@@ -599,6 +599,30 @@ bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, b
 	if (_pFusionTrack)
 	{
 		return get_volume_fusion_data(_pFusionTrack, outData, isMesh, isFront);
+	}
+	return false;
+}
+
+bool FusionAlgoManagerTeeth::save_tsdf_volume(const std::string& path)
+{
+	if (_pFusionTrack) {
+		return fusion_save_volume_teeth(_pFusionTrack, path.c_str());
+	}
+	return false;
+}
+
+bool FusionAlgoManagerTeeth::load_tsdf_volume(const std::string& path)
+{
+	if (_pFusionTrack) {
+		return fusion_load_volume_teeth(_pFusionTrack, path.c_str());
+	}
+	return false;
+}
+
+bool FusionAlgoManagerTeeth::clear_tsdf_volume()
+{
+	if (_pFusionTrack) {
+		return fusion_clear_volume_teeth(_pFusionTrack);
 	}
 	return false;
 }

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "SlamBuffer.hpp"
 #include "SynchronizedQueue.hpp"
 #include "PointImage.h"
@@ -275,6 +275,9 @@ public:
 	void set_fusion_manager(FusionAlgoManagerTeeth* mgr);  ///< Set reference to fusion manager for accessing historical frames
 
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+	bool save_volume_teeth(const std::string& path);
+	bool load_volume_teeth(const std::string& path);
+	bool clear_tsdf_volume();
 
 protected:
 	// 转发函数

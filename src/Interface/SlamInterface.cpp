@@ -1,4 +1,4 @@
-﻿#include "SlamInterface.h"
+#include "SlamInterface.h"
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -130,11 +130,15 @@ bool SlamInterface::Finish(int timeout_ms)
 		LogInfo("SlamInterface---> Finish: All frames processed.");
 	}
 
-	// 停止扫描后，强制执行一次全量全局优化，以修正末端累积误差
+	// 停止扫描后，仅在完全排空缓冲区的前提下（未超时），才强制执行一次全量全局优化
 	if (_fusionMgr) {
-		LogInfo("SlamInterface---> Finish: Triggering final global optimization...");
-		_fusionMgr->global_optimization();
-		LogInfo("SlamInterface---> Finish: Final optimization completed.");
+		if (ret) {
+			LogInfo("SlamInterface---> Finish: Triggering final global optimization...");
+			_fusionMgr->global_optimization();
+			LogInfo("SlamInterface---> Finish: Final optimization completed.");
+		} else {
+			LogWarn("SlamInterface---> Finish: Timeout reached! Skipping final global optimization to avoid deadlock and ensure UI responsiveness.");
+		}
 	}
 
 	return ret;
@@ -419,4 +423,22 @@ bool SlamInterface::GetFusionData(mastercontrol::MeshData& outData, bool isMesh,
 	if (!_fusionMgr) return false;
 
 	return _fusionMgr->get_fusion_data(outData, isMesh, isFront);
+}
+
+bool SlamInterface::SaveTsdfVolume(const std::string& path)
+{
+	if (!_fusionMgr) return false;
+	return _fusionMgr->save_tsdf_volume(path);
+}
+
+bool SlamInterface::LoadTsdfVolume(const std::string& path)
+{
+	if (!_fusionMgr) return false;
+	return _fusionMgr->load_tsdf_volume(path);
+}
+
+bool SlamInterface::ClearTsdfVolume()
+{
+	if (!_fusionMgr) return false;
+	return _fusionMgr->clear_tsdf_volume();
 }
