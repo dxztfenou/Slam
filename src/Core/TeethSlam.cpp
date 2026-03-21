@@ -377,10 +377,15 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	}
 
 	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(inputData->get_fusion_data());
-	if (!_volumeFront->_pFusion->get_vaild_leaf_num())
+	if (!_volumeFront->_pFusion->get_vaild_leaf_num() || _resumeFromLoad)
 	{
 		///<第一帧isNeed置为true
 		fusionData->set_isNeed(true);
+
+	if (_resumeFromLoad) {
+		_resumeFromLoad = false;
+		LogInfo("TeethSLAM: First frame after TSDF load, rebuilding tracking references.");
+	}
 
 		PointImage currFrame = oneFrame;
 
@@ -3315,11 +3320,12 @@ bool TeethSLAM::load_volume_teeth(const std::string& path)
 			std::cout << "[TeethSLAM] Failed to open TSDF file for READING: " << path << std::endl;
 			return false;
 		}
-		_volumeFront->_pFusion->read_whole_tree(ifs);
+	_volumeFront->_pFusion->read_whole_tree(ifs);
 		return true;
 	}
-	return false;
-}
+
+ 	return false;
+ }
 
 bool TeethSLAM::clear_tsdf_volume()
 {
@@ -3329,6 +3335,45 @@ bool TeethSLAM::clear_tsdf_volume()
 		return true;
 	}
 	return false;
+}
+
+void TeethSLAM::prepare_resume_after_load()
+{
+	// Signal threads to exit before joining (same pattern as kill_all_thread_and_buffer)
+	std::shared_ptr<ScanData> emptyPtr(NULL);
+	_bufferCurrentFrame.PushBackEv(emptyPtr);
+
+	if (_trackThread) {
+		_trackThread->join();
+		delete _trackThread;
+		_trackThread = nullptr;
+	}
+
+	if (_bufferForFusion) _bufferForFusion->put(NULL);
+	if (_bufferForShow) _bufferForShow->put(NULL);
+
+	if (_getShowThread) {
+		_getShowThread->join();
+		delete _getShowThread;
+		_getShowThread = nullptr;
+	}
+	
+	if (_bufferForShow) {
+		delete _bufferForShow;
+		_bufferForShow = nullptr;
+	}
+	if (_bufferForFusion) {
+		delete _bufferForFusion;
+		_bufferForFusion = nullptr;
+	}
+	
+	if (_volumeFront && _volumeFront->_rtRecord.size() > 0) {
+		_volumeFront->_rtRecord.clear();
+		LogInfo("TeethSLAM: Cleared old RT records after TSDF load.");
+	}
+	
+	_resumeFromLoad = true;
+	LogInfo("TeethSLAM: Prepared resume after TSDF load. Next frame will be treated as new start point.");
 }
 
 
