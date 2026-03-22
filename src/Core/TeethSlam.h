@@ -277,7 +277,12 @@ public:
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
 	bool save_volume_teeth(const std::string& path);
 	bool load_volume_teeth(const std::string& path);
+	void prepare_resume_after_load();  // TSDF 加载后准备续扫，清理线程和位姿记录
 	bool clear_tsdf_volume();
+	
+	// TSDF sidecar pose-state persistence
+	bool save_pose_state_sidecar(const std::string& tsdfPath);
+	bool load_pose_state_sidecar(const std::string& tsdfPath);
 
 protected:
 	// 转发函数
@@ -484,6 +489,11 @@ protected:
 	std::mutex _lockForRawDataQueue;///<防止对数据队列变量 _rawDataQueue 同时读写
 	std::mutex _lockForDelFrame;//<防止洗单帧操作时同时修改网格
 	std::condition_variable_any _delFramesCond;
+	
+	bool _resumeFromLoad = false; // TSDF 加载后续扫标志，下一帧将作为新起点重建跟踪参考系
+	bool _hasResumePose = false;
+	RigidMatrix _resumePose;
+	int _resumePoseDebugRemaining = 0;
 
 	bool _printfFrameWithTrackFaild;
 	bool _printfFrameWithTrackSuccess;

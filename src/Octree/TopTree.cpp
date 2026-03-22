@@ -109,6 +109,13 @@ bool TopTree::read_tree_binary(std::ifstream& input) {
     }
     indexLock = new tbb::spin_mutex[size];
     input.read((char*)index.data(), sizeof(int) * size);
+    int validNodeCount = 0;
+    for (int i = 0; i < size; ++i) {
+        if (index[i] >= 0) {
+            ++validNodeCount;
+        }
+    }
+    treeCountatomic = validNodeCount;
     return !input.fail();
 }
 

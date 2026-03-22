@@ -86,10 +86,22 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
  ---------------------------------------*/
 bool SlamInterface::Start()
 {
+	if (_resumePendingAfterLoad) {
+		LogInfo("SlamInterface---> Start: resume pending after load, calling fusion_resume.");
+		_fusionMgr->fusion_resume();
+		pSlamBuffer = _fusionMgr->get_fusion_buffer();
+		_isRunning = true;
+		_resumePendingAfterLoad = false;
+		return true;
+	}
+
 	// 如果已经在运行（即：处于启动或暂停状态），则执行恢复逻辑
 	if (_isRunning) {
 		LogInfo("SlamInterface---> Start called while running, resuming existing session.");
 		_fusionMgr->fusion_resume();
+		if (!pSlamBuffer) {
+			pSlamBuffer = _fusionMgr->get_fusion_buffer();
+		}
 		return true;
 	}
 
@@ -154,6 +166,7 @@ bool SlamInterface::Stop()
 	_fusionMgr->fusion_end();
 	_fusionMgr->release();
 	_isRunning = false;
+	_resumePendingAfterLoad = false;
 
 	// 清理 CommonParameter
 	if (_commonParam) {
@@ -434,7 +447,17 @@ bool SlamInterface::SaveTsdfVolume(const std::string& path)
 bool SlamInterface::LoadTsdfVolume(const std::string& path)
 {
 	if (!_fusionMgr) return false;
-	return _fusionMgr->load_tsdf_volume(path);
+
+	const bool loadOk = _fusionMgr->load_tsdf_volume(path);
+	if (!loadOk) {
+		return false;
+	}
+
+	pSlamBuffer = nullptr;
+	_isRunning = false;
+	_resumePendingAfterLoad = true;
+	LogInfo("SlamInterface---> LoadTsdfVolume: loaded TSDF and marked resume pending for next Start.");
+	return true;
 }
 
 bool SlamInterface::ClearTsdfVolume()

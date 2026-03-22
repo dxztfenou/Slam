@@ -614,7 +614,11 @@ bool FusionAlgoManagerTeeth::save_tsdf_volume(const std::string& path)
 bool FusionAlgoManagerTeeth::load_tsdf_volume(const std::string& path)
 {
 	if (_pFusionTrack) {
-		return fusion_load_volume_teeth(_pFusionTrack, path.c_str());
+		bool loadOk = fusion_load_volume_teeth(_pFusionTrack, path.c_str());
+		if (loadOk) {
+			static_cast<TeethSLAM*>(_pFusionTrack)->prepare_resume_after_load();
+		}
+		return loadOk;
 	}
 	return false;
 }

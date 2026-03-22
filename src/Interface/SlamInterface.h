@@ -134,5 +134,6 @@ private:
 
     // ===== 内部状态 =====
     bool _isRunning = false;
+    bool _resumePendingAfterLoad = false;
 };
 
