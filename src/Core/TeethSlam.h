@@ -288,18 +288,26 @@ protected:
 	std::mutex _lockForScanState, _lockForShow, _lockForRayCast, _lockForGetResult, _lockForChangeMesh, _lockForRawDataQueue, _lockForDelFrame;
 	std::condition_variable_any _delFramesCond;
 	
+	bool _isResumeMode = false;
 	bool _resumeFromLoad = false;
 	bool _isFirstFrameForFusionTrack = false;
 	bool _hasResumePose = false;
 	RigidMatrix _resumePose;
 	int _resumePoseDebugRemaining = 0;
 	int _resumePoseGuardRemaining = 0;
+	int _postClearRecoveryRemaining = 0;
+	int _stableFrameCount = 0;
+	const int _stableFrameThreshold = 5;
 
 	bool _printfFrameWithTrackFaild = false;
 	bool _printfFrameWithTrackSuccess = false;
 	bool _printfFrameWithfeatureAlignSuccess = false;
 	bool _printfFrameWithFeatureFaild = false;
 	std::atomic<int> _currentTrackFrameid = 0;
+
+	// v13: Promoted to class members for clean reset during Resume
+	std::atomic<bool> _isLastFrameFuncTrackSucc{ false };
+	std::atomic<int> _icpFailTime{ 0 };
 
 	// Critical business variables
 	int _trackCostTime = 0;
