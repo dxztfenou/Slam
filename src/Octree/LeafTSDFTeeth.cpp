@@ -681,8 +681,15 @@ void LeafTSDFTeeth::set_isNonRigid(bool isnonRigid)
 
 void LeafTSDFTeeth::reset_mem()
 {
-	_cubeInfoPool.clear();
-	initCubeInfoPool();
+	//保留原有内存地址，仅将内容重置为初始状态，
+	//从而避免悬空指针并解决在切换/重置场景下的崩溃
+	if (_cubeInfoPool.size() == 0)
+	{
+		initCubeInfoPool();
+		return;
+	}
+	_cubeInfoPool.reset_contents();
+	_cubeInfoCounter = 0;
 }
 
 
