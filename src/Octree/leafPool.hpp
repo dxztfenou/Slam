@@ -52,6 +52,8 @@ public:
 
 	void clear() const;
 
+	void reset_contents() const;
+
 	void resize(uint64_t new_size) const;
 
 	void set_resize_threshold(const int resizeThre) { _resizeThre = resizeThre; }
@@ -304,6 +306,28 @@ void leafPool<LeafNode>::clear() const
 	}
 	catch (...) {
 		std::cerr << "unknown exception" << std::endl;
+	}
+}
+
+template <class LeafNode>
+void leafPool<LeafNode>::reset_contents() const
+{
+	try
+	{
+		for (unsigned int i = 0; i < _currentBlockCount; ++i)
+		{
+			if (_leafPool[i] != NULL)
+			{
+				for (unsigned int j = 0; j < _blockSize; ++j)
+				{
+					_leafPool[i][j] = LeafNode();
+				}
+			}
+		}
+		_currentSize = (uint64_t)(_blockSize) * ((uint64_t)(_currentBlockCount));
+	}
+	catch (...) {
+		std::cerr << "unknown exception in reset_contents" << std::endl;
 	}
 }
 
