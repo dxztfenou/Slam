@@ -204,9 +204,6 @@ public:
 	void enable_scan_plant(bool flag);
 
 	// 成员函数 组7. mesh相关
-	mastercontrol::AdtMesh	get_fulljaw_mesh();
-	mastercontrol::AdtMesh get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt);
-
 	void get_fulljaw_meshdata(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
 	void get_for_save(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
 	void get_frame_meshdata(const PointImage& oneFrame, const RigidMatrix& rt, std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);

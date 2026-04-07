@@ -1261,28 +1261,6 @@ bool TeethSLAM::kill_all_thread_and_buffer()
 	return true;
 }
 
-mastercontrol::AdtMesh	TeethSLAM::get_fulljaw_mesh()
-{
-	auto mesh = _realtimeMC.GetShowDataOctreeMesh(_volumeFront->_pFusion->get_fusion_tree());
-	return mesh;
-}
-
-mastercontrol::AdtMesh TeethSLAM::get_frame_mesh(const PointImage& oneFrame, const RigidMatrix& rt)
-{
-	mastercontrol::AdtMesh mesh;
-
-	if (_pFusionOneFrame)
-	{
-		_pFusionOneFrame->reset_leaf();
-		tbb::concurrent_vector<MiddleTree::middleTreeNode*> _changeIdTbb;
-		_pFusionOneFrame->fusion_one_frame_speckle_parallel_teeth(oneFrame, rt, _changeIdTbb, 1);
-
-		mesh = _realtimeMC.GetShowDataOctreeMesh(_pFusionOneFrame->get_fusion_tree());
-	}
-
-	return mesh;
-}
-
 void	TeethSLAM::get_fulljaw_meshdata(std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata)
 {
 	_realtimeMC.GetShowDataOctreeMeshData(_volumeFront->_pFusion->get_fusion_tree(), meshdata);
@@ -2729,67 +2707,6 @@ void TeethSLAM::get_show_thread_function()
 					auto normals = _volumeFront->_cloudparashow->get_cloud().get_vNrvs();
 					auto transform = _volumeFront->_rtRecord.back().matrixf();
 					if (_pointCloudcb) _pointCloudcb(points, normals, transform);
-				}
-
-				if (0)
-				{
-					//LogInfo("Marching Cube start");
-					//Marching Cube
-					//static ULONGLONG t_total = 0;
-					//auto t1 = GetTickCount64();
-
-					static int mesh_index = 0;
-					_realtimeMC.Reset();
-					_realtimeMC.GetShowDataMesh(_volumeFront->_pFusion->get_fusion_tree(), *changeId);
-					RealtimeMarchingCubes<LeafTSDFTeeth>::MeshForParall mesh_builder(&_realtimeMC);
-					auto mesh = mesh_builder.GetMesh();
-
-					//Eigen::Matrix4f transform = Eigen::Matrix4f::Identity();
-					//transform.block<3, 3>(0, 0) = dataForShow->_currentPos.get_rotation().cast<float>();
-					//transform.block<3, 1>(0, 3) = dataForShow->_currentPos.get_translation().cast<float>();
-
-					auto transform = _volumeFront->_rtRecord.back().matrixf();
-
-					if (_mcMeshcb) _mcMeshcb(mesh, transform);
-					//LogInfo("Marching Cube end");
-
-					//auto t2 = GetTickCount64();
-					//t_total += (t2-t1);
-					//LogInfo("Marching Cube t: {}", t_total);
-
-					//std::string path = std::to_string(mesh_index) + "_output.obj";
-					//OpenMesh::IO::write_mesh(mesh, path.c_str());
-					//mesh_index++;
-				}
-
-				if (0)
-				{
-					//MC 增量更新
-					//static ULONGLONG t_total = 0;
-					//auto t1 = GetTickCount64();
-
-					static int mesh_index = 0;
-					_realtimeMC.Reset();
-					_realtimeMC.GetShowDataChunkMesh(_volumeFront->_pFusion->get_fusion_tree(), *changeId);
-					RealtimeMarchingCubes<LeafTSDFTeeth>::MeshForParall mesh_builder(&_realtimeMC);
-					auto chunkmesh = mesh_builder.GetChunkMesh();
-
-					//Eigen::Matrix4f transform = Eigen::Matrix4f::Identity();
-					//transform.block<3, 3>(0, 0) = dataForShow->_currentPos.get_rotation().cast<float>();
-					//transform.block<3, 1>(0, 3) = dataForShow->_currentPos.get_translation().cast<float>();
-					auto transform = _volumeFront->_rtRecord.back().matrixf();
-
-					if (_mcChunkMeshcb) _mcChunkMeshcb(chunkmesh, transform);
-
-					//auto t2 = GetTickCount64();
-					//t_total += (t2 - t1);
-					//LogInfo("Marching Chunk Cube t: {}", t_total);
-
-					//for (auto& v : chunkmesh)
-					//{
-					//	std::string path = std::to_string(v.first) + "_output.obj";
-					//	OpenMesh::IO::write_mesh(v.second, path.c_str());
-					//}
 				}
 
 				if (1)
