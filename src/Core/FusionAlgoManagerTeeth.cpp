@@ -161,13 +161,12 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 	if (!_fusionTrackWorker) return true;
 
 	auto start = std::chrono::steady_clock::now();
-	auto stallStart = std::chrono::steady_clock::now(); // Track stall duration
-	bool stallDetected = false;
 
 	while (true) {
-		// Strict Drain Check:
-		// 1. AddFrameWorker input buffer must be empty
-		bool isAddFrameInputEmpty = _addFrameWorker->is_buffer_empty();
+		// Finish 只要求前台主链进入稳定态，不追求像 Stop() 一样的绝对排空。
+		// 1. AddFrameWorker 必须完全空闲，而不只是输入缓冲区为空。
+		// 否则会出现最后一帧已从队列取出、但仍在处理中时被误判为排空完成。
+		bool isAddFrameIdle = _addFrameWorker->is_idle();
 
 		// 2. FusionTrackWorker input buffer must be empty
 		bool isFusionBufferEmpty = true;
@@ -175,31 +174,12 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 			isFusionBufferEmpty = (_fusionBuffer->get_data_size() == 0);
 		}
 
-		// 3. FusionTrackWorker active task count must be 0
+		// 3. ActiveCount 仅作为诊断项保留，不再作为 Finish 的硬门槛。
 		int activeCount = _fusionTrackWorker->get_pending_frames();
-		bool isFusionIdle = (activeCount == 0);
 
-		if (isAddFrameInputEmpty && isFusionBufferEmpty) {
-			if (isFusionIdle) {
-				return true; // Clean exit
-			}
-
-			// Force Drain Logic:
-			// If buffers are empty but ActiveCount > 0 for too long, we assume leak/stall and force exit.
-			if (!stallDetected) {
-				stallStart = std::chrono::steady_clock::now(); // Start stall timer
-				stallDetected = true;
-			}
-			else {
-				auto now = std::chrono::steady_clock::now();
-				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - stallStart).count() > 5000) {
-					LogWarn("Finish Wait: Force Drain triggered! Buffers empty but ActiveCount={}. Proceeding with shutdown.", activeCount);
-					return true; // Force exit
-				}
-			}
-		}
-		else {
-			stallDetected = false; // Reset if buffers become non-empty
+		if (isAddFrameIdle && isFusionBufferEmpty) {
+			LogInfo("Finish Wait: Front pipeline drained. ActiveCount={} (diagnostic only)", activeCount);
+			return true;
 		}
 
 		if (timeout_ms >= 0) {
@@ -207,13 +187,13 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 			// [DEBUG] Log status every 1s if stuck
 			static auto lastLog = now;
 			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastLog).count() > 1000) {
-				LogInfo("Finish Wait: AFEmpty={} FBuffEmpty={} ActiveCount={}",
-					isAddFrameInputEmpty, isFusionBufferEmpty, activeCount);
+				LogInfo("Finish Wait: AFIdle={} FBuffEmpty={} ActiveCount={}",
+					isAddFrameIdle, isFusionBufferEmpty, activeCount);
 				lastLog = now;
 			}
 
 			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() > timeout_ms) {
-				LogInfo("SlamInterface---> Finish: Timeout reached.");
+				LogInfo("SlamInterface---> Finish: Front pipeline drain timed out.");
 				return false;
 			}
 		}
@@ -281,9 +261,6 @@ void FusionAlgoManagerTeeth::fusion_end()
 	}
     
 	stop_scan_i();
-	
-	// 确保所有帧都已记录
-	wait_for_processing(3000);  // 等待处理完成
 }
 
 void FusionAlgoManagerTeeth::reset_scan()
@@ -592,6 +569,23 @@ bool  FusionAlgoManagerTeeth::global_optimization()
 		// Old mode uses worker callback mechanism, so we don't pause explicitly
 		return fusion_global_optimization(_pFusionTrack);
 	}
+}
+
+bool FusionAlgoManagerTeeth::finalize_pending_optimization_update()
+{
+	if (!_pFusionTrack) return false;
+
+	if (_useTeethScanOptDirectImpl) {
+		LogInfo("Finish finalization: skip auto optimization in TeethScanOptDirectImpl mode.");
+		return true;
+	}
+
+	if (!_poseFusionWorker) {
+		LogInfo("Finish finalization: PoseFusionWorker unavailable, nothing to apply.");
+		return true;
+	}
+
+	return _poseFusionWorker->finalize_pending_optimization_update();
 }
 
 bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront)

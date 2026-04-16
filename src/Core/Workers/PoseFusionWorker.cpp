@@ -751,3 +751,20 @@ bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<vo
     }
     return ret;
 }
+
+bool PoseFusionWorker::finalize_pending_optimization_update()
+{
+	auto* pRealReg = get_real_reg_safe();
+	if (!pRealReg) {
+		LogInfo("Finish finalization: RealtimeRegistWorker unavailable, nothing to apply.");
+		return true;
+	}
+
+	if (!pRealReg->need_update()) {
+		LogInfo("Finish finalization: no pending optimization update.");
+		return true;
+	}
+
+	LogInfo("Finish finalization: applying pending optimization update.");
+	return fusion_scan_backField_waitSwitch(false);
+}

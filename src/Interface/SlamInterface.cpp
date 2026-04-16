@@ -139,17 +139,19 @@ bool SlamInterface::Finish(int timeout_ms)
 	if (!_fusionMgr) return false;
 	bool ret = _fusionMgr->wait_for_processing(timeout_ms);
 	if (ret) {
-		LogInfo("SlamInterface---> Finish: All frames processed.");
+		LogInfo("SlamInterface---> Finish: Front pipeline drained.");
 	}
 
-	// 停止扫描后，仅在完全排空缓冲区的前提下（未超时），才强制执行一次全量全局优化
+	// 停止扫描后，仅在完全排空缓冲区的前提下（未超时），才执行一次最终收尾同步。
+	// ContinuousRegistration 模式下，这里只负责消费 pending update；
+	// TeethScanOptDirectImpl 模式下，显式全局优化仍由独立接口控制。
 	if (_fusionMgr) {
 		if (ret) {
-			LogInfo("SlamInterface---> Finish: Triggering final global optimization...");
-			_fusionMgr->global_optimization();
-			LogInfo("SlamInterface---> Finish: Final optimization completed.");
+			LogInfo("SlamInterface---> Finish: Triggering final optimization finalization...");
+			_fusionMgr->finalize_pending_optimization_update();
+			LogInfo("SlamInterface---> Finish: Final optimization finalization completed.");
 		} else {
-			LogWarn("SlamInterface---> Finish: Timeout reached! Skipping final global optimization to avoid deadlock and ensure UI responsiveness.");
+			LogWarn("SlamInterface---> Finish: Front pipeline drain timed out. Skipping final optimization finalization to avoid deadlock and preserve responsiveness.");
 		}
 	}
 
@@ -314,7 +316,7 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 		// [Branch_1229:帧计数逻辑修改] 在放入缓冲区之前，增加待处理帧计数器
 		FusionTrackWorker* worker = _fusionMgr->get_fusionTrackWorker_handle();
 		if (worker) {
-			worker->increment_pending_frames();
+			worker->increment_pending_frames(id);
 		}
 		pSlamBuffer->put(pScanData);
 	}

@@ -48,7 +48,7 @@ enum class LogLevel {
 /// @param logLevel 日志级别，默认为 Info
 /// @param maxLogFiles 保留的最大日志文件数，默认为 10
 /// @return 成功返回 true，失败返回 false
-bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10)
+bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10, const std::string& logTag = "")
 {
 	try {
 		// 获取当前日期作为日志文件名
@@ -59,7 +59,14 @@ bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10)
 
 		// 格式化日期字符串: log_YYYY-MM-DD_HH-MM-SS.log
 		char dateBuffer[64];
-		strftime(dateBuffer, sizeof(dateBuffer), "log_%Y-%m-%d_%H-%M-%S.log", &timeinfo);
+		if (logTag.empty()) {
+			strftime(dateBuffer, sizeof(dateBuffer), "log_%Y-%m-%d_%H-%M-%S.log", &timeinfo);
+		}
+		else {
+			char timeBuffer[48];
+			strftime(timeBuffer, sizeof(timeBuffer), "%Y-%m-%d_%H-%M-%S", &timeinfo);
+			_snprintf_s(dateBuffer, sizeof(dateBuffer), _TRUNCATE, "log_%s_%s.log", logTag.c_str(), timeBuffer);
+		}
 
 		// 获取当前工作目录
 		std::filesystem::path log_dir = std::filesystem::current_path() / dateBuffer;
@@ -393,6 +400,9 @@ int main(int argc, char* argv[])
 	// 0.1 运行参数: 帧目录 起始索引 帧数量 配置文件路径，等等
 	std::string path = "D:\\Data\\output260128_CastModel_bareEquip_04\\Upper\\";
 	std::string jsonConfigPath = "..\\build\\algPara.json";	//算法参数配置文件路径
+	std::string endMode = "finish";
+	std::string logTag;
+	int finishTimeoutMs = 60000;
 	int startIdx = 0;	//起始ID
 	int step = 2;		//步长
 	int endIdx = 1300;	//结束ID	
@@ -408,6 +418,15 @@ int main(int argc, char* argv[])
 	if (argc >= 5) {
 		jsonConfigPath = argv[4];
 	}
+	if (argc >= 6) {
+		endMode = argv[5];
+	}
+	if (argc >= 7) {
+		logTag = argv[6];
+	}
+	if (argc >= 8) {
+		finishTimeoutMs = std::atoi(argv[7]);
+	}
 
 	// 0.2 读取JSON配置文件（如果存在）
 	std::string jsonConfig;
@@ -422,7 +441,7 @@ int main(int argc, char* argv[])
 	}
 
 	// 0.3 初始化LOG组件，调试阶段的日志级别为Debug，正式发布建议改为Info
-	if (!InitializeLog(LogLevel::Info)) {
+	if (!InitializeLog(LogLevel::Info, 10, logTag)) {
 		std::cerr << "Failed to initialize log." << std::endl;
 		return -1;
 	}
@@ -535,15 +554,26 @@ int main(int argc, char* argv[])
 	//LogInfo("Triggering global optimization by force");
 	//slam.GlobalOptimization();
 
-	// 5. 停止SLAM系统流程，并等待最终全局优化完成
-	// 延长超时时间到 60 秒，确保 1000 帧级的全局优化能稳健完成
-	LogInfo("SlamSample: Finalizing SLAM and triggering final optimization...");
-	slam.Finish(60000);
+	// 5. 根据测试模式执行结束流程
+	if (endMode == "finish") {
+		LogInfo("SlamSample: Running Finish({}) only...", finishTimeoutMs);
+		slam.Finish(finishTimeoutMs);
+	}
+	else if (endMode == "stop") {
+		LogInfo("SlamSample: Running Stop() only...");
+		slam.Stop();
+	}
+	else {
+		LogWarn("Unknown end mode: {}. Fallback to Finish().", endMode);
+		slam.Finish(60000);
+	}
 
 	// 6. 保存最终优化后点云数据
 	mastercontrol::MeshData AftOptMeshData;
 	slam.GetFusionData(AftOptMeshData, true, true);
 	ShowMeshVTK(AftOptMeshData, "Self destroying in few seconds", 5);// VTK 可视化显示融合后的网格, 几秒后自动关闭窗口
 	ExportPlyFile(AftOptMeshData, "AftOpt.ply");// 保存到磁盘
-	slam.Stop();
+	if (endMode != "stop") {
+		slam.Stop();
+	}
 }

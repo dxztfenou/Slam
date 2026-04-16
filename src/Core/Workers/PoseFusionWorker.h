@@ -41,6 +41,7 @@ public:
 
     // Active Trigger for Global Optimization (Waitable) - Added for compatibility
     bool force_global_optimization(std::shared_ptr<std::promise<void>> prom);
+    bool finalize_pending_optimization_update();
 
 private:
     //前台场完成fusion后，当前帧会被加入到buffer中，然后后续可以一直从buffer中获取

@@ -20,6 +20,8 @@ public:
 	bool is_lastFrame_AddOk() { return _isLastAddOK; }
 	//判断buffer是否为空
 	bool is_buffer_empty();
+	// 判断 AddFrameWorker 是否完全空闲（无缓冲且无在处理中的帧）
+	bool is_idle();
 	//启动下一次AddFrame
 	void addNextFrame(ptrScanData buildFusionData);
 	//针对map当前帧失败，为了不导致卡住，强制修改这一帧标志位
@@ -33,4 +35,5 @@ private:
 	std::atomic<bool> _isStoped;
 	std::atomic<bool> _isSuccess;
 	std::atomic<bool> _isLastAddOK;//标记上一帧add是否完成
+	std::atomic<bool> _isProcessing;
 };

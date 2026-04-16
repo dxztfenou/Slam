@@ -58,11 +58,6 @@ bool FusionTrackWorker::fusion_operator()
 
 		// ZhouDev1204: Only enter shutdown logic if we have NO data (nullptr) or if we are just checking for stop signal
 		// If we have data, we MUST process it to clear the buffer and balance counters
-		
-		//@@@@@@@@@@与原版不同 这里的逻辑完全变了
-		// [Branch_1229:帧计数逻辑修改] RAII 守卫：确保此作用域结束时 _pendingFrames 递减
-		// 仅当帧有效时计数（输入端仅对有效帧递增）
-		ActiveFrameGuard guard(_pendingFrames, buildFusionData != nullptr);
 
 		if (_toStop && !buildFusionData) {
 			// [Branch_1229:帧计数逻辑修改] 严格的排空逻辑
@@ -313,6 +308,16 @@ bool FusionTrackWorker::release()
 	return true;
 }
 
+void FusionTrackWorker::increment_pending_frames(int frameId)
+{
+	LogInfo("Pending++ frameId={} -> {}", frameId, _pendingFrames.fetch_add(1) + 1);
+}
+
+void FusionTrackWorker::decrement_pending_frames(int frameId, const char* reason)
+{
+	LogInfo("Pending-- frameId={} reason={} -> {}", frameId, reason ? reason : "unknown", _pendingFrames.fetch_sub(1) - 1);
+}
+
 //临时暂停，填充一个空数据
 void FusionTrackWorker::pause_fusion()
 {
@@ -416,7 +421,9 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 			
 			// [Branch_1229:帧计数逻辑修改] 连续失败太多，搞一次“大清洗”，把积压的库存直接倒掉，所以必须手动销账
 			// 手动减少被清除帧的待处理计数
-			_pendingFrames--; 
+			FusionDataTeeth* clearedFusionData = dynamic_cast<FusionDataTeeth*>(fusionData->get_fusion_data());
+			int clearedFrameId = clearedFusionData ? clearedFusionData->get_frameId() : -1;
+			decrement_pending_frames(clearedFrameId, "clear_queue_after_fail");
 			
 			// Call callback to notify upstream
 			_parentPtr->get_fail_callback()(fusionData);
@@ -642,6 +649,8 @@ void FusionTrackWorker::set_whether_delete_island(bool isDelIsland)
 void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
 {
 	if (!frame) return;
+	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(frame->get_fusion_data());
+	int frameId = fusionData ? fusionData->get_frameId() : -1;
 
 	// 1. 统一更新计数器
 	// 失败、被暂停丢弃、被重置清空，都算作 "Failed/Not Processed Successfully"，
@@ -693,4 +702,14 @@ void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
 
 	// 3. 日志 (可选，降噪)
 	// LogDebug("Frame Completed: Status={}", status);
+
+	// 4. 一帧在融合回调链路中真正完成后再销账，避免 wait_for_processing() 提前认为系统已排空。
+	const char* reason = "unknown";
+	switch (status) {
+	case SUCCESS: reason = "complete_success"; break;
+	case FAILED: reason = "complete_failed"; break;
+	case DROPPED_BY_PAUSE: reason = "dropped_by_pause"; break;
+	case CLEARED_BY_RESET: reason = "cleared_by_reset"; break;
+	}
+	decrement_pending_frames(frameId, reason);
 }

@@ -80,6 +80,7 @@ public:
 	const RealtimeRegistPar& get_realTimeRegParam() { return _realTimeRegPar; }
 	const DeleteIslandPar& get_deleteIsLandParam() { return _deleteIsLandPar; }
 
+	bool finalize_pending_optimization_update();
     bool  global_optimization();
 
 	// Global optimization configuration (TeethScanOptDirectImpl)

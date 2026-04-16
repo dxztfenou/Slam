@@ -361,7 +361,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (!currentFrame)
 	{
 		//"The inputData current PointImage used to fusion is NULL!!!
-		//_failCallBack(inputData);
+		if (_failCallBack) _failCallBack(inputData);
 		//LogInfo("The inputData current PointImage used to fusion is NULL!!!");
 		return RetVal_ILLEGAL_INPUT;
 	}
@@ -370,7 +370,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (!oneFrame.is_enable_vNormal() || !oneFrame.is_enable_vWeight())
 	{
 		//"The PointImage used to fusion mush contain normal and weight attribute ."
-		//_failCallBack(inputData);
+		if (_failCallBack) _failCallBack(inputData);
 		//LogInfo("The PointImage used to fusion mush contain normal and weight attribute");
 		return RetVal_ILLEGAL_INPUT;
 	}
@@ -378,7 +378,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (frameValidNum < _icpLimitNum)
 	{
 		//"Input PointImage validNum < limitNum :" << frameValidNum << "<" << _icpLimitNum;
-		//_failCallBack(inputData);
+		if (_failCallBack) _failCallBack(inputData);
 		//LogInfo("Input PointImage validNum < limitNum");
 
 		inputData = nullptr;
@@ -388,7 +388,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (!_trackThread && !evaluate_initial_frame_quality(oneFrame))
 	{
 		LogInfo("Initial frame quality too low!");
-		//inputData = nullptr;
+		if (_failCallBack) _failCallBack(inputData);
 		return RetVal_ILLEGAL_INPUT;
 	}
 	//dTrackFailedFrame.push_back(oneFrame);
