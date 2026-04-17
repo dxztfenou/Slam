@@ -68,6 +68,7 @@ public:
 	void set_color(const Eigen::Matrix<unsigned char, 3, 1>& colorSet) { _color = colorSet; }
 
 	void set_resultId(const int resId);
+	void clear_deserialized_runtime_state();
 
 	void invaild_isupdata() { _leafFlag._isUpdata = 0; }
 

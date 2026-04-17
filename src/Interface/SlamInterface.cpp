@@ -391,6 +391,12 @@ bool SlamInterface::SaveMesh(const std::string& path)
 	return true;
 }
 
+bool SlamInterface::GetResumePose(Eigen::Matrix4f& pose)
+{
+	if (!_fusionMgr) return false;
+	return _fusionMgr->get_resume_pose(pose);
+}
+
 /*---------------------------------------
  * 回调注册
  ---------------------------------------*/
@@ -459,6 +465,30 @@ bool SlamInterface::LoadTsdfVolume(const std::string& path)
 	_isRunning = false;
 	_resumePendingAfterLoad = true;
 	LogInfo("SlamInterface---> LoadTsdfVolume: loaded TSDF and marked resume pending for next Start.");
+	return true;
+}
+
+bool SlamInterface::LoadTsdfVolume(const std::string& path, Eigen::Matrix4f& resumePose, bool& hasResumePose)
+{
+	hasResumePose = false;
+	resumePose = Eigen::Matrix4f::Identity();
+
+	if (!LoadTsdfVolume(path))
+	{
+		return false;
+	}
+
+	hasResumePose = GetResumePose(resumePose);
+	if (hasResumePose)
+	{
+		LogInfo("SlamInterface---> LoadTsdfVolume(overload): resumePoseT=({:.3f},{:.3f},{:.3f})",
+			resumePose(0, 3), resumePose(1, 3), resumePose(2, 3));
+	}
+	else
+	{
+		LogWarn("SlamInterface---> LoadTsdfVolume(overload): no resume pose available.");
+	}
+
 	return true;
 }
 

@@ -176,6 +176,7 @@ public:
 	bool clear_tsdf_volume();
 	bool save_pose_state_sidecar(const std::string& tsdfPath);
 	bool load_pose_state_sidecar(const std::string& tsdfPath);
+	bool get_resume_pose(Eigen::Matrix4f& pose) const;
 
 protected:
 	void reset_fusion();

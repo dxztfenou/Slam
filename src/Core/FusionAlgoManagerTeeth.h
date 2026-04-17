@@ -92,6 +92,7 @@ public:
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
 	bool save_tsdf_volume(const std::string& path);
 	bool load_tsdf_volume(const std::string& path);
+	bool get_resume_pose(Eigen::Matrix4f& pose) const;
 	bool clear_tsdf_volume();
 
 private:

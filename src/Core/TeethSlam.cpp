@@ -3852,14 +3852,23 @@ bool TeethSLAM::save_pose_state_sidecar(const std::string& tsdfPath)
 
 		RigidMatrix pose;
 		pose.set_identity();
+		const char* poseSource = "identity";
 		RigidMatrix rtRecordPose;
 		rtRecordPose.set_identity();
 		if (_volumeFront && !_volumeFront->_rtRecord.empty()) {
 			rtRecordPose = _volumeFront->_rtRecord.back();
 			pose = rtRecordPose;
+			poseSource = "rtRecord.back";
 		}
 		if (_framePre.count_vaildNum() > 0) {
 			pose = _rtToGlobalOfFramePre;
+			poseSource = "framePre";
+		}
+		// Load-only jaw has neither rtRecord nor framePre. Keep persisted resume pose
+		// instead of writing back identity, otherwise both jaws collapse to same pose.
+		if (poseSource == std::string("identity") && _hasResumePose) {
+			pose = _resumePose;
+			poseSource = "resumePose";
 		}
 		const auto& poseT = pose.get_translation();
 		const auto& rtRecordT = rtRecordPose.get_translation();
@@ -3867,8 +3876,8 @@ bool TeethSLAM::save_pose_state_sidecar(const std::string& tsdfPath)
 		const auto& trackT = _dataForTrack._globalPos.get_translation();
 		const double sidecarVsRtRecord = (poseT - rtRecordT).norm();
 		const double prevVsRtRecord = (prevT - rtRecordT).norm();
-		LogInfo("TeethSLAM: Saving pose sidecar for {} with framePreValid={}, lastFrameValid={}, projectGuidValid={}, rtRecordSize={}, trackPicId={}, savedPoseT=({:.3f},{:.3f},{:.3f}), prevT=({:.3f},{:.3f},{:.3f}), trackT=({:.3f},{:.3f},{:.3f}), rtRecordBackT=({:.3f},{:.3f},{:.3f}), savedVsRtRecord={:.3f}, prevVsRtRecord={:.3f}",
-			tsdfPath, _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(),
+		LogInfo("TeethSLAM: Saving pose sidecar for {} with source={}, framePreValid={}, lastFrameValid={}, projectGuidValid={}, rtRecordSize={}, trackPicId={}, savedPoseT=({:.3f},{:.3f},{:.3f}), prevT=({:.3f},{:.3f},{:.3f}), trackT=({:.3f},{:.3f},{:.3f}), rtRecordBackT=({:.3f},{:.3f},{:.3f}), savedVsRtRecord={:.3f}, prevVsRtRecord={:.3f}",
+			tsdfPath, poseSource, _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(),
 			static_cast<int>(_volumeFront ? _volumeFront->_rtRecord.size() : 0), _dataForTrack._picId,
 			poseT[0], poseT[1], poseT[2],
 			prevT[0], prevT[1], prevT[2],
@@ -3943,6 +3952,17 @@ bool TeethSLAM::load_pose_state_sidecar(const std::string& tsdfPath)
 		LogWarn("TeethSLAM: load_pose_state_sidecar exception: {}", e.what());
 		return false;
 	}
+}
+
+bool TeethSLAM::get_resume_pose(Eigen::Matrix4f& pose) const
+{
+	if (!_hasResumePose)
+	{
+		return false;
+	}
+
+	pose = _resumePose.matrixf();
+	return true;
 }
 
 void TeethSLAM::prepare_resume_after_load()

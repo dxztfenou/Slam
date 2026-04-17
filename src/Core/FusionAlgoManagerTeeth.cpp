@@ -617,6 +617,15 @@ bool FusionAlgoManagerTeeth::load_tsdf_volume(const std::string& path)
 	return false;
 }
 
+bool FusionAlgoManagerTeeth::get_resume_pose(Eigen::Matrix4f& pose) const
+{
+	if (_pFusionTrack)
+	{
+		return static_cast<TeethSLAM*>(_pFusionTrack)->get_resume_pose(pose);
+	}
+	return false;
+}
+
 bool FusionAlgoManagerTeeth::clear_tsdf_volume()
 {
 	if (_pFusionTrack) {

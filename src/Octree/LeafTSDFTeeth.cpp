@@ -198,6 +198,11 @@ void LeafTSDFTeeth::set_resultId(const int resId)
 	_cubeInfo->_resultId = resId;
 }
 
+void LeafTSDFTeeth::clear_deserialized_runtime_state()
+{
+	_cubeInfo = nullptr;
+}
+
 void LeafTSDFTeeth::color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow)
 {
 	_forPara.lock();

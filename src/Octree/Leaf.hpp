@@ -163,6 +163,13 @@ bool Leaf<LeafData>::read_leaf_binary(std::ifstream& input)
 	vaildNode.resize(vaildLeaf); vaildIndex.resize(vaildLeaf);
 	input.read((char*)(&vaildNode[0]), sizeof(LeafNode) * vaildLeaf);
 	input.read((char*)(&vaildIndex[0]), sizeof(int) * vaildLeaf);
+	for (int tempId = 0; tempId < vaildLeaf; ++tempId)
+	{
+		// LeafNode is persisted as raw bytes, but LeafTSDFTeeth contains
+		// a runtime-only CubeInfo pointer. Clear the stale pointer after
+		// deserialization so cross-process TSDF loads do not dereference it.
+		vaildNode[tempId].leafData.clear_deserialized_runtime_state();
+	}
 	int vaildTemp = 0;
 	for (int tempId = 0; tempId < vaildLeaf; ++tempId)
 	{
