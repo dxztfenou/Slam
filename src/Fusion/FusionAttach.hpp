@@ -1570,13 +1570,14 @@ float FusionAttach<LeafData>::interpolate_trilineary(const Octree<LeafData>& oct
     for (size_t index = 0; index < 8; index++)
     {
         int& iniid = iniLeafId[leafShift[index].first];
-        if (iniid < 0)
+        const int leafIndex = iniid + leafShift[index].second;
+        if (iniid < 0 || leafIndex < 0 || leafIndex >= static_cast<int>(leafPool.size()))
         {
             leafVector[index] = 0;
         }
         else
         {
-            auto& leafNode = leafPool[iniid + leafShift[index].second];
+            auto& leafNode = leafPool[leafIndex];
             if (leafNode.leafCoor(0) < 0)
             {
                 leafVector[index] = 0;
