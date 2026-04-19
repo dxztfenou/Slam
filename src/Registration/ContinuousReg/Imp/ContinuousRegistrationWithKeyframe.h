@@ -57,6 +57,8 @@
 
 		virtual bool is_alive();
 		virtual void stop();
+		void pause_worker();
+		void resume_worker();
 		virtual std::vector<int> key_frames();
 		virtual bool get_interal_frames(
 			std::vector<RangeImage*>& images,
@@ -180,6 +182,8 @@
 		void stop();
 		// Force trigger
 		void force_run();
+		// 暂停/恢复后台配准，阻断 force_run 反馈环路
+		void set_pause(bool pause);
 
 		std::vector<int> key_frames();
 
@@ -302,6 +306,7 @@
 		bool m_bInCallBack = false;
 		std::mutex m_requestMutex;						//< only for m_requestStop
 		bool m_requestStop = false;						//< 要求停止
+		bool m_requestPause = false;					//< 暂停时跳过配准，阻断 force_run 反馈环路
 		std::vector<RigidMatrix> m_lastRT;				//< 上一次done update的rt
 		bool m_lastChanged = false;
 		std::vector<RigidMatrix> m_deltaRTs;			//< 当前rt

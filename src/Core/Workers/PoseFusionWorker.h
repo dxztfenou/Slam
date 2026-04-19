@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "AddFrameData.h"
 #include "LoadDataTeeth.h"
 #include "ScanData.h"
@@ -42,6 +42,10 @@ public:
     // Active Trigger for Global Optimization (Waitable) - Added for compatibility
     bool force_global_optimization(std::shared_ptr<std::promise<void>> prom);
     bool finalize_pending_optimization_update();
+
+    // 暂停/恢复后台配准线程
+    void pause_regist_worker();
+    void resume_regist_worker();
 
 private:
     //前台场完成fusion后，当前帧会被加入到buffer中，然后后续可以一直从buffer中获取

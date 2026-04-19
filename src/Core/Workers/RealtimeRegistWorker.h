@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "ContinuousRegistration.h"
 #include "PointImage.h"
 #include "RangeImage.h"
@@ -33,6 +33,12 @@ public:
 
 	// 标记对象正在析构，用于阻止新的回调操作
 	void mark_as_destroying();
+
+	// 暂停/恢复后台配准线程（阻断 force_run 反馈环路）
+	void pause_regist_worker();
+	void resume_regist_worker();
+	// 触发并等待一轮新的 pending update 生成（用于 Pause 场景）
+	bool wait_for_fresh_pending_update(int timeout_ms);
 
 	// 清理快速注册对象
 	void cleanup_fast_reg();
@@ -78,6 +84,7 @@ private:
 	//std::vector<bool> _pendingValidFrames; // 如果 done_update 中不使用该参数，则实际上不需要存储。
 	std::vector<bool> _pendingNeedPersists;// 暂存待应用的"是否需要持久化"标记
 	std::atomic<bool> _hasPendingUpdate{ false };
+	std::atomic<unsigned long long> _pendingGeneration{ 0 };
 	// 记录 pending update 产生的时间戳，用于超时监控
 	std::chrono::steady_clock::time_point _pendingUpdateTimestamp;
 	//用于实时持续优化

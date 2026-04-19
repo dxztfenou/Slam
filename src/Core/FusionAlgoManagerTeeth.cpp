@@ -238,17 +238,30 @@ void FusionAlgoManagerTeeth::fusion_start()
 void FusionAlgoManagerTeeth::fusion_pause()
 {
 	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
-
-	pause_scan_i();
-
-	update_scanMesh_i();
+	if (_pauseResumeState == PauseResumeState::Paused || _pauseResumeState == PauseResumeState::PauseOptimizing) {
+		LogInfo("FusionAlgoManagerTeeth: Pause request ignored because system is already paused or optimizing.");
+		return;
+	}
+	_pauseResumeState = PauseResumeState::PauseOptimizing;
+	if (pause_and_commit_optimization_i()) {
+		_pauseResumeState = PauseResumeState::Paused;
+	}
+	else {
+		// 若优化失败，保持前台已暂停但生命周期仍回退到 Paused，避免外部误触发二次开始/停止混乱。
+		_pauseResumeState = PauseResumeState::Paused;
+	}
 }
 
 void FusionAlgoManagerTeeth::fusion_resume()
 {
 	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+	if (_pauseResumeState != PauseResumeState::Paused) {
+		LogInfo("FusionAlgoManagerTeeth: Resume request ignored because system is not in paused state.");
+		return;
+	}
 
 	restart_scan_i();
+	_pauseResumeState = PauseResumeState::Running;
 
 	LogInfo("FusionAlgoManagerTeeth: Resumed scanning.");
 }
@@ -336,8 +349,50 @@ void FusionAlgoManagerTeeth::pause_scan_i()
 	_poseFusionWorker->switch_scan_fields_ifNeeded();
 }
 
+bool FusionAlgoManagerTeeth::pause_and_commit_optimization_i()
+{
+	if (!_pFusionTrack) {
+		LogWarn("FusionAlgoManagerTeeth: pause_and_commit_optimization_i skipped because fusion track is null.");
+		return false;
+	}
+
+	pause_scan_i();
+
+	// 冻结 ContinuousRegistration 后台线程，防止 DirectImpl 优化期间
+	// 后台线程继续执行 deal_next 循环产生干扰。
+	if (_poseFusionWorker) {
+		_poseFusionWorker->pause_regist_worker();
+	}
+
+	std::lock_guard<std::recursive_mutex> rangeLock(_mtxForRangeImgs);
+	bool oldMode = _useTeethScanOptDirectImpl;
+	set_optimization_mode(true);
+	LogInfo("FusionAlgoManagerTeeth: Pause lifecycle entering DirectImpl optimization path.");
+
+	bool ret = fusion_global_optimization(_pFusionTrack);
+
+	set_optimization_mode(oldMode);
+
+	// Pause 事务完成后刷新当前暂停态的展示数据，但不重新启动扫描。
+	update_scanMesh_i();
+	update_scanCloud_i();
+
+	if (ret) {
+		LogInfo("FusionAlgoManagerTeeth: Pause optimization committed successfully while staying paused.");
+	}
+	else {
+		LogWarn("FusionAlgoManagerTeeth: Pause optimization failed while staying paused.");
+	}
+	return ret;
+}
+
 void FusionAlgoManagerTeeth::restart_scan_i()
 {
+	// 恢复后台配准线程
+	if (_poseFusionWorker) {
+		_poseFusionWorker->resume_regist_worker();
+	}
+
 	_fusionTrackWorker->enable_reSynchDeltaInfo();
 	_fusionTrackWorker->start_fusion();
 }

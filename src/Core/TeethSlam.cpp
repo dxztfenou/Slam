@@ -334,7 +334,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	// see origin
 
 	_lockForScanState.lock();
-	if (0 && _isPause)
+	if (_isPause)
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		//"Illegal data input because _isPause == true!!!"

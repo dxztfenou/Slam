@@ -195,8 +195,11 @@ bool FusionTrackWorker::fusion_operator()
 			}
 		}
 
-		// Check if PoseFusionWorker requested a switch
-		bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+		// 仅在暂停或停止阶段处理切换请求，避免扫描过程中触发自动全局优化
+		bool need = false;
+		if (_isPaused || _toStop || _isStopped) {
+			need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+		}
 
 		if (need) {
 			if (_pendingFrames <= 1) {
@@ -258,9 +261,11 @@ bool FusionTrackWorker::fusion_operator()
 		// because the FusionTrackWorker thread is now available to respond to 'switch_fields' 
 		// requests (which release the semaphore). 
 		// This keeps the optimization SYNCHRONOUS but eliminates the self-lock pulse.
-		if (auto pPoseWorker = _parentPtr->get_poseFusionWorker_handle()) {
-			// Trigger a sync check. If pending update exists, it will block here until optimized.
-			pPoseWorker->force_global_optimization(nullptr);
+		if (_isPaused) {
+			if (auto pPoseWorker = _parentPtr->get_poseFusionWorker_handle()) {
+				// 暂停时执行同步检查：若存在待应用更新，则在此等待优化完成。
+				pPoseWorker->force_global_optimization(nullptr);
+			}
 		}
 	}
 

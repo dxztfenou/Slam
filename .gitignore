@@ -285,6 +285,10 @@ FakesAssemblies/
 .ntvs_analysis.dat
 node_modules/
 
+# Local agent artifacts and planning docs
+.opencode/
+docs/
+
 # Visual Studio 6 build log
 *.plg
 

@@ -1,4 +1,4 @@
-﻿#include "PoseFusionWorker.h"
+#include "PoseFusionWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
 #include "ReturnDataFusionTeeth.h"
@@ -718,15 +718,25 @@ bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<vo
 	// ZhouDev: Cruise heartbeat - verifying callback is alive
 	LogTrace("PoseFusionWorker: Callback poll received (need_update check)...");
 	
-	// Only trigger the heavy sync waitSwitch if there's an actual update pending.
-	// This prevents the system from accidentally hanging during idle frames.
 	bool shouldTrigger = false;
-	if (auto pRealReg = get_real_reg_safe()) {
-		shouldTrigger = pRealReg->need_update();
+	bool shouldPauseWorkerAfterConsume = false;
+	auto pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		// prom != nullptr 表示来自 Pause/显式全局优化调用。
+		// 这类请求需要等待一轮新的 ContinuousRegistration 结果，
+		// 不能被旧的 pending update 直接短路。
+		if (prom) {
+			LogInfo("PoseFusionWorker: Explicit optimization request received. Waiting for one fresh optimization round...");
+			shouldTrigger = pRealReg->wait_for_fresh_pending_update(15000);
+		}
+		else {
+			shouldTrigger = pRealReg->need_update();
+		}
 		// Pending Update 超时监控
 		// 检测异步 pending 架构是否工作正常。若 pending update 长时间未消费，
 		// 说明 force_global_optimization 触发时机可能存在系统性问题。
 		if (shouldTrigger) {
+			shouldPauseWorkerAfterConsume = true;
 			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
 				std::chrono::steady_clock::now() - pRealReg->get_pending_timestamp()).count();
 			// 5000ms(5秒) 硬编码超时阈值：仅作为日志告警供后续分析，无需参数化。
@@ -741,6 +751,10 @@ bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<vo
 	if (shouldTrigger) {
 		LogWarn("PoseFusionWorker: [AUTO-TRIGGER] Pending update detected. Moving to sync waitSwitch (Direct)...");
 		ret = fusion_scan_backField_waitSwitch(false);
+		if (ret && shouldPauseWorkerAfterConsume) {
+			LogInfo("PoseFusionWorker: Fresh pending update consumed. Pausing registration worker after optimization.");
+			pRealReg->pause_regist_worker();
+		}
 	}
 
     if (prom) {
@@ -767,4 +781,20 @@ bool PoseFusionWorker::finalize_pending_optimization_update()
 
 	LogInfo("Finish finalization: applying pending optimization update.");
 	return fusion_scan_backField_waitSwitch(false);
+}
+
+void PoseFusionWorker::pause_regist_worker()
+{
+	auto* pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		pRealReg->pause_regist_worker();
+	}
+}
+
+void PoseFusionWorker::resume_regist_worker()
+{
+	auto* pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		pRealReg->resume_regist_worker();
+	}
 }

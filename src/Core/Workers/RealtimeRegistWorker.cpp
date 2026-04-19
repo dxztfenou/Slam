@@ -1,7 +1,9 @@
-﻿#include "RealtimeRegistWorker.h"
+#include "RealtimeRegistWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "PoseFusionWorker.h"
+#include "ContinuousRegistrationWithKeyframe.h"
 #include "Eigen/Core"
+#include <thread>
 
 static Eigen::Vector3f get_genter_of_gravity(const std::vector<Eigen::Vector3f>& vCoords)
 {
@@ -46,6 +48,53 @@ void RealtimeRegistWorker::mark_as_destroying()
 	_isDestroying.store(true, std::memory_order_release);
 }
 
+void RealtimeRegistWorker::pause_regist_worker()
+{
+	auto pReg = dynamic_cast<RegContinousWithKeyFrame*>(_realTimeReg.get());
+	if (pReg) {
+		pReg->pause_worker();
+		LogInfo("RealtimeRegistWorker: registration worker paused.");
+	}
+}
+
+void RealtimeRegistWorker::resume_regist_worker()
+{
+	auto pReg = dynamic_cast<RegContinousWithKeyFrame*>(_realTimeReg.get());
+	if (pReg) {
+		pReg->resume_worker();
+		LogInfo("RealtimeRegistWorker: registration worker resumed.");
+	}
+}
+
+bool RealtimeRegistWorker::wait_for_fresh_pending_update(int timeout_ms)
+{
+	auto pReg = dynamic_cast<RegContinousWithKeyFrame*>(_realTimeReg.get());
+	if (!pReg) {
+		LogWarn("RealtimeRegistWorker: wait_for_fresh_pending_update skipped, registration object unavailable.");
+		return false;
+	}
+
+	unsigned long long startGeneration = _pendingGeneration.load(std::memory_order_acquire);
+	pReg->resume_worker();
+	// 触发一轮自然计算；只发一次请求，避免重回 FORCE RUN 死循环
+	pReg->set_update(true);
+
+	auto start = std::chrono::steady_clock::now();
+	while (true) {
+		if (_pendingGeneration.load(std::memory_order_acquire) > startGeneration) {
+			LogInfo("RealtimeRegistWorker: fresh pending update observed after pause request.");
+			return true;
+		}
+		auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+			std::chrono::steady_clock::now() - start).count();
+		if (elapsed >= timeout_ms) {
+			LogWarn("RealtimeRegistWorker: wait_for_fresh_pending_update timed out after {} ms.", timeout_ms);
+			return false;
+		}
+		std::this_thread::sleep_for(std::chrono::milliseconds(20));
+	}
+}
+
 void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> deltaRts, std::vector<bool> validFrames,
 	std::vector<bool> needPersists)
 {
@@ -53,6 +102,15 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 	// 检查是否正在析构，如果是则直接返回
 	if (_isDestroying.load(std::memory_order_acquire))
 	{
+		return;
+	}
+
+	// 如果当前处于 PauseOptimizing 或 Paused 状态，丢弃回调结果。
+	// DirectImpl 优化完成后也会触发此回调，但此时 ContinuousRegistration
+	// 不应再被唤醒，否则会导致 Pause 后台线程额外循环。
+	if (_parentPtr && !_parentPtr->is_scan_running())
+	{
+		LogInfo("RealtimeRegistWorker: Callback discarded (pause state active, not Running).");
 		return;
 	}
 
@@ -85,6 +143,7 @@ void RealtimeRegistWorker::realTime_regist_callBack(std::vector<RigidMatrix> del
 			_pendingNeedPersists = needPersists;
 			_pendingUpdateTimestamp = std::chrono::steady_clock::now(); // 记录 pending 生成时间
 			_hasPendingUpdate.store(true);
+			_pendingGeneration.fetch_add(1, std::memory_order_release);
 
 			LogInfo("RealtimeRegistWorker: Callback received update. Stored pending update (frames: {}). Returning control.", deltaRts.size());
 			

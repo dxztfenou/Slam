@@ -23,6 +23,12 @@ class FusionAlgoManagerTeeth
 {
 	friend class TeethSLAM;
 public:
+	enum class PauseResumeState {
+		Running,
+		PauseOptimizing,
+		Paused
+	};
+
 	FusionAlgoManagerTeeth();
 	~FusionAlgoManagerTeeth();
 
@@ -51,6 +57,11 @@ public:
 	PoseFusionWorker* get_poseFusionWorker_handle() { return _poseFusionWorker; }
 	const FusionParameter get_fusionParam() { return _fusionParam; }
 	bool get_scan_result(ScanResultDataTeeth* resultData);
+
+	// 查询当前是否处于正常扫描状态（Running）。
+	// PauseOptimizing / Paused 状态下返回 false，
+	// 用于回调路径判断是否应丢弃优化结果。
+	bool is_scan_running() const { return _pauseResumeState == PauseResumeState::Running; }
 
 	//callbak
 	void set_success_call_back(SCAN_SUCCESS_CALLBACK successCallBack) { _successCallBack = successCallBack; };
@@ -99,6 +110,7 @@ private:
 	void pause_scan_i();
 	void restart_scan_i();
 	void stop_scan_i();
+	bool pause_and_commit_optimization_i();
 	void update_scanMesh_i(bool isDelIsland = false);
 	void update_scanCloud_i();
 
@@ -143,4 +155,5 @@ private:
 	std::recursive_mutex _mtxForRangeImgs; // 保护历史帧集合，支持递归访问以防死锁
 	std::set<int> _recordedFrameIds;      // 记录已录入的帧 ID，用于去重
 	bool _useTeethScanOptDirectImpl = false; // Track current optimization mode
+	PauseResumeState _pauseResumeState = PauseResumeState::Running;
 };

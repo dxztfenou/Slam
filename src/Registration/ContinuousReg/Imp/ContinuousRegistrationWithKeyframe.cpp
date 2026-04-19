@@ -770,6 +770,21 @@ static uint64_t microseconds_time_since_epoch()
 		if (m_thread->joinable())
 			m_thread->join();
 	}
+
+	void RegContinousWithKeyFrame::pause_worker()
+	{
+		if (m_pWorker) {
+			m_pWorker->set_pause(true);
+		}
+	}
+
+	void RegContinousWithKeyFrame::resume_worker()
+	{
+		if (m_pWorker) {
+			m_pWorker->set_pause(false);
+		}
+	}
+
 	std::vector<int> RegContinousWithKeyframeWorker::key_frames()
 	{
 		std::vector<int> ret;
@@ -1531,6 +1546,16 @@ static uint64_t microseconds_time_since_epoch()
 	void RegContinousWithKeyframeWorker::force_run()
 	{
 		m_forceRun = true;
+	}
+
+	void RegContinousWithKeyframeWorker::set_pause(bool pause)
+	{
+		std::lock_guard<std::mutex> lck(m_requestMutex);
+		m_requestPause = pause;
+		if (pause) {
+			// 暂停时清掉已置位的 force_run，避免在 Pause 完成后又被残余请求拉起多轮 deal_next。
+			m_forceRun = false;
+		}
 	}
 
 	bool RegContinousWithKeyframeWorker::pull_data(const std::vector<RegContinuousS::KeyFrameFlag>& m_keyFrameFlag)
@@ -3423,9 +3448,15 @@ static uint64_t microseconds_time_since_epoch()
 				cout << "RegWorker exit";
 				break;
 			}
+			bool paused = worker->m_requestPause;
+			worker->m_requestMutex.unlock();
+
+			if (paused) {
+				this_thread::sleep_for(std::chrono::milliseconds(50));
+				continue;
+			}
 			//
 			worker->deal_next();
-			worker->m_requestMutex.unlock();
 			//
 
 			this_thread::sleep_for(std::chrono::milliseconds(1));
