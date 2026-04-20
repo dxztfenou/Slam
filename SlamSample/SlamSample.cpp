@@ -423,7 +423,7 @@ int main(int argc, char *argv[]) {
   int step = 1;           // 步长
   int endIdx = 1300;      // 结束ID
   int nFPS = 22;          // 模拟输入帧率
-  int pauseIdx = 0;       // 暂停帧ID（如果为0则不暂停）
+  int pauseIdx = 900;       // 暂停帧ID（如果为0则不暂停）
   int pauseDuration = 10; // 暂停持续时间（秒）
 
   if (argc >= 4) {
@@ -543,7 +543,7 @@ int main(int argc, char *argv[]) {
         slam.Pause();
 
         // 3.5.2. 等待一小段时间让后台处理完成
-        std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+        std::this_thread::sleep_for(std::chrono::milliseconds(20000));
 
         // 3.5.3. 获取当前点云数据
         mastercontrol::MeshData pauseMeshData;
@@ -588,11 +588,16 @@ int main(int argc, char *argv[]) {
   }
 
   // 6. 保存最终优化后点云数据
-  mastercontrol::MeshData AftOptMeshData;
-  slam.GetFusionData(AftOptMeshData, true, true);
-  ShowMeshVTK(AftOptMeshData, "Self destroying in few seconds",
+  mastercontrol::MeshData AftOptMeshDataFront;
+  slam.GetFusionData(AftOptMeshDataFront, true, true);
+  ShowMeshVTK(AftOptMeshDataFront, "Self destroying in few seconds",
               5); // VTK 可视化显示融合后的网格, 几秒后自动关闭窗口
-  ExportPlyFile(AftOptMeshData, "AftOpt.ply"); // 保存到磁盘
+  ExportPlyFile(AftOptMeshDataFront, "AftOptFront.ply"); // 保存到磁盘
+  mastercontrol::MeshData AftOptMeshDataBack;
+  slam.GetFusionData(AftOptMeshDataBack, true, false);
+  ShowMeshVTK(AftOptMeshDataBack, "Self destroying in few seconds",
+      5); // VTK 可视化显示融合后的网格, 几秒后自动关闭窗口
+  ExportPlyFile(AftOptMeshDataBack, "AftOptBack.ply"); // 保存到磁盘
   if (endMode != "stop") {
     slam.Stop();
   }

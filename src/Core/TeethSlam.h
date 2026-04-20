@@ -178,10 +178,11 @@ public:
 	bool load_pose_state_sidecar(const std::string& tsdfPath);
 	bool get_resume_pose(Eigen::Matrix4f& pose) const;
 
+public:
+	void switch_volume_point();
 protected:
 	void reset_fusion();
 	void switch_volume_reset_ini_mutual_data();
-	void switch_volume_point();
 	void find_points_of_inconsistent_depth(PointImage& oneFrame, RigidMatrix currPos);
 	bool get_select_pos_range(PointImage& oneFrame, const RigidMatrix& rt);
 	bool get_select_pos_volume(PointImage& oneFrame, const RigidMatrix& rt);

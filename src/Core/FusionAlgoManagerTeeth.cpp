@@ -371,6 +371,13 @@ bool FusionAlgoManagerTeeth::pause_and_commit_optimization_i()
 
 	bool ret = fusion_global_optimization(_pFusionTrack);
 
+	// 全局优化成功后，将后台场（优化后重融合的结果）交换到前台场，
+	// 使前台显示数据反映优化后的位姿。交换后原前台场被清空变为新的后台场。
+	if (ret) {
+		static_cast<TeethSLAM*>(_pFusionTrack)->switch_volume_point();
+		LogInfo("FusionAlgoManagerTeeth: Front/back volume pointers swapped after DirectImpl optimization.");
+	}
+
 	set_optimization_mode(oldMode);
 
 	// Pause 事务完成后刷新当前暂停态的展示数据，但不重新启动扫描。
