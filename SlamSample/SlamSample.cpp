@@ -421,9 +421,9 @@ int main(int argc, char *argv[]) {
   int finishTimeoutMs = 60000;
   int startIdx = 0;       // 起始ID
   int step = 1;           // 步长
-  int endIdx = 1300;      // 结束ID
+  int endIdx = 550;      // 结束ID
   int nFPS = 22;          // 模拟输入帧率
-  int pauseIdx = 900;       // 暂停帧ID（如果为0则不暂停）
+  int pauseIdx = 400;       // 暂停帧ID（如果为0则不暂停）
   int pauseDuration = 10; // 暂停持续时间（秒）
 
   if (argc >= 4) {
@@ -538,6 +538,11 @@ int main(int argc, char *argv[]) {
       if (!hasPaused && i > pauseIdx) {
         hasPaused = true;
         LogInfo(">>> [PauseTest] Pausing at frame i={}, id={}", i, id);
+
+        // 3.5.0. 获取当前点云数据(未优化)
+        mastercontrol::MeshData pauseMeshDataBfOpt;
+        slam.GetFusionData(pauseMeshDataBfOpt, true, true);
+        ExportPlyFile(pauseMeshDataBfOpt, "PausedBfOpt.ply");
 
         // 3.5.1. 调用 Pause() 通知 SLAM 系统扫描暂停
         slam.Pause();

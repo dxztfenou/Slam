@@ -3391,11 +3391,11 @@ bool TeethSLAM::global_optimization()
 		std::vector<const RangeImage*> constFrames(historicalFrames.begin(), historicalFrames.end());
 
 		// Log frame poses for debugging
-		LogInfo("TeethSLAM::global_optimization: Frame poses summary:");
+		LogDebug("TeethSLAM::global_optimization: Frame poses summary:");
 		for (size_t i = 0; i < constFrames.size(); ++i) {
 			if (constFrames[i]) {
 				auto trans = constFrames[i]->get_rigidMatrix().get_translation();
-				LogInfo("  Frame {}: Translation=[{:.3f}, {:.3f}, {:.3f}], ValidPoints={}", 
+				LogDebug("  Frame {}: Translation=[{:.3f}, {:.3f}, {:.3f}], ValidPoints={}", 
 					i, trans.x(), trans.y(), trans.z(), 
 					constFrames[i]->get_vn());
 			}

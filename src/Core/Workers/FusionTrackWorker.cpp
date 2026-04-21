@@ -1,4 +1,4 @@
-﻿#include "FusionTrackWorker.h"
+#include "FusionTrackWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "ReturnDataRebuildTeeth.h"
 #include "ReturnDataFusionTeeth.h"
@@ -315,12 +315,12 @@ bool FusionTrackWorker::release()
 
 void FusionTrackWorker::increment_pending_frames(int frameId)
 {
-	LogInfo("Pending++ frameId={} -> {}", frameId, _pendingFrames.fetch_add(1) + 1);
+	
 }
 
 void FusionTrackWorker::decrement_pending_frames(int frameId, const char* reason)
 {
-	LogInfo("Pending-- frameId={} reason={} -> {}", frameId, reason ? reason : "unknown", _pendingFrames.fetch_sub(1) - 1);
+	
 }
 
 //临时暂停，填充一个空数据
