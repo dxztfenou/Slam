@@ -3,6 +3,20 @@
 cmake_minimum_required(VERSION 3.15)
 project(Slam LANGUAGES CXX)
 
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    if(DEFINED ENV{AIDITE_MAIN_THIRDPARTY})
+        set(_SLAM_INSTALL_PREFIX "$ENV{AIDITE_MAIN_THIRDPARTY}/SlamInstall")
+        message(STATUS "Using install prefix from AIDITE_MAIN_THIRDPARTY: ${_SLAM_INSTALL_PREFIX}")
+    elseif(DEFINED ENV{AIDITE_SLAM_THIRDPARTY})
+        set(_SLAM_INSTALL_PREFIX "$ENV{AIDITE_SLAM_THIRDPARTY}/SlamInstall")
+        message(STATUS "AIDITE_MAIN_THIRDPARTY not set, fallback install prefix from AIDITE_SLAM_THIRDPARTY: ${_SLAM_INSTALL_PREFIX}")
+    else()
+        set(_SLAM_INSTALL_PREFIX "D:/code/ThirdPartyLibraries/SlamInstall")
+        message(STATUS "No Aidite third-party env var set, fallback install prefix: ${_SLAM_INSTALL_PREFIX}")
+    endif()
+    set(CMAKE_INSTALL_PREFIX "${_SLAM_INSTALL_PREFIX}" CACHE PATH "Install path prefix." FORCE)
+endif()
+
 
 # --- Project Settings ---
 set(CMAKE_CXX_STANDARD 17)
