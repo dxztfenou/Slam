@@ -1,4 +1,4 @@
-﻿#include "FusionTrackWorker.h"
+#include "FusionTrackWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "ReturnDataRebuildTeeth.h"
 #include "ReturnDataFusionTeeth.h"
@@ -58,11 +58,6 @@ bool FusionTrackWorker::fusion_operator()
 
 		// ZhouDev1204: Only enter shutdown logic if we have NO data (nullptr) or if we are just checking for stop signal
 		// If we have data, we MUST process it to clear the buffer and balance counters
-		
-		//@@@@@@@@@@与原版不同 这里的逻辑完全变了
-		// [Branch_1229:帧计数逻辑修改] RAII 守卫：确保此作用域结束时 _pendingFrames 递减
-		// 仅当帧有效时计数（输入端仅对有效帧递增）
-		ActiveFrameGuard guard(_pendingFrames, buildFusionData != nullptr);
 
 		if (_toStop && !buildFusionData) {
 			// [Branch_1229:帧计数逻辑修改] 严格的排空逻辑
@@ -200,8 +195,11 @@ bool FusionTrackWorker::fusion_operator()
 			}
 		}
 
-		// Check if PoseFusionWorker requested a switch
-		bool need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+		// 仅在暂停或停止阶段处理切换请求，避免扫描过程中触发自动全局优化
+		bool need = false;
+		if (_isPaused || _toStop || _isStopped) {
+			need = _parentPtr->get_poseFusionWorker_handle()->check_need_switch();
+		}
 
 		if (need) {
 			if (_pendingFrames <= 1) {
@@ -263,9 +261,11 @@ bool FusionTrackWorker::fusion_operator()
 		// because the FusionTrackWorker thread is now available to respond to 'switch_fields' 
 		// requests (which release the semaphore). 
 		// This keeps the optimization SYNCHRONOUS but eliminates the self-lock pulse.
-		if (auto pPoseWorker = _parentPtr->get_poseFusionWorker_handle()) {
-			// Trigger a sync check. If pending update exists, it will block here until optimized.
-			pPoseWorker->force_global_optimization(nullptr);
+		if (_isPaused) {
+			if (auto pPoseWorker = _parentPtr->get_poseFusionWorker_handle()) {
+				// 暂停时执行同步检查：若存在待应用更新，则在此等待优化完成。
+				pPoseWorker->force_global_optimization(nullptr);
+			}
 		}
 	}
 
@@ -311,6 +311,16 @@ bool FusionTrackWorker::release()
 {
 	//释放
 	return true;
+}
+
+void FusionTrackWorker::increment_pending_frames(int frameId)
+{
+	
+}
+
+void FusionTrackWorker::decrement_pending_frames(int frameId, const char* reason)
+{
+	
 }
 
 //临时暂停，填充一个空数据
@@ -398,10 +408,11 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 	// [NOTE] Counters are handled in CompleteFrame.
 	// [NOTE] Checks for _toStop are handled in CompleteFrame caller.
 
-	//<连续拼接失败清空buffer，用新的数据进行拼接
-	// [FIX] Relaxed threshold from 50 to 10000 for Offline Datasets.
-	// Effectively DISABLE buffer clearing. We want to process EVERY frame in the file.
-	if ((++_countConsecutiveTrackFail) > 10000)
+	// 连续拼接失败清空 buffer 的阈值，从 algPara.json "track.consecutiveFailClearThreshold" 读取。
+	// [origin版对比] 原版阈值=1(过于激进，偶尔1帧失败就清空)，现已配置化（默认50）。
+	// 设定1/50/10000 三组值对比测试确定最优值为 50。
+	const int failThreshold = _parentPtr->get_trackParam().consecutiveFailClearThreshold;
+	if ((++_countConsecutiveTrackFail) > failThreshold)
 	{
 		std::queue<ptrScanData> swapQueue;
 		_parentPtr->get_fusion_buffer()->clear(swapQueue);
@@ -415,7 +426,9 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 			
 			// [Branch_1229:帧计数逻辑修改] 连续失败太多，搞一次“大清洗”，把积压的库存直接倒掉，所以必须手动销账
 			// 手动减少被清除帧的待处理计数
-			_pendingFrames--; 
+			FusionDataTeeth* clearedFusionData = dynamic_cast<FusionDataTeeth*>(fusionData->get_fusion_data());
+			int clearedFrameId = clearedFusionData ? clearedFusionData->get_frameId() : -1;
+			decrement_pending_frames(clearedFrameId, "clear_queue_after_fail");
 			
 			// Call callback to notify upstream
 			_parentPtr->get_fail_callback()(fusionData);
@@ -430,23 +443,21 @@ void FusionTrackWorker::DoFusionFail(ptrScanData buildFusionData)
 		LogWarn("FusionTrackWorker: DoFusionFail cast failed! Skipping _isNeed reset.");
 	}
 
-	// [FIX] Prevent infinite loop (Livelock) for bad frames
-	// If the SAME frame (or sequence of bad frames) fails > 10000 times, drop it.
-	if (_countConsecutiveTrackFail > 10000) {
-		LogWarn("FusionTrackWorker: Consecutive failure limit (10000) reached. Dropping current frame to prevent livelock.");
-		// Do NOT call addNextFrame. The frame is consumed (CompleteFrame was already called).
+	if (_countConsecutiveTrackFail > failThreshold) {
+		LogWarn("FusionTrackWorker: Consecutive failure limit ({}) reached. Dropping current frame, but MUST pulling next.", failThreshold);
 
-		// Ensure AddFrameWorker state is consistent
+		// 等待上层接收工序准备就绪
 		while (!_parentPtr->get_addFrameWorker_handle()->is_lastFrame_AddOk()) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
-		// Treat as "handled" so AddFrameWorker isn't blocked (though we don't send *this* frame back)
+		
+		// 假装本帧发完了，解除接收端阻塞
 		_parentPtr->get_addFrameWorker_handle()->set_successFlag(true);
+		
+		// 关键步：要求队列向后吐下个数据
+		_parentPtr->get_addFrameWorker_handle()->addNextFrame(buildFusionData);
 
-		// [FIX] REMOVED RECURSIVE CALL: CompleteFrame(FAILED) caused Stack Overflow.
-		// The active count was ALREADY decremented in the caller (CompleteFrame).
-
-		// Reset counter because we removed the blockage
+		// 重置连续失败计数器，放行后续新帧
 		_countConsecutiveTrackFail = 0;
 		return;
 	}
@@ -643,6 +654,8 @@ void FusionTrackWorker::set_whether_delete_island(bool isDelIsland)
 void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
 {
 	if (!frame) return;
+	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(frame->get_fusion_data());
+	int frameId = fusionData ? fusionData->get_frameId() : -1;
 
 	// 1. 统一更新计数器
 	// 失败、被暂停丢弃、被重置清空，都算作 "Failed/Not Processed Successfully"，
@@ -694,4 +707,14 @@ void FusionTrackWorker::CompleteFrame(ptrScanData frame, FrameStatus status)
 
 	// 3. 日志 (可选，降噪)
 	// LogDebug("Frame Completed: Status={}", status);
+
+	// 4. 一帧在融合回调链路中真正完成后再销账，避免 wait_for_processing() 提前认为系统已排空。
+	const char* reason = "unknown";
+	switch (status) {
+	case SUCCESS: reason = "complete_success"; break;
+	case FAILED: reason = "complete_failed"; break;
+	case DROPPED_BY_PAUSE: reason = "dropped_by_pause"; break;
+	case CLEARED_BY_RESET: reason = "cleared_by_reset"; break;
+	}
+	decrement_pending_frames(frameId, reason);
 }

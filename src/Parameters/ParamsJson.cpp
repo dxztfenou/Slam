@@ -224,6 +224,7 @@ static void apply_to(TrackParameter& p, const json& j) {
     read_param_convert(j, "icpRataRayFeature", p.icpRataRayFeature, json_util::to_vec2f);
     read_param(j, "icpParticleSize", p.icpParticleSize);
     read_param(j, "icpPoorDisRate", p.icpPoorDisRate);
+    read_param(j, "minTrackPointCount", p.minTrackPointCount);
     read_param(j, "disUniform", p.disUniform);
     read_param(j, "particleTrackPtAfterSample", p.particleTrackPtAfterSample);
     read_param_convert(j, "particleCubeDistribution", p.particleCubeDistribution, json_util::to_vec3i);
@@ -234,6 +235,7 @@ static void apply_to(TrackParameter& p, const json& j) {
     read_param(j, "planerateforfeaturealign", p.planeRateForFeatureAlign);
     read_param(j, "use_cuda", p.use_cuda);
     read_param(j, "raycast_sample", p.raycast_sample);
+    read_param(j, "consecutiveFailClearThreshold", p.consecutiveFailClearThreshold);
 }
 
 static void apply_to(CommonParameter& p, const json& j) {
@@ -357,6 +359,17 @@ static void apply_to(ContinuousRegistrationOption& p, const json& j) {
     read_param(j, "useGInfo", p.useGInfo);
     read_param(j, "selectFirstIfFramesTooMuch", p.selectFirstIfFramesTooMuch);
     read_param(j, "switchFrameThreshold", p.switchFrameThreshold);
+    read_param(j, "minSeedZThre", p.minSeedZThre);
+
+    if (j.contains("grouping") && j["grouping"].is_object()) {
+        const auto& g = j["grouping"];
+        read_param(g, "adjPairNumThr", p.grouping.adjPairNumThr);
+        read_param(g, "adjMeanDisThr", p.grouping.adjMeanDisThr);
+        read_param(g, "centerDiffThr", p.grouping.centerDiffThr);
+        read_param(g, "angleDiffThr", p.grouping.angleDiffThr);
+        read_param(g, "maxDistance", p.grouping.maxDistance);
+        read_param(g, "searchRadius", p.grouping.searchRadius);
+    }
 }
 
 static void apply_to(RealtimeRegistPar& p, const json& j) {

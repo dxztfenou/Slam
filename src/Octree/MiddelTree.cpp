@@ -177,12 +177,17 @@ bool MiddleTree::read_tree_binary(std::ifstream& input) {
     uint64_t size;
     input.read((char*)&size, sizeof(uint64_t));
     index.resize(size);
+    int validNodeCount = 0;
     for (uint64_t i = 0; i < size; ++i) {
         auto& node = index[i];
         input.read((char*)&node.index, sizeof(int));
         input.read((char*)&node._isupdate, sizeof(bool));
         input.read((char*)&node._idInChangeVect, sizeof(int));
+        if (node.index >= 0) {
+            ++validNodeCount;
+        }
     }
+    treeCountatomic = validNodeCount;
     return !input.fail();
 }
 

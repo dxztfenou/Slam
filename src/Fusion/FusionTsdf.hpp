@@ -6,7 +6,6 @@
 #include "ColorFusionPar.h"
 #include "ColorFusionParAll.h"
 #include "BottomTreeCoordShiftAndLeafShift.h"
-
 #include <tbb/concurrent_vector.h>
 #include <tbb/task_arena.h>
 #include <tbb/parallel_for.h>
@@ -503,6 +502,10 @@ inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth(const PointImage& 
 	//int fusionVolumeSize = _ShiftLT.size();
 	//const Vector3f&forSpeed = localViewPoint - centerPosition;
 	const Eigen::Vector3f& centerPosToPointPos = centerPosition - loacalPointPosition;
+	Eigen::Vector3f normalizedNormal = normalTemp;
+	normalizedNormal.normalize();
+	const Eigen::Vector3f preparedColor = T::prepare_color_sample(oneFrame.get_vColor(pointId), normalizedNormal(2));
+	const float preparedColorWeight = w * abs(normalTemp(2));
 
 	bool iscreateFlag(false);
 	int centerLeafId = 0;
@@ -543,7 +546,13 @@ inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth(const PointImage& 
 			TSDF = pointToVolumeMiddle.dot(globalNormalDirect);
 			if (isIntegrate)
 			{
-				nodeTemp->run(TSDF, reliablilty, !isImpressionFrame);
+				nodeTemp->run_with_prepared_color_and_update(
+					TSDF,
+					reliablilty,
+					preparedColor,
+					preparedColorWeight,
+					!isImpressionFrame,
+					1);
 				if (oneFrame.is_enable_vFlag())
 				{
 					//nodeTemp->upData_AI_flag(oneFrame.get_vFlag(pointId).get_ai_flag()); ///更新该节点的AI信息
@@ -562,14 +571,11 @@ inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth(const PointImage& 
 			//const Vector3f&tempDirect = forSpeed - _ShiftLT[vId];///<这行代码和forSpeed这两行代码构成了对上面两行代码的加速
 			////@@@@@@@@@@@@@@@@@@@颜色融合@@@@@@@@@@@@@@@@@@@@@@ see origin
 
-			//nodeTemp->color_run(oneFrame.get_vColor(pointId), w * abs(normalTemp(2)), 1);
-			auto newNormalTemp = normalTemp;
-			newNormalTemp.normalize();
-			nodeTemp->color_run(oneFrame.get_vColor(pointId), w * abs(normalTemp(2)), 1, newNormalTemp(2));
-
-
-			//nodeTemp->for_updata_expand();
-			nodeTemp->set_isupdata(1);
+			if (!isIntegrate)
+			{
+				nodeTemp->color_run(oneFrame.get_vColor(pointId), preparedColorWeight, 1, normalizedNormal(2));
+				nodeTemp->set_isupdata(1);
+			}
 			if (neighbor3MiddleNodePtr[i][j][k]->set_update())
 			{
 				changeIdTbb.push_back(neighbor3MiddleNodePtr[i][j][k]);
@@ -899,6 +905,10 @@ inline int FusionTsdf<T>::fusion_all_frames_parallel_teeth(
 						continue;
 					}
 
+					Eigen::Vector3f normalizedNormal = normalTemp;
+					normalizedNormal.normalize();
+					const Eigen::Vector3f preparedColor = T::prepare_color_sample(frame->get_vColor(pointId), normalizedNormal(2));
+					const float preparedColorWeight = w * fabs(normalTemp(2));
 					const Eigen::Vector3f& globalNormalDirect = rt.transform_normal(normalTemp);
 					const Eigen::Vector3f centerPosition = (volumeId.cast<float>() + Eigen::Vector3f(0.5f, 0.5f, 0.5f)) * pointDis;
 					const Eigen::Vector3f& centerPosToPointPos = centerPosition - localPointPosition;
@@ -928,13 +938,13 @@ inline int FusionTsdf<T>::fusion_all_frames_parallel_teeth(
 							const Eigen::Vector3f& pointToVolumeMiddle = centerPosToPointPos + _ShiftLT[vId];
 							float TSDF = pointToVolumeMiddle.dot(globalNormalDirect);
 							
-							nodeTemp->run(TSDF, reliability, true);
-							
-							auto newNormalTemp = normalTemp;
-							newNormalTemp.normalize();
-							nodeTemp->color_run(frame->get_vColor(pointId), w * fabs(normalTemp(2)), 1, newNormalTemp(2));
-							
-							nodeTemp->set_isupdata(1);
+							nodeTemp->run_with_prepared_color_and_update(
+								TSDF,
+								reliability,
+								preparedColor,
+								preparedColorWeight,
+								true,
+								1);
 							if (neighbor3MiddleNodePtr[i][j][k]->set_update())
 							{
 								changeIdTbb.push_back(neighbor3MiddleNodePtr[i][j][k]);

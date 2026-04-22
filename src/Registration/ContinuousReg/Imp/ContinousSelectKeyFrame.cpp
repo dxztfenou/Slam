@@ -49,7 +49,14 @@ using namespace std;
 					continue;
 				}
 				// 将局部顶点变换到世界系后作为候选 seed
-				c.seeds.push_back(c.data->get_rigidMatrix() * c.data->get_vCoords()[c.map(i, j)]);
+				Eigen::Vector3f p = c.data->get_rigidMatrix() * c.data->get_vCoords()[c.map(i, j)];
+				// 源码级过滤：只保留 Z 值在阈值以上的点
+				if (p[2] < m_minSeedZThre)
+				{
+					lastAccepted = false;
+					continue;
+				}
+				c.seeds.push_back(p);
 				if (lastAccepted)
 				{
 					Eigen::Vector3d tmp = (c.seeds.back() - c.seeds[c.seeds.size() - 2]).cast<double>();
@@ -141,7 +148,14 @@ using namespace std;
 					log("out of order: " + to_string((bool)c.data) + "\t" + "size: " + to_string(c.data->get_vCoords().size()) +
 						"\t id:" + to_string(c.map(i, j)));
 				}
-				c.seeds.push_back(c.data->get_rigidMatrix() * c.data->get_vCoords()[c.map(i, j)]);
+				Eigen::Vector3f p = c.data->get_rigidMatrix() * c.data->get_vCoords()[c.map(i, j)];
+				// 源码级过滤：只保留 Z 值在阈值以上的点
+				if (p[2] < m_minSeedZThre)
+				{
+					lastAccepted = false;
+					continue;
+				}
+				c.seeds.push_back(p);
 				if (lastAccepted)
 				{
 					if (c.seeds.size() >= c.seeds.size() + 2 || c.seeds.size() < 2)
@@ -172,10 +186,29 @@ using namespace std;
 		m_datas[id].deltaRt = rt;
 	}
 
+	void ContinousSelectKeyframe::set_debug_dump_seeds(bool enable)
+	{
+		m_debugDumpSeeds = enable;
+	}
+
+	const std::vector<Eigen::Vector3f>& ContinousSelectKeyframe::get_debug_global_seeds() const
+	{
+		return m_debugGlobalSeeds;
+	}
+
+	const std::map<int, std::vector<int>>& ContinousSelectKeyframe::get_debug_frame_to_seed_ids() const
+	{
+		return m_debugFrameToSeedIds;
+	}
+
 	void ContinousSelectKeyframe::select(std::function<bool(int, int)> isConnect)
 	{
 		// 生成 frame -> seed 的全局映射表
 		auto frameToSeedIds = gen_frame_to_seed();
+
+		if (m_debugDumpSeeds)
+			m_debugFrameToSeedIds = frameToSeedIds;
+
 		std::vector<int> lastKeyFrame;
 		for (auto& t : m_datas)
 		{
@@ -517,6 +550,9 @@ using namespace std;
 		}
 		for (auto& t : frameToSeedIds)
 			std::sort(t.second.begin(), t.second.end());
+
+		if (m_debugDumpSeeds)
+			m_debugGlobalSeeds = globalSeeds;
 
 		return std::move(frameToSeedIds);
 	}

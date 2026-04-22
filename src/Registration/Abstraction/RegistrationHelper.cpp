@@ -302,13 +302,35 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 
 	int RegistrationHelper::tbb_run(uint64_t start, uint64_t end, std::function<void(uint64_t, uint64_t)> func, int k)
 	{
-		int num = 1;
-		if (k > 0)
-			num = k;
+		// zhou_Dev_260226: 将原产生死锁的多线程改成现代 C++11 并发逻辑↓
+		if (start >= end) return 0;
 
-		Parallel parallel(num);
-		parallel.process(func, start, end);
+		// 1. 获取硬件支持的并发核心数（如果没指定 k）
+		int num = k > 0 ? k : std::thread::hardware_concurrency();
+		if (num <= 0) num = 1;
 		
+		// 2. 避免线程数多于任务数
+		uint64_t total = end - start;
+		if (total < num) num = total;
+
+		// 3. 计算每个线程需处理的任务步长
+		std::vector<std::thread> threads;
+		uint64_t step = total / num;
+		uint64_t rem = total % num;
+
+		// 4. 划分任务区间并启动子线程并发处理
+		uint64_t cur = start;
+		for (int i = 0; i < num; ++i) {
+			uint64_t next = cur + step + (i < rem ? 1 : 0);
+			threads.emplace_back(func, cur, next);
+			cur = next;
+		}
+
+		// 5. Join: 主线程阻塞等待所有子线程汇合，确保不会发生提前返回问题
+		for (auto& t : threads) {
+			if (t.joinable()) t.join();
+		}
+
 		return 0;
 	}
 

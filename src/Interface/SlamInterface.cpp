@@ -1,4 +1,4 @@
-﻿#include "SlamInterface.h"
+#include "SlamInterface.h"
 #include <iostream>
 #include <fstream>
 #include <filesystem>
@@ -86,10 +86,22 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
  ---------------------------------------*/
 bool SlamInterface::Start()
 {
+	if (_resumePendingAfterLoad) {
+		LogInfo("SlamInterface---> Start: resume pending after load, calling fusion_resume.");
+		_fusionMgr->fusion_resume();
+		pSlamBuffer = _fusionMgr->get_fusion_buffer();
+		_isRunning = true;
+		_resumePendingAfterLoad = false;
+		return true;
+	}
+
 	// 如果已经在运行（即：处于启动或暂停状态），则执行恢复逻辑
 	if (_isRunning) {
 		LogInfo("SlamInterface---> Start called while running, resuming existing session.");
 		_fusionMgr->fusion_resume();
+		if (!pSlamBuffer) {
+			pSlamBuffer = _fusionMgr->get_fusion_buffer();
+		}
 		return true;
 	}
 
@@ -127,11 +139,22 @@ bool SlamInterface::Finish(int timeout_ms)
 	if (!_fusionMgr) return false;
 	bool ret = _fusionMgr->wait_for_processing(timeout_ms);
 	if (ret) {
-		LogInfo("SlamInterface---> Finish: All frames processed.");
+		LogInfo("SlamInterface---> Finish: Front pipeline drained.");
 	}
-	else {
-		LogInfo("SlamInterface---> Finish: Timeout reached.");
+
+	// 停止扫描后，仅在完全排空缓冲区的前提下（未超时），才执行一次最终收尾同步。
+	// ContinuousRegistration 模式下，这里只负责消费 pending update；
+	// TeethScanOptDirectImpl 模式下，显式全局优化仍由独立接口控制。
+	if (_fusionMgr) {
+		if (ret) {
+			LogInfo("SlamInterface---> Finish: Triggering final optimization finalization...");
+			_fusionMgr->finalize_pending_optimization_update();
+			LogInfo("SlamInterface---> Finish: Final optimization finalization completed.");
+		} else {
+			LogWarn("SlamInterface---> Finish: Front pipeline drain timed out. Skipping final optimization finalization to avoid deadlock and preserve responsiveness.");
+		}
 	}
+
 	return ret;
 }
 
@@ -145,6 +168,7 @@ bool SlamInterface::Stop()
 	_fusionMgr->fusion_end();
 	_fusionMgr->release();
 	_isRunning = false;
+	_resumePendingAfterLoad = false;
 
 	// 清理 CommonParameter
 	if (_commonParam) {
@@ -292,7 +316,7 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
 		// [Branch_1229:帧计数逻辑修改] 在放入缓冲区之前，增加待处理帧计数器
 		FusionTrackWorker* worker = _fusionMgr->get_fusionTrackWorker_handle();
 		if (worker) {
-			worker->increment_pending_frames();
+			worker->increment_pending_frames(id);
 		}
 		pSlamBuffer->put(pScanData);
 	}
@@ -367,6 +391,12 @@ bool SlamInterface::SaveMesh(const std::string& path)
 	return true;
 }
 
+bool SlamInterface::GetResumePose(Eigen::Matrix4f& pose)
+{
+	if (!_fusionMgr) return false;
+	return _fusionMgr->get_resume_pose(pose);
+}
+
 /*---------------------------------------
  * 回调注册
  ---------------------------------------*/
@@ -414,4 +444,56 @@ bool SlamInterface::GetFusionData(mastercontrol::MeshData& outData, bool isMesh,
 	if (!_fusionMgr) return false;
 
 	return _fusionMgr->get_fusion_data(outData, isMesh, isFront);
+}
+
+bool SlamInterface::SaveTsdfVolume(const std::string& path)
+{
+	if (!_fusionMgr) return false;
+	return _fusionMgr->save_tsdf_volume(path);
+}
+
+bool SlamInterface::LoadTsdfVolume(const std::string& path)
+{
+	if (!_fusionMgr) return false;
+
+	const bool loadOk = _fusionMgr->load_tsdf_volume(path);
+	if (!loadOk) {
+		return false;
+	}
+
+	pSlamBuffer = nullptr;
+	_isRunning = false;
+	_resumePendingAfterLoad = true;
+	LogInfo("SlamInterface---> LoadTsdfVolume: loaded TSDF and marked resume pending for next Start.");
+	return true;
+}
+
+bool SlamInterface::LoadTsdfVolume(const std::string& path, Eigen::Matrix4f& resumePose, bool& hasResumePose)
+{
+	hasResumePose = false;
+	resumePose = Eigen::Matrix4f::Identity();
+
+	if (!LoadTsdfVolume(path))
+	{
+		return false;
+	}
+
+	hasResumePose = GetResumePose(resumePose);
+	if (hasResumePose)
+	{
+		LogInfo("SlamInterface---> LoadTsdfVolume(overload): resumePoseT=({:.3f},{:.3f},{:.3f})",
+			resumePose(0, 3), resumePose(1, 3), resumePose(2, 3));
+	}
+	else
+	{
+		LogWarn("SlamInterface---> LoadTsdfVolume(overload): no resume pose available.");
+	}
+
+	return true;
+}
+
+bool SlamInterface::ClearTsdfVolume()
+{
+	if (!_fusionMgr) return false;
+	return _fusionMgr->clear_tsdf_volume();
 }

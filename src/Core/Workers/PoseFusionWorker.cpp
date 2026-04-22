@@ -1,4 +1,4 @@
-﻿#include "PoseFusionWorker.h"
+#include "PoseFusionWorker.h"
 #include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
 #include "ReturnDataFusionTeeth.h"
@@ -8,6 +8,9 @@
 #include "RigidMatrix.h"
 #include "Log.h"
 #include <utility>
+
+// 开关：全局优化各环节耗时量测。注释掉此行可禁用所有 [TIMING] 日志。
+#define DEBUG_TIME_CONSUME
 
 PoseFusionWorker::PoseFusionWorker(void* parentPtr)
 {
@@ -89,7 +92,8 @@ bool PoseFusionWorker::load_frames_From_Group(LoadDataTeeth* pLoadData)
 
 void PoseFusionWorker::reset()
 {
-    // a stub.
+	_lastFusedFrameIdx = -1;
+	_stablePoses.clear();
 }
 
 void PoseFusionWorker::clear()
@@ -222,6 +226,9 @@ int PoseFusionWorker::add_frames_from_buffer()
 		}
 	}
 	_newAddFrameBuffer.clear();
+	// 累加自上次优化以来的帧数，用于触发全局优化
+	_framesSinceLastOpt += addFramesCount;
+	LogTrace("PoseFusionWorker: Added {} frames. Total since last Opt: {}", addFramesCount, _framesSinceLastOpt);
 	return addFramesCount;
 }
 
@@ -247,124 +254,137 @@ bool PoseFusionWorker::switch_scan_back_field(int newFrameNum)
 	LogInfo("PoseFusionWorker: switch_scan_back_field called");
 	// 这里执行真正的后场融合和切换逻辑，由 FusionTrackWorker 线程调用（此时 fusion 已暂停）
 
-	// 1. 准备数据
-	//降低前场融合的并行核数
-	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
-	int parallelNum = 3;
-	int frameNum = -1; // 全局优化，使用所有帧
+	// 重置累计帧数，防止重复触发
+	{
+		std::lock_guard<std::mutex> lock(_mtxForFrameBuffer);
+		LogInfo("=========== GLOBAL_OPT_START =========== Recorded frames since last opt: {}", _framesSinceLastOpt);
+		_framesSinceLastOpt = 0;
+	}
+	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
 
+	// 1. 预处理：快速配准与杂点删除
+	reset_code_num_teeth(_parentPtr->get_fusiontrack_handle(), 2);
+	int parallelNum = _parentPtr->get_fusionParam().codeNumSet;
+	int frameNum = -1; 
 	LogInfo("PoseFusionWorker: Calling fastReg_and_deleteNoise...");
 	fastReg_and_deleteNoise(frameNum, parallelNum);
-	LogInfo("PoseFusionWorker: fastReg_and_deleteNoise finished");
 
-	std::vector<RangeImage*> allPointImages;
-	std::vector<RigidMatrix> DeltaRTs;
-	get_frame_and_rt(-1, allPointImages, DeltaRTs);
+	// 2. 准备位姿数据 (转换为世界位姿以防止堆叠)
+#ifdef DEBUG_TIME_CONSUME
+	auto tDataPrep = std::chrono::steady_clock::now();
+#endif
+	std::vector<RangeImage*> allRangeImages;
+	std::vector<RigidMatrix> DeltaRTs; 
+	get_frame_and_rt(-1, allRangeImages, DeltaRTs);
+	int totalFrameCount = (int)allRangeImages.size();
 
-	// 显式从 RealtimeRegistWorker 获取 FastReg 算出的 deltaRTs，并计算绝对世界位姿 (World Poses)
-	// 原版 Bug 修复：ini_volume 需要绝对位姿，传入 Delta 会导致所有帧在原点堆叠 ("千层饼")
-	RealtimeRegistWorker* pRealReg = get_real_reg_safe();
 	if (pRealReg) {
 		const std::vector<RigidMatrix>& fastRegRTs = pRealReg->get_current_deltaRts();
-		
 		if (!fastRegRTs.empty()) {
 			std::vector<RigidMatrix> worldRTs;
-			worldRTs.reserve(allPointImages.size());
-
-			// 1. 对于已优化的帧：World = Delta * Original
-			size_t optCount = std::min(fastRegRTs.size(), allPointImages.size());
+			worldRTs.reserve(totalFrameCount);
+			size_t optCount = std::min(fastRegRTs.size(), (size_t)totalFrameCount);
 			for (size_t i = 0; i < optCount; ++i) {
-				if (allPointImages[i]) {
-					// rts[i] 是 delta，datas[i] 是 original
-					worldRTs.push_back(fastRegRTs[i] * allPointImages[i]->get_rigidMatrix());
-				} else {
-					worldRTs.push_back(fastRegRTs[i]); // Fallback
-				}
+				if (allRangeImages[i]) worldRTs.push_back(fastRegRTs[i] * allRangeImages[i]->get_rigidMatrix());
+				else worldRTs.push_back(fastRegRTs[i]);
 			}
-
-			// 2. 对于超出优化范围的帧（尾部）：使用最后一个 Delta 继续跟随，保持连续性
-			if (allPointImages.size() > optCount) {
+			if (totalFrameCount > optCount) {
 				const RigidMatrix& lastDelta = fastRegRTs.back();
-				for (size_t i = optCount; i < allPointImages.size(); ++i) {
-					if (allPointImages[i]) {
-						worldRTs.push_back(lastDelta * allPointImages[i]->get_rigidMatrix());
-					} else {
-						// 应该不会发生，保持该位置
-						RigidMatrix id; id.set_identity();
-						worldRTs.push_back(id); 
-					}
+				for (size_t i = optCount; i < totalFrameCount; ++i) {
+					if (allRangeImages[i]) worldRTs.push_back(lastDelta * allRangeImages[i]->get_rigidMatrix());
+					else { RigidMatrix id; id.set_identity(); worldRTs.push_back(id); }
 				}
 			}
-
-			// 更新我们传递给 ini_volume 的 RT 集合
 			DeltaRTs = worldRTs;
-			LogInfo("PoseFusionWorker: Converted DeltaRTs to WorldRTs for reconstruction (size={})", DeltaRTs.size());
+			LogInfo("PoseFusionWorker: Converted DeltaRTs to WorldRTs (size={})", DeltaRTs.size());
 		} else {
-			LogWarn("PoseFusionWorker: FastReg RTs empty, reconstructing with original poses.");
-			// 如果没有优化结果，至少使用原始位姿，而不是 Identity (空 DeltaRTs 在 get_frame_and_rt 中被初始化了吗? 
-			// get_frame_and_rt 初始化了前半部分 Delta(Identity) 和后半部分 Identity? 
-			// 最好在这里显式重置为原始位姿以防万一
+			LogWarn("PoseFusionWorker: FastReg RTs empty, using original poses.");
 			DeltaRTs.clear();
-			for(auto* img : allPointImages) {
+			for(auto* img : allRangeImages) {
 				if(img) DeltaRTs.push_back(img->get_rigidMatrix());
 			}
 		}
 	}
 
-	// Convert RangeImage* to PointImage* for ini_volume_and_fusion_all_frame_teeth
-	std::vector<PointImage> tempPointImages(allPointImages.size());
-	std::vector<PointImage*> allPointImagesForRebuild;
-	allPointImagesForRebuild.reserve(allPointImages.size());
-
-	for (size_t i = 0; i < allPointImages.size(); ++i) {
-		if (allPointImages[i]) {
-			RangeImage_convert_to_PointImage(*allPointImages[i], tempPointImages[i]);
-			// Ensure the converted PointImage has the correct RT
-			tempPointImages[i].set_rt(allPointImages[i]->get_rigidMatrix());
-			allPointImagesForRebuild.push_back(&tempPointImages[i]);
+	// 3. 基于位姿差异的增量融合策略判断
+	bool canIncremental = false;
+	if (_lastFusedFrameIdx >= 0 && _lastFusedFrameIdx < totalFrameCount && _stablePoses.size() > (size_t)_lastFusedFrameIdx)
+	{
+		canIncremental = true;
+		for (int i = 0; i <= _lastFusedFrameIdx; ++i)
+		{
+			auto rotDiff = DeltaRTs[i].get_rotation() - _stablePoses[i].get_rotation();
+			auto transDiff = DeltaRTs[i].get_translation() - _stablePoses[i].get_translation();
+			if (rotDiff.norm() > 0.001 || transDiff.norm() > 0.05) 
+			{
+				LogInfo("PoseFusionWorker: Incremental - Pose divergence frame {}. Full rebuild triggered.", i);
+				canIncremental = false;
+				break;
+			}
 		}
 	}
 
-	// 2. 重建后场 volume (ini_volume_and_fusion_all_frame_teeth)
+#ifdef DEBUG_TIME_CONSUME
+	auto tDataPrepEnd = std::chrono::steady_clock::now();
+	LogInfo("[TIMING] switch_back_field: data_prep = {} ms, frames={}",
+		std::chrono::duration_cast<std::chrono::milliseconds>(tDataPrepEnd - tDataPrep).count(),
+		totalFrameCount);
+#endif
+
 	int time = 0;
-	LogInfo("PoseFusionWorker: Rebuilding behind volume with {} frames. IsEmpty={}", 
-		allPointImagesForRebuild.size(), allPointImagesForRebuild.empty());
-
-	if (RetVal_OK != ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImagesForRebuild, DeltaRTs, parallelNum, time))
+	if (canIncremental)
 	{
-		LogWarn("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth failed");
-		_needSwitch = false; // [FIX] Clear flag to prevent infinite retry loop
-		return false;
+		LogInfo("PoseFusionWorker: Incremental - Stability confirmed. Skipping full rebuild. lastFusedIdx={}, currentCount={}", 
+			_lastFusedFrameIdx, totalFrameCount);
+		
+		int startIdx = _lastFusedFrameIdx + 1;
+		if (startIdx < totalFrameCount)
+		{
+			std::vector<PointImage*> incPointImages;
+			std::vector<RigidMatrix> incWorldRTs;
+			for (int i = startIdx; i < totalFrameCount; ++i)
+			{
+				PointImage* pImg = new PointImage();
+				RangeImage_convert_to_PointImage(*allRangeImages[i], *pImg);
+				incPointImages.push_back(pImg);
+				incWorldRTs.push_back(DeltaRTs[i]);
+			}
+			switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(), incPointImages, incWorldRTs, 8);
+			for (auto* p : incPointImages) delete p;
+		}
 	}
-	LogInfo("PoseFusionWorker: ini_volume_and_fusion_all_frame_teeth finished");
-
-	// 3. 切换 volume
-	std::vector<RangeImage*> newRangeImages;
-	std::vector<PointImage*> incrementalPointImages;
-	std::vector<RigidMatrix> incrementalDeltaRTs;
-	// get_frame_and_rt(newFrameNum, newRangeImages, deltaRTs); // 不需要了，因为我们做了全量更新
-
-	LogInfo("PoseFusionWorker: Finalizing switch. Incremental data size: {}, Incremental RT size: {}", 
-		incrementalPointImages.size(), incrementalDeltaRTs.size());
-
-	LogInfo("PoseFusionWorker: Calling switch_volume_only_fusion_frames...");
-	int ret = switch_volume_only_fusion_frames(_parentPtr->get_fusiontrack_handle(),
-		incrementalPointImages, incrementalDeltaRTs, 8);
-	LogInfo("PoseFusionWorker: switch_volume_only_fusion_frames returned {}", ret);
-
-	if (ret != 0)
+	else
 	{
-		_needSwitch = false; // Clear flag on failure
-		return false;
+		LogInfo("PoseFusionWorker: Rebuild - Performing full volume rebuild. frames={}", totalFrameCount);
+		_stablePoses = DeltaRTs;
+
+		std::vector<PointImage*> allPointImagesForRebuild;
+		std::vector<PointImage> tempStorage(totalFrameCount);
+		allPointImagesForRebuild.reserve(totalFrameCount);
+		for (int i = 0; i < totalFrameCount; ++i) {
+			if (allRangeImages[i]) {
+				RangeImage_convert_to_PointImage(*allRangeImages[i], tempStorage[i]);
+				allPointImagesForRebuild.push_back(&tempStorage[i]);
+			}
+		}
+
+#ifdef DEBUG_TIME_CONSUME
+		auto tIniVolume = std::chrono::steady_clock::now();
+#endif
+		ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImagesForRebuild, DeltaRTs, parallelNum, time);
+#ifdef DEBUG_TIME_CONSUME
+		auto tIniVolumeEnd = std::chrono::steady_clock::now();
+		LogInfo("[TIMING] switch_back_field: ini_volume_and_fusion = {} ms",
+			std::chrono::duration_cast<std::chrono::milliseconds>(tIniVolumeEnd - tIniVolume).count());
+#endif
 	}
 
+	_lastFusedFrameIdx = totalFrameCount - 1;
+
+	// 4. 最终同步与清理
 	_parentPtr->get_fusionTrackWorker_handle()->enable_reSynchDeltaInfo();
-
-	// 清理快速注册对象 (防止 race condition)
-	pRealReg = get_real_reg_safe();
 	if (pRealReg) {
 		pRealReg->cleanup_fast_reg();
-		// Apply the pending optimization update now that the switch is complete
 		pRealReg->apply_optimization_update();
 	}
 
@@ -385,6 +405,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 			startFrameCount = (int)tempFrames.size();
 		}
 		LogInfo("=========== GLOBAL_OPT_START =========== Recorded frames: {}", startFrameCount);
+		LogInfo("[OPTIMIZATION_REPORT] OPT_START: FrameCount={}, Type=Global(Fusion)", startFrameCount);
 		//防止在后场融合期间前场删除杂数据，导致前后场切换后数据不一致
 		_parentPtr->get_fusionTrackWorker_handle()->set_whether_delete_island(false);
 
@@ -393,122 +414,37 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 		//int parallelNum = omp_get_max_threads() > 10 ? 4 : 3;
 		int parallelNum = 3;
 		int frameNum = -1;
+#ifdef DEBUG_TIME_CONSUME
+		auto tFastReg1 = std::chrono::steady_clock::now();
+#endif
 		fastReg_and_deleteNoise(frameNum, parallelNum);
+#ifdef DEBUG_TIME_CONSUME
+		auto tFastReg1End = std::chrono::steady_clock::now();
+		LogInfo("[TIMING] fusion_backField: fastReg_and_deleteNoise = {} ms",
+			std::chrono::duration_cast<std::chrono::milliseconds>(tFastReg1End - tFastReg1).count());
+#endif
 
-		std::vector<RangeImage*> allRangeImages;
-		std::vector<RigidMatrix> DeltaRTs;
-		//get_frame_and_rt(-1, allRangeImages, DeltaRTs); // [REPLACED] Direct retrieval lacks absolute pose calculation
-
-		// Calculate Absolute World Poses for Reconstruction
-		_parentPtr->get_record_track_result(allRangeImages);
-		RealtimeRegistWorker* pRealReg = get_real_reg_safe();
-		
-		bool logicApplied = false;
-		if (pRealReg) {
-			const std::vector<RigidMatrix>& fastRegRTs = pRealReg->get_current_deltaRts();
-			if (!fastRegRTs.empty()) {
-				DeltaRTs.reserve(allRangeImages.size());
-				size_t optCount = std::min(fastRegRTs.size(), allRangeImages.size());
-				
-				// 1. Optimized Frames: World = Delta * Original
-				for (size_t i = 0; i < optCount; ++i) {
-					if (allRangeImages[i]) {
-						DeltaRTs.push_back(fastRegRTs[i] * allRangeImages[i]->get_rigidMatrix());
-					} else {
-						DeltaRTs.push_back(fastRegRTs[i]);
-					}
-				}
-				// 2. Trailing Frames: Follow last delta
-				if (allRangeImages.size() > optCount) {
-					const RigidMatrix& lastDelta = fastRegRTs.back();
-					for (size_t i = optCount; i < allRangeImages.size(); ++i) {
-						if (allRangeImages[i]) {
-							DeltaRTs.push_back(lastDelta * allRangeImages[i]->get_rigidMatrix());
-						} else {
-							RigidMatrix id; id.set_identity();
-							DeltaRTs.push_back(id);
-						}
-					}
-				}
-				logicApplied = true;
-				LogInfo("PoseFusionWorker: Calculated WorldRTs for {} frames.", DeltaRTs.size());
-			}
-		}
-
-		if (!logicApplied) {
-			LogWarn("PoseFusionWorker: FastReg empty, falling back to original poses.");
-			DeltaRTs.clear();
-			for(auto* img : allRangeImages) {
-				if(img) DeltaRTs.push_back(img->get_rigidMatrix());
-				else { RigidMatrix id; id.set_identity(); DeltaRTs.push_back(id); }
-			}
-		}
-
-		// Convert RangeImage to PointImage for optimization
-		std::vector<PointImage*> allPointImages_converted;
-		for (auto* rImg : allRangeImages) {
-			PointImage* pImg = new PointImage();
-			RangeImage_convert_to_PointImage(*rImg, *pImg);
-			allPointImages_converted.push_back(pImg);
-		}
-
-		LogInfo("Global Optimization: Prepared {} frames for fusion (Converted from RangeImage)", allPointImages_converted.size());
-
-		int time = 0;
-		// Use actual data instead of dummy
-		RetVal optRet = ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), allPointImages_converted, DeltaRTs, parallelNum, time);
-
-		// Delete temporary PointImages
-		for (auto* pImg : allPointImages_converted) {
-			delete pImg;
-		}
-		allPointImages_converted.clear();
-
-		if (RetVal_OK != optRet)
-		{
-			_mtxForUpdata.unlock();
-			auto optEndTime = std::chrono::steady_clock::now();
-			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(optEndTime - optStartTime).count();
-			LogInfo("=========== GLOBAL_OPT_END (FAILED) =========== Recorded frames: {}, Elapsed: {} ms", startFrameCount, elapsedMs);
-			return false;
-		}
+		// [Plan B1] 跳过此处的 ini_volume_and_fusion_all_frame_teeth 调用。
+		// 原因：switch_scan_back_field 内部会先执行 _volumeBehind->reset()，
+		// 再从零进行全量重建，此处的融合结果会被完全覆盖，属于无效计算。
+		LogInfo("PoseFusionWorker: Skipping pre-rebuild (Plan B1 optimization). switch_scan_back_field will rebuild from scratch.");
+		// [Plan B1] 缓冲区排空：等待扫描缓冲帧数降至 <=10 再切换
+		// 仅保留帧入队 + 噪声删除，跳过无效的 ini_volume 调用
+#ifdef DEBUG_TIME_CONSUME
+		auto tDrainStart = std::chrono::steady_clock::now();
+#endif
 		int frameNumInBuffer = get_frame_number_in_buffer();
-		while (frameNumInBuffer > 10) //如果当前核数大于10帧，只进行后场融合。小于10帧时才进行切换
+		while (frameNumInBuffer > 10)
 		{
 			int newAddedNum = add_frames_from_buffer();
 			fastReg_and_deleteNoise(newAddedNum, parallelNum);
-
-			//获取新扫的数据
-			std::vector<RangeImage*> newRangeImages;
-			std::vector<RigidMatrix> newDeltaRTs;
-			get_frame_and_rt(newAddedNum, newRangeImages, newDeltaRTs);
-
-			// Convert new RangeImages to PointImages
-			std::vector<PointImage*> newPointImages_converted;
-			for (auto* rImg : newRangeImages) {
-				PointImage* pImg = new PointImage();
-				RangeImage_convert_to_PointImage(*rImg, *pImg);
-				newPointImages_converted.push_back(pImg);
-			}
-			
-			RetVal loopOptRet = ini_volume_and_fusion_all_frame_teeth(_parentPtr->get_fusiontrack_handle(), newPointImages_converted, newDeltaRTs, parallelNum, time);
-			
-			// Delete temporary PointImages
-			for (auto* pImg : newPointImages_converted) {
-				delete pImg;
-			}
-			newPointImages_converted.clear();
-
-			if (0 != loopOptRet)
-			{
-				_mtxForUpdata.unlock();
-				auto optEndTime = std::chrono::steady_clock::now();
-				auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(optEndTime - optStartTime).count();
-				LogInfo("=========== GLOBAL_OPT_END (FAILED LOOP) =========== Recorded frames: {}, Elapsed: {} ms", startFrameCount, elapsedMs);
-				return false;
-			}
 			frameNumInBuffer = get_frame_number_in_buffer();
 		}
+#ifdef DEBUG_TIME_CONSUME
+		auto tDrainEnd = std::chrono::steady_clock::now();
+		LogInfo("[TIMING] fusion_backField: buffer_drain_loop = {} ms",
+			std::chrono::duration_cast<std::chrono::milliseconds>(tDrainEnd - tDrainStart).count());
+#endif
 		_needSwitch = true;
 		
 		// ZhouDev: 修复死锁，当前台调用且 wait == false 时，直接切换
@@ -533,8 +469,16 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 		std::vector<float>* pointWeight = nullptr;
 		mastercontrol::AdtMesh* scanMesh = nullptr;
 		std::vector<int>* vertexAIFlag = nullptr;
+#ifdef DEBUG_TIME_CONSUME
+		auto tGetMesh = std::chrono::steady_clock::now();
+#endif
 		get_mesh_after_switch_volume(_parentPtr->get_fusiontrack_handle(), 1,
 			scanMesh, pointWeight, validVertexNum, validFaceNum, vertexAIFlag);
+#ifdef DEBUG_TIME_CONSUME
+		auto tGetMeshEnd = std::chrono::steady_clock::now();
+		LogInfo("[TIMING] fusion_backField: get_mesh_after_switch = {} ms",
+			std::chrono::duration_cast<std::chrono::milliseconds>(tGetMeshEnd - tGetMesh).count());
+#endif
 
 		//goto 更新fusion线程中的整体点云
 
@@ -562,6 +506,7 @@ bool PoseFusionWorker::fusion_scan_backField_waitSwitch(bool wait)
 			endFrameCount = (int)tempFrames.size();
 		}
 		LogInfo("=========== GLOBAL_OPT_END =========== Recorded frames: {}, Elapsed: {} ms", endFrameCount, elapsedMs);
+		LogInfo("[OPTIMIZATION_REPORT] APPLIED: Count={}, Elapsed={}ms", endFrameCount, elapsedMs);
 
 		return true;
 	}
@@ -582,7 +527,7 @@ void PoseFusionWorker::fastReg_and_deleteNoise(int& deleteFrameNum, int parallel
 		if (!pRealReg)
 			return;
 
-		// [FIX] Convert RangeImage to PointImage for Fast Reg
+		// 将深度图转换为点云数据以支持快速配准
 		std::vector<PointImage*> allPointImages_converted;
 		allPointImages_converted.reserve(resourceRangeImages.size());
 		for (auto* rImg : resourceRangeImages) {
@@ -648,15 +593,17 @@ bool PoseFusionWorker::delete_frame_noisy_points(int updataFrameNum, int paralle
 		return false;
 	}
 
-	//updata Image in reg
+	// [origin版对比] 原版(workerorigin/poseFusionWorker.cpp)在杂点删除后仅判断 get_vn()<2500，
+	// 未调用 updata_frame_data 将清洗后的数据同步回优化池。
+	// 这导致优化池中保留"未清洗"的帧数据，当全局优化基于脏数据重建 TSDF volume 时，
+	// 产生"Layer Cake"分层伪影。此处必须同步更新，不可回退至原版做法。
 	{
 		for (int i = startIdx; i < rangeImages.size(); ++i)
 		{
 			bool ret(false);
 			if (rangeImages[i]->get_vn() < 2500)
 				ret = true;
-			// Sync updated frame data (and RTs!) to RealtimeRegistWorker
-			// This fixes the "Layer Cake" artifact by ensuring Registration uses cleaned data.
+			// 将杂点删除后的帧数据同步回优化池，确保全局优化使用清洗后的数据
 			pRealReg->updata_frame_data(i, *rangeImages[i]);
 		}
 	}
@@ -771,17 +718,43 @@ bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<vo
 	// ZhouDev: Cruise heartbeat - verifying callback is alive
 	LogTrace("PoseFusionWorker: Callback poll received (need_update check)...");
 	
-	// Only trigger the heavy sync waitSwitch if there's an actual update pending.
-	// This prevents the system from accidentally hanging during idle frames.
 	bool shouldTrigger = false;
-	if (auto pRealReg = get_real_reg_safe()) {
-		shouldTrigger = pRealReg->need_update();
+	bool shouldPauseWorkerAfterConsume = false;
+	auto pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		// prom != nullptr 表示来自 Pause/显式全局优化调用。
+		// 这类请求需要等待一轮新的 ContinuousRegistration 结果，
+		// 不能被旧的 pending update 直接短路。
+		if (prom) {
+			LogInfo("PoseFusionWorker: Explicit optimization request received. Waiting for one fresh optimization round...");
+			shouldTrigger = pRealReg->wait_for_fresh_pending_update(15000);
+		}
+		else {
+			shouldTrigger = pRealReg->need_update();
+		}
+		// Pending Update 超时监控
+		// 检测异步 pending 架构是否工作正常。若 pending update 长时间未消费，
+		// 说明 force_global_optimization 触发时机可能存在系统性问题。
+		if (shouldTrigger) {
+			shouldPauseWorkerAfterConsume = true;
+			auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+				std::chrono::steady_clock::now() - pRealReg->get_pending_timestamp()).count();
+			// 5000ms(5秒) 硬编码超时阈值：仅作为日志告警供后续分析，无需参数化。
+			// 若频繁触发此告警，应评估是否需回退至 origin 版阻塞式回调架构。
+			if (elapsedMs > 5000) {
+				LogWarn("PoseFusionWorker: Pending optimization update stale for {} ms!", elapsedMs);
+			}
+		}
 	}
 
 	bool ret = true;
 	if (shouldTrigger) {
 		LogWarn("PoseFusionWorker: [AUTO-TRIGGER] Pending update detected. Moving to sync waitSwitch (Direct)...");
 		ret = fusion_scan_backField_waitSwitch(false);
+		if (ret && shouldPauseWorkerAfterConsume) {
+			LogInfo("PoseFusionWorker: Fresh pending update consumed. Pausing registration worker after optimization.");
+			pRealReg->pause_regist_worker();
+		}
 	}
 
     if (prom) {
@@ -791,4 +764,37 @@ bool PoseFusionWorker::force_global_optimization(std::shared_ptr<std::promise<vo
         catch (...) {}
     }
     return ret;
+}
+
+bool PoseFusionWorker::finalize_pending_optimization_update()
+{
+	auto* pRealReg = get_real_reg_safe();
+	if (!pRealReg) {
+		LogInfo("Finish finalization: RealtimeRegistWorker unavailable, nothing to apply.");
+		return true;
+	}
+
+	if (!pRealReg->need_update()) {
+		LogInfo("Finish finalization: no pending optimization update.");
+		return true;
+	}
+
+	LogInfo("Finish finalization: applying pending optimization update.");
+	return fusion_scan_backField_waitSwitch(false);
+}
+
+void PoseFusionWorker::pause_regist_worker()
+{
+	auto* pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		pRealReg->pause_regist_worker();
+	}
+}
+
+void PoseFusionWorker::resume_regist_worker()
+{
+	auto* pRealReg = get_real_reg_safe();
+	if (pRealReg) {
+		pRealReg->resume_regist_worker();
+	}
 }

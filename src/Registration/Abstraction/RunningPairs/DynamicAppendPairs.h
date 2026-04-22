@@ -16,6 +16,7 @@
 			bool skipZeroGroup = false;
 			bool noRefCheck = false;
 			bool alWaysUseAllCorrType = false;
+			double searchRadius = 10.0;	//< 跨组帧对搜索半径 [1.0, 4.0]，0 会导致约束大量缺失
 		};
 		struct DTP{
 			Eigen::Vector3d dir;

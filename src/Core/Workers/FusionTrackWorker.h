@@ -121,26 +121,8 @@ private:
 	// 提交时增加，ActiveFrameGuard 析构时减少。
 	std::atomic<int> _pendingFrames{ 0 };
 
-	// [Branch_1229:帧计数逻辑修改] 用于自动帧计数的 RAII 守卫
-	class ActiveFrameGuard {
-	public:
-		explicit ActiveFrameGuard(std::atomic<int>& counter, bool shouldCount)
-			: _counter(counter), _active(shouldCount) {}
-		~ActiveFrameGuard() {
-			if (_active) _counter--;
-		}
-		ActiveFrameGuard(const ActiveFrameGuard&) = delete;
-		ActiveFrameGuard& operator=(const ActiveFrameGuard&) = delete;
-		ActiveFrameGuard(ActiveFrameGuard&& other) noexcept
-			: _counter(other._counter), _active(other._active) {
-			other._active = false;
-		}
-	private:
-		std::atomic<int>& _counter;
-		bool _active;
-	};
-
 public:
 	int get_pending_frames() { return _pendingFrames.load(); }
-	void increment_pending_frames() { _pendingFrames++; }
+	void increment_pending_frames(int frameId);
+	void decrement_pending_frames(int frameId, const char* reason);
 };

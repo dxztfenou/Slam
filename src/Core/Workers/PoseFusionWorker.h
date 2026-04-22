@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "AddFrameData.h"
 #include "LoadDataTeeth.h"
 #include "ScanData.h"
@@ -41,6 +41,11 @@ public:
 
     // Active Trigger for Global Optimization (Waitable) - Added for compatibility
     bool force_global_optimization(std::shared_ptr<std::promise<void>> prom);
+    bool finalize_pending_optimization_update();
+
+    // 暂停/恢复后台配准线程
+    void pause_regist_worker();
+    void resume_regist_worker();
 
 private:
     //前台场完成fusion后，当前帧会被加入到buffer中，然后后续可以一直从buffer中获取
@@ -77,6 +82,7 @@ private:
 	//用于存储fusion后的数据容器
 	std::vector<AddFrameData> _newAddFrameBuffer;
 	std::mutex _mtxForFrameBuffer;//locker for _newAddFrameBuffer
+	int _framesSinceLastOpt = 0; // 记录自上次优化以来累计处理的帧数，用于触发优化
 
 	std::recursive_mutex _mtxForUpdata;//  增量网格的读写锁
 
@@ -84,4 +90,8 @@ private:
 	volatile bool _needSwitch;
 	Semaphore _switchSemaphore;
 	std::mutex _mtxForGetMesh;//暂停时，如果需要switch需要等待获取完网格
+
+	// 增量式TSDF融合状态管理
+	int _lastFusedFrameIdx = -1;
+	std::vector<RigidMatrix> _stablePoses;
 };

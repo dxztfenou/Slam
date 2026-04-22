@@ -19,6 +19,7 @@ TrackParameter::TrackParameter()
     icpPoorDisRate = 0.0f;
     use_cuda = false;
     raycast_sample = false;
+    minTrackPointCount = 60000;
 }
 
 void TrackParameter::set_default_parameter()

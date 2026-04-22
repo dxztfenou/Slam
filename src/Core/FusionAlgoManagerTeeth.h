@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "FusionParIScan.h"
 #include "LoadDataTeeth.h"
 #include "ScanResultDataTeeth.h"
@@ -23,6 +23,12 @@ class FusionAlgoManagerTeeth
 {
 	friend class TeethSLAM;
 public:
+	enum class PauseResumeState {
+		Running,
+		PauseOptimizing,
+		Paused
+	};
+
 	FusionAlgoManagerTeeth();
 	~FusionAlgoManagerTeeth();
 
@@ -52,6 +58,11 @@ public:
 	const FusionParameter get_fusionParam() { return _fusionParam; }
 	bool get_scan_result(ScanResultDataTeeth* resultData);
 
+	// 查询当前是否处于正常扫描状态（Running）。
+	// PauseOptimizing / Paused 状态下返回 false，
+	// 用于回调路径判断是否应丢弃优化结果。
+	bool is_scan_running() const { return _pauseResumeState == PauseResumeState::Running; }
+
 	//callbak
 	void set_success_call_back(SCAN_SUCCESS_CALLBACK successCallBack) { _successCallBack = successCallBack; };
 	SCAN_SUCCESS_CALLBACK get_success_callback() { return _successCallBack; }
@@ -74,11 +85,14 @@ public:
 	//记录跟踪融合成功的单帧及其RT
 	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId);
 	void get_record_track_result(std::vector<RangeImage*>& rImgs);   //@@@@@@@@@@@
+	void get_record_track_result(std::vector<RangeImage*>& rImgs, std::vector<PointImage*>& pImgs);
 	void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
 
+	const TrackParameter& get_trackParam() { return _trackParam; }
 	const RealtimeRegistPar& get_realTimeRegParam() { return _realTimeRegPar; }
 	const DeleteIslandPar& get_deleteIsLandParam() { return _deleteIsLandPar; }
 
+	bool finalize_pending_optimization_update();
     bool  global_optimization();
 
 	// Global optimization configuration (TeethScanOptDirectImpl)
@@ -88,11 +102,16 @@ public:
 	
 	//读取SLAM 前台场或后台场数据 outData:输出的数据  isMesh:网格或点云  isFront:前台场或者后台场
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+	bool save_tsdf_volume(const std::string& path);
+	bool load_tsdf_volume(const std::string& path);
+	bool get_resume_pose(Eigen::Matrix4f& pose) const;
+	bool clear_tsdf_volume();
 
 private:
 	void pause_scan_i();
 	void restart_scan_i();
 	void stop_scan_i();
+	bool pause_and_commit_optimization_i();
 	void update_scanMesh_i(bool isDelIsland = false);
 	void update_scanCloud_i();
 
@@ -125,8 +144,9 @@ private:
 	std::vector<float> _pointsWeight; //_scanMesh对应的顶点权重，大小与_scanMesh 的大小一致
 	Cloud _scanCloud;
 
-	//// 参与融合的PointImage转RangeImage保存，用于更新优化池和后场融合.目前先用pointimage
+	//// 历史帧缓存：RangeImage 给优化器，PointImage 给 pause 后 clean re-fusion 直接复用
 	std::vector<RangeImage*> _rangeImgs;
+	std::vector<PointImage*> _pointImgs;
 	bool _isScanPlant; //是否扫描种植杆
 	//当前扫描对应的groupId
 	unsigned int _groupId;
@@ -137,4 +157,5 @@ private:
 	std::recursive_mutex _mtxForRangeImgs; // 保护历史帧集合，支持递归访问以防死锁
 	std::set<int> _recordedFrameIds;      // 记录已录入的帧 ID，用于去重
 	bool _useTeethScanOptDirectImpl = false; // Track current optimization mode
+	PauseResumeState _pauseResumeState = PauseResumeState::Running;
 };

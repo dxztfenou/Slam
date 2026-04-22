@@ -11,6 +11,7 @@ AddFrameWorker::AddFrameWorker(void* parentPrt)
 	_isStoped = true;
 	_isSuccess = false;
 	_isLastAddOK = true;
+	_isProcessing = false;
 }
 
 AddFrameWorker::~AddFrameWorker()
@@ -45,6 +46,7 @@ void AddFrameWorker::addFrame_operator()
 
 		// 1. 检查毒丸 (上游已结束)
 		if (!buildFusionData) {
+			_isProcessing = false;
 			if (_toStop) {
 				LogInfo("AddFrameWorker: Received poison pill and _toStop is true. Breaking.");
 				break; // 收到停止信号且上游已停 -> 真正退出
@@ -59,17 +61,21 @@ void AddFrameWorker::addFrame_operator()
 		if (_toStop) {
 			// [关键点] Stop模式：拿到数据直接丢弃，不处理！
 			// 这样既不阻塞上游，也不执行业务，符合 Stop() 的定义。
+			_isProcessing = false;
 			_isLastAddOK = true;
 			continue;
 		}
 
 		// 3. 正常模式：处理数据
+		_isProcessing = true;
 		LogDebug("AddFrameWorker: Processing frame...");
 		_parentPtr->get_fusionTrackWorker_handle()->add_frame_after_fusion(buildFusionData, _isSuccess);
 		LogDebug("AddFrameWorker: Frame processed.");
+		_isProcessing = false;
 		_isLastAddOK = true;
 	}
 
+	_isProcessing = false;
 	_isLastAddOK = true;
 	_isStoped = true;
 	LogInfo("AddFrameWorker: Exiting addFrame_operator");
@@ -106,4 +112,9 @@ bool AddFrameWorker::is_buffer_empty()
 	if (_buildFusionForAddFrameBuffer)
 		return _buildFusionForAddFrameBuffer->get_data_size() == 0;
 	return true;
+}
+
+bool AddFrameWorker::is_idle()
+{
+	return is_buffer_empty() && !_isProcessing.load();
 }

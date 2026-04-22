@@ -1,8 +1,10 @@
-﻿#include "TeethSlam.h"
+#include "TeethSlam.h"
 #include "ReLOC_utils.h"
 #include "ReLOC.h"
 #include "Log.h"
 #include <cmath>
+#include <filesystem>
+#include "json.hpp"
 #include "Registration/ContinuousReg/TeethScanOpt.h"  // Using as TeethScanOptDirectImpl
 #include "FusionAlgoManagerTeeth.h"  // For accessing historical frames
 
@@ -24,13 +26,54 @@ static std::string eigen_to_string(const Eigen::MatrixBase<Derived>& mat)
 	return oss.str();
 }
 
+static std::string point_image_summary(const char* label, const PointImage& frame, const RigidMatrix* globalRt = nullptr)
+{
+	Eigen::Vector3f localMin(FLT_MAX, FLT_MAX, FLT_MAX);
+	Eigen::Vector3f localMax(-FLT_MAX, -FLT_MAX, -FLT_MAX);
+	Eigen::Vector3f localCentroid = Eigen::Vector3f::Zero();
+	int valid = 0;
+	for (int i = 0; i < frame.get_vn(); ++i)
+	{
+		const auto& p = frame.get_vCoord(i);
+		if (fabs(p[2]) < 1e-6f || std::isnan(p[2])) {
+			continue;
+		}
+		localMin = localMin.cwiseMin(p);
+		localMax = localMax.cwiseMax(p);
+		localCentroid += p;
+		++valid;
+	}
+	if (valid > 0) {
+		localCentroid /= static_cast<float>(valid);
+	} else {
+		localMin.setZero();
+		localMax.setZero();
+	}
+	const auto& rt = frame.get_rt();
+	Eigen::Vector3d globalCentroid = Eigen::Vector3d::Zero();
+	if (valid > 0) {
+		const auto& useRt = globalRt ? *globalRt : rt;
+		Eigen::Vector3d localCentroidD = localCentroid.cast<double>();
+		globalCentroid = useRt * localCentroidD;
+	}
+	return fmt::format(
+		"{} valid={} localCentroid=({:.3f},{:.3f},{:.3f}) localMin=({:.3f},{:.3f},{:.3f}) localMax=({:.3f},{:.3f},{:.3f}) frameRtT=({:.3f},{:.3f},{:.3f}) globalCentroid=({:.3f},{:.3f},{:.3f})",
+		label, valid,
+		localCentroid[0], localCentroid[1], localCentroid[2],
+		localMin[0], localMin[1], localMin[2],
+		localMax[0], localMax[1], localMax[2],
+		rt.get_translation()[0], rt.get_translation()[1], rt.get_translation()[2],
+		globalCentroid[0], globalCentroid[1], globalCentroid[2]);
+}
+
 TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& trackPar, const FusionParameter& fusionPar)
 {
 	ini(fusionPar.treeDepth, fusionPar.pointDis, commPar.get_camPar_sample(), fusionPar.fusionDataSize,
 		trackPar.icpIterNum, trackPar.icpInterNumFixed, trackPar.icpDis, trackPar.icpDisFeature, trackPar.icpDisAvgThread, trackPar.icpDisAvgThreadMax,
 		trackPar.icpRataRay, trackPar.icpRataRayMax, fusionPar.fusionLimitNum, fusionPar.currPointOffsetShow, fusionPar.viewBox, commPar.sampleRata,
 		commPar.rawPointDis, commPar.outputPath, 0.1, trackPar.icpParticleSize, 1500, 3.5, fusionPar.codeNumSet, trackPar.disUniform,
-		trackPar.icpDisAvgFeatureThread, trackPar.icpRataRayFeature, fusionPar.fusionLimitNumFeature, fusionPar.frequencyOfDeleteIsland);
+		trackPar.icpDisAvgFeatureThread, trackPar.icpRataRayFeature, fusionPar.fusionLimitNumFeature, fusionPar.frequencyOfDeleteIsland,
+		trackPar.minTrackPointCount);
 	set_texParams(commPar.get_texcamPar(), commPar.cam2texRT, commPar.colorImageSize, commPar.texSampleRata, fusionPar.colorFusionPar.moulageColor);
 }
 
@@ -64,7 +107,8 @@ TeethSLAM::~TeethSLAM()
 	}
 }
 
-void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInParam& cameraInParam, const Eigen::Vector2i& fusionImageSize, const int iterNum, const int iterNumFixed, const Eigen::Vector2f& icpDis, const Eigen::Vector2f& icpDisFeature, const float disAvgThread, const float disAvgThreadMax, const Eigen::Vector2f& IcpRataRay, const float rataRayMax, const int limitNum, const float currPointOffsetShow, const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread, const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform, const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland)
+void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInParam& cameraInParam, const Eigen::Vector2i& fusionImageSize, const int iterNum, const int iterNumFixed, const Eigen::Vector2f& icpDis, const Eigen::Vector2f& icpDisFeature, const float disAvgThread, const float disAvgThreadMax, const Eigen::Vector2f& IcpRataRay, const float rataRayMax, const int limitNum, const float currPointOffsetShow, const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread, const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform, const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland,
+	int minTrackPointCount)
 {
 	_isIniSuccess = false;
 	if (treeDepth <= 0 || pointDis <= 0)
@@ -105,7 +149,7 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	_corrDisThr = 3;///<刪除雜點時判斷是否對應點
 
 	_deleteDisIcpThread = 0.2/*0.3*/;///<判断为杂点，在后续icp中隐藏
-	_deleteDisThread = disUniform;///<判斷為雜點的閾值,并且删除的阈值
+	_deleteDisThread = disUniform;///<判斷為雜點的阈值,并且删除的阈值
 
 	_frequencyOfDeleteIsland = frequencyOfDeleteIsland;
 
@@ -124,6 +168,7 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	_volumeBehind = &_volumeSecond; _volumeBehind->reset_clean();
 
 	_icpLimitNum = limitNum;
+	_minTrackPointCount = minTrackPointCount;
 	_mapPre.ini(fusionImageSize(0), fusionImageSize(1), cameraInParam, sample); 	_mapPre.enable_vNormal();
 
 	// 增量式面片显示调用
@@ -289,7 +334,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	// see origin
 
 	_lockForScanState.lock();
-	if (0 && _isPause)
+	if (_isPause)
 	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		//"Illegal data input because _isPause == true!!!"
@@ -316,7 +361,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (!currentFrame)
 	{
 		//"The inputData current PointImage used to fusion is NULL!!!
-		//_failCallBack(inputData);
+		if (_failCallBack) _failCallBack(inputData);
 		//LogInfo("The inputData current PointImage used to fusion is NULL!!!");
 		return RetVal_ILLEGAL_INPUT;
 	}
@@ -325,7 +370,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (!oneFrame.is_enable_vNormal() || !oneFrame.is_enable_vWeight())
 	{
 		//"The PointImage used to fusion mush contain normal and weight attribute ."
-		//_failCallBack(inputData);
+		if (_failCallBack) _failCallBack(inputData);
 		//LogInfo("The PointImage used to fusion mush contain normal and weight attribute");
 		return RetVal_ILLEGAL_INPUT;
 	}
@@ -333,7 +378,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (frameValidNum < _icpLimitNum)
 	{
 		//"Input PointImage validNum < limitNum :" << frameValidNum << "<" << _icpLimitNum;
-		//_failCallBack(inputData);
+		if (_failCallBack) _failCallBack(inputData);
 		//LogInfo("Input PointImage validNum < limitNum");
 
 		inputData = nullptr;
@@ -343,7 +388,7 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	if (!_trackThread && !evaluate_initial_frame_quality(oneFrame))
 	{
 		LogInfo("Initial frame quality too low!");
-		//inputData = nullptr;
+		if (_failCallBack) _failCallBack(inputData);
 		return RetVal_ILLEGAL_INPUT;
 	}
 	//dTrackFailedFrame.push_back(oneFrame);
@@ -374,14 +419,91 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 	}
 
 	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(inputData->get_fusion_data());
-	if (!_volumeFront->_pFusion->get_vaild_leaf_num())
+	if (!_volumeFront->_pFusion->get_vaild_leaf_num() || _resumeFromLoad)
 	{
-		///<第一帧isNeed置为true
-		fusionData->set_isNeed(true);
+		const bool resumeFirstFrame = _resumeFromLoad;
+		///<第一帧默认参与融合；resume 首帧只建立参考，不直接写 TSDF
+		fusionData->set_isNeed(!resumeFirstFrame);
+
+		if (resumeFirstFrame) {
+			_isResumeMode = resumeFirstFrame;
+			_resumeFromLoad = false;
+			// v13: 状态死亡清零，防止旧状态导致“肿瘤回归”
+			_isLastFrameFuncTrackSucc = false; 
+			_icpFailTime = 0;
+			_stableFrameCount = 0;
+			LogInfo("TeethSLAM: [v13] Deep cleanup of tracking states for Resume mode.");
+		}
 
 		PointImage currFrame = oneFrame;
+		PointImage resumeReferFrame;
+		bool resumeReferReady = false;
 
-		RigidMatrix oriMat; oriMat.set_identity();
+		RigidMatrix oriMat;
+		if (resumeFirstFrame && _hasResumePose) {
+			oriMat = _resumePose;
+			LogInfo("TeethSLAM: Resume first-frame uses persisted pose anchor.");
+		}
+		else {
+			oriMat.set_identity();
+			if (resumeFirstFrame) {
+				LogWarn("TeethSLAM: Resume first-frame fallback to identity (no persisted pose).");
+			}
+		}
+		_hasResumePose = false;
+
+		if (resumeFirstFrame) {
+			// V15: 续扫模式使用 ifGuide=false 做无引导 raycast
+			// 原因：V14 证明"跳过 raycast → 强制 ReLOC"无法解决 63mm 偏移问题
+			// 新策略：使用 ifGuide=false 做 raycast，产生有效 referFrame，
+			// 让 ICP 有机会收敛（避免 guide/viewPoint 空间不一致）
+			
+			const int leafNum = _volumeFront->_pFusion->get_vaild_leaf_num();
+			const int fullLeafNum = get_fulljaw_leaf_num();
+			const auto& t = oriMat.get_translation();
+			
+			// 选择 guide（虽然 ifGuide=false 时不重要，但仍需提供）
+			const PointImage* resumeGuideFrame = nullptr;
+			std::string resumeGuideLabel;
+			if (_theLastFrame.count_vaildNum() > 0) {
+				resumeGuideFrame = &_theLastFrame;
+				resumeGuideLabel = "lastFrame";
+			} else if (_projectGuid.count_vaildNum() > 0) {
+				resumeGuideFrame = &_projectGuid;
+				resumeGuideLabel = "projectGuid";
+			} else {
+				resumeGuideFrame = &currFrame;
+				resumeGuideLabel = "currFrame";
+			}
+			
+			LogInfo("TeethSLAM: [V15] Resume first-frame: raycast with ifGuide=false. "
+				"leafNum={}, fullLeafNum={}, currValid={}, lastValid={}, projectGuidValid={}, guide={}, oriT=({:.3f},{:.3f},{:.3f})",
+				leafNum, fullLeafNum, currFrame.count_vaildNum(), _theLastFrame.count_vaildNum(),
+				_projectGuid.count_vaildNum(), resumeGuideLabel, t[0], t[1], t[2]);
+			
+			// 使用 ifGuide=false 做无引导 raycast
+			resumeReferFrame = currFrame;  // 复制结构
+			resumeReferFrame.setZero();
+			
+			RetVal rcResult = _fusionAttach->raycast_teeth(
+				_volumeFront->_pFusion->get_fusion_tree(),
+				*resumeGuideFrame,
+				oriMat,              // viewPoint = _resumePose
+				resumeReferFrame,
+				false,               // ifGuide = FALSE ← V15 关键修改
+				_viewBox, _normalRange, _disThread, _rayCastDis);
+			
+			if (rcResult == RetVal_OK) {
+				const int referValid = resumeReferFrame.count_vaildNum();
+				LogInfo("TeethSLAM: [V15] Resume raycast succeeded. referValid={}, guide={}", referValid, resumeGuideLabel);
+				resumeReferReady = true;
+			} else {
+				LogWarn("TeethSLAM: [V15] Resume raycast failed (ret={}). Fallback to empty referFrame.", (int)rcResult);
+				resumeReferFrame.setZero();
+				resumeReferReady = true;
+			}
+		}
+
 		_volumeFront->_rtRecord.reserve(3000);
 		_volumeFront->_rtRecord.push_back(oriMat);
 
@@ -398,21 +520,28 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 			}
 		}
 
-		//第一帧数据的融合，同時還會計算第一幀點的重心，局部坐標係到全局坐標系的變換
-		_lockForShow.lock();
-		_lockForRayCast.lock();
-		_lockForGetResult.lock();
+		if (!resumeFirstFrame)
+		{
+			//第一帧数据的融合，同時還會計算第一幀點的重心，局部坐標係到全局坐標系的變換
+			_lockForShow.lock();
+			_lockForRayCast.lock();
+			_lockForGetResult.lock();
 
-		_volumeFront->_pFusion->fusion_one_frame_speckle_parallel_teeth(currFrame, oriMat, dataForShow->_changeIdTbb, 1, returnDataBuild->get_tex_image());
+			_volumeFront->_pFusion->fusion_one_frame_speckle_parallel_teeth(currFrame, oriMat, dataForShow->_changeIdTbb, 1, returnDataBuild->get_tex_image());
 
-		_lockForGetResult.unlock();
-		_lockForRayCast.unlock();
-		_lockForShow.unlock();
+			_lockForGetResult.unlock();
+			_lockForRayCast.unlock();
+			_lockForShow.unlock();
 
-		///<先触发显示线程
-		dataForShow->ini(inputData, oriMat);
+			///<先触发显示线程
+			dataForShow->ini(inputData, oriMat);
 
-		_bufferForShow->put(dataForShow);
+			_bufferForShow->put(dataForShow);
+		}
+		else
+		{
+			LogInfo("TeethSLAM: Resume first frame skips direct TSDF fusion; waiting for tracked next frame.");
+		}
 
 		//单帧重建中如果把可能解码错误的点设置为1，光线投射后这里将其复原
 		if (oneFrame.is_enable_vFlag()) {
@@ -426,15 +555,41 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 
 		_nowRawData.rawFrame = currFrame;
 		//see origin
-		_nowRawData.rawPos.set_identity();
+		_nowRawData.rawPos = oriMat;
+		if (resumeFirstFrame) {
+			const auto& rawT = _nowRawData.rawPos.get_translation();
+			LogInfo("TeethSLAM: Resume display/raw pose anchorT=({:.3f},{:.3f},{:.3f})", rawT[0], rawT[1], rawT[2]);
+		}
 		_rawDataQueue.insert_data(_nowRawData);
-		//第一帧数据塞给两个跟踪线程
-		_mapPre = currFrame; _mapPre.disable_vColor(); _mapPre.set_rt(oriMat);
-		_dataForTrack.ini(_mapPre, oriMat, 0);
 
-		_framePre = currFrame;
-		_rtToGlobalOfFramePre = oriMat;
-		_projectGuid = currFrame;// ZhouDev1204:  初始化 _projectGuid，确保下一帧 RayCast 有引导点
+		if (resumeFirstFrame) {
+			_dataForTrack._referFrame = resumeReferFrame;
+			_mapPre = _dataForTrack._referFrame; _mapPre.set_rt(oriMat);
+			_dataForTrack._globalPos = oriMat;
+			_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
+			_framePre = currFrame;
+			_theLastFrame = currFrame;
+			_rtToGlobalOfFramePre = oriMat;
+			_projectGuid = currFrame;
+			_resumePoseDebugRemaining = 0;
+			_resumePoseGuardRemaining = 0;
+			const auto& anchorT = oriMat.get_translation();
+			LogInfo("TeethSLAM: Resume debug frame0 anchorT=({:.3f},{:.3f},{:.3f}) globalPosT=({:.3f},{:.3f},{:.3f}) prevT=({:.3f},{:.3f},{:.3f}) referValid={}",
+				anchorT[0], anchorT[1], anchorT[2],
+				_dataForTrack._globalPos.get_translation()[0], _dataForTrack._globalPos.get_translation()[1], _dataForTrack._globalPos.get_translation()[2],
+				_rtToGlobalOfFramePre.get_translation()[0], _rtToGlobalOfFramePre.get_translation()[1], _rtToGlobalOfFramePre.get_translation()[2],
+				_dataForTrack._referFrame.count_vaildNum());
+			LogInfo("TeethSLAM: Resume guard enabled for {} tracked frames.", _resumePoseGuardRemaining);
+		} else {
+			// 正常首帧模式（无历史 TSDF）
+			_mapPre = currFrame; _mapPre.disable_vColor(); _mapPre.set_rt(oriMat);
+			_dataForTrack.ini(_mapPre, oriMat, 0);
+			_framePre = currFrame;
+			_theLastFrame = currFrame;
+			_rtToGlobalOfFramePre = oriMat;
+			_projectGuid = currFrame;
+			_resumePoseGuardRemaining = 0;
+		}
 		_isUpdateWholeCloud = true;///<更新了整体点云，如果进行特征拼接需要更新整体点云
 
 		// Completed First Frame processing inline.
@@ -698,7 +853,8 @@ const mastercontrol::AdtMesh& TeethSLAM::get_show_data_Mesh_with_middleNode(std:
 	const int numThread, std::vector<int>& changeFaceId, std::vector<int>& changeVid, int& timeCost, std::vector<int>*& AIFlag, bool isUsevolumeFront)
 {
 	volumePointer volumePtr = isUsevolumeFront ? _volumeFront : _volumeBehind;
-	return mastercontrol::AdtMesh();
+	static mastercontrol::AdtMesh dummy;
+	return dummy;
 }
 
 RetVal TeethSLAM::switch_volume_only_fusion_frames(std::vector<PointImage*>& pointImageSet, const std::vector<RigidMatrix>& rt,
@@ -757,7 +913,7 @@ RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>&
 
 	///<这里不对场进行清空操作，是因为这个函数可能会被多次调用，为了在后续暂停的时候只有尽量少的帧数据需要重新融合
 	int rtSize = rt.size();
-	// [修复] 后端清理 (Processing-side Residual Fix)
+	// 执行后端资源清理与状态重置
 	// 确保每次融合前清空旧的位姿记录，防止由于历史残余导致的帧计数累加和点云“增肥”
 	_volumeBehind->_rtRecord.clear(); 
 	_volumeBehind->_rtRecord.reserve(rtSize);
@@ -792,10 +948,12 @@ RetVal TeethSLAM::ini_volume_and_fusion_all_frame(std::vector<PointImage*>& poin
 	//设置后场的核数
 	_volumeBehind->reset_code_Num(codeNum);
 	
-	// Explicitly reset the behind volume before re-fusing all frames
-	// This ensures we start with a clean TSDF field
-	LogInfo("ini_volume_and_fusion_all_frame: Resetting behind volume before fusion...");
-	_volumeBehind->reset();
+	// Use topology-preserving cleanup to avoid rebuilding the whole octree.
+	// This keeps the clean rebuild semantics for TSDF values while reusing
+	// the existing top/middle/leaf structure accumulated during scanning.
+	LogInfo("ini_volume_and_fusion_all_frame: Reset-cleaning behind volume before fusion (preserve octree topology)...");
+	_volumeBehind->reset_clean();
+	_volumeBehind->_pFusion->reset_pointsCone();
 	
 	// 强制同步坐标原点。坐标系原点一致是保证场切换后追踪不丢失的前提。
 	// 继承前台场的 treeShift，防止后台场重建时因 get_shift 产生坐标阶跃。
@@ -1500,12 +1658,16 @@ void TeethSLAM::fusion(ptrScanData currFrame, const RigidMatrix& rtToglobalPos,
 
 	if (!currFusionData->get_isNeed())
 	{
-		//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("get_space_contribution");
-		int spaceContriNum = 0;
-		spaceContriNum = _volumeFront->_pFusion->get_space_contribution(*retRebuildData->get_PointImage_ptr(), rtToglobalPos);
-		if (currFusionData->get_spaceConNum() < spaceContriNum)
+		// v6: 在续扫模式下，绝对尊重 Tracker 的拦截指令，禁止通过“空间贡献度”复活坏帧
+		if (!_isResumeMode)
 		{
-			currFusionData->set_isNeed(true);
+			// SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("get_space_contribution");
+			int spaceContriNum = 0;
+			spaceContriNum = _volumeFront->_pFusion->get_space_contribution(*retRebuildData->get_PointImage_ptr(), rtToglobalPos);
+			if (currFusionData->get_spaceConNum() < spaceContriNum)
+			{
+				currFusionData->set_isNeed(true);
+			}
 		}
 	}
 
@@ -1616,8 +1778,20 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 
 	if (RetVal_OK != icpFailResult)
 	{
+	const float ret7ResidualGate = std::min(std::max(_pIcpFine->get_disAvgThread() + 0.02f, 0.06f), 0.20f);
+		const bool canBypassRet7InResume = false; // Never bypass ret=7 in resume; let ReLOC handle it properly
+
+		LogWarn("TeethSLAM: fine_regist rejected by RetVal. frameId={}, ret={}, residual={:.6f}, isStable={}, referValid={}, currValid={}",
+			frameId, (int)icpFailResult, residual, isStable, referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum());
+		if (canBypassRet7InResume)
+		{
+			LogWarn("TeethSLAM: fine_regist bypasses RetVal_MULTIPLY_REGIONS in first resume tracking window. frameId={}, residual={:.6f}, residualGate={:.6f}",
+				frameId, residual, ret7ResidualGate);
+		}
+		else
+		{
 		//保存失败帧对应的refer_frame用于调试，平常注释
-/*		string path = "D:/D-document/co-work/data/11-jm-realtime-1/refer_frame/" + to_string(frameId) + ".txt";
+	/*		string path = "D:/D-document/co-work/data/11-jm-realtime-1/refer_frame/" + to_string(frameId) + ".txt";
 		_dataForTrack._referFrame.savePointImageToPly(path);*/
 
 		//和参考帧拼接失败后，尝试和前一帧进行拼接
@@ -1678,17 +1852,21 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 			//LOG(info) << "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@fine icp false@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@";
 			return false;
 		}
+		}
 	}
 
 	if (!isStable)
 	{
+		LogWarn("TeethSLAM: fine_regist rejected by isStable=false. frameId={}, residual={:.6f}, referValid={}, currValid={}, rtTwoFrameT=({:.3f},{:.3f},{:.3f})",
+			frameId, residual, referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(),
+			_rtTwoFrame.get_translation()[0], _rtTwoFrame.get_translation()[1], _rtTwoFrame.get_translation()[2]);
 		//LOG(info) << "icp false because _pIcpFine->get_isStable_icp() == false";
 		if (_printfFrameWithTrackFaild)
 		{
 			debug_Printf_Frame(currentFrameCloud, referFrame, rtToGlobal, _rtTwoFrame, 0, _groudIcpResult, residual);
 		}
 
-		//LOG(info) << "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@fine icp false@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@";
+		//LOG(info) << "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@fine icp false@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@";
 		return false;
 	}
 
@@ -1702,6 +1880,8 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 	float rotaAngle = acosf((tr - 1) / 2) * 180 / M_PI;
 	if (rotaAngle > 20)
 	{
+		LogWarn("TeethSLAM: fine_regist rejected by rotation angle. frameId={}, rotaAngle={:.3f}, residual={:.6f}, referValid={}, currValid={}",
+			frameId, rotaAngle, residual, referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum());
 		//LOG(info) <<";
 		///<debug printf
 		if (_printfFrameWithTrackFaild)
@@ -1891,11 +2071,16 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 
 	if (!feature_align_and_check(currentFrameData, cloudPtr, featureAlignResult))
 	{
-		//LogInfo("feature_align_thread failed");
+		LogWarn("TeethSLAM: ReLOC failed at feature_align_and_check. frameId={}, referValid={}, framePreValid={}, lastFrameValid={}, projectGuidValid={}, picId={}, globalT=({:.3f},{:.3f},{:.3f})",
+			dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data())->get_frameId(),
+			dataForTrack._referFrame.count_vaildNum(), _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(), dataForTrack._picId,
+			dataForTrack._globalPos.get_translation()[0], dataForTrack._globalPos.get_translation()[1], dataForTrack._globalPos.get_translation()[2]);
 		return false;
 	}
 
-	const PointImage& currentFrameCloud = *dynamic_cast<ReturnDataRebuildTeeth*>(currentFrameData->get_rebuild_return_data())->get_PointImage_ptr();
+	const PointImage& currentFrameCloudRaw = *dynamic_cast<ReturnDataRebuildTeeth*>(currentFrameData->get_rebuild_return_data())->get_PointImage_ptr();
+	PointImage currentFrameCloud = currentFrameCloudRaw;
+	deletePointsOfOutDepth(currentFrameCloud);
 	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data());
 	PointImage temp_refer = dataForTrack._referFrame;
 
@@ -1906,8 +2091,13 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	dataForTrack._referFrame.setZero();
 	_lockForRayCast.lock();
 
-	if (raycast(currentFrameCloud, featureAlignResult, dataForTrack._referFrame, /*true*/false) != RetVal_OK)
+	RetVal relocRaycastResult = raycast(currentFrameCloud, featureAlignResult, dataForTrack._referFrame, /*true*/false);
+	if (relocRaycastResult != RetVal_OK)
 	{
+		LogWarn("TeethSLAM: ReLOC failed at raycast. frameId={}, raycastRet={}, featureAlignT=({:.3f},{:.3f},{:.3f}), currValid={}, oldReferValid={}, picId={}",
+			fusionData->get_frameId(), (int)relocRaycastResult,
+			featureAlignResult.get_translation()[0], featureAlignResult.get_translation()[1], featureAlignResult.get_translation()[2],
+			currentFrameCloud.count_vaildNum(), temp_refer.count_vaildNum(), dataForTrack._picId);
 		printf("is_feature_aline_right false becasue raycast(currentframe, rtBeFrame, mapShield, true) != RetVal_OK\n");
 		_lockForRayCast.unlock();
 		return false;
@@ -1915,6 +2105,10 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 
 	if (dataForTrack._referFrame.count_vaildNum() < _icpLimitNum)
 	{
+		LogWarn("TeethSLAM: ReLOC failed because refer frame too small. frameId={}, referValid={}, icpLimitNum={}, featureAlignT=({:.3f},{:.3f},{:.3f}), currValid={}, tempReferValid={}",
+			fusionData->get_frameId(), dataForTrack._referFrame.count_vaildNum(), _icpLimitNum,
+			featureAlignResult.get_translation()[0], featureAlignResult.get_translation()[1], featureAlignResult.get_translation()[2],
+			currentFrameCloud.count_vaildNum(), temp_refer.count_vaildNum());
 		dataForTrack._referFrame = temp_refer;
 		printf("refer frame too small, ReLOC has incorrect result!!!\n");
 		_lockForRayCast.unlock();
@@ -1943,25 +2137,64 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	float residual;
 	bool isTrackWithPreFrame(false);
 	bool icpFineResult(false);
-	const PointImage& thisFrame = *(dynamic_cast<ReturnDataRebuildTeeth*>(currentFrameData->get_rebuild_return_data())->get_PointImage_ptr());
+	const PointImage& thisFrame = currentFrameCloud;
 	icpFineResult = fine_regist(dataForTrack._referFrame, thisFrame, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
 	//---------------------------------------------------------------//
+	//---------------------------------------------------------------//
+	//---------------------------------------------------------------//
+	// v11: Diagnostic Mode - Unlock Anchor (150mm), Hard Lock Residue (20um)
+	// 目的是看在 Test 5 下，ReLOC 究竟把位姿定位到了哪里。
+	if (icpFineResult)
+	{
+		float residualLimit = 0.020f; // v11 Diagnostic: Back to strict 20um to prevent tumors
+		if (residual > residualLimit)
+		{
+			LogWarn("TeethSLAM: ReLOC refinement rejected by v11 Residual Gate. residual={:.6f}, limit={:.3f}", residual, residualLimit);
+			icpFineResult = false;
+		}
+
+		// v11: Diagnostic Anchor - Allow huge jump to see where it lands
+		if (icpFineResult && _isResumeMode)
+		{
+			RigidMatrix refinedGlobal = featureAlignResult * _rtTwoFrame;
+			float distToAnchor = (refinedGlobal.get_translation() - _resumePose.get_translation()).norm();
+			// diagnostic: 150mm limit
+			float anchorLimit = 150.0f; 
+			if (distToAnchor > anchorLimit)
+			{
+				LogWarn("TeethSLAM: ReLOC Anchor Guard REJECTED pose. frameId={}, distToAnchor={:.3f}, limit={:.3f}", 
+					fusionData->get_frameId(), distToAnchor, anchorLimit);
+				icpFineResult = false;
+			}
+		}
+	}
 
 	if (icpFineResult)
 	{
-		dataForTrack._globalPos = featureAlignResult;
+		// v7 correct: Use the refined pose (ReLOC + ICP)
+		RigidMatrix refinedGlobalPos = featureAlignResult * _rtTwoFrame;
+		dataForTrack._globalPos = refinedGlobalPos;
+		_volumeFront->_rtRecord.push_back(refinedGlobalPos);
+		regularizationRT(_volumeFront->_rtRecord.back());
 		dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
+		_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
 		
 		// ReLOC成功时，也需要将RT赋值给returnDataFusion
 		ReturnDataFusionTeeth* retFusionData = dynamic_cast<ReturnDataFusionTeeth*>(currentFrameData->get_fusion_return_data());
 		if (retFusionData) {
-			retFusionData->_currentFramRT = featureAlignResult;
+			retFusionData->_currentFramRT = _volumeFront->_rtRecord.back();
 		}
 		
+		_projectGuid = currentFrameCloud;
 		printf("ICP check pass, update the refer frame!!!\n");
 	}
 	else
 	{
+		LogWarn("TeethSLAM: ReLOC failed at fine_regist. frameId={}, residual={:.6f}, referValid={}, currValid={}, featureAlignT=({:.3f},{:.3f},{:.3f}), globalBeforeT=({:.3f},{:.3f},{:.3f})",
+			fusionData->get_frameId(), residual,
+			dataForTrack._referFrame.count_vaildNum(), thisFrame.count_vaildNum(),
+			featureAlignResult.get_translation()[0], featureAlignResult.get_translation()[1], featureAlignResult.get_translation()[2],
+			dataForTrack._globalPos.get_translation()[0], dataForTrack._globalPos.get_translation()[1], dataForTrack._globalPos.get_translation()[2]);
 		dataForTrack._referFrame = temp_refer;
 		printf("ICP check wrong, ReLOC has incorrect result!!!\n");
 		return false;
@@ -1989,7 +2222,41 @@ bool TeethSLAM::feature_align_and_check(const ptrScanData thisFrameData, const C
 	bool isReLOC = feature_align(thisFrameData, cloud, featureAlignSet);
 	if (isReLOC)
 	{
-		featureAlignResult = featureAlignSet[0];
+		const auto& globalT = _dataForTrack._globalPos.get_translation();
+		LogInfo("TeethSLAM: feature_align_and_check candidate count={}, globalBeforeT=({:.3f},{:.3f},{:.3f})",
+			(int)featureAlignSet.size(), globalT[0], globalT[1], globalT[2]);
+		int bestCandidateIndex = 0;
+		float bestDelta = FLT_MAX;
+		for (size_t i = 0; i < featureAlignSet.size() && i < 5; ++i)
+		{
+			const auto& candT = featureAlignSet[i].get_translation();
+			const float delta = (candT - globalT).norm();
+			LogInfo("TeethSLAM: feature_align candidate[{}] T=({:.3f},{:.3f},{:.3f}) deltaToGlobal={:.3f}",
+				(int)i, candT[0], candT[1], candT[2], delta);
+			if (delta < bestDelta)
+			{
+				bestDelta = delta;
+				bestCandidateIndex = (int)i;
+			}
+		}
+		for (size_t i = 5; i < featureAlignSet.size(); ++i)
+		{
+			const auto& candT = featureAlignSet[i].get_translation();
+			const float delta = (candT - globalT).norm();
+			if (delta < bestDelta)
+			{
+				bestDelta = delta;
+				bestCandidateIndex = (int)i;
+			}
+		}
+		featureAlignResult = featureAlignSet[bestCandidateIndex];
+		const auto& faT = featureAlignResult.get_translation();
+		const float delta = (faT - globalT).norm();
+		LogInfo("TeethSLAM: feature_align_and_check success. frameId={}, selectedCandidate={}, featureAlignT=({:.3f},{:.3f},{:.3f}), globalBeforeT=({:.3f},{:.3f},{:.3f}), delta={:.3f}",
+			dynamic_cast<FusionDataTeeth*>(thisFrameData->get_fusion_data())->get_frameId(),
+			bestCandidateIndex,
+			faT[0], faT[1], faT[2],
+			globalT[0], globalT[1], globalT[2], delta);
 	}
 
 	//"is_feature_aline_right_thread failed !!!!";
@@ -2123,9 +2390,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 {
 	//"track_and_fusion_thread_function"
 	ptrScanData currFrame(NULL);
-	int icpFailTime(0);
-	//用于统计跟踪连续失败的次数，如果连续跟踪失败次数大于某阈值则启动特征拼接
-	bool isLastFrameFuncTrackSucc(false);//标记上一帧是否为特征拼接成功
+	// v13: Using class members for icpFailTime and isLastFrameFuncTrackSucc
 
 #if Fusion_Track_Parallel
 	_bufferForFusion = new MtBuffer<MiddleDataForShowFA>();
@@ -2143,25 +2408,32 @@ void TeethSLAM::track_and_fusion_thread_function()
 		try {
 			//根据SLAM 控制加速消费，只留最新一帧
 			// ZhouDev1211: Re-enabled queue clearing logic.
+			// 修复 714 帧崩溃：重构队列清理逻辑
 			if (get_framequeue_clearflg())
 			{
 				int dummyFrameNum = 0;
-				while (_bufferCurrentFrame.Size() > 1)
+				// 持续消耗直到队列剩下一帧（最新帧）
+				while (_bufferCurrentFrame.Size() > 0)
 				{
-					ptrScanData dummy(NULL);
-					_bufferCurrentFrame.PopFrontEv(dummy); // 丢弃前面的帧
-					// Ensure dropped frames are counted as failed to prevent FusionTrackWorker deadlock
-					if (dummy) {
-						_failCallBack(dummy);
+					ptrScanData nextFrame(NULL);
+					// 修复：确保 nextFrame 确实有效才进行替换，否则可能导致后续解引用崩溃
+					if (_bufferCurrentFrame.PopFrontEv(nextFrame) && nextFrame)
+					{
+						// 将当前（旧）帧标记为失败，以保持计数平衡
+						if (currFrame) _failCallBack(currFrame);
+						currFrame = nextFrame; // 更新为较新的帧
+						dummyFrameNum++;
 					}
-
-					dummy = nullptr;
-					dummyFrameNum++;
+					else { break; }
 				}
-				LogWarn("******SLAM clear old {} frame******", dummyFrameNum);
-				// 取出最后一帧作为有效数据
-				_bufferCurrentFrame.PopFrontEv(currFrame);
+				if (dummyFrameNum > 0) {
+					LogWarn("******SLAM clear old {} frame(s), using latest frameId={}******", dummyFrameNum, 
+						dynamic_cast<FusionDataTeeth*>(currFrame->get_fusion_data())->get_frameId());
+				}
 				set_framequeue_clearflg(false);
+
+				// Issue 2 Fix: 清理后开启 5 帧保护期
+				_postClearRecoveryRemaining = 5;
 			}
 
 			//"Single track fusion"
@@ -2219,10 +2491,10 @@ void TeethSLAM::track_and_fusion_thread_function()
 			}
 
 			//如果上一帧是特征拼接成功，则当前帧isNeed置为true
-			if (isLastFrameFuncTrackSucc)
+			if (_isLastFrameFuncTrackSucc)
 			{
 				fusionData->set_isNeed(true);
-				isLastFrameFuncTrackSucc = false;
+				_isLastFrameFuncTrackSucc = false;
 			}
 			else
 			{
@@ -2233,6 +2505,20 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 				_dataForTrack._globalPos = globalPos;
 				_dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
+				if (_resumePoseDebugRemaining > 0)
+				{
+					const auto& globalT = _dataForTrack._globalPos.get_translation();
+					const auto& prevT = _rtToGlobalOfFramePre.get_translation();
+					const float delta = (globalT - prevT).norm();
+					LogInfo("TeethSLAM: Resume debug pre-track frameId={} referPicId={} globalT=({:.3f},{:.3f},{:.3f}) prevT=({:.3f},{:.3f},{:.3f}) delta={:.3f}",
+						fusionData->get_frameId(), _dataForTrack._picId,
+						globalT[0], globalT[1], globalT[2],
+						prevT[0], prevT[1], prevT[2], delta);
+					if (delta > 15.0f)
+					{
+						LogWarn("TeethSLAM: Resume debug pre-track pose drift exceeds threshold before ICP (delta={:.3f}).", delta);
+					}
+				}
 			}
 
 			const PointImage& referFrame = _dataForTrack._referFrame;
@@ -2261,19 +2547,23 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 					isAlignProcess = false;
 					auto frameCloudCoords = pCurrentFrameCloud->count_vaildNum();
-					// 					if (frameCloudCoords <= 60000)
-					//					if (frameCloudCoords <= 10000)
-					if (frameCloudCoords <= 60000)
+					const int featureAlignThreshold = 10000;
+					
+					if (frameCloudCoords <= featureAlignThreshold)
 					{
-						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
+						LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", featureAlignThreshold, frameCloudCoords);
 					}
+					const bool forceResumeReLoc = _isFirstFrameForFusionTrack;
 					// ZhouDev1211: Restore Best Config (379 frames).
-					// Trigger ReLOC only after sustained failure (icpFailTime > ReLOC_threshold) and only on high-quality frames (>60000).
+					// Trigger ReLOC only after sustained failure (icpFailTime > ReLOC_threshold) and only on high-quality frames (>10000).
 					// This prevents wasting time on weak frames and allows Queue Clearing to skip bad patches efficiently.
 					// if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 10000))
-					if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 60000))
+					if ((isMust || forceResumeReLoc || _icpFailTime > ReLOC_threshold) && (frameCloudCoords > featureAlignThreshold))
 					{
-						deletePointsOfOutDepth(*pCurrentFrameCloud); //特征拼接删除景深以外的数据
+						if (forceResumeReLoc)
+						{
+							LogInfo("TeethSLAM: Forcing ReLOC during first resume tracking window. frameId={} points={}", fusionData->get_frameId(), frameCloudCoords);
+						}
 						isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
 						isAlignProcess = true;
 					}
@@ -2283,7 +2573,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 						// via the callback so FusionTrackWorker can update its counters.
 						// Otherwise, the frame is "lost" and shutdown drain will timeout.
 						LogWarn("trackFailedOperator: Skipping feature align (points={}, threshold={}). Reporting failure.",
-							frameCloudCoords, 60000);
+							frameCloudCoords, featureAlignThreshold);
 						isFeatureAlignSuccess = false;
 					}
 
@@ -2291,10 +2581,11 @@ void TeethSLAM::track_and_fusion_thread_function()
 					if (isFeatureAlignSuccess)
 					{
 						//test
-						isLastFrameFuncTrackSucc = true;
+						_isLastFrameFuncTrackSucc = true;
+						_isFirstFrameForFusionTrack = false;
 
 						fusionData->set_isNeed(false);
-						icpFailTime = 0;
+						_icpFailTime = 0;
 						// [Lifecycle] Removed early callback. Handled in fusion thread.
 						// _successCallBack(currFrame);///<特征拼接成功的callBack
 					}
@@ -2309,9 +2600,9 @@ void TeethSLAM::track_and_fusion_thread_function()
 						isFeatureAlignSuccess = false;
 						// [Lifecycle] Removed early callback. Handled in fusion thread.
 						// _failCallBack(currFrame);
-						if (frameCloudCoords <= 60000)
+						if (frameCloudCoords <= featureAlignThreshold)
 						{
-							LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < 60000, actual: {}", frameCloudCoords);
+							LogWarn("trackFailedOperator currentFrameCloud count_vaildNum < {}, actual: {}", featureAlignThreshold, frameCloudCoords);
 						}
 					}
 				};
@@ -2346,8 +2637,16 @@ void TeethSLAM::track_and_fusion_thread_function()
 			int deletedFrameNum;
 			if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
 			{
-				//"Rough track"
-				_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, *pCurrentFrameCloud, _icpIniPosition, fusionData->get_frameId());
+				if (_isFirstFrameForFusionTrack)
+				{
+					_icpIniPosition.set_identity();
+					LogInfo("TeethSLAM: Skip rough track in first resume tracking window. frameId={}", fusionData->get_frameId());
+				}
+				else
+				{
+					//"Rough track"
+					_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, *pCurrentFrameCloud, _icpIniPosition, fusionData->get_frameId());
+				}
 
 				/*		cout << "Frame ID: " << fusionData->get_frameId()
 							<< ", PF success\n Pos.R:\n" << _icpIniPosition.get_rotation()
@@ -2374,7 +2673,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 					}
 
 					currFrame->_isNeed = false;
-					icpFailTime++;
+					_icpFailTime++;
 					trackFailedOperator(false);
 					// [Lifecycle] Loop continues (skipping fusion), so we must callback here.
 					if (isFeatureAlignSuccess) {
@@ -2402,6 +2701,30 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 			///<进行精拼接
 			const RigidMatrix& rtToGlobal = _dataForTrack._globalPos;//参考帧2世界坐标系
+			if (_resumePoseDebugRemaining > 0)
+			{
+				LogInfo("TeethSLAM: Resume ICP input refer => {}",
+					point_image_summary("referFrame", referFrame, &rtToGlobal));
+				LogInfo("TeethSLAM: Resume ICP input curr  => {}",
+					point_image_summary("currentFrame", *pCurrentFrameCloud, &(rtToGlobal * _icpIniPosition)));
+				const auto& initT = _icpIniPosition.get_translation();
+				LogInfo("TeethSLAM: Resume ICP init poseT=({:.3f},{:.3f},{:.3f}) rtToGlobalT=({:.3f},{:.3f},{:.3f}) currFrameRtT=({:.3f},{:.3f},{:.3f})",
+					initT[0], initT[1], initT[2],
+					rtToGlobal.get_translation()[0], rtToGlobal.get_translation()[1], rtToGlobal.get_translation()[2],
+					pCurrentFrameCloud->get_rt().get_translation()[0], pCurrentFrameCloud->get_rt().get_translation()[1], pCurrentFrameCloud->get_rt().get_translation()[2]);
+			}
+			else if (fusionData->get_frameId() >= 2 && fusionData->get_frameId() <= 4)
+			{
+				LogInfo("TeethSLAM: Normal ICP input refer => {}",
+					point_image_summary("referFrame", referFrame, &rtToGlobal));
+				LogInfo("TeethSLAM: Normal ICP input curr  => {}",
+					point_image_summary("currentFrame", *pCurrentFrameCloud, &(rtToGlobal * _icpIniPosition)));
+			}
+			else if (fusionData->get_frameId() == 100 || fusionData->get_frameId() == 101 || fusionData->get_frameId() == 102)
+			{
+				LogInfo("TeethSLAM: NormalF100 ICP input refer => {}",
+					point_image_summary("referFrame", referFrame, &rtToGlobal));
+			}
 			float residual;
 			bool isTrackWithPreFrame(false);
 			bool icpFineResult(false);
@@ -2411,20 +2734,95 @@ void TeethSLAM::track_and_fusion_thread_function()
 					icpFineResult = fine_regist(referFrame, *pCurrentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
 				else
 					icpFineResult = fine_regist_nonRigid(referFrame, *pCurrentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+
+				if (_resumePoseGuardRemaining > 0)
+				{
+					const float stepTranslation = _rtTwoFrame.get_translation().norm();
+					if (icpFineResult && stepTranslation > 4.5f)
+					{
+						LogWarn("TeethSLAM: Resume guard rejected suspicious ICP step. frameId={}, stepTranslation={:.3f}, residual={:.6f}, remain={}",
+							fusionData->get_frameId(), stepTranslation, residual, _resumePoseGuardRemaining);
+						icpFineResult = false;
+					}
+					--_resumePoseGuardRemaining;
+				}
 			}
-			else
+			if (icpFineResult)
 			{
-				// 首帧直接认为成功
-				icpFineResult = true;
-				_rtTwoFrame.set_identity();
-				LogInfo("First frame detected, skipping fine track and forcing success.");
+				// Residual Gate: 物理绝杀肿瘤 (v13: 15um 动态阶梯审计)
+				float residualLimit = 0.045f;
+				if (_isResumeMode)
+				{
+					residualLimit = 0.020f; 
+					// v13: 启动初期执行 15um 极高压审计，绝杀一切抖动产生的起始肿瘤
+					if (_volumeFront->_rtRecord.size() < 510) { 
+						residualLimit = 0.015f; 
+					} else if (_volumeFront->_rtRecord.size() < 530) {
+						residualLimit = 0.018f;
+					}
+				}
+
+				if (residual > residualLimit && !isFirstFrame)
+				{
+					LogWarn("TeethSLAM: [v13] Residual Gate REJECTED frame. frameId={}, residual={:.6f}, limit={:.3f}, resumeMode={}", 
+						fusionData->get_frameId(), residual, residualLimit, _isResumeMode);
+					icpFineResult = false;
+				}
+
+				// Jump Gate: 严限位姿跳变 (v11.1: 允许续扫初始跳转 15mm)
+				if (_isResumeMode)
+				{
+					float jumpLimit = 1.2f; 
+					if (_volumeFront->_rtRecord.size() < 505) {
+						jumpLimit = 15.0f; // 允许初始 5 帧大跳转
+					}
+
+					if (!isAlignProcess && _rtTwoFrame.get_translation().norm() > jumpLimit && !isFirstFrame)
+					{
+						LogWarn("TeethSLAM: Jump Gate REJECTED frame. frameId={}, stepT={:.3f}, limit={:.3f}", 
+							fusionData->get_frameId(), _rtTwoFrame.get_translation().norm(), jumpLimit);
+						icpFineResult = false;
+					}
+
+					// Anchor Guard: v11 Diagnostic (150mm)
+					if (icpFineResult)
+					{
+						RigidMatrix nextEntry = rtToGlobal * _rtTwoFrame;
+						float distToAnchor = (nextEntry.get_translation() - _resumePose.get_translation()).norm();
+						float anchorLimit = 150.0f;
+						if (distToAnchor > anchorLimit)
+						{
+							LogWarn("TeethSLAM: Anchor Guard REJECTED frame. frameId={}, distToAnchor={:.3f}, limit={:.3f}",
+								fusionData->get_frameId(), distToAnchor, anchorLimit);
+							icpFineResult = false;
+						}
+					}
+				}
 			}
 
 			if (icpFineResult)
 			{
+				// 稳定期恢复检查 (v12: 续扫首帧即时融合，绝杀接缝偏移)
+				if (_isResumeMode)
+				{
+					const float stableResidualLimit = 0.020f;
+					if (residual < stableResidualLimit) {
+						_stableFrameCount++;
+					} else {
+						_stableFrameCount = 0;
+					}
+
+					// v13: 恢复 3 帧观察期 (回归 V11 稳定性，解决 V12 引入的肿瘤回归)
+					const int neededStable = 3; 
+					if (_stableFrameCount < neededStable && !isFirstFrame) {
+						fusionData->set_isNeed(false);
+					}
+				}
+
+				_isFirstFrameForFusionTrack = false;
 				if (_trackingStatuscb) _trackingStatuscb(true);
 				//<拼接成功，拼接失败次数置0
-				icpFailTime = 0;
+				_icpFailTime = 0;
 				_volumeFront->_rtRecord.push_back(rtToGlobal * _rtTwoFrame);
 				regularizationRT(_volumeFront->_rtRecord.back());
 				
@@ -2434,7 +2832,25 @@ void TeethSLAM::track_and_fusion_thread_function()
 				get_projectguid_thread(_rtTwoFrame, *pCurrentFrameCloud, referFrame, _projectGuid);
 
 				_framePre = *pCurrentFrameCloud;//记录前一帧数据，拼接失败后和前一帧进行拼接
+				_theLastFrame = *pCurrentFrameCloud;
 				_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
+				/*if (_resumePoseDebugRemaining > 0)
+				{
+					const auto& referT = rtToGlobal.get_translation();
+					const auto& stepT = _rtTwoFrame.get_translation();
+					const auto& fusedT = _rtToGlobalOfFramePre.get_translation();
+					const float jump = (fusedT - referT).norm();
+					LogInfo("TeethSLAM: Resume debug post-track frameId={} referT=({:.3f},{:.3f},{:.3f}) stepT=({:.3f},{:.3f},{:.3f}) fusedT=({:.3f},{:.3f},{:.3f}) jump={:.3f}",
+						fusionData->get_frameId(),
+						referT[0], referT[1], referT[2],
+						stepT[0], stepT[1], stepT[2],
+						fusedT[0], fusedT[1], fusedT[2], jump);
+					if (jump > 20.0f)
+					{
+						LogWarn("TeethSLAM: Resume debug post-track jump exceeds threshold (jump={:.3f}).", jump);
+					}
+					--_resumePoseDebugRemaining;
+				}*/
 				//std::cout << "_rtTwoFrame:\n" << _rtTwoFrame.get_rotation()(0) << " " << _rtTwoFrame.get_rotation()(1) << " " << _rtTwoFrame.get_rotation()(2) << " " << _rtTwoFrame.get_translation()(0) << "\n"
 				//	<< _rtTwoFrame.get_rotation()(3) << " " << _rtTwoFrame.get_rotation()(4) << " " << _rtTwoFrame.get_rotation()(5) << " " << _rtTwoFrame.get_translation()(1) << "\n"
 				//	<< _rtTwoFrame.get_rotation()(6) << " " << _rtTwoFrame.get_rotation()(7) << " " << _rtTwoFrame.get_rotation()(8) << " " << _rtTwoFrame.get_translation()(2) << "\n"
@@ -2448,7 +2864,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 			else
 			{
 				fusionData->set_isNeed(false);
-				icpFailTime++;
+				_icpFailTime++;
 				trackFailedOperator(false);
 				if (_trackingStatuscb) _trackingStatuscb(false);
 
@@ -2525,6 +2941,23 @@ void TeethSLAM::track_and_fusion_thread_function()
 					dataForShow->_isUse = true;
 					break;
 				}
+			}
+
+			// 修复 733 帧崩溃：增加显示/融合缓冲区空值检查
+			if (!dataForShow)
+			{
+				LogWarn("TeethSLAM: SHOW_BUFFER EXHAUSTED (all in use). Skipping broadcast/fusion for frameId={}", 
+					fusionData ? (int)fusionData->get_frameId() : -1);
+				if (_failCallBack && currFrame) _failCallBack(currFrame);
+				currFrame = nullptr;
+				continue;
+			}
+
+			if (_postClearRecoveryRemaining > 0)
+			{
+				LogInfo("TeethSLAM: Post-clear recovery skips TSDF fusion. frameId={}, remain={}", fusionData->get_frameId(), _postClearRecoveryRemaining);
+				fusionData->set_isNeed(false);
+				--_postClearRecoveryRemaining;
 			}
 
 			if (_printfFrameWithTrackSuccess && fusionData->get_isNeed())
@@ -2644,7 +3077,7 @@ void TeethSLAM::fusion_thread_function()
 				_bufferForShow->put(dataForShow);
 			}
 
-			// [FIX] Ensure lifecycle completion (Success Path)
+			// 确保生命周期正常结束
 			if (_successCallBack) {
 				_successCallBack(currFrame);
 			}
@@ -2943,9 +3376,13 @@ bool TeethSLAM::global_optimization()
 
 		// Step 1: Retrieve historical frames from FusionAlgoManagerTeeth
 		std::vector<RangeImage*> historicalFrames;
+		std::vector<PointImage*> historicalPointFrames;
 		if (_fusionMgr) {
-			_fusionMgr->get_record_track_result(historicalFrames);
-			LogInfo("TeethSLAM::global_optimization: Retrieved {} frames from FusionAlgoManagerTeeth", historicalFrames.size());
+			_fusionMgr->get_record_track_result(historicalFrames, historicalPointFrames);
+			LogInfo(
+				"TeethSLAM::global_optimization: Retrieved {} range frames and {} cached point frames from FusionAlgoManagerTeeth",
+				historicalFrames.size(),
+				historicalPointFrames.size());
 		} else {
 			LogError("TeethSLAM::global_optimization: _fusionMgr is nullptr!");
 			return false;
@@ -2960,11 +3397,11 @@ bool TeethSLAM::global_optimization()
 		std::vector<const RangeImage*> constFrames(historicalFrames.begin(), historicalFrames.end());
 
 		// Log frame poses for debugging
-		LogInfo("TeethSLAM::global_optimization: Frame poses summary:");
+		LogDebug("TeethSLAM::global_optimization: Frame poses summary:");
 		for (size_t i = 0; i < constFrames.size(); ++i) {
 			if (constFrames[i]) {
 				auto trans = constFrames[i]->get_rigidMatrix().get_translation();
-				LogInfo("  Frame {}: Translation=[{:.3f}, {:.3f}, {:.3f}], ValidPoints={}", 
+				LogDebug("  Frame {}: Translation=[{:.3f}, {:.3f}, {:.3f}], ValidPoints={}", 
 					i, trans.x(), trans.y(), trans.z(), 
 					constFrames[i]->get_vn());
 			}
@@ -2997,14 +3434,36 @@ bool TeethSLAM::global_optimization()
 		LogInfo("Global optimization completed: {} frames optimized, {} frames marked for deletion", 
 				deltaRigids.size(), deletedCount);
 
+		auto hasMeaningfulPoseDelta = [](const RigidMatrix& delta) -> bool
+		{
+			if (delta.is_identity()) {
+				return false;
+			}
+
+			const double translationDelta = delta.get_translation().norm();
+			const double rotationDelta = (delta.get_rotation() - Eigen::Matrix3d::Identity()).norm();
+			return translationDelta > 1e-6 || rotationDelta > 1e-8;
+		};
+
 		// Step 5: Apply deltaRigids to update frame poses
 		LogInfo("TeethSLAM::global_optimization: Applying {} deltaRigids to historical frames...", deltaRigids.size());
+		int changedFrameCount = 0;
+		int firstChangedFrame = -1;
+		int lastChangedFrame = -1;
 		for (size_t i = 0; i < historicalFrames.size() && i < deltaRigids.size(); ++i) {
 			if (historicalFrames[i]) {
 				RigidMatrix oldRT = historicalFrames[i]->get_rigidMatrix();
 				// 增量通常是左乘：New = Delta * Old
 				RigidMatrix newRT = deltaRigids[i] * oldRT;
 				historicalFrames[i]->set_rigidMatrix(newRT);
+
+				if (!(i < isDel.size() && isDel[i]) && hasMeaningfulPoseDelta(deltaRigids[i])) {
+					++changedFrameCount;
+					if (firstChangedFrame < 0) {
+						firstChangedFrame = static_cast<int>(i);
+					}
+					lastChangedFrame = static_cast<int>(i);
+				}
 
 				// 输出 RT 变化日志，使用 Vector3f 方便打印
 				auto oldT = oldRT.get_translation();
@@ -3013,17 +3472,33 @@ bool TeethSLAM::global_optimization()
 					i, oldT.x(), oldT.y(), oldT.z(), newT.x(), newT.y(), newT.z(), (newT - oldT).norm());
 			}
 		}
+		LogInfo(
+			"TeethSLAM::global_optimization: Meaningful pose deltas = {} / {} non-deleted frames (deleted={}, firstChanged={}, lastChanged={})",
+			changedFrameCount,
+			static_cast<int>(historicalFrames.size()) - deletedCount,
+			deletedCount,
+			firstChangedFrame,
+			lastChangedFrame);
 
 		if (_volumeBehind && _volumeBehind->_pFusion) 
 		{
-			// 清空后台场以便重新融合
-			//_volumeBehind->reset();
-			
-			// [修改] 移除冗余 lock_guard，因为顶层 FusionAlgoManagerTeeth::global_optimization 已加锁
 			int fusedCount = 0;
+			std::vector<int> deletedFrameIndices;
 			{
+				auto prepareStartTime = std::chrono::steady_clock::now();
+				std::vector<PointImage> pointImageStorage;
 				std::vector<PointImage*> ptsImgs;
 				std::vector<RigidMatrix> rts;
+				const size_t survivingFrameCount = historicalFrames.size() >= static_cast<size_t>(deletedCount)
+					? historicalFrames.size() - static_cast<size_t>(deletedCount)
+					: 0;
+				pointImageStorage.reserve(survivingFrameCount);
+				ptsImgs.reserve(survivingFrameCount);
+				rts.reserve(survivingFrameCount);
+				frameIds.reserve(survivingFrameCount);
+				frameRts.reserve(survivingFrameCount);
+				size_t cachedPointFrameCount = 0;
+				size_t fallbackConvertedCount = 0;
 				
 				// [诊断型加固] 预检所有帧的数据完整性
 				bool anyCorrupted = false;
@@ -3052,9 +3527,49 @@ bool TeethSLAM::global_optimization()
 							anyCorrupted = true;
 						}
 					}
-					// Note: RangeImage 暂无通用的 get_vWeight() 检查接口，如需检查其 aiWeight 可以后续添加
 
-					ptsImgs.push_back((PointImage*)r); // 使用 C 风格强转解决同基类指针转换
+					if (i < isDel.size() && isDel[i]) {
+						deletedFrameIndices.push_back(static_cast<int>(i));
+						continue;
+					}
+
+					PointImage* cachedPoint = i < historicalPointFrames.size() ? historicalPointFrames[i] : nullptr;
+					if (cachedPoint) {
+						const int pointVn = cachedPoint->get_vn();
+						if (cachedPoint->get_vCoords().size() < static_cast<size_t>(pointVn)) {
+							LogError("TeethSLAM::global_optimization: Cached PointImage {} Coords Buffer corruption! (vn:{}, size:{})",
+								i, pointVn, cachedPoint->get_vCoords().size());
+							anyCorrupted = true;
+							continue;
+						}
+						if (cachedPoint->is_enable_vNormal() && cachedPoint->get_vNrvs().size() < static_cast<size_t>(pointVn)) {
+							LogError("TeethSLAM::global_optimization: Cached PointImage {} Normal Buffer corruption! (vn:{}, size:{})",
+								i, pointVn, cachedPoint->get_vNrvs().size());
+							anyCorrupted = true;
+							continue;
+						}
+						if (cachedPoint->is_enable_vWeight() && cachedPoint->get_vWeights().size() < static_cast<size_t>(pointVn)) {
+							LogError("TeethSLAM::global_optimization: Cached PointImage {} Weight Buffer corruption! (vn:{}, size:{})",
+								i, pointVn, cachedPoint->get_vWeights().size());
+							anyCorrupted = true;
+							continue;
+						}
+
+						ptsImgs.push_back(cachedPoint);
+						++cachedPointFrameCount;
+					}
+					else {
+						pointImageStorage.emplace_back();
+						if (RangeImage_convert_to_PointImage(*r, pointImageStorage.back()) != 0) {
+							LogError("TeethSLAM::global_optimization: Failed to convert frame {} from RangeImage to PointImage.", i);
+							anyCorrupted = true;
+							continue;
+						}
+
+						ptsImgs.push_back(&pointImageStorage.back());
+						++fallbackConvertedCount;
+					}
+
 					rts.push_back(r->get_rigidMatrix());
 					frameIds.push_back(r->get_id());
 					frameRts.push_back(r->get_rigidMatrix().matrixf());
@@ -3065,15 +3580,58 @@ bool TeethSLAM::global_optimization()
 					return false;
 				}
 
-				tbb::concurrent_vector<MiddleTree::middleTreeNode*> changeIdTbb;
-				fusedCount = _volumeBehind->_pFusion->fusion_all_frames_parallel_teeth(
-					ptsImgs, rts, changeIdTbb, nullptr); 
+				auto prepareEndTime = std::chrono::steady_clock::now();
+				const int prepareTimeMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(prepareEndTime - prepareStartTime).count());
+				LogInfo(
+					"TeethSLAM::global_optimization: Prepared {} surviving frames for re-fusion in {} ms (cachedPointImages={}, fallbackConversions={}).",
+					static_cast<int>(ptsImgs.size()),
+					prepareTimeMs,
+					static_cast<int>(cachedPointFrameCount),
+					static_cast<int>(fallbackConvertedCount));
+
+				const bool needCleanRefusion = changedFrameCount > 0 || !deletedFrameIndices.empty();
+				if (!needCleanRefusion) {
+					LogInfo("TeethSLAM::global_optimization: No meaningful pose change detected. Cloning front volume into background volume instead of re-fusion.");
+					*_volumeBehind = *_volumeFront;
+					fusedCount = static_cast<int>(ptsImgs.size());
+				}
+				else {
+					int refusionTimeMs = 0;
+					LogInfo(
+						"TeethSLAM::global_optimization: Clean re-fusion triggered. survivingFrames={}, changedFrames={}, deletedFrames={}",
+						static_cast<int>(ptsImgs.size()),
+						changedFrameCount,
+						static_cast<int>(deletedFrameIndices.size()));
+					RetVal refusionRet = ini_volume_and_fusion_all_frame(ptsImgs, rts, _codeNumSet, refusionTimeMs, nullptr);
+					if (refusionRet != RetVal_OK) {
+						LogError(
+							"TeethSLAM::global_optimization: Clean re-fusion failed with error code {}.",
+							static_cast<int>(refusionRet));
+						return false;
+					}
+					LogInfo(
+						"TeethSLAM::global_optimization: Clean re-fusion finished in {} ms for {} surviving frames.",
+						refusionTimeMs,
+						static_cast<int>(ptsImgs.size()));
+					fusedCount = static_cast<int>(ptsImgs.size());
+				}
 			}
 
 			// [修改] 重融合完成后，清空视锥缓存，强制由于位姿变动带来的重新计算
 			_volumeBehind->_pFusion->reset_pointsCone();
+
+			if (!deletedFrameIndices.empty() && _fusionMgr) {
+				_fusionMgr->delete_Frames_form_record(deletedFrameIndices);
+				LogInfo("TeethSLAM::global_optimization: Removed {} deleted frames from optimization history.", deletedFrameIndices.size());
+			}
 				
-			LogInfo("TeethSLAM::global_optimization: Re-fused {} / {} frames into background volume.", fusedCount, (int)historicalFrames.size());
+			LogInfo(
+				"TeethSLAM::global_optimization: Re-fused {} / {} surviving frames into background volume (originalFrames={}, changedFrames={}, deletedFrames={}).",
+				fusedCount,
+				static_cast<int>(frameIds.size()),
+				static_cast<int>(historicalFrames.size()),
+				changedFrameCount,
+				deletedCount);
 			
 			// 使用 get_fusion_data 接口直接获取后台场的最新数据
 			mastercontrol::MeshData optimizedData;
@@ -3083,7 +3641,7 @@ bool TeethSLAM::global_optimization()
 					auto& vCoord = std::get<0>(optimizedData);
 					auto& vNormal = std::get<2>(optimizedData);
 					LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
-					// 修正：取消解引用，直接调用 (尝试 C2064 报错修复)
+					// 直接关联函数对象，避免解引用错误
 					if (_globalOptimizationFrameRtCallback) _globalOptimizationFrameRtCallback(frameIds, frameRts);
 					_globalOptimizationPointCloudCallback(vCoord, vNormal);
 				}
@@ -3200,6 +3758,314 @@ bool TeethSLAM::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, b
 void TeethSLAM::register_global_optimization_framert_callback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb)
 {
 	_globalOptimizationFrameRtCallback = cb;
+}
+
+#include <fstream>
+
+bool TeethSLAM::save_volume_teeth(const std::string& path)
+{
+	if (_volumeFront && _volumeFront->_pFusion)
+	{
+		const int rtSize = static_cast<int>(_volumeFront->_rtRecord.size());
+		const auto& prevT = _rtToGlobalOfFramePre.get_translation();
+		const auto& trackT = _dataForTrack._globalPos.get_translation();
+		const auto& treeShift = _volumeFront->_pFusion->get_fusion_tree().get_treeShift();
+		LogInfo("TeethSLAM: save_volume_teeth PRE path={} rtRecordSize={} framePreValid={} lastFrameValid={} projectGuidValid={} trackPicId={} prevT=({:.3f},{:.3f},{:.3f}) trackT=({:.3f},{:.3f},{:.3f})",
+			path, rtSize, _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(), _dataForTrack._picId,
+			prevT[0], prevT[1], prevT[2],
+			trackT[0], trackT[1], trackT[2]);
+		LogInfo("TeethSLAM: save_volume_teeth PRE treeShift=({:.3f},{:.3f},{:.3f})", treeShift[0], treeShift[1], treeShift[2]);
+		
+		// DIAG: Verify mesh extraction before save
+		std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>> meshBefore;
+		get_fulljaw_meshdata(meshBefore);
+		LogInfo("DIAG: save_volume_teeth - mesh before save: V={}, F={}", std::get<0>(meshBefore).size(), std::get<1>(meshBefore).size());
+		
+		// DIAG: Test raycast with current _projectGuid before save
+		if (_hasResumePose || (_volumeFront->_rtRecord.size() > 0)) {
+			RigidMatrix testViewPoint = _hasResumePose ? _resumePose : _volumeFront->_rtRecord.back();
+			PointImage testReferBefore = _projectGuid;  // Copy structure from _projectGuid to get correct resolution
+			testReferBefore.setZero();
+			const bool useGuide = (_projectGuid.count_vaildNum() > 0);
+			_fusionAttach->raycast_teeth(
+				_volumeFront->_pFusion->get_fusion_tree(),
+				_projectGuid,
+				testViewPoint,
+				testReferBefore,
+				useGuide,
+				_viewBox, _normalRange, _disThread, _rayCastDis);
+			LogInfo("DIAG: save_volume_teeth - raycast before save: viewPointT=({:.3f},{:.3f},{:.3f}), projectGuidValid={}, useGuide={}, referValid={}",
+				testViewPoint.get_translation()[0], testViewPoint.get_translation()[1], testViewPoint.get_translation()[2],
+				_projectGuid.count_vaildNum(), useGuide, testReferBefore.count_vaildNum());
+		}
+		std::ofstream ofs(path, std::ios::binary);
+		if (!ofs.is_open()) {
+			std::cout << "[TeethSLAM] Failed to open TSDF file for WRITING: " << path << std::endl;
+			return false;
+		}
+		_volumeFront->_pFusion->save_whole_tree(ofs);
+		ofs.close();
+		if (!save_pose_state_sidecar(path)) {
+			LogWarn("TeethSLAM: Failed to save pose sidecar for {}", path);
+		}
+		LogInfo("TeethSLAM: save_volume_teeth POST path={} validLeafNum={} fullLeafNum={}",
+			path, _volumeFront->_pFusion->get_vaild_leaf_num(), get_fulljaw_leaf_num());
+		return true;
+	}
+	return false;
+}
+
+bool TeethSLAM::load_volume_teeth(const std::string& path)
+{
+	if (_volumeFront && _volumeFront->_pFusion)
+	{
+		LogInfo("TeethSLAM: load_volume_teeth PRE path={} rtRecordSize={} framePreValid={} lastFrameValid={} projectGuidValid={} trackPicId={}",
+			path, static_cast<int>(_volumeFront->_rtRecord.size()), _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(),
+			_projectGuid.count_vaildNum(), _dataForTrack._picId);
+		std::ifstream ifs(path, std::ios::binary);
+		if (!ifs.is_open()) {
+			std::cout << "[TeethSLAM] Failed to open TSDF file for READING: " << path << std::endl;
+			return false;
+		}
+		_volumeFront->_pFusion->read_whole_tree(ifs);
+		ifs.close();
+		LogInfo("TeethSLAM: TSDF tree loaded from {}. validLeafNumAfterLoad={}, fullLeafNumAfterLoad={}",
+			path, _volumeFront->_pFusion->get_vaild_leaf_num(), get_fulljaw_leaf_num());
+		LogInfo("TeethSLAM: load_volume_teeth sidecar load begin for {}", path);
+		if (!load_pose_state_sidecar(path)) {
+			_hasResumePose = false;
+		}
+		LogInfo("TeethSLAM: load_volume_teeth sidecar load end for {} (hasResumePose={})", path, _hasResumePose);
+		const auto& treeShift = _volumeFront->_pFusion->get_fusion_tree().get_treeShift();
+		LogInfo("TeethSLAM: load_volume_teeth POST path={} rtRecordSize={} hasResumePose={} resumePoseT=({:.3f},{:.3f},{:.3f}) framePreValid={} lastFrameValid={} projectGuidValid={} trackPicId={}",
+			path, static_cast<int>(_volumeFront->_rtRecord.size()), _hasResumePose,
+			_resumePose.get_translation()[0], _resumePose.get_translation()[1], _resumePose.get_translation()[2],
+			_framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(), _dataForTrack._picId);
+		LogInfo("TeethSLAM: load_volume_teeth POST treeShift=({:.3f},{:.3f},{:.3f})", treeShift[0], treeShift[1], treeShift[2]);
+		
+		// DIAG: Verify mesh extraction after load
+		std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>> meshAfter;
+		get_fulljaw_meshdata(meshAfter);
+		LogInfo("DIAG: load_volume_teeth - mesh after load: V={}, F={}", std::get<0>(meshAfter).size(), std::get<1>(meshAfter).size());
+		
+		// DIAG: Test raycast with current _projectGuid after load
+		if (_hasResumePose) {
+			RigidMatrix testViewPoint = _resumePose;
+			PointImage testReferAfter = _projectGuid;  // Copy structure from _projectGuid to get correct resolution
+			testReferAfter.setZero();
+			const bool useGuide = (_projectGuid.count_vaildNum() > 0);
+			_fusionAttach->raycast_teeth(
+				_volumeFront->_pFusion->get_fusion_tree(),
+				_projectGuid,
+				testViewPoint,
+				testReferAfter,
+				useGuide,
+				_viewBox, _normalRange, _disThread, _rayCastDis);
+			LogInfo("DIAG: load_volume_teeth - raycast after load: viewPointT=({:.3f},{:.3f},{:.3f}), projectGuidValid={}, useGuide={}, referValid={}",
+				testViewPoint.get_translation()[0], testViewPoint.get_translation()[1], testViewPoint.get_translation()[2],
+				_projectGuid.count_vaildNum(), useGuide, testReferAfter.count_vaildNum());
+		}
+		
+		return true;
+	}
+
+ 	return false;
+ }
+
+bool TeethSLAM::clear_tsdf_volume()
+{
+	if (_volumeFront && _volumeFront->_pFusion)
+	{
+		LogInfo("TeethSLAM: clear_tsdf_volume PRE validLeafNum={} fullLeafNum={} rtRecordSize={} framePreValid={} lastFrameValid={} projectGuidValid={}",
+			_volumeFront->_pFusion->get_vaild_leaf_num(), get_fulljaw_leaf_num(), static_cast<int>(_volumeFront->_rtRecord.size()),
+			_framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum());
+		_volumeFront->_pFusion->clear();
+		LogInfo("TeethSLAM: clear_tsdf_volume POST validLeafNum={} fullLeafNum={} rtRecordSize={}",
+			_volumeFront->_pFusion->get_vaild_leaf_num(), get_fulljaw_leaf_num(), static_cast<int>(_volumeFront->_rtRecord.size()));
+		return true;
+	}
+	return false;
+}
+
+bool TeethSLAM::save_pose_state_sidecar(const std::string& tsdfPath)
+{
+	try {
+		nlohmann::json j;
+		j["version"] = 1;
+		j["rtRecordSize"] = static_cast<int>(_volumeFront ? _volumeFront->_rtRecord.size() : 0);
+
+		RigidMatrix pose;
+		pose.set_identity();
+		const char* poseSource = "identity";
+		RigidMatrix rtRecordPose;
+		rtRecordPose.set_identity();
+		if (_volumeFront && !_volumeFront->_rtRecord.empty()) {
+			rtRecordPose = _volumeFront->_rtRecord.back();
+			pose = rtRecordPose;
+			poseSource = "rtRecord.back";
+		}
+		if (_framePre.count_vaildNum() > 0) {
+			pose = _rtToGlobalOfFramePre;
+			poseSource = "framePre";
+		}
+		// Load-only jaw has neither rtRecord nor framePre. Keep persisted resume pose
+		// instead of writing back identity, otherwise both jaws collapse to same pose.
+		if (poseSource == std::string("identity") && _hasResumePose) {
+			pose = _resumePose;
+			poseSource = "resumePose";
+		}
+		const auto& poseT = pose.get_translation();
+		const auto& rtRecordT = rtRecordPose.get_translation();
+		const auto& prevT = _rtToGlobalOfFramePre.get_translation();
+		const auto& trackT = _dataForTrack._globalPos.get_translation();
+		const double sidecarVsRtRecord = (poseT - rtRecordT).norm();
+		const double prevVsRtRecord = (prevT - rtRecordT).norm();
+		LogInfo("TeethSLAM: Saving pose sidecar for {} with source={}, framePreValid={}, lastFrameValid={}, projectGuidValid={}, rtRecordSize={}, trackPicId={}, savedPoseT=({:.3f},{:.3f},{:.3f}), prevT=({:.3f},{:.3f},{:.3f}), trackT=({:.3f},{:.3f},{:.3f}), rtRecordBackT=({:.3f},{:.3f},{:.3f}), savedVsRtRecord={:.3f}, prevVsRtRecord={:.3f}",
+			tsdfPath, poseSource, _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(),
+			static_cast<int>(_volumeFront ? _volumeFront->_rtRecord.size() : 0), _dataForTrack._picId,
+			poseT[0], poseT[1], poseT[2],
+			prevT[0], prevT[1], prevT[2],
+			trackT[0], trackT[1], trackT[2],
+			rtRecordT[0], rtRecordT[1], rtRecordT[2],
+			sidecarVsRtRecord, prevVsRtRecord);
+
+		Eigen::Matrix4f m = pose.matrixf();
+		std::vector<float> lastPose(16, 0.0f);
+		for (int r = 0; r < 4; ++r) {
+			for (int c = 0; c < 4; ++c) {
+				lastPose[r * 4 + c] = m(r, c);
+			}
+		}
+		j["lastPose"] = lastPose;
+
+		const std::string sidecarPath = tsdfPath + ".state.json";
+		std::ofstream ofs(sidecarPath, std::ios::out | std::ios::trunc);
+		if (!ofs.is_open()) {
+			return false;
+		}
+		ofs << j.dump(2);
+		return true;
+	}
+	catch (const std::exception& e) {
+		LogWarn("TeethSLAM: save_pose_state_sidecar exception: {}", e.what());
+		return false;
+	}
+}
+
+bool TeethSLAM::load_pose_state_sidecar(const std::string& tsdfPath)
+{
+	try {
+		const std::string sidecarPath = tsdfPath + ".state.json";
+		if (!std::filesystem::exists(sidecarPath)) {
+			LogWarn("TeethSLAM: Pose sidecar not found: {}", sidecarPath);
+			return false;
+		}
+
+		std::ifstream ifs(sidecarPath, std::ios::in);
+		if (!ifs.is_open()) {
+			return false;
+		}
+
+		nlohmann::json j;
+		ifs >> j;
+
+		if (!j.contains("lastPose") || !j["lastPose"].is_array() || j["lastPose"].size() != 16) {
+			LogWarn("TeethSLAM: Invalid pose sidecar format: {}", sidecarPath);
+			return false;
+		}
+
+		Eigen::Matrix4f m = Eigen::Matrix4f::Identity();
+		for (int r = 0; r < 4; ++r) {
+			for (int c = 0; c < 4; ++c) {
+				m(r, c) = j["lastPose"][r * 4 + c].get<float>();
+			}
+		}
+
+		_resumePose.set_rotation(m.block<3, 3>(0, 0).cast<double>());
+		_resumePose.set_translation(m.block<3, 1>(0, 3).cast<double>());
+		_hasResumePose = true;
+		LogInfo("TeethSLAM: Loaded pose sidecar stats for {} trackPicId={} rtRecordSize={} resumePoseT=({:.3f},{:.3f},{:.3f})",
+			tsdfPath,
+			_dataForTrack._picId,
+			static_cast<int>(_volumeFront ? _volumeFront->_rtRecord.size() : 0),
+			_resumePose.get_translation()[0], _resumePose.get_translation()[1], _resumePose.get_translation()[2]);
+		LogInfo("TeethSLAM: Loaded persisted pose sidecar for resume from {}", sidecarPath);
+		return true;
+	}
+	catch (const std::exception& e) {
+		LogWarn("TeethSLAM: load_pose_state_sidecar exception: {}", e.what());
+		return false;
+	}
+}
+
+bool TeethSLAM::get_resume_pose(Eigen::Matrix4f& pose) const
+{
+	if (!_hasResumePose)
+	{
+		return false;
+	}
+
+	pose = _resumePose.matrixf();
+	return true;
+}
+
+void TeethSLAM::prepare_resume_after_load()
+{
+	LogInfo("TeethSLAM: prepare_resume_after_load START. framePreValid={}, lastFrameValid={}, projectGuidValid={}",
+		_framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum());
+	LogInfo("TeethSLAM: prepare_resume_after_load PRE rtRecordSize={} trackPicId={} trackT=({:.3f},{:.3f},{:.3f}) prevT=({:.3f},{:.3f},{:.3f})",
+		static_cast<int>(_volumeFront ? _volumeFront->_rtRecord.size() : 0), _dataForTrack._picId,
+		_dataForTrack._globalPos.get_translation()[0], _dataForTrack._globalPos.get_translation()[1], _dataForTrack._globalPos.get_translation()[2],
+		_rtToGlobalOfFramePre.get_translation()[0], _rtToGlobalOfFramePre.get_translation()[1], _rtToGlobalOfFramePre.get_translation()[2]);
+	_bufferCurrentFrame.ClearAll();
+	std::shared_ptr<ScanData> emptyPtr(NULL);
+	_bufferCurrentFrame.PushBackEv(emptyPtr);
+	_bufferCurrentFrame.PushBackEv(emptyPtr);
+	LogInfo("TeethSLAM: prepare_resume_after_load injected poison pills.");
+
+	if (_trackThread) {
+		LogInfo("TeethSLAM: prepare_resume_after_load waiting track thread join.");
+		_trackThread->join();
+		delete _trackThread;
+		_trackThread = nullptr;
+		LogInfo("TeethSLAM: prepare_resume_after_load track thread joined.");
+	}
+
+	if (_bufferForFusion) _bufferForFusion->put(NULL);
+	if (_bufferForShow) _bufferForShow->put(NULL);
+
+	if (_getShowThread) {
+		LogInfo("TeethSLAM: prepare_resume_after_load waiting show thread join.");
+		_getShowThread->join();
+		delete _getShowThread;
+		_getShowThread = nullptr;
+		LogInfo("TeethSLAM: prepare_resume_after_load show thread joined.");
+	}
+	
+	if (_bufferForShow) {
+		delete _bufferForShow;
+		_bufferForShow = nullptr;
+	}
+	if (_bufferForFusion) {
+		delete _bufferForFusion;
+		_bufferForFusion = nullptr;
+	}
+	
+	if (_volumeFront && _volumeFront->_rtRecord.size() > 0) {
+		LogInfo("TeethSLAM: Preserving RT records after TSDF load. rtRecordSize={}",
+			static_cast<int>(_volumeFront->_rtRecord.size()));
+	}
+	LogInfo("TeethSLAM: Preserving _projectGuid after TSDF load. projectGuidValid={}", _projectGuid.count_vaildNum());
+	LogInfo("TeethSLAM: prepare_resume_after_load stats framePreValid={}, lastFrameValid={}, projectGuidValid={}",
+		_framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum());
+	
+	_resumeFromLoad = true;
+	_isFirstFrameForFusionTrack = true;
+	LogInfo("TeethSLAM: prepare_resume_after_load POST rtRecordSize={} resumeFromLoad={} hasResumePose={} trackPicId={} trackT=({:.3f},{:.3f},{:.3f}) resumePoseT=({:.3f},{:.3f},{:.3f})",
+		static_cast<int>(_volumeFront ? _volumeFront->_rtRecord.size() : 0), _resumeFromLoad, _hasResumePose, _dataForTrack._picId,
+		_dataForTrack._globalPos.get_translation()[0], _dataForTrack._globalPos.get_translation()[1], _dataForTrack._globalPos.get_translation()[2],
+		_resumePose.get_translation()[0], _resumePose.get_translation()[1], _resumePose.get_translation()[2]);
+	LogInfo("TeethSLAM: Prepared resume after TSDF load. Next frame will be treated as new start point.");
 }
 
 

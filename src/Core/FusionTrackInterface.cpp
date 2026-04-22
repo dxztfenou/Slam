@@ -1,4 +1,4 @@
-﻿#include "FusionTrackInterface.h"
+#include "FusionTrackInterface.h"
 #include "TeethSlam.h"
 
 #include <iostream>
@@ -279,6 +279,30 @@ bool    get_volume_fusion_data(void* pFusionTrack, mastercontrol::MeshData& outD
 		return false;
 	}
 	return static_cast<TeethSLAM*>(pFusionTrack)->get_fusion_data(outData, isMesh, isFront);
+}
+
+bool    fusion_save_volume_teeth(void* pFusionTrack, const char* path)
+{
+	if (!pFusionTrack || !path) {
+		return false;
+	}
+	return static_cast<TeethSLAM*>(pFusionTrack)->save_volume_teeth(path);
+}
+
+bool    fusion_load_volume_teeth(void* pFusionTrack, const char* path)
+{
+	if (!pFusionTrack || !path) {
+		return false;
+	}
+	return static_cast<TeethSLAM*>(pFusionTrack)->load_volume_teeth(path);
+}
+
+bool    fusion_clear_volume_teeth(void* pFusionTrack)
+{
+	if (!pFusionTrack) {
+		return false;
+	}
+	return static_cast<TeethSLAM*>(pFusionTrack)->clear_tsdf_volume();
 }
 
 void set_global_optimization_framert_call_back_teeth(void* pFusionTrack, mastercontrol::GlobalOptimizationFrameRtCallbackPtr cbFun)

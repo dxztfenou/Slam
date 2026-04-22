@@ -285,6 +285,14 @@ FakesAssemblies/
 .ntvs_analysis.dat
 node_modules/
 
+# Local agent artifacts and planning docs
+.opencode/
+docs/
+
+# Project documentation (auto-generated)
+AGENTS.md
+CLAUDE.md
+
 # Visual Studio 6 build log
 *.plg
 
@@ -362,14 +370,11 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 /build
-/dist/include
+/dist
 /.agent
-!/.agent/workflows/
 /.vscode
 /test
 /scripts
-/dist/lib/RelWithDebInfo
-/reference_old_logic
 /src - bk
 *.ply
 /.agents/skills

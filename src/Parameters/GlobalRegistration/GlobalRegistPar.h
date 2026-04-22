@@ -64,6 +64,16 @@ struct CloudRegistrationOpt
 	double     stopDiff = double(1e-3);//<ICP误差判断的阈值
 };
 
+struct GroupingOption
+{
+	int adjPairNumThr = 10;			//< 相邻帧点对数阈值
+	double adjMeanDisThr = 0.5;		//< 相邻帧平均距离阈值
+	double centerDiffThr = 90.0;	//< 中心点距离阈值 (Split trigger)
+	double angleDiffThr = 60.0;		//< 角度差异阈值 (Split trigger)
+	double maxDistance = 5.0;		//< 最大距离 (Used in grouping logic)
+	double searchRadius = 10.0;     //< 配准对搜索半径 (Used in DynamicAppendPairs)
+};
+
 struct RegistrationCheckOption
 {
 	bool enable = false;
@@ -84,6 +94,8 @@ struct ContinuousRegistrationOption
 	bool useGInfo = false;			//< 是否对关键进行分组。旧版本没有
 	bool selectFirstIfFramesTooMuch = true;		//< 帧数过多时，优化流程，先选关键帧。
 	int switchFrameThreshold = 50;				//< 后台帧数累积到强制自行优化与切换阈值
+	double minSeedZThre = 55.0;            //< 种子点最小Z轴过滤阈值
+	GroupingOption grouping;				//< 分组参数
 	static ContinuousRegistrationOption defaul() { return ContinuousRegistrationOption(); }
 };
 

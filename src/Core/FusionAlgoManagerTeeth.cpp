@@ -1,4 +1,4 @@
-﻿#include "FusionAlgoManagerTeeth.h"
+#include "FusionAlgoManagerTeeth.h"
 #include "FusionTrackInterface.h"
 #include "RangeImage.h"
 #include "Log.h"
@@ -151,6 +151,13 @@ bool FusionAlgoManagerTeeth::release()
 			}
 		}
 		_rangeImgs.clear();
+		for (auto p : _pointImgs) {
+			if (p) {
+				delete p;
+				p = nullptr;
+			}
+		}
+		_pointImgs.clear();
 	}
 
 	return true;
@@ -161,13 +168,12 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 	if (!_fusionTrackWorker) return true;
 
 	auto start = std::chrono::steady_clock::now();
-	auto stallStart = std::chrono::steady_clock::now(); // Track stall duration
-	bool stallDetected = false;
 
 	while (true) {
-		// Strict Drain Check:
-		// 1. AddFrameWorker input buffer must be empty
-		bool isAddFrameInputEmpty = _addFrameWorker->is_buffer_empty();
+		// Finish 只要求前台主链进入稳定态，不追求像 Stop() 一样的绝对排空。
+		// 1. AddFrameWorker 必须完全空闲，而不只是输入缓冲区为空。
+		// 否则会出现最后一帧已从队列取出、但仍在处理中时被误判为排空完成。
+		bool isAddFrameIdle = _addFrameWorker->is_idle();
 
 		// 2. FusionTrackWorker input buffer must be empty
 		bool isFusionBufferEmpty = true;
@@ -175,31 +181,12 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 			isFusionBufferEmpty = (_fusionBuffer->get_data_size() == 0);
 		}
 
-		// 3. FusionTrackWorker active task count must be 0
+		// 3. ActiveCount 仅作为诊断项保留，不再作为 Finish 的硬门槛。
 		int activeCount = _fusionTrackWorker->get_pending_frames();
-		bool isFusionIdle = (activeCount == 0);
 
-		if (isAddFrameInputEmpty && isFusionBufferEmpty) {
-			if (isFusionIdle) {
-				return true; // Clean exit
-			}
-
-			// Force Drain Logic:
-			// If buffers are empty but ActiveCount > 0 for too long, we assume leak/stall and force exit.
-			if (!stallDetected) {
-				stallStart = std::chrono::steady_clock::now(); // Start stall timer
-				stallDetected = true;
-			}
-			else {
-				auto now = std::chrono::steady_clock::now();
-				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - stallStart).count() > 5000) {
-					LogWarn("Finish Wait: Force Drain triggered! Buffers empty but ActiveCount={}. Proceeding with shutdown.", activeCount);
-					return true; // Force exit
-				}
-			}
-		}
-		else {
-			stallDetected = false; // Reset if buffers become non-empty
+		if (isAddFrameIdle && isFusionBufferEmpty) {
+			LogInfo("Finish Wait: Front pipeline drained. ActiveCount={} (diagnostic only)", activeCount);
+			return true;
 		}
 
 		if (timeout_ms >= 0) {
@@ -207,13 +194,13 @@ bool FusionAlgoManagerTeeth::wait_for_processing(int timeout_ms)
 			// [DEBUG] Log status every 1s if stuck
 			static auto lastLog = now;
 			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastLog).count() > 1000) {
-				LogInfo("Finish Wait: AFEmpty={} FBuffEmpty={} ActiveCount={}",
-					isAddFrameInputEmpty, isFusionBufferEmpty, activeCount);
+				LogInfo("Finish Wait: AFIdle={} FBuffEmpty={} ActiveCount={}",
+					isAddFrameIdle, isFusionBufferEmpty, activeCount);
 				lastLog = now;
 			}
 
 			if (std::chrono::duration_cast<std::chrono::milliseconds>(now - start).count() > timeout_ms) {
-				LogInfo("SlamInterface---> Finish: Timeout reached.");
+				LogInfo("SlamInterface---> Finish: Front pipeline drain timed out.");
 				return false;
 			}
 		}
@@ -258,17 +245,30 @@ void FusionAlgoManagerTeeth::fusion_start()
 void FusionAlgoManagerTeeth::fusion_pause()
 {
 	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
-
-	pause_scan_i();
-
-	update_scanMesh_i();
+	if (_pauseResumeState == PauseResumeState::Paused || _pauseResumeState == PauseResumeState::PauseOptimizing) {
+		LogInfo("FusionAlgoManagerTeeth: Pause request ignored because system is already paused or optimizing.");
+		return;
+	}
+	_pauseResumeState = PauseResumeState::PauseOptimizing;
+	if (pause_and_commit_optimization_i()) {
+		_pauseResumeState = PauseResumeState::Paused;
+	}
+	else {
+		// 若优化失败，保持前台已暂停但生命周期仍回退到 Paused，避免外部误触发二次开始/停止混乱。
+		_pauseResumeState = PauseResumeState::Paused;
+	}
 }
 
 void FusionAlgoManagerTeeth::fusion_resume()
 {
 	std::lock_guard<std::mutex> lockGuard(_mtxForReq);
+	if (_pauseResumeState != PauseResumeState::Paused) {
+		LogInfo("FusionAlgoManagerTeeth: Resume request ignored because system is not in paused state.");
+		return;
+	}
 
 	restart_scan_i();
+	_pauseResumeState = PauseResumeState::Running;
 
 	LogInfo("FusionAlgoManagerTeeth: Resumed scanning.");
 }
@@ -281,9 +281,6 @@ void FusionAlgoManagerTeeth::fusion_end()
 	}
     
 	stop_scan_i();
-	
-	// 确保所有帧都已记录
-	wait_for_processing(3000);  // 等待处理完成
 }
 
 void FusionAlgoManagerTeeth::reset_scan()
@@ -359,8 +356,57 @@ void FusionAlgoManagerTeeth::pause_scan_i()
 	_poseFusionWorker->switch_scan_fields_ifNeeded();
 }
 
+bool FusionAlgoManagerTeeth::pause_and_commit_optimization_i()
+{
+	if (!_pFusionTrack) {
+		LogWarn("FusionAlgoManagerTeeth: pause_and_commit_optimization_i skipped because fusion track is null.");
+		return false;
+	}
+
+	pause_scan_i();
+
+	// 冻结 ContinuousRegistration 后台线程，防止 DirectImpl 优化期间
+	// 后台线程继续执行 deal_next 循环产生干扰。
+	if (_poseFusionWorker) {
+		_poseFusionWorker->pause_regist_worker();
+	}
+
+	std::lock_guard<std::recursive_mutex> rangeLock(_mtxForRangeImgs);
+	bool oldMode = _useTeethScanOptDirectImpl;
+	set_optimization_mode(true);
+	LogInfo("FusionAlgoManagerTeeth: Pause lifecycle entering DirectImpl optimization path.");
+
+	bool ret = fusion_global_optimization(_pFusionTrack);
+
+	// 全局优化成功后，将后台场（优化后重融合的结果）交换到前台场，
+	// 使前台显示数据反映优化后的位姿。交换后原前台场被清空变为新的后台场。
+	if (ret) {
+		static_cast<TeethSLAM*>(_pFusionTrack)->switch_volume_point();
+		LogInfo("FusionAlgoManagerTeeth: Front/back volume pointers swapped after DirectImpl optimization.");
+	}
+
+	set_optimization_mode(oldMode);
+
+	// Pause 事务完成后刷新当前暂停态的展示数据，但不重新启动扫描。
+	update_scanMesh_i();
+	update_scanCloud_i();
+
+	if (ret) {
+		LogInfo("FusionAlgoManagerTeeth: Pause optimization committed successfully while staying paused.");
+	}
+	else {
+		LogWarn("FusionAlgoManagerTeeth: Pause optimization failed while staying paused.");
+	}
+	return ret;
+}
+
 void FusionAlgoManagerTeeth::restart_scan_i()
 {
+	// 恢复后台配准线程
+	if (_poseFusionWorker) {
+		_poseFusionWorker->resume_regist_worker();
+	}
+
 	_fusionTrackWorker->enable_reSynchDeltaInfo();
 	_fusionTrackWorker->start_fusion();
 }
@@ -419,6 +465,10 @@ void FusionAlgoManagerTeeth::update_scanMesh_i(bool isDelIsland)
 void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt, int frameId)
 {
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
+	if (!pImg) {
+		LogWarn("FusionAlgoManagerTeeth::record_track_result skipped because input PointImage is null.");
+		return;
+	}
 	
 	// [修复] 输入端去重 (Input Pollution Fix)
 	// 检查该帧 ID 是否已经记录，防止由于前端重复分发导致的帧计数膨胀
@@ -430,8 +480,11 @@ void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix r
 	PointImage_convert_to_RangeImage(*pImg, *rangeImg);
 	
 	rangeImg->set_rigidMatrix(rt);
-	
+	PointImage* pointImg = new PointImage(*pImg);
+	pointImg->set_rt(rt);
+
 	_rangeImgs.push_back(rangeImg);
+	_pointImgs.push_back(pointImg);
 	_recordedFrameIds.insert(frameId); // 标记 ID 已录入
 }
 
@@ -479,25 +532,44 @@ void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& r
 	rgImgs = _rangeImgs;
 }
 
+void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& rgImgs, std::vector<PointImage*>& ptImgs)
+{
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
+	rgImgs = _rangeImgs;
+	ptImgs = _pointImgs;
+}
+
 void FusionAlgoManagerTeeth::delete_Frames_form_record(std::vector<int>& deleteIndex)
 {
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	if (deleteIndex.empty()) {
 		for (int i = 0; i < _rangeImgs.size(); ++i) {
 			deleteIndex.push_back(i);
 		}
 	}
 
-	std::set<int> setIdx(deleteIndex.begin(), deleteIndex.end());
-
-	std::vector<RangeImage*>::iterator iterPImg = _rangeImgs.begin();
+	std::set<int, std::greater<int>> setIdx(deleteIndex.begin(), deleteIndex.end());
 
 	for (auto idx : setIdx) {
+		if (idx < 0 || idx >= static_cast<int>(_rangeImgs.size())) {
+			continue;
+		}
+
 		RangeImage* p = _rangeImgs[idx];
 		if (p) {
 			delete p;
 			p = nullptr;
 		}
 		_rangeImgs.erase(_rangeImgs.begin() + idx);
+
+		if (idx < static_cast<int>(_pointImgs.size())) {
+			PointImage* pointImg = _pointImgs[idx];
+			if (pointImg) {
+				delete pointImg;
+				pointImg = nullptr;
+			}
+			_pointImgs.erase(_pointImgs.begin() + idx);
+		}
 	}
 }
 
@@ -518,6 +590,13 @@ bool FusionAlgoManagerTeeth::reset_scan_i()
 	}
 
 	_rangeImgs.clear();
+	for (auto p : _pointImgs) {
+		if (p) {
+			delete p;
+			p = nullptr;
+		}
+	}
+	_pointImgs.clear();
 	_recordedFrameIds.clear(); // [同步清理] 确保重新扫描时帧 ID 计数从零开始
 	_isScanPlant = false;
 
@@ -594,11 +673,65 @@ bool  FusionAlgoManagerTeeth::global_optimization()
 	}
 }
 
+bool FusionAlgoManagerTeeth::finalize_pending_optimization_update()
+{
+	if (!_pFusionTrack) return false;
+
+	if (_useTeethScanOptDirectImpl) {
+		LogInfo("Finish finalization: skip auto optimization in TeethScanOptDirectImpl mode.");
+		return true;
+	}
+
+	if (!_poseFusionWorker) {
+		LogInfo("Finish finalization: PoseFusionWorker unavailable, nothing to apply.");
+		return true;
+	}
+
+	return _poseFusionWorker->finalize_pending_optimization_update();
+}
+
 bool FusionAlgoManagerTeeth::get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront)
 {
 	if (_pFusionTrack)
 	{
 		return get_volume_fusion_data(_pFusionTrack, outData, isMesh, isFront);
+	}
+	return false;
+}
+
+bool FusionAlgoManagerTeeth::save_tsdf_volume(const std::string& path)
+{
+	if (_pFusionTrack) {
+		return fusion_save_volume_teeth(_pFusionTrack, path.c_str());
+	}
+	return false;
+}
+
+bool FusionAlgoManagerTeeth::load_tsdf_volume(const std::string& path)
+{
+	if (_pFusionTrack) {
+		bool loadOk = fusion_load_volume_teeth(_pFusionTrack, path.c_str());
+		if (loadOk) {
+			static_cast<TeethSLAM*>(_pFusionTrack)->prepare_resume_after_load();
+		}
+		return loadOk;
+	}
+	return false;
+}
+
+bool FusionAlgoManagerTeeth::get_resume_pose(Eigen::Matrix4f& pose) const
+{
+	if (_pFusionTrack)
+	{
+		return static_cast<TeethSLAM*>(_pFusionTrack)->get_resume_pose(pose);
+	}
+	return false;
+}
+
+bool FusionAlgoManagerTeeth::clear_tsdf_volume()
+{
+	if (_pFusionTrack) {
+		return fusion_clear_volume_teeth(_pFusionTrack);
 	}
 	return false;
 }

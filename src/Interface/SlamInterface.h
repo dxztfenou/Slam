@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 /**********************************************************************
  * 文件名: SlamInterface.h
  * 功能:   新版牙科SLAM接口层
@@ -110,6 +110,13 @@ public:
 
     //主动读取前台场或者后台场SLAM数据
     bool GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+    bool GetResumePose(Eigen::Matrix4f& pose);
+
+    // 八叉树场独立序列化与内存管控
+    bool SaveTsdfVolume(const std::string& path);
+    bool LoadTsdfVolume(const std::string& path);
+    bool LoadTsdfVolume(const std::string& path, Eigen::Matrix4f& resumePose, bool& hasResumePose);
+    bool ClearTsdfVolume();
 
 private:
     // ===== 私有成员（前向声明） =====
@@ -129,5 +136,6 @@ private:
 
     // ===== 内部状态 =====
     bool _isRunning = false;
+    bool _resumePendingAfterLoad = false;
 };
 

@@ -31,4 +31,6 @@ public:
     float               planeRateForFeatureAlign = 0.6f;
     bool                use_cuda = false;                       // 跟踪融合是否使用GPU
     bool                raycast_sample = false;                 // 开启跳帧策略时，raycast要不要也参与
+    int                 minTrackPointCount;                     // 跟踪所需的最小点数阈值
+    int                 consecutiveFailClearThreshold = 50;     // 连续拼接失败清空 buffer 的阈值。
 };
