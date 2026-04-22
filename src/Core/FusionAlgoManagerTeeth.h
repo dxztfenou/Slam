@@ -85,6 +85,7 @@ public:
 	//记录跟踪融合成功的单帧及其RT
 	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId);
 	void get_record_track_result(std::vector<RangeImage*>& rImgs);   //@@@@@@@@@@@
+	void get_record_track_result(std::vector<RangeImage*>& rImgs, std::vector<PointImage*>& pImgs);
 	void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
 
 	const TrackParameter& get_trackParam() { return _trackParam; }
@@ -143,8 +144,9 @@ private:
 	std::vector<float> _pointsWeight; //_scanMesh对应的顶点权重，大小与_scanMesh 的大小一致
 	Cloud _scanCloud;
 
-	//// 参与融合的PointImage转RangeImage保存，用于更新优化池和后场融合.目前先用pointimage
+	//// 历史帧缓存：RangeImage 给优化器，PointImage 给 pause 后 clean re-fusion 直接复用
 	std::vector<RangeImage*> _rangeImgs;
+	std::vector<PointImage*> _pointImgs;
 	bool _isScanPlant; //是否扫描种植杆
 	//当前扫描对应的groupId
 	unsigned int _groupId;

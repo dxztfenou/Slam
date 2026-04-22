@@ -291,36 +291,40 @@ float LeafTSDFTeeth::lerp_f(float a, float b, float t) {
 	return a + t * (b - a);
 }
 
-void LeafTSDFTeeth::color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow, bool isTeethFrame, float normalZ)
+Eigen::Vector3f LeafTSDFTeeth::prepare_color_sample(const Eigen::Vector3f& pointRGB, float normalZ)
 {
-	_forPara.lock();
-
 	Eigen::Vector3f pointNewRGB = pointRGB;
-	auto newColorWeight = colorWeightNow;
-
 	Hsv hsv;
 	convert_rgb_hsv(pointNewRGB, hsv);
+
 	float cosine = std::max(0.0f, std::min(1.0f, -normalZ));
-	float amplitude = 0.45f; // 亮度变化强度
+	float amplitude = 0.45f;
 	float gcor1 = (1.0f - amplitude) + amplitude * cosine;
-	float gcor2 = 0.65f; // 越小越亮
+	float gcor2 = 0.65f;
 	hsv.v = pow(hsv.v, gcor1 * gcor2);
 
 	auto toneMapACES = [](float x) {
 		return (x * (2.51f * x + 0.03f)) / (x * (2.43f * x + 0.59f) + 0.14f);
-		};
+	};
 
 	if (hsv.v > 0.85f)
 	{
-		//曝光压制（ACES filmic）
 		float tone = toneMapACES(hsv.v);
 		float mixRatio = 0.6f;
 		hsv.v = lerp_f(hsv.v, tone, mixRatio);
 	}
 
-	// 防止数值过界
 	hsv.v = std::clamp(hsv.v, 0.0f, 1.0f);
 	convert_hsv_rgb(hsv, pointNewRGB);
+	return pointNewRGB;
+}
+
+void LeafTSDFTeeth::color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow, bool isTeethFrame, float normalZ)
+{
+	_forPara.lock();
+
+	Eigen::Vector3f pointNewRGB = prepare_color_sample(pointRGB, normalZ);
+	auto newColorWeight = colorWeightNow;
 
 	if (colorWeightNow < (1e-5) || (pointNewRGB(0) < 1e-6 && pointNewRGB(1) < 1e-6 && pointNewRGB(2) < 1e-6))
 	{
@@ -584,6 +588,196 @@ void LeafTSDFTeeth::run(const float& TSDFInput, const float& weightInput, bool i
 	}
 	++_scanTime;
 	_forPara.unlock();
+}
+
+void LeafTSDFTeeth::run_with_color_and_update(
+	const float& TSDFInput,
+	const float& weightInput,
+	const Eigen::Vector3f& pointRGB,
+	const float colorWeightNow,
+	bool isTeethFrame,
+	float normalZ,
+	int isUpdataValue)
+{
+	run_with_prepared_color_and_update(
+		TSDFInput,
+		weightInput,
+		prepare_color_sample(pointRGB, normalZ),
+		colorWeightNow,
+		isTeethFrame,
+		isUpdataValue);
+}
+
+void LeafTSDFTeeth::run_with_prepared_color_and_update(
+	const float& TSDFInput,
+	const float& weightInput,
+	const Eigen::Vector3f& preparedColor,
+	const float colorWeightNow,
+	bool isTeethFrame,
+	int isUpdataValue)
+{
+	tbb::spin_mutex::scoped_lock guard(_forPara);
+
+	if (_leafFlag._isLock)
+	{
+		return;
+	}
+
+	//<note 印模数据不融合会导致数据不连续，所以印模参与所有数据融合
+	//_leafFlag._isNonRigid == true,则当前体块是非刚体；
+	//_isNonRigid是true，如果_scanTime == 0 则把该体块当非刚融合；
+	//_isNonRigid是false 则新的体块当刚体融合
+	if (_leafFlag._isNonRigid || (_isNonRigid && !_scanTime))
+	{
+		float flag = 1.f;
+		if ((fabs(_TSDF) > 0.1 && TSDFInput * _TSDF < 0) || fabs(TSDFInput - _TSDF) > 0.3)
+			flag = -1.f;
+		_TSDF = (_TSDF * _weight + TSDFInput * weightInput) / (_weight + weightInput);
+
+		_weight += flag * weightInput;
+		if (_weight < 1e-5)
+		{
+			_TSDF = 0;
+			_weight = 0;
+		}
+		_leafFlag._isNonRigid = true;
+	}
+	else
+	{
+		_TSDF += TSDFInput * weightInput;
+		_weight += weightInput;
+	}
+	++_scanTime;
+
+	const bool hasValidColor =
+		colorWeightNow >= 1e-5f &&
+		(preparedColor(0) >= 1e-6f || preparedColor(1) >= 1e-6f || preparedColor(2) >= 1e-6f);
+
+	if (hasValidColor)
+	{
+		if (!(_leafFlag._isTeeth == 1 && (!isTeethFrame)))
+		{
+			if (_leafFlag._isTeeth == 0 && (!isTeethFrame))
+			{
+				_color(0) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(0), 0.f, 1.f) * 255.f));
+				_color(1) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(1), 0.f, 1.f) * 255.f));
+				_color(2) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(2), 0.f, 1.f) * 255.f));
+			}
+			else if (_leafFlag._isTeeth == 0 && isTeethFrame)
+			{
+				_leafFlag._isTeeth = 1;
+
+				_color(0) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(0), 0.f, 1.f) * 255.f));
+				_color(1) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(1), 0.f, 1.f) * 255.f));
+				_color(2) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(2), 0.f, 1.f) * 255.f));
+
+				_colorWeight = colorWeightNow;
+			}
+			else
+			{
+				Eigen::Vector3f colorTemp = _color.cast<float>() / 255.0f;
+
+				float denom = _colorWeight + colorWeightNow;
+				if (denom < 1e-6f) denom = 1.0f;
+				Eigen::Vector3f result = (preparedColor * colorWeightNow + colorTemp * _colorWeight) / denom;
+
+				_color(0) = static_cast<unsigned char>(std::lround(std::clamp(result(0), 0.f, 1.f) * 255.f));
+				_color(1) = static_cast<unsigned char>(std::lround(std::clamp(result(1), 0.f, 1.f) * 255.f));
+				_color(2) = static_cast<unsigned char>(std::lround(std::clamp(result(2), 0.f, 1.f) * 255.f));
+
+				_colorWeight = std::min(_colorWeight + colorWeightNow, 20.0f);
+			}
+		}
+	}
+
+	_leafFlag._isUpdata = isUpdataValue;
+}
+
+void LeafTSDFTeeth::run_accumulated_prepared_color_and_update(
+	float accumulatedTsdfWeighted,
+	float accumulatedWeight,
+	const Eigen::Vector3f& accumulatedPreparedColorWeighted,
+	float accumulatedColorWeight,
+	bool isTeethFrame,
+	int isUpdataValue,
+	int sampleCount)
+{
+	tbb::spin_mutex::scoped_lock guard(_forPara);
+
+	if (_leafFlag._isLock)
+	{
+		return;
+	}
+
+	if (_leafFlag._isNonRigid || (_isNonRigid && !_scanTime))
+	{
+		float averageTsdfInput = accumulatedWeight > 1e-6f ? (accumulatedTsdfWeighted / accumulatedWeight) : 0.0f;
+		float flag = 1.f;
+		if ((fabs(_TSDF) > 0.1f && averageTsdfInput * _TSDF < 0.0f) || fabs(averageTsdfInput - _TSDF) > 0.3f)
+			flag = -1.f;
+
+		float denom = _weight + accumulatedWeight;
+		if (denom > 1e-6f)
+			_TSDF = (_TSDF * _weight + accumulatedTsdfWeighted) / denom;
+		else
+			_TSDF = 0.0f;
+
+		_weight += flag * accumulatedWeight;
+		if (_weight < 1e-5f)
+		{
+			_TSDF = 0.0f;
+			_weight = 0.0f;
+		}
+		_leafFlag._isNonRigid = true;
+	}
+	else
+	{
+		_TSDF += accumulatedTsdfWeighted;
+		_weight += accumulatedWeight;
+	}
+	_scanTime += sampleCount;
+
+	const bool hasValidColor =
+		accumulatedColorWeight >= 1e-5f &&
+		(accumulatedPreparedColorWeighted(0) >= 1e-6f ||
+		 accumulatedPreparedColorWeighted(1) >= 1e-6f ||
+		 accumulatedPreparedColorWeighted(2) >= 1e-6f);
+
+	if (hasValidColor)
+	{
+		const Eigen::Vector3f preparedColor = accumulatedPreparedColorWeighted / accumulatedColorWeight;
+		if (!(_leafFlag._isTeeth == 1 && (!isTeethFrame)))
+		{
+			if (_leafFlag._isTeeth == 0 && (!isTeethFrame))
+			{
+				_color(0) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(0), 0.f, 1.f) * 255.f));
+				_color(1) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(1), 0.f, 1.f) * 255.f));
+				_color(2) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(2), 0.f, 1.f) * 255.f));
+			}
+			else if (_leafFlag._isTeeth == 0 && isTeethFrame)
+			{
+				_leafFlag._isTeeth = 1;
+				_color(0) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(0), 0.f, 1.f) * 255.f));
+				_color(1) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(1), 0.f, 1.f) * 255.f));
+				_color(2) = static_cast<unsigned char>(std::lround(std::clamp(preparedColor(2), 0.f, 1.f) * 255.f));
+				_colorWeight = accumulatedColorWeight;
+			}
+			else
+			{
+				Eigen::Vector3f colorTemp = _color.cast<float>() / 255.0f;
+				float denom = _colorWeight + accumulatedColorWeight;
+				if (denom < 1e-6f) denom = 1.0f;
+				Eigen::Vector3f result = (preparedColor * accumulatedColorWeight + colorTemp * _colorWeight) / denom;
+
+				_color(0) = static_cast<unsigned char>(std::lround(std::clamp(result(0), 0.f, 1.f) * 255.f));
+				_color(1) = static_cast<unsigned char>(std::lround(std::clamp(result(1), 0.f, 1.f) * 255.f));
+				_color(2) = static_cast<unsigned char>(std::lround(std::clamp(result(2), 0.f, 1.f) * 255.f));
+				_colorWeight = std::min(_colorWeight + accumulatedColorWeight, 20.0f);
+			}
+		}
+	}
+
+	_leafFlag._isUpdata = isUpdataValue;
 }
 
 void LeafTSDFTeeth::color_run(const Eigen::Matrix<unsigned char, 3, 1>& pointRGB, const float colorWeightNow)

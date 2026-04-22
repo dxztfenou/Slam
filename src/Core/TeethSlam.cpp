@@ -948,10 +948,12 @@ RetVal TeethSLAM::ini_volume_and_fusion_all_frame(std::vector<PointImage*>& poin
 	//设置后场的核数
 	_volumeBehind->reset_code_Num(codeNum);
 	
-	// Explicitly reset the behind volume before re-fusing all frames
-	// This ensures we start with a clean TSDF field
-	LogInfo("ini_volume_and_fusion_all_frame: Resetting behind volume before fusion...");
-	_volumeBehind->reset();
+	// Use topology-preserving cleanup to avoid rebuilding the whole octree.
+	// This keeps the clean rebuild semantics for TSDF values while reusing
+	// the existing top/middle/leaf structure accumulated during scanning.
+	LogInfo("ini_volume_and_fusion_all_frame: Reset-cleaning behind volume before fusion (preserve octree topology)...");
+	_volumeBehind->reset_clean();
+	_volumeBehind->_pFusion->reset_pointsCone();
 	
 	// 强制同步坐标原点。坐标系原点一致是保证场切换后追踪不丢失的前提。
 	// 继承前台场的 treeShift，防止后台场重建时因 get_shift 产生坐标阶跃。
@@ -3374,9 +3376,13 @@ bool TeethSLAM::global_optimization()
 
 		// Step 1: Retrieve historical frames from FusionAlgoManagerTeeth
 		std::vector<RangeImage*> historicalFrames;
+		std::vector<PointImage*> historicalPointFrames;
 		if (_fusionMgr) {
-			_fusionMgr->get_record_track_result(historicalFrames);
-			LogInfo("TeethSLAM::global_optimization: Retrieved {} frames from FusionAlgoManagerTeeth", historicalFrames.size());
+			_fusionMgr->get_record_track_result(historicalFrames, historicalPointFrames);
+			LogInfo(
+				"TeethSLAM::global_optimization: Retrieved {} range frames and {} cached point frames from FusionAlgoManagerTeeth",
+				historicalFrames.size(),
+				historicalPointFrames.size());
 		} else {
 			LogError("TeethSLAM::global_optimization: _fusionMgr is nullptr!");
 			return false;
@@ -3428,14 +3434,36 @@ bool TeethSLAM::global_optimization()
 		LogInfo("Global optimization completed: {} frames optimized, {} frames marked for deletion", 
 				deltaRigids.size(), deletedCount);
 
+		auto hasMeaningfulPoseDelta = [](const RigidMatrix& delta) -> bool
+		{
+			if (delta.is_identity()) {
+				return false;
+			}
+
+			const double translationDelta = delta.get_translation().norm();
+			const double rotationDelta = (delta.get_rotation() - Eigen::Matrix3d::Identity()).norm();
+			return translationDelta > 1e-6 || rotationDelta > 1e-8;
+		};
+
 		// Step 5: Apply deltaRigids to update frame poses
 		LogInfo("TeethSLAM::global_optimization: Applying {} deltaRigids to historical frames...", deltaRigids.size());
+		int changedFrameCount = 0;
+		int firstChangedFrame = -1;
+		int lastChangedFrame = -1;
 		for (size_t i = 0; i < historicalFrames.size() && i < deltaRigids.size(); ++i) {
 			if (historicalFrames[i]) {
 				RigidMatrix oldRT = historicalFrames[i]->get_rigidMatrix();
 				// 增量通常是左乘：New = Delta * Old
 				RigidMatrix newRT = deltaRigids[i] * oldRT;
 				historicalFrames[i]->set_rigidMatrix(newRT);
+
+				if (!(i < isDel.size() && isDel[i]) && hasMeaningfulPoseDelta(deltaRigids[i])) {
+					++changedFrameCount;
+					if (firstChangedFrame < 0) {
+						firstChangedFrame = static_cast<int>(i);
+					}
+					lastChangedFrame = static_cast<int>(i);
+				}
 
 				// 输出 RT 变化日志，使用 Vector3f 方便打印
 				auto oldT = oldRT.get_translation();
@@ -3444,17 +3472,33 @@ bool TeethSLAM::global_optimization()
 					i, oldT.x(), oldT.y(), oldT.z(), newT.x(), newT.y(), newT.z(), (newT - oldT).norm());
 			}
 		}
+		LogInfo(
+			"TeethSLAM::global_optimization: Meaningful pose deltas = {} / {} non-deleted frames (deleted={}, firstChanged={}, lastChanged={})",
+			changedFrameCount,
+			static_cast<int>(historicalFrames.size()) - deletedCount,
+			deletedCount,
+			firstChangedFrame,
+			lastChangedFrame);
 
 		if (_volumeBehind && _volumeBehind->_pFusion) 
 		{
-			// 清空后台场以便重新融合
-			//_volumeBehind->reset();
-			
-			// [修改] 移除冗余 lock_guard，因为顶层 FusionAlgoManagerTeeth::global_optimization 已加锁
 			int fusedCount = 0;
+			std::vector<int> deletedFrameIndices;
 			{
+				auto prepareStartTime = std::chrono::steady_clock::now();
+				std::vector<PointImage> pointImageStorage;
 				std::vector<PointImage*> ptsImgs;
 				std::vector<RigidMatrix> rts;
+				const size_t survivingFrameCount = historicalFrames.size() >= static_cast<size_t>(deletedCount)
+					? historicalFrames.size() - static_cast<size_t>(deletedCount)
+					: 0;
+				pointImageStorage.reserve(survivingFrameCount);
+				ptsImgs.reserve(survivingFrameCount);
+				rts.reserve(survivingFrameCount);
+				frameIds.reserve(survivingFrameCount);
+				frameRts.reserve(survivingFrameCount);
+				size_t cachedPointFrameCount = 0;
+				size_t fallbackConvertedCount = 0;
 				
 				// [诊断型加固] 预检所有帧的数据完整性
 				bool anyCorrupted = false;
@@ -3483,9 +3527,49 @@ bool TeethSLAM::global_optimization()
 							anyCorrupted = true;
 						}
 					}
-					// Note: RangeImage 暂无通用的 get_vWeight() 检查接口，如需检查其 aiWeight 可以后续添加
 
-					ptsImgs.push_back((PointImage*)r); // 使用 C 风格强转解决同基类指针转换
+					if (i < isDel.size() && isDel[i]) {
+						deletedFrameIndices.push_back(static_cast<int>(i));
+						continue;
+					}
+
+					PointImage* cachedPoint = i < historicalPointFrames.size() ? historicalPointFrames[i] : nullptr;
+					if (cachedPoint) {
+						const int pointVn = cachedPoint->get_vn();
+						if (cachedPoint->get_vCoords().size() < static_cast<size_t>(pointVn)) {
+							LogError("TeethSLAM::global_optimization: Cached PointImage {} Coords Buffer corruption! (vn:{}, size:{})",
+								i, pointVn, cachedPoint->get_vCoords().size());
+							anyCorrupted = true;
+							continue;
+						}
+						if (cachedPoint->is_enable_vNormal() && cachedPoint->get_vNrvs().size() < static_cast<size_t>(pointVn)) {
+							LogError("TeethSLAM::global_optimization: Cached PointImage {} Normal Buffer corruption! (vn:{}, size:{})",
+								i, pointVn, cachedPoint->get_vNrvs().size());
+							anyCorrupted = true;
+							continue;
+						}
+						if (cachedPoint->is_enable_vWeight() && cachedPoint->get_vWeights().size() < static_cast<size_t>(pointVn)) {
+							LogError("TeethSLAM::global_optimization: Cached PointImage {} Weight Buffer corruption! (vn:{}, size:{})",
+								i, pointVn, cachedPoint->get_vWeights().size());
+							anyCorrupted = true;
+							continue;
+						}
+
+						ptsImgs.push_back(cachedPoint);
+						++cachedPointFrameCount;
+					}
+					else {
+						pointImageStorage.emplace_back();
+						if (RangeImage_convert_to_PointImage(*r, pointImageStorage.back()) != 0) {
+							LogError("TeethSLAM::global_optimization: Failed to convert frame {} from RangeImage to PointImage.", i);
+							anyCorrupted = true;
+							continue;
+						}
+
+						ptsImgs.push_back(&pointImageStorage.back());
+						++fallbackConvertedCount;
+					}
+
 					rts.push_back(r->get_rigidMatrix());
 					frameIds.push_back(r->get_id());
 					frameRts.push_back(r->get_rigidMatrix().matrixf());
@@ -3496,15 +3580,58 @@ bool TeethSLAM::global_optimization()
 					return false;
 				}
 
-				tbb::concurrent_vector<MiddleTree::middleTreeNode*> changeIdTbb;
-				fusedCount = _volumeBehind->_pFusion->fusion_all_frames_parallel_teeth(
-					ptsImgs, rts, changeIdTbb, nullptr); 
+				auto prepareEndTime = std::chrono::steady_clock::now();
+				const int prepareTimeMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(prepareEndTime - prepareStartTime).count());
+				LogInfo(
+					"TeethSLAM::global_optimization: Prepared {} surviving frames for re-fusion in {} ms (cachedPointImages={}, fallbackConversions={}).",
+					static_cast<int>(ptsImgs.size()),
+					prepareTimeMs,
+					static_cast<int>(cachedPointFrameCount),
+					static_cast<int>(fallbackConvertedCount));
+
+				const bool needCleanRefusion = changedFrameCount > 0 || !deletedFrameIndices.empty();
+				if (!needCleanRefusion) {
+					LogInfo("TeethSLAM::global_optimization: No meaningful pose change detected. Cloning front volume into background volume instead of re-fusion.");
+					*_volumeBehind = *_volumeFront;
+					fusedCount = static_cast<int>(ptsImgs.size());
+				}
+				else {
+					int refusionTimeMs = 0;
+					LogInfo(
+						"TeethSLAM::global_optimization: Clean re-fusion triggered. survivingFrames={}, changedFrames={}, deletedFrames={}",
+						static_cast<int>(ptsImgs.size()),
+						changedFrameCount,
+						static_cast<int>(deletedFrameIndices.size()));
+					RetVal refusionRet = ini_volume_and_fusion_all_frame(ptsImgs, rts, _codeNumSet, refusionTimeMs, nullptr);
+					if (refusionRet != RetVal_OK) {
+						LogError(
+							"TeethSLAM::global_optimization: Clean re-fusion failed with error code {}.",
+							static_cast<int>(refusionRet));
+						return false;
+					}
+					LogInfo(
+						"TeethSLAM::global_optimization: Clean re-fusion finished in {} ms for {} surviving frames.",
+						refusionTimeMs,
+						static_cast<int>(ptsImgs.size()));
+					fusedCount = static_cast<int>(ptsImgs.size());
+				}
 			}
 
 			// [修改] 重融合完成后，清空视锥缓存，强制由于位姿变动带来的重新计算
 			_volumeBehind->_pFusion->reset_pointsCone();
+
+			if (!deletedFrameIndices.empty() && _fusionMgr) {
+				_fusionMgr->delete_Frames_form_record(deletedFrameIndices);
+				LogInfo("TeethSLAM::global_optimization: Removed {} deleted frames from optimization history.", deletedFrameIndices.size());
+			}
 				
-			LogInfo("TeethSLAM::global_optimization: Re-fused {} / {} frames into background volume.", fusedCount, (int)historicalFrames.size());
+			LogInfo(
+				"TeethSLAM::global_optimization: Re-fused {} / {} surviving frames into background volume (originalFrames={}, changedFrames={}, deletedFrames={}).",
+				fusedCount,
+				static_cast<int>(frameIds.size()),
+				static_cast<int>(historicalFrames.size()),
+				changedFrameCount,
+				deletedCount);
 			
 			// 使用 get_fusion_data 接口直接获取后台场的最新数据
 			mastercontrol::MeshData optimizedData;

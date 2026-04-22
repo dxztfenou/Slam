@@ -151,6 +151,13 @@ bool FusionAlgoManagerTeeth::release()
 			}
 		}
 		_rangeImgs.clear();
+		for (auto p : _pointImgs) {
+			if (p) {
+				delete p;
+				p = nullptr;
+			}
+		}
+		_pointImgs.clear();
 	}
 
 	return true;
@@ -458,6 +465,10 @@ void FusionAlgoManagerTeeth::update_scanMesh_i(bool isDelIsland)
 void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt, int frameId)
 {
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
+	if (!pImg) {
+		LogWarn("FusionAlgoManagerTeeth::record_track_result skipped because input PointImage is null.");
+		return;
+	}
 	
 	// [修复] 输入端去重 (Input Pollution Fix)
 	// 检查该帧 ID 是否已经记录，防止由于前端重复分发导致的帧计数膨胀
@@ -469,8 +480,11 @@ void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix r
 	PointImage_convert_to_RangeImage(*pImg, *rangeImg);
 	
 	rangeImg->set_rigidMatrix(rt);
-	
+	PointImage* pointImg = new PointImage(*pImg);
+	pointImg->set_rt(rt);
+
 	_rangeImgs.push_back(rangeImg);
+	_pointImgs.push_back(pointImg);
 	_recordedFrameIds.insert(frameId); // 标记 ID 已录入
 }
 
@@ -518,25 +532,44 @@ void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& r
 	rgImgs = _rangeImgs;
 }
 
+void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& rgImgs, std::vector<PointImage*>& ptImgs)
+{
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
+	rgImgs = _rangeImgs;
+	ptImgs = _pointImgs;
+}
+
 void FusionAlgoManagerTeeth::delete_Frames_form_record(std::vector<int>& deleteIndex)
 {
+	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	if (deleteIndex.empty()) {
 		for (int i = 0; i < _rangeImgs.size(); ++i) {
 			deleteIndex.push_back(i);
 		}
 	}
 
-	std::set<int> setIdx(deleteIndex.begin(), deleteIndex.end());
-
-	std::vector<RangeImage*>::iterator iterPImg = _rangeImgs.begin();
+	std::set<int, std::greater<int>> setIdx(deleteIndex.begin(), deleteIndex.end());
 
 	for (auto idx : setIdx) {
+		if (idx < 0 || idx >= static_cast<int>(_rangeImgs.size())) {
+			continue;
+		}
+
 		RangeImage* p = _rangeImgs[idx];
 		if (p) {
 			delete p;
 			p = nullptr;
 		}
 		_rangeImgs.erase(_rangeImgs.begin() + idx);
+
+		if (idx < static_cast<int>(_pointImgs.size())) {
+			PointImage* pointImg = _pointImgs[idx];
+			if (pointImg) {
+				delete pointImg;
+				pointImg = nullptr;
+			}
+			_pointImgs.erase(_pointImgs.begin() + idx);
+		}
 	}
 }
 
@@ -557,6 +590,13 @@ bool FusionAlgoManagerTeeth::reset_scan_i()
 	}
 
 	_rangeImgs.clear();
+	for (auto p : _pointImgs) {
+		if (p) {
+			delete p;
+			p = nullptr;
+		}
+	}
+	_pointImgs.clear();
 	_recordedFrameIds.clear(); // [同步清理] 确保重新扫描时帧 ID 计数从零开始
 	_isScanPlant = false;
 

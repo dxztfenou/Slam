@@ -30,6 +30,7 @@ public:
 public:
 	static void initCubeInfoPool();
 	static void set_isNonRigid(bool isnonRigid);
+	static bool can_batch_refusion_accumulate() { return !_isNonRigid; }
 	static void reset_mem();
 
 	LeafTSDFTeeth();
@@ -75,6 +76,30 @@ public:
 	void run(const float& TSDFInput, const float& weightInput, bool isTeethFrame = 1);
 	void run(const float& TSDFInput, const float& weightInput,
 		const Eigen::Vector3f& pointRGB, const float colorWeightNow, const int isUpdataValue) { }
+	static Eigen::Vector3f prepare_color_sample(const Eigen::Vector3f& pointRGB, float normalZ);
+	void run_with_color_and_update(
+		const float& TSDFInput,
+		const float& weightInput,
+		const Eigen::Vector3f& pointRGB,
+		const float colorWeightNow,
+		bool isTeethFrame,
+		float normalZ,
+		int isUpdataValue);
+	void run_with_prepared_color_and_update(
+		const float& TSDFInput,
+		const float& weightInput,
+		const Eigen::Vector3f& preparedColor,
+		const float colorWeightNow,
+		bool isTeethFrame,
+		int isUpdataValue);
+	void run_accumulated_prepared_color_and_update(
+		float accumulatedTsdfWeighted,
+		float accumulatedWeight,
+		const Eigen::Vector3f& accumulatedPreparedColorWeighted,
+		float accumulatedColorWeight,
+		bool isTeethFrame,
+		int isUpdataValue,
+		int sampleCount);
 	void run_without_lock(const float& TSDFInput, const float& weightInput);
 
 	void color_run(const Eigen::Vector3f& pointRGB, const float colorWeightNow);
@@ -105,9 +130,9 @@ public:
 
 	bool get_isTeeth() const { return _leafFlag._isTeeth; }
 
-	void convert_rgb_hsv(const Eigen::Vector3f& rgb, Hsv& hsv);
-	void convert_hsv_rgb(const Hsv& hsv, Eigen::Vector3f& rgb);
-	float lerp_f(float a, float b, float t);
+	static void convert_rgb_hsv(const Eigen::Vector3f& rgb, Hsv& hsv);
+	static void convert_hsv_rgb(const Hsv& hsv, Eigen::Vector3f& rgb);
+	static float lerp_f(float a, float b, float t);
 
 private:
 	union LeafFlag
