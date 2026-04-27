@@ -323,11 +323,13 @@ void FusionTrackWorker::decrement_pending_frames(int frameId, const char* reason
 	
 }
 
-//临时暂停，填充一个空数据
 void FusionTrackWorker::pause_fusion()
 {
 	std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
-	_parentPtr->get_fusion_buffer()->put(emptyPtr);
+	auto buffer = _parentPtr->get_fusion_buffer();
+	if (buffer) {
+		buffer->put(emptyPtr);
+	}
 }
 
 //永久停止
@@ -336,14 +338,17 @@ void FusionTrackWorker::end_fusion(bool isWait)
 	if (_isStopped) return;
 	std::shared_ptr<ScanData> emptyPtr = std::shared_ptr<ScanData>(nullptr);
 	_toStop = true;
-	_parentPtr->get_fusion_buffer()->put(emptyPtr, false);
-	while (isWait && !_isStopped)
-	{
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
-		_parentPtr->get_fusion_buffer()->put(emptyPtr, false);
+	auto buffer = _parentPtr->get_fusion_buffer();
+	if (buffer) {
+		buffer->put(emptyPtr, false);
+		while (isWait && !_isStopped)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			buffer->put(emptyPtr, false);
+		}
+		//清理buffer中的数据，防止再次启动时buffer中残留null
+		buffer->clear();
 	}
-	//清理buffer中的数据，防止再次启动时buffer中残留null
-	_parentPtr->get_fusion_buffer()->clear();
 }
 
 void FusionTrackWorker::success_fusion_callBack(ptrScanData buildFusionData)

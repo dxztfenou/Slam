@@ -40,6 +40,7 @@
 		"FusionWithTexture": false
 	},
 	"track": {
+		"minTrackPointCount": 10000,
 		"icpIterNum": 15,
 		"icpInterNumFixed": 1,
 		"icpDis": [
@@ -119,18 +120,27 @@
 		"showDataDeleteIslandNumTH": 0
 	},
 	"realTimeReg": {
-		"bEnable": true,
+		"bEnable": false,
 		"isApplayRealtimeReg": true,
 		"leastUpdateThre": 80,
-		"maxUpdateThre": 200,
+		"maxUpdateThre": 20000,
 		"updateDis": 0.3,
 		"combineDistance": 0.02,
+		"minSeedZThre": 55.0,
 		"simpleRate": 4,
 		"threadSafe": false,
 		"isIntraoral": false,
 		"reduceShift": true,
 		"useGInfo": false,
-		"selectFirstIfFramesTooMuch": true,
-		"switchFrameThreshold": 50
+		"selectFirstIfFramesTooMuch": false,
+		"switchFrameThreshold": 50,
+		"grouping": {
+			"adjPairNumThr": 10,
+			"adjMeanDisThr": 1.2,
+			"centerDiffThr": 60.0,
+			"angleDiffThr": 45.0,
+			"maxDistance": 5.0,
+			"searchRadius": 10.0
+		}
 	}
 }

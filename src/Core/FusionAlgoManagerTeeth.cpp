@@ -346,14 +346,21 @@ void FusionAlgoManagerTeeth::update_scanCloud()
 
 void FusionAlgoManagerTeeth::pause_scan_i()
 {
-	_poseFusionWorker->enable_back_field_fusion(false);
-
-	_fusionTrackWorker->pause_fusion();
-	while (!_fusionTrackWorker->is_pause_fusion())
-	{
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	if (_poseFusionWorker) {
+		_poseFusionWorker->enable_back_field_fusion(false);
 	}
-	_poseFusionWorker->switch_scan_fields_ifNeeded();
+
+	if (_fusionTrackWorker) {
+		_fusionTrackWorker->pause_fusion();
+		while (!_fusionTrackWorker->is_pause_fusion())
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	}
+
+	if (_poseFusionWorker) {
+		_poseFusionWorker->switch_scan_fields_ifNeeded();
+	}
 }
 
 bool FusionAlgoManagerTeeth::pause_and_commit_optimization_i()

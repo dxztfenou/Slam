@@ -415,16 +415,21 @@ bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
 int main(int argc, char *argv[]) {
   // 0.1 运行参数: 帧目录 起始索引 帧数量 配置文件路径，等等
   std::string path = "D:\\Data\\output260128_CastModel_bareEquip_04\\Upper\\";
-  std::string jsonConfigPath = "..\\build\\algPara.json"; // 算法参数配置文件路径
+  std::filesystem::path exeDir = std::filesystem::current_path();
+  try {
+    exeDir = std::filesystem::canonical(argv[0]).parent_path();
+  } catch (const std::exception &) {
+  }
+  std::string jsonConfigPath = (exeDir / "algPara.json").string(); // 算法参数配置文件路径
   std::string endMode = "finish";
   std::string logTag;
   int finishTimeoutMs = 60000;
   int startIdx = 0;       // 起始ID
   int step = 1;           // 步长
-  int endIdx = 550;      // 结束ID
+  int endIdx = 1110;      // 结束ID
   int nFPS = 22;          // 模拟输入帧率
-  int pauseIdx = 400;       // 暂停帧ID（如果为0则不暂停）
-  int pauseDuration = 10; // 暂停持续时间（秒）
+  int pauseIdx = 1060;       // 暂停帧ID（如果为0则不暂停）
+  int pauseDuration = 8; // 暂停持续时间（秒）
 
   if (argc >= 4) {
     path = argv[1];
@@ -452,7 +457,7 @@ int main(int argc, char *argv[]) {
       std::cout << "Loaded config from: " << jsonConfigPath << std::endl;
     }
   } else {
-    std::cout << "Config file not found: " << jsonConfigPath
+      std::cerr << "Config file not found: " << jsonConfigPath
               << ", using default parameters." << std::endl;
   }
 
@@ -471,8 +476,8 @@ int main(int argc, char *argv[]) {
   // 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
   cv::Mat cameraParamsQ =
       (cv::Mat_<double>(4, 4) << 1, 0, 0, 52.06142997741699, 0, 1, 0,
-       -221.489465713501, 0, 0, 0, 3202.82728194167, 0, 0, -0.05515463140342577,
-       31.56884695474645);
+          -221.489465713501, 0, 0, 0, 3202.82728194167, 0, 0, -0.05515463140342577,
+          31.56884695474645);
   slam.SetCameraMatrix(cameraParamsQ);
 
   // 2. 启动SLAM系统

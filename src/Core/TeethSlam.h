@@ -30,6 +30,7 @@
 #include <future>
 #include <chrono>
 #include <memory>
+#include <vector>
 
 // Forward declarations
 class TeethScanOpt;
@@ -177,6 +178,7 @@ public:
 	bool save_pose_state_sidecar(const std::string& tsdfPath);
 	bool load_pose_state_sidecar(const std::string& tsdfPath);
 	bool get_resume_pose(Eigen::Matrix4f& pose) const;
+	void log_icp_benchmark_summary() const;
 
 public:
 	void switch_volume_point();
@@ -200,6 +202,10 @@ protected:
 	bool feature_align_updata_dataForTrack(ptrScanData currentFrameData, MiddleDataForTrack& dataForTrack);
 	bool feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult);
 	bool feature_align(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult);
+	void record_icp_frame_metrics(int frameId, bool success, bool isStable, bool usedReLoc, bool isTrackWithPreFrame,
+		RetVal icpRet, float residual, int referValid, int currValid, float corrCount, float corrThresholdFix,
+		float corrThresholdMove, double fineCostMs, double roughCostMs, double trackCostMs, double stepTranslation,
+		double stepRotationDeg);
 
 	// Thread loops
 	bool kill_all_thread_and_buffer();
@@ -327,4 +333,40 @@ protected:
 	float _noisyDetectAngelThreshold = 0.0f, _icpStableThreadholdFeature = 0.0f, _disAvgThreadFeature = 0.0f;
 	int _numForDelNosi = 0, _isNoisyThreshold = 0, _pointsNumThresholdFeature = 0;
 	Eigen::Vector2f _icpRataFeature;
+
+	struct IcpBenchmarkStats
+	{
+		int framesSeen = 0;
+		int fineAttempted = 0;
+		int fineSuccess = 0;
+		int fineFailure = 0;
+		int rejectByRetVal = 0;
+		int rejectByUnstable = 0;
+		int rejectByRotation = 0;
+		int trackSuccess = 0;
+		int trackFailure = 0;
+		int relocTriggered = 0;
+		int relocSuccess = 0;
+		int relocFailure = 0;
+		int successWithPreFrame = 0;
+		double sumResidualAll = 0.0;
+		double sumResidualSuccess = 0.0;
+		double sumOverlapFix = 0.0;
+		double sumOverlapMove = 0.0;
+		double sumFineCostMs = 0.0;
+		double sumRoughCostMs = 0.0;
+		double sumTrackCostMs = 0.0;
+		double maxResidual = 0.0;
+		double maxFineCostMs = 0.0;
+		double maxTrackCostMs = 0.0;
+		std::vector<double> residualAll;
+		std::vector<double> residualSuccess;
+		std::vector<double> fineCostMs;
+		std::vector<double> trackCostMs;
+		std::vector<double> overlapFix;
+		std::vector<double> overlapMove;
+		std::vector<double> corrCounts;
+	};
+
+	IcpBenchmarkStats _icpBenchmarkStats;
 };
