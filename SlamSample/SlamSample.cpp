@@ -3,6 +3,7 @@
 #include "Log.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +36,20 @@
 #endif // _GTEST
 
 using namespace mastercontrol;
+
+double GetEnvDoubleOrDefault(const char *name, double defaultValue) {
+  const char *value = std::getenv(name);
+  if (!value || value[0] == '\0') {
+    return defaultValue;
+  }
+  char *end = nullptr;
+  const double parsed = std::strtod(value, &end);
+  if (end == value) {
+    LogWarn("Invalid {}='{}', using default {}", name, value, defaultValue);
+    return defaultValue;
+  }
+  return parsed;
+}
 
 // 日志等级枚举
 enum class LogLevel {
@@ -414,7 +429,7 @@ bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
 
 int main(int argc, char *argv[]) {
   // 0.1 运行参数: 帧目录 起始索引 帧数量 配置文件路径，等等
-  std::string path = "D:\\Data\\output260128_CastModel_bareEquip_04\\Upper\\";
+  std::string path = "D:\\Data\\output260128_CastModel_bareEquip_01\\Upper\\";
   std::filesystem::path exeDir = std::filesystem::current_path();
   try {
     exeDir = std::filesystem::canonical(argv[0]).parent_path();
@@ -425,7 +440,7 @@ int main(int argc, char *argv[]) {
   std::string logTag;
   int finishTimeoutMs = 60000;
   int startIdx = 0;       // 起始ID
-  int step = 1;           // 步长
+  int step = 2;           // 步长
   int endIdx = 1110;      // 结束ID
   int nFPS = 22;          // 模拟输入帧率
   int pauseIdx = 1060;       // 暂停帧ID（如果为0则不暂停）
@@ -479,6 +494,32 @@ int main(int argc, char *argv[]) {
           -221.489465713501, 0, 0, 0, 3202.82728194167, 0, 0, -0.05515463140342577,
           31.56884695474645);
   slam.SetCameraMatrix(cameraParamsQ);
+
+  const bool useDirectImplOptimization = true;
+  const int directImplSimpleRate = 5;
+  const double directImplMaxDistance = 5.0;
+  const double directImplCenterDiffThr =
+      GetEnvDoubleOrDefault("SLAM_DIRECT_CENTER_DIFF_THR", 30.0);
+  const double directImplAngleDiffThr =
+      GetEnvDoubleOrDefault("SLAM_DIRECT_ANGLE_DIFF_THR", 30.0);
+  const double directImplAdjMeanDisThr = 0.5;
+  const double directImplDeleteThr = 10.0;
+  const bool directImplAccurateMode = true;
+  const int directImplLeastNum = 10;
+  const int directImplAdjPairNumThr = 10;
+
+  slam.SetOptimizationMode(useDirectImplOptimization);
+  if (useDirectImplOptimization) {
+    LogInfo(
+        "SlamSample: ConfigureTeethScanOptDirectImpl(simpleRate={}, maxDistance={}, centerDiffThr={}, angleDiffThr={}, adjMeanDisThr={}, deleteThr={}, accurateMode={}, leastNum={}, adjPairNumThr={})",
+        directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
+        directImplAngleDiffThr, directImplAdjMeanDisThr, directImplDeleteThr,
+        directImplAccurateMode, directImplLeastNum, directImplAdjPairNumThr);
+    slam.ConfigureTeethScanOptDirectImpl(
+        directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
+        directImplAngleDiffThr, directImplAdjMeanDisThr, directImplDeleteThr,
+        directImplAccurateMode, directImplLeastNum, directImplAdjPairNumThr);
+  }
 
   // 2. 启动SLAM系统
   if (!slam.Start()) {

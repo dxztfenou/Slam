@@ -168,7 +168,7 @@ public:
 	bool evaluate_initial_frame_quality(const PointImage& frame);
 	bool global_optimization();
 	void set_optimization_mode(bool useTeethScanOptDirectImpl);
-	void configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
+	void configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr, double angleDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
 	void set_fusion_manager(FusionAlgoManagerTeeth* mgr);
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
 	bool save_volume_teeth(const std::string& path);

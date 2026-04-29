@@ -752,11 +752,11 @@ void FusionAlgoManagerTeeth::set_optimization_mode(bool useTeethScanOptDirectImp
 }
 
 void FusionAlgoManagerTeeth::configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
-	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
+	double angleDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
 {
 	if (_pFusionTrack) {
 		static_cast<TeethSLAM*>(_pFusionTrack)->configure_teeth_scan_opt_direct_impl(
-			simpleRate, maxDistance, centerDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
+			simpleRate, maxDistance, centerDiffThr, angleDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
 	}
 }
 

@@ -27,7 +27,9 @@
 		bool update(IFinder* finder, IGrouper* grouper) override;
 
 	private:
-		void get_range_image_pairs(const std::vector<int>& group1, const std::vector<int>& group2, std::vector<std::pair<int, int>>& pairs);
+		struct PairBuildStats;
+		void get_range_image_pairs(const std::vector<int>& group1, const std::vector<int>& group2,
+			std::vector<std::pair<int, int>>& pairs, std::vector<double>& distances, PairBuildStats* stats = nullptr);
 
 	protected:
 		Option opt;

@@ -91,6 +91,33 @@ static double safe_ratio(double num, double den)
 	return den > 0.0 ? num / den : 0.0;
 }
 
+struct ScalarStats
+{
+	size_t count = 0;
+	double min = 0.0;
+	double avg = 0.0;
+	double p50 = 0.0;
+	double p95 = 0.0;
+	double p99 = 0.0;
+	double max = 0.0;
+};
+
+static ScalarStats make_scalar_stats(std::vector<double> values)
+{
+	ScalarStats stats;
+	stats.count = values.size();
+	if (values.empty()) {
+		return stats;
+	}
+	stats.min = *std::min_element(values.begin(), values.end());
+	stats.max = *std::max_element(values.begin(), values.end());
+	stats.avg = std::accumulate(values.begin(), values.end(), 0.0) / static_cast<double>(values.size());
+	stats.p50 = percentile_sorted(values, 0.50);
+	stats.p95 = percentile_sorted(values, 0.95);
+	stats.p99 = percentile_sorted(values, 0.99);
+	return stats;
+}
+
 TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& trackPar, const FusionParameter& fusionPar)
 {
 	ini(fusionPar.treeDepth, fusionPar.pointDis, commPar.get_camPar_sample(), fusionPar.fusionDataSize,
@@ -3505,17 +3532,20 @@ void TeethSLAM::set_optimization_mode(bool useTeethScanOptDirectImpl)
 }
 
 void TeethSLAM::configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
-	double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
+	double angleDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
 {
 	if (_teethScanOptDirectImpl) {
 		_teethScanOptDirectImpl->set_simpleRate(simpleRate);
 		_teethScanOptDirectImpl->set_maxDistance(maxDistance);
 		_teethScanOptDirectImpl->set_center_diff_thr(centerDiffThr);
+		_teethScanOptDirectImpl->set_angle_diff_thr(angleDiffThr);
 		_teethScanOptDirectImpl->set_adj_mean_dis_thr(adjMeanDisThr);
 		_teethScanOptDirectImpl->set_delete_thr(deleteThr);
 		_teethScanOptDirectImpl->set_mode(accurateMode);
 		_teethScanOptDirectImpl->set_leastNum(leastNum);
 		_teethScanOptDirectImpl->set_adj_pair_num_thr(adjPairNumThr);
+		LogInfo("Configured TeethScanOptDirectImpl: simpleRate={}, maxDistance={}, centerDiffThr={}, angleDiffThr={}, adjMeanDisThr={}, deleteThr={}, accurateMode={}, leastNum={}, adjPairNumThr={}",
+			simpleRate, maxDistance, centerDiffThr, angleDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
 	}
 }
 
@@ -3630,6 +3660,13 @@ bool TeethSLAM::global_optimization()
 		int changedFrameCount = 0;
 		int firstChangedFrame = -1;
 		int lastChangedFrame = -1;
+		std::vector<double> meaningfulTranslationDeltasMm;
+		std::vector<double> meaningfulRotationDeltasDeg;
+		int transOver1mm = 0;
+		int transOver5mm = 0;
+		int transOver10mm = 0;
+		int rotOver1deg = 0;
+		int rotOver5deg = 0;
 		for (size_t i = 0; i < historicalFrames.size() && i < deltaRigids.size(); ++i) {
 			if (historicalFrames[i]) {
 				RigidMatrix oldRT = historicalFrames[i]->get_rigidMatrix();
@@ -3637,17 +3674,27 @@ bool TeethSLAM::global_optimization()
 				RigidMatrix newRT = deltaRigids[i] * oldRT;
 				historicalFrames[i]->set_rigidMatrix(newRT);
 
+				auto oldT = oldRT.get_translation();
+				auto newT = newRT.get_translation();
+				const double poseTranslationDeltaMm = (newT - oldT).norm();
+				const double rotationCos = std::clamp((deltaRigids[i].get_rotation().trace() - 1.0) * 0.5, -1.0, 1.0);
+				const double poseRotationDeltaDeg = std::acos(rotationCos) * 180.0 / std::acos(-1.0);
 				if (!(i < isDel.size() && isDel[i]) && hasMeaningfulPoseDelta(deltaRigids[i])) {
 					++changedFrameCount;
 					if (firstChangedFrame < 0) {
 						firstChangedFrame = static_cast<int>(i);
 					}
 					lastChangedFrame = static_cast<int>(i);
+					meaningfulTranslationDeltasMm.push_back(poseTranslationDeltaMm);
+					meaningfulRotationDeltasDeg.push_back(poseRotationDeltaDeg);
+					if (poseTranslationDeltaMm > 1.0) ++transOver1mm;
+					if (poseTranslationDeltaMm > 5.0) ++transOver5mm;
+					if (poseTranslationDeltaMm > 10.0) ++transOver10mm;
+					if (poseRotationDeltaDeg > 1.0) ++rotOver1deg;
+					if (poseRotationDeltaDeg > 5.0) ++rotOver5deg;
 				}
 
 				// 输出 RT 变化日志，使用 Vector3f 方便打印
-				auto oldT = oldRT.get_translation();
-				auto newT = newRT.get_translation();
 				LogInfo("  Frame {} Pose Update: Trans Old[{:.3f},{:.3f},{:.3f}] -> New[{:.3f},{:.3f},{:.3f}] (Diff: {:.4f}mm)", 
 					i, oldT.x(), oldT.y(), oldT.z(), newT.x(), newT.y(), newT.z(), (newT - oldT).norm());
 			}
@@ -3659,6 +3706,13 @@ bool TeethSLAM::global_optimization()
 			deletedCount,
 			firstChangedFrame,
 			lastChangedFrame);
+		const auto transStats = make_scalar_stats(meaningfulTranslationDeltasMm);
+		const auto rotStats = make_scalar_stats(meaningfulRotationDeltasDeg);
+		LogInfo(
+			"TeethSLAM::global_optimization: PoseDeltaDiagnostics translationMm[count={}, min={}, avg={}, p50={}, p95={}, p99={}, max={}], rotationDeg[count={}, min={}, avg={}, p50={}, p95={}, p99={}, max={}], thresholds[trans>1mm={}, trans>5mm={}, trans>10mm={}, rot>1deg={}, rot>5deg={}]",
+			transStats.count, transStats.min, transStats.avg, transStats.p50, transStats.p95, transStats.p99, transStats.max,
+			rotStats.count, rotStats.min, rotStats.avg, rotStats.p50, rotStats.p95, rotStats.p99, rotStats.max,
+			transOver1mm, transOver5mm, transOver10mm, rotOver1deg, rotOver5deg);
 
 		if (_volumeBehind && _volumeBehind->_pFusion) 
 		{
