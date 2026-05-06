@@ -3,6 +3,7 @@
 #include <float.h>
 #include <math.h>
 #include <thread>
+#include <chrono>
 #include <globalCallBack.h>
 
 
@@ -17,6 +18,13 @@
 #include "Finders/FinderBaseImp.h"
 
 using namespace std;
+
+namespace {
+inline double elapsed_ms(const std::chrono::steady_clock::time_point& start)
+{
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+}
 
 
 static string to_string_d(double v)
@@ -177,16 +185,21 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 			int finishHit = 0;
 			for (int i = 0; i < iterTime; ++i)
 			{
+				auto iterTimer = std::chrono::steady_clock::now();
 				RegProcessCallBack sub;
 				if (con->nearly_converge()) finishHit++;
 				auto add = RegProcessCallBack::predict(i, iterTime, con->nearly_converge(), finishHit, callBack.current());
 				sub.set_parent(&callBack, callBack.current(), callBack.current() + add);
 
 				CQueryPerformance q;
+				auto radiusUpdateTimer = std::chrono::steady_clock::now();
 				radius = std::max(opt.minRadius, radius - diff);
 				finder->update_search_radius(radius);
+				double radiusUpdateMs = elapsed_ms(radiusUpdateTimer);
+				auto initCorr1Timer = std::chrono::steady_clock::now();
 				if (0 != finder->init_corr_points())                                //这里是找点
 					return RetVal_RUNNING_ERROR;
+				double initCorr1Ms = elapsed_ms(initCorr1Timer);
 				if (interrupt()) return RetVal_CANCELLED;
 
 				//找点、计算误差
@@ -204,6 +217,7 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 				double calculateCost = q.microsecond(true);
 				//求解矩阵
 				matGen->set_process_callback(&sub22);
+				auto solveTimer = std::chrono::steady_clock::now();
 				if (0 != matGen->solve_once(error, solver, regions))
 				{
 					opt.logObj->log("solve_once failed.");
@@ -212,6 +226,7 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 					else
 						return RetVal_MULTIPLY_REGIONS;
 				}
+				double solveMs = elapsed_ms(solveTimer);
 				if (interrupt()) return RetVal_CANCELLED;
 				double timeSolve = q.microsecond(true);
 				matGen->set_process_callback(nullptr);
@@ -230,10 +245,29 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 				lastError = error;
 				if (printTime) buf += string("calculate cost ") + to_string(calculateCost / 1.0e6) + "s\t";
 				if (printTime) buf += string("solve cost ") + to_string(timeSolve / 1.0e6) + "s\t";
+				bool convergedNow = false;
 				
-				if (i == iterTime - 1 || con->is_converge(error))
+				auto convergeTimer = std::chrono::steady_clock::now();
+				convergedNow = con->is_converge(error);
+				double convergeMs = elapsed_ms(convergeTimer);
+				if (i == iterTime - 1 || convergedNow)
 				{
 					if (printTime && time0 > 1.0e4) buf += "init cost " + to_string_d(time0 / 1.0e6) + "s\t";
+					LogInfo("[PERF][REG3] iter={} radius={:.6f} radius_update_ms={} init_corr_1_ms={} calculate_ms={} solve_wall_ms={} solve_perf_ms={} converge_ms={} update_ms={} total_iter_ms={} converged={} finishHit={} regions={} error={:.9f}",
+						i,
+						radius,
+						radiusUpdateMs,
+						initCorr1Ms,
+						calculateCost / 1000.0,
+						solveMs,
+						timeSolve / 1000.0,
+						convergeMs,
+						0.0,
+						elapsed_ms(iterTimer),
+						convergedNow,
+						finishHit,
+						static_cast<int>(regions.size()),
+						error);
 					opt.logObj->log(buf);
 					break;
 				}
@@ -250,19 +284,40 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 					regions.clear();
 				}
 				if (interrupt()) return RetVal_CANCELLED;
+				auto initCorr2Timer = std::chrono::steady_clock::now();
 				if (0 != finder->init_corr_points())
 					return RetVal_RUNNING_ERROR;
+				double initCorr2Ms = elapsed_ms(initCorr2Timer);
 				if (interrupt()) return RetVal_CANCELLED;
 				auto time00 = q.microsecond(true);
 				if (printTime && time0 + time00 > 1.0e4) buf += "init cost " + to_string_d((time0 + time00) / 1.0e6) + "(" + to_string_d(time00 / 1.0e6) + ")s\t";
+				auto pairsUpdateTimer = std::chrono::steady_clock::now();
 				if (!pairs->update(finder, grouper))
 				{
 					opt.logObj->log("update failed.");
 					return RetVal_RUNNING_ERROR;//RT变化后，运行对可能发生改变
 				}
+				double pairsUpdateMs = elapsed_ms(pairsUpdateTimer);
 				if (interrupt()) return RetVal_CANCELLED;
 				double time2 = q.microsecond();
 				if (printTime) buf += string("update cost ") + to_string(time2 / 1.0e6) + "s\t";
+				LogInfo("[PERF][REG3] iter={} radius={:.6f} radius_update_ms={} init_corr_1_ms={} calculate_ms={} solve_wall_ms={} solve_perf_ms={} converge_ms={} init_corr_2_ms={} pairs_update_ms={} update_perf_ms={} total_iter_ms={} converged={} finishHit={} regions={} error={:.9f}",
+					i,
+					radius,
+					radiusUpdateMs,
+					initCorr1Ms,
+					calculateCost / 1000.0,
+					solveMs,
+					timeSolve / 1000.0,
+					convergeMs,
+					initCorr2Ms,
+					pairsUpdateMs,
+					time2 / 1000.0,
+					elapsed_ms(iterTimer),
+					convergedNow,
+					finishHit,
+					static_cast<int>(regions.size()),
+					error);
 				opt.logObj->log(buf);
 				/*------------------ update end -----------------*/
 			}

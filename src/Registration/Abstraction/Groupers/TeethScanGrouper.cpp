@@ -3,8 +3,27 @@
 #include "../RegistrationHelper.h"
 #include <RangeData.h>
 #include <DebugHelper.h>
+#include <algorithm>
+#include <chrono>
 
 using namespace std;
+
+namespace {
+inline double elapsed_ms(const std::chrono::steady_clock::time_point& start)
+{
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+struct Reg9PairSample
+{
+	int chainId = -1;
+	int src = -1;
+	int dst = -1;
+	double queryMs = 0.0;
+	int pairNum = 0;
+	double meanDis = 0.0;
+};
+}
 
 	const std::vector<Eigen::Vector3d>& TeethScanGrouper::centers()
 	{
@@ -120,11 +139,13 @@ using namespace std;
 		//from Teeth scan opt
 		vector<double> meanDis; //与上一帧的平均距离
 		vector<int> pairNum; //与上一帧的点对数
+		vector<Reg9PairSample> pairSamples;
 
 		RigidMatrix temp1, temp2;
 
 		meanDis.assign(sz, 0.0);
 		pairNum.assign(sz, 0);
+		pairSamples.reserve(sz > 0 ? static_cast<size_t>(sz - 1) : 0);
 
 		CorrPointType t(CorrPointClass_e::CLASS_CLOUD, CorrPointErrorType_e::TYPE_NORMAL_DIS);
 		auto  calc_pair_Teeth = [&](uint64_t s, uint64_t e) ->void
@@ -136,7 +157,9 @@ using namespace std;
 			auto& dNorms = datas[2];
 			for (size_t chainId = s; chainId != e; ++chainId)
 			{
+				auto queryTimer = std::chrono::steady_clock::now();
 				finder->get_corr_points_d(chain[chainId], chain[chainId - 1], t, datas, finderBuf);
+				double queryMs = elapsed_ms(queryTimer);
 				if (sPoints.size() != 0)
 				{
 					for (int i = 0; i < sPoints.size(); ++i)
@@ -152,12 +175,41 @@ using namespace std;
 					pairNum[chainId] = 0;
 					// LogInfo("calc_pair_Teeth: chainId={} NO POINTS found", chainId);
 				}
+				Reg9PairSample sample;
+				sample.chainId = static_cast<int>(chainId);
+				sample.src = chain[chainId];
+				sample.dst = chain[chainId - 1];
+				sample.queryMs = queryMs;
+				sample.pairNum = pairNum[chainId];
+				sample.meanDis = meanDis[chainId];
+				pairSamples.push_back(sample);
 			}
 		};
 		if (useTbb)
 			RegistrationHelper::tbb_run(1, sz, calc_pair_Teeth);
 		else
 			calc_pair_Teeth(1, sz);
+
+		if (!pairSamples.empty())
+		{
+			auto topPairs = pairSamples;
+			std::sort(topPairs.begin(), topPairs.end(), [](const Reg9PairSample& a, const Reg9PairSample& b) { return a.queryMs > b.queryMs; });
+			double totalQueryMs = 0.0;
+			int totalPairNum = 0;
+			for (const auto& sample : pairSamples)
+			{
+				totalQueryMs += sample.queryMs;
+				totalPairNum += sample.pairNum;
+			}
+			LogInfo("[PERF][REG9] grouper_pair_summary pair_count={} total_query_ms={:.3f} avg_query_ms={:.3f} total_pair_num={} avg_pair_num={:.3f}",
+				static_cast<int>(pairSamples.size()), totalQueryMs, totalQueryMs / pairSamples.size(), totalPairNum, static_cast<double>(totalPairNum) / pairSamples.size());
+			for (size_t i = 0; i < topPairs.size() && i < 20; ++i)
+			{
+				const auto& sample = topPairs[i];
+				LogInfo("[PERF][REG9] grouper_top_pair rank={} chainId={} src={} dst={} query_ms={:.3f} pairNum={} meanDis={:.6f}",
+					static_cast<int>(i + 1), sample.chainId, sample.src, sample.dst, sample.queryMs, sample.pairNum, sample.meanDis);
+			}
+		}
 
 		// for (int i = 1; i < sz; ++i) {
 		//	LogInfo("Frame {} - {}: pairNum={}, meanDis={}", chain[i], chain[i - 1], pairNum[i], meanDis[i]);

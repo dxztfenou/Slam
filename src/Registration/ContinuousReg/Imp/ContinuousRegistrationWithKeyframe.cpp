@@ -752,8 +752,9 @@ static uint64_t microseconds_time_since_epoch()
 		if (fixFrames)
 		{
 			m_fixFrames = *fixFrames;
+			double _dummy_timingA = 0.0, _dummy_recvA = 0.0;
 			for (auto& t : m_fixFrames)
-				m_fixFramesEx.add_frame(t);
+				m_fixFramesEx.add_frame(t, _dummy_timingA, _dummy_recvA);
 		}
 	}
 
@@ -857,8 +858,9 @@ static uint64_t microseconds_time_since_epoch()
 		}
 		else
 			return nullptr;
+		double _dummy_timingB = 0.0, _dummy_recvB = 0.0;
 		for (int i = ext.m_centers->size(); i < imgs.size(); ++i)
-			ext.add_frame(imgs[i].get());
+			ext.add_frame(imgs[i].get(), _dummy_timingB, _dummy_recvB);
 
 		std::unique_lock<std::mutex> lck2(m_deltaRTsMtx);
 		p->_isDel = m_isDel;
@@ -1586,7 +1588,7 @@ static uint64_t microseconds_time_since_epoch()
 					//}
 					m_buf[p->currentId].data = p->data;
 					m_buf[p->currentId].updated = true;
-					m_extInfo.update_frame(p->currentId, p->data.get());
+					m_extInfo.update_frame(p->currentId, p->data.get(), (double)p->intime, (double)microseconds_time_since_epoch());
 					dumpPointer->update_frame(p->data, p->currentId, p->intime, microseconds_time_since_epoch());
 				}
 				else
@@ -1597,7 +1599,7 @@ static uint64_t microseconds_time_since_epoch()
 			}
 			dumpPointer->add_frame(p->data, p->correspondingId, p->intime, microseconds_time_since_epoch());
 			m_buf.push_back(*p);
-			m_extInfo.add_frame(p->data.get());
+			m_extInfo.add_frame(p->data.get(), (double)p->intime, (double)microseconds_time_since_epoch());
 			if (p->data.get())
 				m_checker.add_frame(m_extInfo.m_centers->back(), 1);
 			else
@@ -3504,21 +3506,25 @@ static uint64_t microseconds_time_since_epoch()
 		auto tmp = lastDeltaRts;
 		if (parallel)
 		{
+			double _dummy_timingC = 0.0, _dummy_recvC = 0.0;
 			for (auto& t : datas)
-				ext.add_frame(nullptr);
+				ext.add_frame(nullptr, _dummy_timingC, _dummy_recvC);
 			auto body = [&](uint64_t s, uint64_t e) ->void
 			{
 				for (size_t i = s; i != e; ++i)
 				{
-					ext.update_frame(i + lastSize, datas[i]);
+					ext.update_frame(i + lastSize, datas[i], _dummy_timingC, _dummy_recvC);
 				}
 			};
 			RegistrationHelper::tbb_run(0, datas.size(), body);
 		}
 		else
+		{
+			double _dummy_timingD = 0.0, _dummy_recvD = 0.0;
 			for (auto& t : datas)
 				if (t->get_vCoords().size() > 0)
-					ext.add_frame(t);
+					ext.add_frame(t, _dummy_timingD, _dummy_recvD);
+		}
 		auto t3 = q.microsecond(true) / 1000.0;
 			
 		std::vector<bool> newDel;

@@ -9,6 +9,7 @@
 #include "Workers/PoseFusionWorker.h"
 
 #include <Eigen/Core>
+#include <memory>
 #include <vector>
 #include <mutex>
 #include <set>
@@ -23,6 +24,12 @@ class FusionAlgoManagerTeeth
 {
 	friend class TeethSLAM;
 public:
+	struct HistoricalFrameRecord {
+		int frameId = -1;
+		std::unique_ptr<RangeImage> range;
+		std::shared_ptr<PointImage> pointForRefusion;
+	};
+
 	enum class PauseResumeState {
 		Running,
 		PauseOptimizing,
@@ -84,6 +91,7 @@ public:
 
 	//记录跟踪融合成功的单帧及其RT
 	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId);
+	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId, ptrScanData frameOwner);
 	void get_record_track_result(std::vector<RangeImage*>& rImgs);   //@@@@@@@@@@@
 	void get_record_track_result(std::vector<RangeImage*>& rImgs, std::vector<PointImage*>& pImgs);
 	void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
@@ -145,8 +153,7 @@ private:
 	Cloud _scanCloud;
 
 	//// 历史帧缓存：RangeImage 给优化器，PointImage 给 pause 后 clean re-fusion 直接复用
-	std::vector<RangeImage*> _rangeImgs;
-	std::vector<PointImage*> _pointImgs;
+	std::vector<HistoricalFrameRecord> _historyFrames;
 	bool _isScanPlant; //是否扫描种植杆
 	//当前扫描对应的groupId
 	unsigned int _groupId;

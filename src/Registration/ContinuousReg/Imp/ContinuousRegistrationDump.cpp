@@ -975,10 +975,11 @@ using namespace std;
 		
 		FinderForRangeImage::ImageExtraInfo ext(4);
 		FinderForRangeImage::ImageExtraInfo ex2(4);
+		double _dummy_timing1 = 0.0, _dummy_recv1 = 0.0;
 		for (auto& t : _fixImages)
-			ex2.add_frame(&t);
+			ex2.add_frame(&t, _dummy_timing1, _dummy_recv1);
 		for (auto& t : data)
-			ext.add_frame(t.data.get());
+			ext.add_frame(t.data.get(), _dummy_timing1, _dummy_recv1);
 		unsigned char needUpdate = false;
 		bool bNeddUpdate = false;
 		RegContinousWithKeyframeWorker::CorrPointCallBack cc;
@@ -1158,12 +1159,13 @@ using namespace std;
 			isDel.push_back(false);
 
 		FinderForRangeImage::ImageExtraInfo ext(4);
+		double _dummy_timing2 = 0.0, _dummy_recv2 = 0.0;
 		for (auto& t : data)
-			ext.add_frame(t.data);
+			ext.add_frame(t.data, _dummy_timing2, _dummy_recv2);
 		std::vector<const RangeImage*> m_fixFrames;
 		FinderForRangeImage::ImageExtraInfo ex2(4);
 		for (auto& t : _fixImages)
-			ex2.add_frame(&t);
+			ex2.add_frame(&t, _dummy_timing2, _dummy_recv2);
 		for (auto& t : _fixImages)
 			m_fixFrames.push_back(&t);
 		RegContinousWithKeyframeWorker::fast_aligin(data, rts, lastRT, isDel, ext, m_keyFrameFlag, isIntraoral, false, m_fixFrames, ex2);

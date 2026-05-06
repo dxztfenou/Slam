@@ -6,7 +6,53 @@
 #include <vector>
 #include <set>
 #include <future>
+#include <cmath>
 #include "TeethSlam.h" // Required for casting _pFusionTrack and calling methods
+
+static std::shared_ptr<PointImage> make_owned_point_image(PointImage* pImg, const ptrScanData& frameOwner)
+{
+	if (frameOwner && pImg) {
+		return std::shared_ptr<PointImage>(frameOwner, pImg);
+	}
+	return std::shared_ptr<PointImage>();
+}
+
+static bool perf_shape_watch_frame(int frameId)
+{
+	return frameId == 585 || frameId == 590 || frameId == 598 || frameId == 608 || frameId == 615
+		|| frameId == 623 || frameId == 624 || frameId == 626 || frameId == 628 || frameId == 640;
+}
+
+static int count_valid_coords(const Cloud& cloud)
+{
+	int valid = 0;
+	for (int i = 0; i < cloud.get_vn(); ++i) {
+		const auto& p = cloud.get_vCoord(i);
+		if (std::fabs(p[2]) > 1e-6f && !std::isnan(p[2])) {
+			++valid;
+		}
+	}
+	return valid;
+}
+
+static void log_point_range_shape_summary(const char* tag, int frameId, const PointImage& pointImg, const RangeImage& rangeImg, const RigidMatrix& rt)
+{
+	Eigen::Vector3f pMin, pMax, rMin, rMax;
+	pointImg.get_boundBox(pMin, pMax);
+	rangeImg.get_boundBox(rMin, rMax);
+	const auto t = rt.get_translation();
+	LogInfo(
+		"[PERF][SHAPE] {} frameId={} pointValid={} rangeValid={} pointBoxMin=({:.3f},{:.3f},{:.3f}) pointBoxMax=({:.3f},{:.3f},{:.3f}) rangeBoxMin=({:.3f},{:.3f},{:.3f}) rangeBoxMax=({:.3f},{:.3f},{:.3f}) rtT=({:.3f},{:.3f},{:.3f})",
+		tag,
+		frameId,
+		pointImg.count_vaildNum(),
+		count_valid_coords(rangeImg),
+		pMin.x(), pMin.y(), pMin.z(),
+		pMax.x(), pMax.y(), pMax.z(),
+		rMin.x(), rMin.y(), rMin.z(),
+		rMax.x(), rMax.y(), rMax.z(),
+		t.x(), t.y(), t.z());
+}
 
 FusionAlgoManagerTeeth::FusionAlgoManagerTeeth()
 {
@@ -144,20 +190,7 @@ bool FusionAlgoManagerTeeth::release()
 	//4) 清理临时资源
 	{
 		std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
-		for (auto p : _rangeImgs) {
-			if (p) {
-				delete p;
-				p = nullptr;
-			}
-		}
-		_rangeImgs.clear();
-		for (auto p : _pointImgs) {
-			if (p) {
-				delete p;
-				p = nullptr;
-			}
-		}
-		_pointImgs.clear();
+		_historyFrames.clear();
 	}
 
 	return true;
@@ -471,6 +504,11 @@ void FusionAlgoManagerTeeth::update_scanMesh_i(bool isDelIsland)
 
 void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt, int frameId)
 {
+	record_track_result(pImg, rt, frameId, ptrScanData());
+}
+
+void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix rt, int frameId, ptrScanData frameOwner)
+{
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	if (!pImg) {
 		LogWarn("FusionAlgoManagerTeeth::record_track_result skipped because input PointImage is null.");
@@ -483,15 +521,24 @@ void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix r
 		return;
 	}
 
-	RangeImage* rangeImg = new RangeImage;
+	auto rangeImg = std::make_unique<RangeImage>();
 	PointImage_convert_to_RangeImage(*pImg, *rangeImg);
 	
 	rangeImg->set_rigidMatrix(rt);
-	PointImage* pointImg = new PointImage(*pImg);
-	pointImg->set_rt(rt);
+	std::shared_ptr<PointImage> pointImg = make_owned_point_image(pImg, frameOwner);
+	if (!pointImg) {
+		pointImg = std::make_shared<PointImage>(*pImg);
+		pointImg->set_rt(rt);
+	}
+	if (perf_shape_watch_frame(frameId)) {
+		log_point_range_shape_summary("record_track_result", frameId, *pImg, *rangeImg, rt);
+	}
 
-	_rangeImgs.push_back(rangeImg);
-	_pointImgs.push_back(pointImg);
+	HistoricalFrameRecord record;
+	record.frameId = frameId;
+	record.range = std::move(rangeImg);
+	record.pointForRefusion = std::move(pointImg);
+	_historyFrames.push_back(std::move(record));
 	_recordedFrameIds.insert(frameId); // 标记 ID 已录入
 }
 
@@ -536,21 +583,31 @@ std::vector<RigidMatrix> FusionAlgoManagerTeeth::get_deltaRts_of_regist()
 void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& rgImgs)
 {
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
-	rgImgs = _rangeImgs;
+	rgImgs.clear();
+	rgImgs.reserve(_historyFrames.size());
+	for (auto& record : _historyFrames) {
+		rgImgs.push_back(record.range.get());
+	}
 }
 
 void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& rgImgs, std::vector<PointImage*>& ptImgs)
 {
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
-	rgImgs = _rangeImgs;
-	ptImgs = _pointImgs;
+	rgImgs.clear();
+	ptImgs.clear();
+	rgImgs.reserve(_historyFrames.size());
+	ptImgs.reserve(_historyFrames.size());
+	for (auto& record : _historyFrames) {
+		rgImgs.push_back(record.range.get());
+		ptImgs.push_back(record.pointForRefusion.get());
+	}
 }
 
 void FusionAlgoManagerTeeth::delete_Frames_form_record(std::vector<int>& deleteIndex)
 {
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	if (deleteIndex.empty()) {
-		for (int i = 0; i < _rangeImgs.size(); ++i) {
+		for (int i = 0; i < _historyFrames.size(); ++i) {
 			deleteIndex.push_back(i);
 		}
 	}
@@ -558,25 +615,11 @@ void FusionAlgoManagerTeeth::delete_Frames_form_record(std::vector<int>& deleteI
 	std::set<int, std::greater<int>> setIdx(deleteIndex.begin(), deleteIndex.end());
 
 	for (auto idx : setIdx) {
-		if (idx < 0 || idx >= static_cast<int>(_rangeImgs.size())) {
+		if (idx < 0 || idx >= static_cast<int>(_historyFrames.size())) {
 			continue;
 		}
 
-		RangeImage* p = _rangeImgs[idx];
-		if (p) {
-			delete p;
-			p = nullptr;
-		}
-		_rangeImgs.erase(_rangeImgs.begin() + idx);
-
-		if (idx < static_cast<int>(_pointImgs.size())) {
-			PointImage* pointImg = _pointImgs[idx];
-			if (pointImg) {
-				delete pointImg;
-				pointImg = nullptr;
-			}
-			_pointImgs.erase(_pointImgs.begin() + idx);
-		}
+		_historyFrames.erase(_historyFrames.begin() + idx);
 	}
 }
 
@@ -589,21 +632,7 @@ bool FusionAlgoManagerTeeth::reset_scan_i()
 {
 	_scanCloud.clear();
 
-	for (auto p : _rangeImgs) {
-		if (p) {
-			delete p;
-			p = nullptr;
-		}
-	}
-
-	_rangeImgs.clear();
-	for (auto p : _pointImgs) {
-		if (p) {
-			delete p;
-			p = nullptr;
-		}
-	}
-	_pointImgs.clear();
+	_historyFrames.clear();
 	_recordedFrameIds.clear(); // [同步清理] 确保重新扫描时帧 ID 计数从零开始
 	_isScanPlant = false;
 

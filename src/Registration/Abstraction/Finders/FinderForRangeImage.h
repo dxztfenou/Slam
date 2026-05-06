@@ -35,7 +35,11 @@ public:
 		ImageExtraInfo() {}
 		ImageExtraInfo(int simpleRate);
 		void add_frame(const RangeImage* img);
+		void add_frame(const RangeImage* img, double timeStamp, double receiveTime);
+		void add_frame(const RangeImage* img, double& mapMs, double& gbufMs, double& boxMs, double& centerMs, double& radiusMs, double& camdirMs);
 		void update_frame(int id, const RangeImage* img);
+		void update_frame(int id, const RangeImage* img, double timeStamp, double receiveTime);
+		void update_frame(int id, const RangeImage* img, double& mapMs, double& gbufMs, double& boxMs, double& centerMs, double& radiusMs, double& camdirMs);
 		FinderForRangeImage::ImageExtraInfo clone();
 
 
@@ -125,7 +129,13 @@ public:
 		double& radius,
 		Eigen::Vector3d& camDir,
 		std::vector<Eigen::Vector3i>& gBuf,
-		int sampleRate);
+		int sampleRate,
+		double& mapMs,
+		double& gbufMs,
+		double& boxMs,
+		double& centerMs,
+		double& radiusMs,
+		double& camdirMs);
 
 private:
 	int init(const std::vector<const RangeImage*>& datas,

@@ -177,6 +177,8 @@ public:
 	bool clear_tsdf_volume();
 	bool save_pose_state_sidecar(const std::string& tsdfPath);
 	bool load_pose_state_sidecar(const std::string& tsdfPath);
+	bool save_registration_membership_capture(const std::vector<RangeImage*>& frames, const std::string& capturePath) const;
+	bool load_registration_membership_replay(const std::string& capturePath, std::vector<int>& frameIds) const;
 	bool get_resume_pose(Eigen::Matrix4f& pose) const;
 	void log_icp_benchmark_summary() const;
 

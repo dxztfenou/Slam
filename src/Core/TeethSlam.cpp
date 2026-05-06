@@ -91,6 +91,189 @@ static double safe_ratio(double num, double den)
 	return den > 0.0 ? num / den : 0.0;
 }
 
+static std::string get_registration_membership_capture_path()
+{
+	return "D:/code/slam-baseline/perf-logs/frame-eq-membership.json";
+}
+
+static std::string get_registration_membership_mode()
+{
+	const char* env = std::getenv("SLAM_FRAME_EQ_MODE");
+	if (!env) {
+		return "";
+	}
+	return std::string(env);
+}
+
+static void log_registration_input_summary(const char* tag, const std::vector<const RangeImage*>& frames)
+{
+	int totalValid = 0;
+	int minValid = std::numeric_limits<int>::max();
+	int maxValid = 0;
+	int nonNullCount = 0;
+	long long idSum = 0;
+	int firstId = -1;
+	int lastId = -1;
+	Eigen::Vector3d sumT = Eigen::Vector3d::Zero();
+
+	for (size_t i = 0; i < frames.size(); ++i)
+	{
+		const RangeImage* frame = frames[i];
+		if (!frame) {
+			continue;
+		}
+		++nonNullCount;
+		const int vn = frame->get_vn();
+		const int id = frame->get_id();
+		totalValid += vn;
+		minValid = std::min(minValid, vn);
+		maxValid = std::max(maxValid, vn);
+		idSum += id;
+		if (firstId < 0) {
+			firstId = id;
+		}
+		lastId = id;
+		sumT += frame->get_rigidMatrix().get_translation();
+	}
+
+	if (nonNullCount == 0) {
+		LogInfo("[PERF][REG_INPUT] {} frames=0 nonNull=0", tag);
+		return;
+	}
+
+	const double avgValid = static_cast<double>(totalValid) / static_cast<double>(nonNullCount);
+	const Eigen::Vector3d avgT = sumT / static_cast<double>(nonNullCount);
+	LogInfo(
+		"[PERF][REG_INPUT] {} frames={} nonNull={} totalValid={} minValid={} maxValid={} avgValid={:.2f} firstId={} lastId={} idSum={} avgT=({:.3f},{:.3f},{:.3f})",
+		tag,
+		frames.size(),
+		nonNullCount,
+		totalValid,
+		minValid,
+		maxValid,
+		avgValid,
+		firstId,
+		lastId,
+		idSum,
+		avgT.x(), avgT.y(), avgT.z());
+
+	const size_t previewCount = std::min<size_t>(frames.size(), 5);
+	for (size_t i = 0; i < previewCount; ++i)
+	{
+		const RangeImage* frame = frames[i];
+		if (!frame) {
+			LogInfo("[PERF][REG_INPUT] {} preview[{}] null", tag, i);
+			continue;
+		}
+		auto t = frame->get_rigidMatrix().get_translation();
+		LogInfo("[PERF][REG_INPUT] {} preview[{}] id={} vn={} T=({:.3f},{:.3f},{:.3f})",
+			tag, i, frame->get_id(), frame->get_vn(), t.x(), t.y(), t.z());
+	}
+
+	if (frames.size() > previewCount) {
+		for (size_t i = frames.size() - previewCount; i < frames.size(); ++i)
+		{
+			const RangeImage* frame = frames[i];
+			if (!frame) {
+				LogInfo("[PERF][REG_INPUT] {} tail[{}] null", tag, i);
+				continue;
+			}
+			auto t = frame->get_rigidMatrix().get_translation();
+			LogInfo("[PERF][REG_INPUT] {} tail[{}] id={} vn={} T=({:.3f},{:.3f},{:.3f})",
+				tag, i, frame->get_id(), frame->get_vn(), t.x(), t.y(), t.z());
+		}
+	}
+}
+
+static bool perf_shape_watch_frame_for_registration(int frameId)
+{
+	return frameId == 585 || frameId == 590 || frameId == 598 || frameId == 608 || frameId == 615
+		|| frameId == 623 || frameId == 624 || frameId == 626 || frameId == 628 || frameId == 640;
+}
+
+static void log_registration_watch_frames(const char* tag, const std::vector<const RangeImage*>& frames)
+{
+	for (size_t i = 0; i < frames.size(); ++i)
+	{
+		const RangeImage* frame = frames[i];
+		if (!frame) {
+			continue;
+		}
+		const int frameId = frame->get_id();
+		if (!perf_shape_watch_frame_for_registration(frameId)) {
+			continue;
+		}
+		Eigen::Vector3f boxMin, boxMax;
+		frame->get_boundBox(boxMin, boxMax);
+		auto t = frame->get_rigidMatrix().get_translation();
+		LogInfo(
+			"[PERF][REG_SHAPE] {} pos={} frameId={} vn={} boxMin=({:.3f},{:.3f},{:.3f}) boxMax=({:.3f},{:.3f},{:.3f}) rtT=({:.3f},{:.3f},{:.3f})",
+			tag,
+			static_cast<int>(i),
+			frameId,
+			frame->get_vn(),
+			boxMin.x(), boxMin.y(), boxMin.z(),
+			boxMax.x(), boxMax.y(), boxMax.z(),
+			t.x(), t.y(), t.z());
+	}
+}
+
+bool TeethSLAM::save_registration_membership_capture(const std::vector<RangeImage*>& frames, const std::string& capturePath) const
+{
+	try {
+		nlohmann::json j;
+		j["version"] = 1;
+		j["count"] = static_cast<int>(frames.size());
+		j["frameIds"] = nlohmann::json::array();
+		for (auto* frame : frames) {
+			j["frameIds"].push_back(frame ? frame->get_id() : -1);
+		}
+		std::ofstream ofs(capturePath, std::ios::out | std::ios::trunc);
+		if (!ofs.is_open()) {
+			LogWarn("[PERF][FRAME_EQ] capture open failed: {}", capturePath);
+			return false;
+		}
+		ofs << j.dump(2);
+		LogInfo("[PERF][FRAME_EQ] captured membership file={} count={}", capturePath, static_cast<int>(frames.size()));
+		return true;
+	}
+	catch (const std::exception& e) {
+		LogWarn("[PERF][FRAME_EQ] capture exception: {}", e.what());
+		return false;
+	}
+}
+
+bool TeethSLAM::load_registration_membership_replay(const std::string& capturePath, std::vector<int>& frameIds) const
+{
+	try {
+		if (!std::filesystem::exists(capturePath)) {
+			LogWarn("[PERF][FRAME_EQ] replay file missing: {}", capturePath);
+			return false;
+		}
+		std::ifstream ifs(capturePath, std::ios::in);
+		if (!ifs.is_open()) {
+			LogWarn("[PERF][FRAME_EQ] replay open failed: {}", capturePath);
+			return false;
+		}
+		nlohmann::json j;
+		ifs >> j;
+		if (!j.contains("frameIds") || !j["frameIds"].is_array()) {
+			LogWarn("[PERF][FRAME_EQ] replay invalid format: {}", capturePath);
+			return false;
+		}
+		frameIds.clear();
+		for (const auto& item : j["frameIds"]) {
+			frameIds.push_back(item.get<int>());
+		}
+		LogInfo("[PERF][FRAME_EQ] loaded replay membership file={} count={}", capturePath, static_cast<int>(frameIds.size()));
+		return !frameIds.empty();
+	}
+	catch (const std::exception& e) {
+		LogWarn("[PERF][FRAME_EQ] replay exception: {}", e.what());
+		return false;
+	}
+}
+
 TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& trackPar, const FusionParameter& fusionPar)
 {
 	ini(fusionPar.treeDepth, fusionPar.pointDis, commPar.get_camPar_sample(), fusionPar.fusionDataSize,
@@ -3573,8 +3756,108 @@ bool TeethSLAM::global_optimization()
 			return false;
 		}
 
+		const std::string frameEqMode = get_registration_membership_mode();
+		const std::string membershipPath = get_registration_membership_capture_path();
+		if (frameEqMode == "capture") {
+			save_registration_membership_capture(historicalFrames, membershipPath);
+		}
+
+		// [PERF][FRAME_EQ] Experiment: normalize + filter historicalFrames to exactly 975 for timing isolation
+		const size_t kFrameEqTarget = 975;
+		const size_t kFrameIdMax = 1044;
+		const size_t originalSize = historicalFrames.size();
+
+		// Step 1: filter to keep only frames with frameId <= 1044
+		std::vector<RangeImage*> filteredFrames;
+		std::vector<PointImage*> filteredPointFrames;
+		filteredFrames.reserve(originalSize);
+		if (!historicalPointFrames.empty()) {
+			filteredPointFrames.reserve(originalSize);
+		}
+		for (size_t i = 0; i < historicalFrames.size(); ++i) {
+			RangeImage* frame = historicalFrames[i];
+			if (frame && frame->get_id() <= static_cast<int>(kFrameIdMax)) {
+				filteredFrames.push_back(frame);
+				if (!historicalPointFrames.empty()) {
+					filteredPointFrames.push_back(historicalPointFrames[i]);
+				}
+			}
+		}
+		LogInfo("[PERF][FRAME_EQ] filter frameId<={}: {} original -> {} kept",
+			kFrameIdMax, originalSize, filteredFrames.size());
+		historicalFrames = std::move(filteredFrames);
+		if (!historicalPointFrames.empty()) {
+			historicalPointFrames = std::move(filteredPointFrames);
+		}
+
+		if (frameEqMode == "replay") {
+			std::vector<int> replayIds;
+			if (load_registration_membership_replay(membershipPath, replayIds)) {
+				std::unordered_map<int, std::vector<size_t>> indexById;
+				for (size_t i = 0; i < historicalFrames.size(); ++i) {
+					auto* frame = historicalFrames[i];
+					if (frame) {
+						indexById[frame->get_id()].push_back(i);
+					}
+				}
+				std::vector<RangeImage*> replayFrames;
+				std::vector<PointImage*> replayPointFrames;
+				replayFrames.reserve(replayIds.size());
+				if (!historicalPointFrames.empty()) {
+					replayPointFrames.reserve(replayIds.size());
+				}
+				int missingCount = 0;
+				for (int id : replayIds) {
+					auto it = indexById.find(id);
+					if (it == indexById.end() || it->second.empty()) {
+						++missingCount;
+						continue;
+					}
+					const size_t idx = it->second.front();
+					it->second.erase(it->second.begin());
+					replayFrames.push_back(historicalFrames[idx]);
+					if (!historicalPointFrames.empty()) {
+						replayPointFrames.push_back(historicalPointFrames[idx]);
+					}
+				}
+				LogInfo("[PERF][FRAME_EQ] replay membership file={} target_count={} selected_count={} missing_count={}",
+					membershipPath,
+					static_cast<int>(replayIds.size()),
+					static_cast<int>(replayFrames.size()),
+					missingCount);
+				if (!replayFrames.empty()) {
+					historicalFrames = std::move(replayFrames);
+					if (!historicalPointFrames.empty()) {
+						historicalPointFrames = std::move(replayPointFrames);
+					}
+				}
+			}
+		}
+
+		// Step 2: pad/truncate back to exactly 975
+		const size_t filteredSize = historicalFrames.size();
+		if (filteredSize != kFrameEqTarget && filteredSize > 0) {
+			if (filteredSize > kFrameEqTarget) {
+				historicalFrames.resize(kFrameEqTarget);
+				if (!historicalPointFrames.empty()) {
+					historicalPointFrames.resize(kFrameEqTarget);
+				}
+				LogInfo("[PERF][FRAME_EQ] truncated: {} -> {}", filteredSize, historicalFrames.size());
+			} else {
+				RangeImage* lastFrame = historicalFrames.back();
+				historicalFrames.resize(kFrameEqTarget, lastFrame);
+				if (!historicalPointFrames.empty()) {
+					PointImage* lastPointFrame = historicalPointFrames.back();
+					historicalPointFrames.resize(kFrameEqTarget, lastPointFrame);
+				}
+				LogInfo("[PERF][FRAME_EQ] padded: {} -> {}", filteredSize, historicalFrames.size());
+			}
+		}
+
 		// Convert to const pointers as required by TeethScanOpt interface
 		std::vector<const RangeImage*> constFrames(historicalFrames.begin(), historicalFrames.end());
+		log_registration_input_summary("before_registration", constFrames);
+		log_registration_watch_frames("before_registration", constFrames);
 
 		// Log frame poses for debugging
 		LogDebug("TeethSLAM::global_optimization: Frame poses summary:");
