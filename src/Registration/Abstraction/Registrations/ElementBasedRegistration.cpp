@@ -5,6 +5,8 @@
 #include "../InterFaces/IRunningPairs.h"
 #include "../InterFaces/IMatSolver.h"
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <Eigen/SparseCholesky>
 #include <array>
 #include <limits>
@@ -48,6 +50,32 @@ using namespace RegistrationTest;
 		double weight = 0.0;
 		double err = 0.0;
 	};
+
+	static bool get_env_flag(const char* name, bool defaultValue)
+	{
+		const char* value = std::getenv(name);
+		if (!value)
+			return defaultValue;
+		const std::string text(value);
+		return text == "1" || text == "true" || text == "TRUE" || text == "on" || text == "ON" || text == "yes" || text == "YES";
+	}
+
+	static int get_env_int(const char* name, int defaultValue)
+	{
+		const char* value = std::getenv(name);
+		return value ? std::atoi(value) : defaultValue;
+	}
+
+	static double get_env_double(const char* name, double defaultValue)
+	{
+		const char* value = std::getenv(name);
+		return value ? std::atof(value) : defaultValue;
+	}
+
+	static std::pair<int, int> normalize_group_pair(int g1, int g2)
+	{
+		return g1 < g2 ? std::make_pair(g1, g2) : std::make_pair(g2, g1);
+	}
 
 	struct PairDistanceStats
 	{
@@ -924,6 +952,10 @@ using namespace RegistrationTest;
 		m_mapIndex.clear();
 		m_doubleBuf.clear();
 		m_trips.clear();
+		m_runtimeFilteredGroupPairs.clear();
+		m_runtimeDownweightedGroupPairs.clear();
+		m_runtimeQualityEvidenceHits.clear();
+		m_runtimeQualityEvidenceInitialized = false;
 		m_bValid = false;
 	}
 
@@ -935,6 +967,38 @@ using namespace RegistrationTest;
 		auto& groupInfo = m_grouper->group_info();
 		std::vector<int> sToGroup;
 		gen_site_to_group(sToGroup);
+		const char* runtimeQualityFilterEnv = std::getenv("SLAM_PAIR_RUNTIME_QUALITY_FILTER");
+		const std::string runtimeQualityFilter = runtimeQualityFilterEnv ? runtimeQualityFilterEnv : "";
+		const bool enableRuntimeQualityFilter = runtimeQualityFilter == "low_weight_high_err_v1";
+		const bool enableRuntimeLongRangeAware = runtimeQualityFilter == "low_weight_high_err_downweight_longrange_aware_v1";
+		const bool enableRuntimeRoleAware = runtimeQualityFilter == "low_weight_high_err_downweight_role_aware_v1";
+		const bool enableRuntimeRecovery = runtimeQualityFilter == "low_weight_high_err_downweight_recovery_v1";
+		const bool enableRuntimeStableEvidence = runtimeQualityFilter == "low_weight_high_err_downweight_stable_v1"
+			|| enableRuntimeLongRangeAware
+			|| enableRuntimeRoleAware
+			|| enableRuntimeRecovery;
+		const bool enableRuntimeQualityDownweight = runtimeQualityFilter == "low_weight_high_err_downweight_v1"
+			|| enableRuntimeStableEvidence;
+		const double runtimeLowWeightRatio = get_env_double("SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO", 0.25);
+		const double runtimeHighErrRatio = get_env_double("SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO", 2.0);
+		const int runtimeMinGroupDegree = std::max(0, get_env_int("SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE", 2));
+		const int runtimeMaxFilteredGroupPairs = std::max(0, get_env_int("SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS", 32));
+		const double runtimeDownweightCoef = std::max(0.0, std::min(1.0, get_env_double("SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF", 0.35)));
+		const int runtimeMinEvidenceHits = std::max(1, get_env_int("SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS", enableRuntimeStableEvidence ? 2 : 1));
+		const double runtimeLongRangeProtectThreshold = get_env_double("SLAM_PAIR_RUNTIME_LONG_RANGE_PROTECT_THRESHOLD", 80.0);
+		const double runtimeLocalSupportThreshold = get_env_double("SLAM_PAIR_RUNTIME_LOCAL_SUPPORT_THRESHOLD", 60.0);
+		std::atomic<int> runtimeSkippedPairs(0);
+		std::atomic<int> runtimeDownweightedPairs(0);
+		if (enableRuntimeQualityFilter && !m_runtimeFilteredGroupPairs.empty())
+		{
+			LogInfo("PairDiagnostics runtime quality filter active: policy={}, blockedGroupPairs={}, minGroupDegree={}",
+				runtimeQualityFilter, m_runtimeFilteredGroupPairs.size(), runtimeMinGroupDegree);
+		}
+		if (enableRuntimeQualityDownweight && !m_runtimeDownweightedGroupPairs.empty())
+		{
+			LogInfo("PairDiagnostics runtime quality downweight active: policy={}, downweightedGroupPairs={}, coef={}, minGroupDegree={}",
+				runtimeQualityFilter, m_runtimeDownweightedGroupPairs.size(), runtimeDownweightCoef, runtimeMinGroupDegree);
+		}
 		// [新增] 诊断日志：输出初始状态信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
 		{
 			// std::string msg = "ElementBasedRegistration::gen_mat: Starting, innerCounter=" + std::to_string(m_innerCounter) + ", groupInfo.size()=" + std::to_string(groupInfo.size()) + ", silence=" + (_silence ? "true" : "false");
@@ -1180,6 +1244,14 @@ using namespace RegistrationTest;
 						buffer.valid = false;
 						continue;
 					}
+					if (enableRuntimeQualityFilter && !m_runtimeFilteredGroupPairs.empty()
+						&& m_runtimeFilteredGroupPairs.find(normalize_group_pair(gI, gJ)) != m_runtimeFilteredGroupPairs.end())
+					{
+						pairDiag.skippedByFilter = true;
+						++runtimeSkippedPairs;
+						buffer.valid = false;
+						continue;
+					}
 					if (m_groupCut->is_cutted(gI, gJ))
 					{
 						pairDiag.skippedByGroupCut = true;
@@ -1213,6 +1285,12 @@ using namespace RegistrationTest;
 							continue;
 						}
 					}
+
+					const bool runtimePairDownweighted = enableRuntimeQualityDownweight && !m_runtimeDownweightedGroupPairs.empty()
+						&& m_runtimeDownweightedGroupPairs.find(normalize_group_pair(gI, gJ)) != m_runtimeDownweightedGroupPairs.end();
+					const double runtimePairWeightCoef = runtimePairDownweighted ? runtimeDownweightCoef : 1.0;
+					if (runtimePairDownweighted)
+						++runtimeDownweightedPairs;
 
 					int disNum = 0;
 					Eigen::Vector4d c1(groupCenters[gI][0], groupCenters[gI][1], groupCenters[gI][2], 0.0);
@@ -1275,6 +1353,9 @@ using namespace RegistrationTest;
 						if (srcWeight.size() == weights.size())
 							for (int j = 0; j < weights.size(); ++j)
 								weights[j] *= srcWeight[j];
+						if (runtimePairDownweighted)
+							for (auto& w : weights)
+								w *= runtimePairWeightCoef;
 						if (opt.dump && opt.dumpCorrPoint && !opt.dumpRefCorrPointOnly)
 						{
 							CorrPoints corr;
@@ -1435,6 +1516,9 @@ using namespace RegistrationTest;
 								weights[k] *= opt.lenThre * opt.lenThre / dis2;
 							}
 						}
+						if (runtimePairDownweighted)
+							for (auto& w : weights)
+								w *= runtimePairWeightCoef;
 
 						if (opt.dump && opt.dumpCorrPoint)
 						{
@@ -1525,11 +1609,21 @@ using namespace RegistrationTest;
 		}
 		else
 			one_round();
+		if (enableRuntimeQualityFilter && runtimeSkippedPairs.load() > 0)
+		{
+			LogInfo("PairDiagnostics runtime quality filter applied: policy={}, blockedGroupPairs={}, skippedPairs={}",
+				runtimeQualityFilter, m_runtimeFilteredGroupPairs.size(), runtimeSkippedPairs.load());
+		}
+		if (enableRuntimeQualityDownweight && runtimeDownweightedPairs.load() > 0)
+		{
+			LogInfo("PairDiagnostics runtime quality downweight applied: policy={}, downweightedGroupPairs={}, appliedPairs={}, coef={}",
+				runtimeQualityFilter, m_runtimeDownweightedGroupPairs.size(), runtimeDownweightedPairs.load(), runtimeDownweightCoef);
+		}
 		if (m_interrupt())
 			return -1;
 
 		// Tier-0 diagnostics: summarize selected pairs that actually generated constraints.
-		if (m_innerCounter <= 1) {
+		if (m_innerCounter <= 1 || enableRuntimeRecovery) {
 			int visitedPairs = 0;
 			int validPairs = 0;
 			int skippedByActive = 0;
@@ -1753,6 +1847,323 @@ using namespace RegistrationTest;
 				validGroupEdgeCount, componentCount, largestComponentGroups, largestComponentPct);
 			LogInfo("PairDiagnostics constraint graph degree: activeGroups={}, min={}, avg={}, p95={}, max={}, degreeGe2Groups={}, degreeGe4Groups={}",
 				degreeStats.count, degreeStats.min, degreeStats.avg, degreeStats.p95, degreeStats.max, degreeGe2Groups, degreeGe4Groups);
+
+			std::set<std::pair<int, int>> bridgeGroupPairs;
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0 || diag.g1 < 0 || diag.g2 < 0 || diag.g1 >= groupSz || diag.g2 >= groupSz || diag.g1 == diag.g2)
+					continue;
+				std::vector<char> seen(groupSz, 0);
+				std::vector<int> bridgeStack;
+				bridgeStack.push_back(diag.g1);
+				seen[diag.g1] = 1;
+				while (!bridgeStack.empty())
+				{
+					const int cur = bridgeStack.back();
+					bridgeStack.pop_back();
+					for (int next : validGroupAdj[cur])
+					{
+						if (next < 0 || next >= groupSz || !activeGroup[next] || seen[next])
+							continue;
+						if ((cur == diag.g1 && next == diag.g2) || (cur == diag.g2 && next == diag.g1))
+							continue;
+						seen[next] = 1;
+						bridgeStack.push_back(next);
+					}
+				}
+				if (!seen[diag.g2])
+					bridgeGroupPairs.insert(normalize_group_pair(diag.g1, diag.g2));
+			}
+
+			struct RoleQualityStats
+			{
+				int selectedGroupPairs = 0;
+				int validGroupPairs = 0;
+				int bridgeGroupPairs = 0;
+				int validPairs = 0;
+				double weight = 0.0;
+				double err = 0.0;
+			};
+			auto addRoleStats = [&](const char* label, const std::function<bool(const GroupPairRuntimeDiag&)>& accept)
+			{
+				RoleQualityStats stats;
+				for (const auto& diag : groupPairs)
+				{
+					if (!accept(diag))
+						continue;
+					++stats.selectedGroupPairs;
+					if (diag.valid <= 0)
+						continue;
+					++stats.validGroupPairs;
+					stats.validPairs += diag.valid;
+					stats.weight += diag.weight;
+					stats.err += diag.err;
+					if (bridgeGroupPairs.find(normalize_group_pair(diag.g1, diag.g2)) != bridgeGroupPairs.end())
+						++stats.bridgeGroupPairs;
+				}
+				const double errPerWeight = stats.weight > 0.0 ? stats.err / stats.weight : 0.0;
+				LogInfo("PairDiagnostics role quality {}: selectedGroupPairs={}, validGroupPairs={}, bridgeGroupPairs={}, validPairs={}, validWeight={}, errPerWeight={}",
+					label, stats.selectedGroupPairs, stats.validGroupPairs, stats.bridgeGroupPairs, stats.validPairs, stats.weight, errPerWeight);
+			};
+			addRoleStats("local_support", [](const GroupPairRuntimeDiag& diag)
+			{
+				const double avgDistance = diag.valid > 0
+					? diag.validDistanceSum / static_cast<double>(diag.valid)
+					: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+				return avgDistance <= 60.0;
+			});
+			addRoleStats("mid_range", [](const GroupPairRuntimeDiag& diag)
+			{
+				const double avgDistance = diag.valid > 0
+					? diag.validDistanceSum / static_cast<double>(diag.valid)
+					: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+				return avgDistance > 60.0 && avgDistance <= 80.0;
+			});
+			addRoleStats("long_range", [](const GroupPairRuntimeDiag& diag)
+			{
+				const double avgDistance = diag.valid > 0
+					? diag.validDistanceSum / static_cast<double>(diag.valid)
+					: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+				return avgDistance > 80.0;
+			});
+
+			std::vector<double> groupValidWeights(groupSz, 0.0);
+			std::vector<double> groupValidErrs(groupSz, 0.0);
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0 || diag.g1 < 0 || diag.g2 < 0 || diag.g1 >= groupSz || diag.g2 >= groupSz || diag.g1 == diag.g2)
+					continue;
+				groupValidWeights[diag.g1] += diag.weight;
+				groupValidWeights[diag.g2] += diag.weight;
+				groupValidErrs[diag.g1] += diag.err;
+				groupValidErrs[diag.g2] += diag.err;
+			}
+			std::vector<double> activeGroupWeights;
+			std::vector<double> activeGroupErrPerWeights;
+			activeGroupWeights.reserve(groupSz);
+			activeGroupErrPerWeights.reserve(groupSz);
+			for (int g = 0; g < groupSz; ++g)
+			{
+				if (!activeGroup[g])
+					continue;
+				activeGroupWeights.push_back(groupValidWeights[g]);
+				activeGroupErrPerWeights.push_back(groupValidWeights[g] > 0.0 ? groupValidErrs[g] / groupValidWeights[g] : 0.0);
+			}
+			const auto groupWeightStats = make_pair_distance_stats(activeGroupWeights);
+			const auto groupErrStats = make_pair_distance_stats(activeGroupErrPerWeights);
+			int lowValidDegreeGroups = 0;
+			int lowValidWeightGroups = 0;
+			int highErrGroups = 0;
+			const double lowWeightThreshold = groupWeightStats.avg * 0.25;
+			const double highErrThreshold = groupErrStats.avg * 2.0;
+			for (int g = 0; g < groupSz; ++g)
+			{
+				if (!activeGroup[g])
+					continue;
+				if (validGroupDegree[g] < 2)
+					++lowValidDegreeGroups;
+				if (groupValidWeights[g] <= lowWeightThreshold)
+					++lowValidWeightGroups;
+				const double groupErrPerWeight = groupValidWeights[g] > 0.0 ? groupValidErrs[g] / groupValidWeights[g] : 0.0;
+				if (groupErrPerWeight >= highErrThreshold && groupValidWeights[g] > 0.0)
+					++highErrGroups;
+			}
+			LogInfo("PairDiagnostics effective group quality: activeGroups={}, lowDegreeGroups={}, lowWeightGroups={}, highErrGroups={}, validWeight[min={}, avg={}, p95={}, max={}], errPerWeight[min={}, avg={}, p95={}, max={}]",
+				activeGroups, lowValidDegreeGroups, lowValidWeightGroups, highErrGroups,
+				groupWeightStats.min, groupWeightStats.avg, groupWeightStats.p95, groupWeightStats.max,
+				groupErrStats.min, groupErrStats.avg, groupErrStats.p95, groupErrStats.max);
+
+			std::vector<double> validGroupPairWeights;
+			std::vector<double> validGroupPairErrPerWeights;
+			validGroupPairWeights.reserve(groupPairsWithValid);
+			validGroupPairErrPerWeights.reserve(groupPairsWithValid);
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0)
+					continue;
+				validGroupPairWeights.push_back(diag.weight);
+				validGroupPairErrPerWeights.push_back(diag.weight > 0.0 ? diag.err / diag.weight : 0.0);
+			}
+			const auto groupPairWeightStats = make_pair_distance_stats(validGroupPairWeights);
+			const auto groupPairErrStats = make_pair_distance_stats(validGroupPairErrPerWeights);
+			int lowWeightGroupPairs = 0;
+			int highErrGroupPairs = 0;
+			const double lowGroupPairWeightThreshold = groupPairWeightStats.avg * 0.25;
+			const double highGroupPairErrThreshold = groupPairErrStats.avg * 2.0;
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0)
+					continue;
+				const double groupPairErrPerWeight = diag.weight > 0.0 ? diag.err / diag.weight : 0.0;
+				if (diag.weight <= lowGroupPairWeightThreshold)
+					++lowWeightGroupPairs;
+				if (groupPairErrPerWeight >= highGroupPairErrThreshold && diag.weight > 0.0)
+					++highErrGroupPairs;
+			}
+			LogInfo("PairDiagnostics effective group-pair quality: validGroupPairs={}, lowWeightGroupPairs={}, highErrGroupPairs={}, validWeight[min={}, avg={}, p95={}, max={}], errPerWeight[min={}, avg={}, p95={}, max={}]",
+				groupPairsWithValid, lowWeightGroupPairs, highErrGroupPairs,
+				groupPairWeightStats.min, groupPairWeightStats.avg, groupPairWeightStats.p95, groupPairWeightStats.max,
+				groupPairErrStats.min, groupPairErrStats.avg, groupPairErrStats.p95, groupPairErrStats.max);
+
+			auto worstGroupPairs = groupPairs;
+			worstGroupPairs.erase(std::remove_if(worstGroupPairs.begin(), worstGroupPairs.end(),
+				[](const GroupPairRuntimeDiag& diag)
+			{
+				return diag.valid <= 0 || diag.weight <= 0.0;
+			}), worstGroupPairs.end());
+			std::sort(worstGroupPairs.begin(), worstGroupPairs.end(),
+				[](const GroupPairRuntimeDiag& lhs, const GroupPairRuntimeDiag& rhs)
+			{
+				const double lhsErrPerWeight = lhs.weight > 0.0 ? lhs.err / lhs.weight : 0.0;
+				const double rhsErrPerWeight = rhs.weight > 0.0 ? rhs.err / rhs.weight : 0.0;
+				if (lhsErrPerWeight != rhsErrPerWeight)
+					return lhsErrPerWeight > rhsErrPerWeight;
+				return lhs.weight < rhs.weight;
+			});
+			std::ostringstream worstGroupPairMessage;
+			const int worstGroupPairCount = std::min<int>(5, static_cast<int>(worstGroupPairs.size()));
+			for (int i = 0; i < worstGroupPairCount; ++i)
+			{
+				if (i > 0)
+					worstGroupPairMessage << " ";
+				worstGroupPairMessage << describe_group_pair_diag(worstGroupPairs[i]);
+			}
+			LogInfo("PairDiagnostics worst group-pairs by errPerWeight: {}", worstGroupPairMessage.str());
+
+			if (enableRuntimeQualityFilter || enableRuntimeQualityDownweight)
+			{
+				int protectedByLongRange = 0;
+				int protectedByBridge = 0;
+				int protectedByRole = 0;
+				auto candidateGroupPairs = groupPairs;
+				candidateGroupPairs.erase(std::remove_if(candidateGroupPairs.begin(), candidateGroupPairs.end(),
+					[&](const GroupPairRuntimeDiag& diag)
+				{
+					if (diag.valid <= 0 || diag.weight <= 0.0 || diag.g1 < 0 || diag.g2 < 0 || diag.g1 >= groupSz || diag.g2 >= groupSz || diag.g1 == diag.g2)
+						return true;
+					const double errPerWeight = diag.err / diag.weight;
+					const double avgDistance = diag.valid > 0
+						? diag.validDistanceSum / static_cast<double>(diag.valid)
+						: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+					if (enableRuntimeLongRangeAware && avgDistance > runtimeLongRangeProtectThreshold)
+					{
+						++protectedByLongRange;
+						return true;
+					}
+					if (enableRuntimeRoleAware)
+					{
+						if (avgDistance > runtimeLocalSupportThreshold)
+						{
+							++protectedByRole;
+							return true;
+						}
+						if (bridgeGroupPairs.find(normalize_group_pair(diag.g1, diag.g2)) != bridgeGroupPairs.end())
+						{
+							++protectedByBridge;
+							return true;
+						}
+					}
+					return diag.weight > groupPairWeightStats.avg * runtimeLowWeightRatio
+						|| errPerWeight < groupPairErrStats.avg * runtimeHighErrRatio;
+				}), candidateGroupPairs.end());
+				std::sort(candidateGroupPairs.begin(), candidateGroupPairs.end(),
+					[](const GroupPairRuntimeDiag& lhs, const GroupPairRuntimeDiag& rhs)
+				{
+					const double lhsErrPerWeight = lhs.weight > 0.0 ? lhs.err / lhs.weight : 0.0;
+					const double rhsErrPerWeight = rhs.weight > 0.0 ? rhs.err / rhs.weight : 0.0;
+					if (lhsErrPerWeight != rhsErrPerWeight)
+						return lhsErrPerWeight > rhsErrPerWeight;
+					return lhs.weight < rhs.weight;
+				});
+
+				auto protectedDegree = validGroupDegree;
+				int learnedGroupPairs = 0;
+				int blockedByDegree = 0;
+				int waitingForEvidence = 0;
+				if (!m_runtimeQualityEvidenceInitialized)
+				{
+					m_runtimeFilteredGroupPairs.clear();
+					m_runtimeDownweightedGroupPairs.clear();
+					m_runtimeQualityEvidenceHits.clear();
+					m_runtimeQualityEvidenceInitialized = true;
+				}
+				auto& runtimeTargetGroupPairs = enableRuntimeQualityDownweight
+					? m_runtimeDownweightedGroupPairs
+					: m_runtimeFilteredGroupPairs;
+				std::set<std::pair<int, int>> currentEvidenceGroupPairs;
+				if (enableRuntimeStableEvidence)
+				{
+					for (const auto& diag : candidateGroupPairs)
+						currentEvidenceGroupPairs.insert(normalize_group_pair(diag.g1, diag.g2));
+					for (auto it = m_runtimeQualityEvidenceHits.begin(); it != m_runtimeQualityEvidenceHits.end();)
+					{
+						if (currentEvidenceGroupPairs.find(it->first) == currentEvidenceGroupPairs.end())
+							it = m_runtimeQualityEvidenceHits.erase(it);
+						else
+							++it;
+					}
+				}
+				int recoveredGroupPairs = 0;
+				if (enableRuntimeRecovery)
+				{
+					for (auto it = runtimeTargetGroupPairs.begin(); it != runtimeTargetGroupPairs.end();)
+					{
+						const auto evidenceIt = m_runtimeQualityEvidenceHits.find(*it);
+						if (currentEvidenceGroupPairs.find(*it) == currentEvidenceGroupPairs.end()
+							|| evidenceIt == m_runtimeQualityEvidenceHits.end()
+							|| evidenceIt->second < runtimeMinEvidenceHits)
+						{
+							it = runtimeTargetGroupPairs.erase(it);
+							++recoveredGroupPairs;
+						}
+						else
+						{
+							++it;
+						}
+					}
+				}
+				for (const auto& diag : candidateGroupPairs)
+				{
+					if (runtimeMaxFilteredGroupPairs > 0
+						&& static_cast<int>(runtimeTargetGroupPairs.size()) >= runtimeMaxFilteredGroupPairs)
+						break;
+					const auto groupPair = normalize_group_pair(diag.g1, diag.g2);
+					if (enableRuntimeStableEvidence)
+					{
+						const int evidenceHits = ++m_runtimeQualityEvidenceHits[groupPair];
+						if (evidenceHits < runtimeMinEvidenceHits)
+						{
+							++waitingForEvidence;
+							continue;
+						}
+					}
+					if (protectedDegree[diag.g1] <= runtimeMinGroupDegree || protectedDegree[diag.g2] <= runtimeMinGroupDegree)
+					{
+						++blockedByDegree;
+						continue;
+					}
+					if (runtimeTargetGroupPairs.insert(groupPair).second)
+					{
+						--protectedDegree[diag.g1];
+						--protectedDegree[diag.g2];
+						++learnedGroupPairs;
+					}
+				}
+				if (enableRuntimeQualityFilter)
+				{
+					LogInfo("PairDiagnostics runtime quality filter learned: policy={}, candidates={}, blockedGroupPairs={}, blockedByDegree={}, lowWeightRatio={}, highErrRatio={}, minGroupDegree={}, maxBlockedGroupPairs={}",
+						runtimeQualityFilter, candidateGroupPairs.size(), m_runtimeFilteredGroupPairs.size(), blockedByDegree,
+						runtimeLowWeightRatio, runtimeHighErrRatio, runtimeMinGroupDegree, runtimeMaxFilteredGroupPairs);
+				}
+				if (enableRuntimeQualityDownweight)
+				{
+					LogInfo("PairDiagnostics runtime quality downweight learned: policy={}, candidates={}, downweightedGroupPairs={}, blockedByDegree={}, waitingForEvidence={}, recoveredGroupPairs={}, protectedByLongRange={}, protectedByBridge={}, protectedByRole={}, longRangeProtectThreshold={}, localSupportThreshold={}, lowWeightRatio={}, highErrRatio={}, minGroupDegree={}, maxDownweightedGroupPairs={}, minEvidenceHits={}, coef={}",
+						runtimeQualityFilter, candidateGroupPairs.size(), m_runtimeDownweightedGroupPairs.size(), blockedByDegree,
+						waitingForEvidence, recoveredGroupPairs, protectedByLongRange, protectedByBridge, protectedByRole,
+						runtimeLongRangeProtectThreshold, runtimeLocalSupportThreshold, runtimeLowWeightRatio, runtimeHighErrRatio, runtimeMinGroupDegree,
+						runtimeMaxFilteredGroupPairs, runtimeMinEvidenceHits, runtimeDownweightCoef);
+				}
+			}
 
 			auto logDryRun = [&](const std::string& label, const std::function<bool(const IRunningPairs::PairInfo&)>& keepPair)
 			{

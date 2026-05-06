@@ -4,6 +4,7 @@
 #include "../InterFaces/IRegistration.h"
 #include "../RegistrationObject.h"
 #include <Eigen/Sparse>
+#include <map>
 #include <unordered_map>
 #include <set>
 #include "../DebugHelper/DumpDataStructure.h"
@@ -225,6 +226,10 @@
 		std::vector<double> m_doubleBuf;
 		std::vector<Eigen::Triplet<double>> m_trips;
 		bool m_needRegen = true;
+		std::set<std::pair<int, int>> m_runtimeFilteredGroupPairs;
+		std::set<std::pair<int, int>> m_runtimeDownweightedGroupPairs;
+		std::map<std::pair<int, int>, int> m_runtimeQualityEvidenceHits;
+		bool m_runtimeQualityEvidenceInitialized = false;
 
 		RegistrationTest::Scnene sc;//debug
 		std::function<void(bool)> updateQuest;

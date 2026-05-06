@@ -29,3 +29,33 @@
 - 不修改 `SlamSample.exe` 命令行参数；实验差异通过已有环境变量控制。
 - 当前重点不是短期参数微调，而是验证 pair 策略是否保留足够约束覆盖与稳定性。
 - 如果脚本或日志字段不完整，优先补工具，不先扩大实验规模。
+
+## 下一阶段：内部算法提升
+
+| 阶段 | 状态 | 内容 |
+|---|---|---|
+| 6 | complete | 补 group 数量口径诊断，区分 TeethScanGrouper 分组数和约束图连通分量 |
+| 7 | complete | 实现 `cap80 + group graph protect`，过滤后候选 group-pair 图有断裂风险时补回关键 pair |
+| 8 | complete | 实现 long-range 保底实验开关，避免远距离闭环候选被一刀切删光 |
+| 9 | complete | 增加质量感知筛选实验入口，不继续只做 70/80/90 阈值微调 |
+| 10 | complete | 编译与 smoke 验证新增诊断和策略日志 |
+| 11 | complete | 运行 `no-cap / cap80 / cap80-longrange / quality-v1` 各 3 轮内部质量实验 |
+| 12 | complete | 基于 3 轮内部指标设计并验证 `quality-v2`，结果不达预期，暂停 |
+| 13 | complete | 基于 `quality-v1` 设计并验证 `quality-v1-guard`，低候选邻接度保护未触发，暂停 |
+| 14 | complete | 实现并验证 `quality-v1-bridge`，删除 `>80mm` pair 后保持连通，内部指标优于同批 `quality-v1` |
+| 15 | complete | 对 `quality-v1-bridge` 做 5 轮扩展验证，发现不稳定，暂停默认化 |
+| 16 | complete | 补有效约束图质量诊断：valid degree、low-validWeight group、group-pair errPerWeight 分布 |
+| 17 | complete | 基于有效约束质量实现 lowWeight + highErr group-pair 运行时过滤实验开关 |
+| 18 | complete | 对 `quality-v1-runtime-filter` 做 5 轮扩展验证，正向信号复现但仍不能默认化 |
+| 19 | complete | 运行 `no-cap / cap80 / quality-v1 / quality-v1-runtime-filter` 5 轮大矩阵验证，runtime hard delete 反证 |
+| 20 | complete | 实现 runtime downweight，并验证 downweight32 / downweight8，结论为有内部误差信号但不能默认化 |
+| 21 | complete | 将 runtime downweight 从首轮一次性判断升级为持续性判定，并验证 stable8，结论为不能默认化 |
+| 22 | complete | 基于有效约束质量设计 long-range aware 降权保护并验证 stable8LR，结论为不能默认化 |
+| 23 | complete | 设计并验证 role-aware 约束策略：区分 local support、bridge、long-range closure，结论为诊断有价值但策略不能默认化 |
+| 24 | complete | 设计并 smoke 验证降权恢复机制，结论为每轮动态改变降权集合会破坏 tracking 稳定性，暂停 |
+| 25 | complete | 将质量门槛前移到 pair 生成阶段并验证 weight-floor-v1，结论为不能默认化 |
+| 26 | deferred | 基于逐帧 ICP_METRIC 做 tracking/reloc 失败段诊断；这是后续 tracking/reloc 稳定性大阶段，不在当前优化器误差阶段继续解决 |
+| 27 | complete | 4 个 reference PLY 已提供；外部 PLY 对比工具链已支持 2.0-sigma 粗差剔除、点数阈值和 reference 目录自动对比；已完成 4 策略 × 3 轮外部几何精度矩阵 |
+| 28 | complete | 复用已保存 PLY，对用户替换后的 teeth-only reference 重新计算外部误差；结论为牙齿-only R2S 口径更支持 `cap80`，稳定性折中仍看 `downweight8` |
+| 29 | complete | 对齐第三方软件偏差统计口径；已新增 Open3D 面片距离脚本并重算策略矩阵，当前更可信结论为 `downweight8` 最优 |
+| 30 | pending | 围绕 `downweight8` 做复验矩阵，确认 Open3D 面片距离收益在更多轮次下稳定复现 |

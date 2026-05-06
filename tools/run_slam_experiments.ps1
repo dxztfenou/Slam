@@ -3,6 +3,20 @@ param(
     [string[]]$Cases = @('no-cap', 'cap80', 'bandTopK-d70'),
     [string]$OutputRoot = 'dist\experiments',
     [string[]]$ReferencePly = @(),
+    [string]$ReferencePlyDir = '',
+    [switch]$PlyAllowScale,
+    [switch]$PlyAllowReflection,
+    [double]$PlyVoxel = 0.15,
+    [int]$PlySamplePoints = 50000,
+    [int]$PlyEvalPoints = 100000,
+    [double]$PlyTrimFraction = 0.85,
+    [double]$PlySigma = 2.0,
+    [int]$PlySigmaIterations = 2,
+    [int]$PlyMinSourcePoints = 10000,
+    [int]$PlyMinReferencePoints = 10000,
+    [int]$PlyMinFitPoints = 1000,
+    [int]$PlyMinEvalPoints = 5000,
+    [int]$PlyMinSigmaPoints = 1000,
     [switch]$Build,
     [string]$ExePath = 'dist\bin\Release\SlamSample.exe'
 )
@@ -16,12 +30,148 @@ function Set-CaseEnvironment {
     $env:SLAM_DIRECT_ANGLE_DIFF_THR = '60'
     Remove-Item Env:\SLAM_PAIR_DISTANCE_CAP -ErrorAction SilentlyContinue
     Remove-Item Env:\SLAM_PAIR_BAND_TOPK_POLICY -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_GRAPH_PROTECT -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_LONG_RANGE_RESERVE -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_LONG_RANGE_THRESHOLD -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_LONG_RANGE_PER_GROUP -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_QUALITY_POLICY -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_QUALITY_MIN_GROUP_DEGREE -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_QUALITY_FILTER -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_LONG_RANGE_PROTECT_THRESHOLD -ErrorAction SilentlyContinue
+    Remove-Item Env:\SLAM_PAIR_RUNTIME_LOCAL_SUPPORT_THRESHOLD -ErrorAction SilentlyContinue
 
     switch ($Case) {
         'no-cap' { }
         'cap80' { $env:SLAM_PAIR_DISTANCE_CAP = '80' }
         'bandTopK-d70' { $env:SLAM_PAIR_BAND_TOPK_POLICY = 'd70_all_d80_k5' }
-        default { throw "Unknown case '$Case'. Supported cases: no-cap, cap80, bandTopK-d70" }
+        'cap80-longrange' {
+            $env:SLAM_PAIR_DISTANCE_CAP = '80'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+        }
+        'quality-v1' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+        }
+        'quality-v1-runtime-filter' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+            $env:SLAM_PAIR_RUNTIME_QUALITY_FILTER = 'low_weight_high_err_v1'
+            $env:SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO = '0.25'
+            $env:SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO = '2.0'
+            $env:SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE = '2'
+            $env:SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS = '32'
+        }
+        'quality-v1-runtime-downweight' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+            $env:SLAM_PAIR_RUNTIME_QUALITY_FILTER = 'low_weight_high_err_downweight_v1'
+            $env:SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO = '0.25'
+            $env:SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO = '2.0'
+            $env:SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE = '2'
+            $env:SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS = '32'
+            $env:SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF = '0.35'
+        }
+        'quality-v1-runtime-downweight8' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+            $env:SLAM_PAIR_RUNTIME_QUALITY_FILTER = 'low_weight_high_err_downweight_v1'
+            $env:SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO = '0.25'
+            $env:SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO = '2.0'
+            $env:SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE = '4'
+            $env:SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS = '8'
+            $env:SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF = '0.35'
+        }
+        'quality-v1-runtime-downweight-stable8' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+            $env:SLAM_PAIR_RUNTIME_QUALITY_FILTER = 'low_weight_high_err_downweight_stable_v1'
+            $env:SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO = '0.25'
+            $env:SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO = '2.0'
+            $env:SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE = '4'
+            $env:SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS = '8'
+            $env:SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF = '0.35'
+            $env:SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS = '2'
+        }
+        'quality-v1-runtime-downweight-stable8-lrprotect' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+            $env:SLAM_PAIR_RUNTIME_QUALITY_FILTER = 'low_weight_high_err_downweight_longrange_aware_v1'
+            $env:SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO = '0.25'
+            $env:SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO = '2.0'
+            $env:SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE = '4'
+            $env:SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS = '8'
+            $env:SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF = '0.35'
+            $env:SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS = '2'
+            $env:SLAM_PAIR_RUNTIME_LONG_RANGE_PROTECT_THRESHOLD = '80'
+        }
+        'quality-v1-runtime-downweight-roleaware8' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+            $env:SLAM_PAIR_RUNTIME_QUALITY_FILTER = 'low_weight_high_err_downweight_role_aware_v1'
+            $env:SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO = '0.25'
+            $env:SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO = '2.0'
+            $env:SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE = '4'
+            $env:SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS = '8'
+            $env:SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF = '0.35'
+            $env:SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS = '2'
+            $env:SLAM_PAIR_RUNTIME_LOCAL_SUPPORT_THRESHOLD = '60'
+        }
+        'quality-v1-runtime-downweight-recovery8' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+            $env:SLAM_PAIR_RUNTIME_QUALITY_FILTER = 'low_weight_high_err_downweight_recovery_v1'
+            $env:SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO = '0.25'
+            $env:SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO = '2.0'
+            $env:SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE = '4'
+            $env:SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS = '8'
+            $env:SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF = '0.35'
+            $env:SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS = '2'
+        }
+        'quality-v1-guard' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1_guard'
+            $env:SLAM_PAIR_QUALITY_MIN_GROUP_DEGREE = '3'
+        }
+        'quality-v1-bridge' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v1_bridge'
+        }
+        'quality-v2' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_rank_v2'
+            $env:SLAM_PAIR_QUALITY_MIN_GROUP_DEGREE = '16'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+        }
+        'weight-floor-v1' {
+            $env:SLAM_PAIR_QUALITY_POLICY = 'distance_weight_floor_v1'
+            $env:SLAM_PAIR_LONG_RANGE_RESERVE = '1'
+            $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
+            $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
+        }
+        default { throw "Unknown case '$Case'. Supported cases: no-cap, cap80, bandTopK-d70, cap80-longrange, quality-v1, quality-v1-runtime-filter, quality-v1-runtime-downweight, quality-v1-runtime-downweight8, quality-v1-runtime-downweight-stable8, quality-v1-runtime-downweight-stable8-lrprotect, quality-v1-runtime-downweight-roleaware8, quality-v1-runtime-downweight-recovery8, quality-v1-guard, quality-v1-bridge, quality-v2, weight-floor-v1" }
     }
 }
 
@@ -31,7 +181,24 @@ $Cases = @(
         ForEach-Object { $_.Trim() } |
         Where-Object { $_ }
 )
-$supportedCases = @('no-cap', 'cap80', 'bandTopK-d70')
+$ReferencePly = @(
+    $ReferencePly |
+        ForEach-Object { $_ -split ',' } |
+        ForEach-Object { $_.Trim().Trim("'").Trim('"') } |
+        Where-Object { $_ }
+)
+if ($ReferencePlyDir -ne '') {
+    if (-not (Test-Path -LiteralPath $ReferencePlyDir -PathType Container)) {
+        throw "ReferencePlyDir does not exist or is not a directory: $ReferencePlyDir"
+    }
+    $ReferencePly += @(
+        Get-ChildItem -LiteralPath $ReferencePlyDir -Filter '*.ply' |
+            Sort-Object Name |
+            ForEach-Object { $_.FullName }
+    )
+}
+$ReferencePly = @($ReferencePly | Select-Object -Unique)
+$supportedCases = @('no-cap', 'cap80', 'bandTopK-d70', 'cap80-longrange', 'quality-v1', 'quality-v1-runtime-filter', 'quality-v1-runtime-downweight', 'quality-v1-runtime-downweight8', 'quality-v1-runtime-downweight-stable8', 'quality-v1-runtime-downweight-stable8-lrprotect', 'quality-v1-runtime-downweight-roleaware8', 'quality-v1-runtime-downweight-recovery8', 'quality-v1-guard', 'quality-v1-bridge', 'quality-v2', 'weight-floor-v1')
 foreach ($case in $Cases) {
     if ($supportedCases -notcontains $case) {
         throw "Unknown case '$case'. Supported cases: $($supportedCases -join ', ')"
@@ -46,6 +213,14 @@ function Copy-IfExists {
 
     if (Test-Path -LiteralPath $Path) {
         Copy-Item -LiteralPath $Path -Destination $Destination -Force
+    }
+}
+
+function Remove-StaleArtifacts {
+    param([string]$Repo)
+
+    foreach ($name in @('AftOptFront.ply', 'AftOptBack.ply', 'Paused.ply', 'PausedBfOpt.ply')) {
+        Remove-Item -LiteralPath (Join-Path $Repo $name) -ErrorAction SilentlyContinue
     }
 }
 
@@ -64,12 +239,20 @@ $records = @()
 for ($round = 1; $round -le $Repeat; ++$round) {
     foreach ($case in $Cases) {
         Set-CaseEnvironment -Case $case
+        $env:SLAM_SAMPLE_ENABLE_VTK = '0'
+        $env:SLAM_SAMPLE_PRINT_PARAMS = '0'
+        if ($ReferencePly.Count -gt 0) {
+            $env:SLAM_SAMPLE_EXPORT_MESH = '1'
+        } else {
+            $env:SLAM_SAMPLE_EXPORT_MESH = '0'
+        }
         $caseDir = Join-Path $runRoot ("{0:D2}_{1}" -f $round, $case)
         New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
         $consolePath = Join-Path $caseDir 'console.log'
         $before = Get-Date
 
         Write-Host "=== RUN round=$round case=$case started $($before.ToString('yyyy-MM-dd HH:mm:ss')) ==="
+        Remove-StaleArtifacts -Repo $repo
         Push-Location $repo
         try {
             & $exe *> $consolePath
@@ -104,10 +287,38 @@ for ($round = 1; $round -le $Repeat; ++$round) {
 
         if ($ReferencePly.Count -gt 0 -and (Test-Path -LiteralPath (Join-Path $caseDir 'AftOptFront.ply'))) {
             $compareCsv = Join-Path $caseDir 'ply_compare.csv'
-            python (Join-Path $repo 'tools\compare_ply_to_reference.py') `
-                --source (Join-Path $caseDir 'AftOptFront.ply') `
-                --reference $ReferencePly `
-                --format csv > $compareCsv
+            $compareArgs = @(
+                (Join-Path $repo 'tools\compare_ply_to_reference.py'),
+                '--source', (Join-Path $caseDir 'AftOptFront.ply'),
+                '--reference'
+            )
+            $compareArgs += $ReferencePly
+            $compareArgs += @(
+                '--format', 'csv',
+                '--voxel', ([string]$PlyVoxel),
+                '--sample-points', ([string]$PlySamplePoints),
+                '--eval-points', ([string]$PlyEvalPoints),
+                '--trim-fraction', ([string]$PlyTrimFraction),
+                '--sigma', ([string]$PlySigma),
+                '--sigma-iterations', ([string]$PlySigmaIterations),
+                '--min-source-points', ([string]$PlyMinSourcePoints),
+                '--min-reference-points', ([string]$PlyMinReferencePoints),
+                '--min-fit-points', ([string]$PlyMinFitPoints),
+                '--min-eval-points', ([string]$PlyMinEvalPoints),
+                '--min-sigma-points', ([string]$PlyMinSigmaPoints),
+                '--output', $compareCsv,
+                '--transform-json', (Join-Path $caseDir 'ply_transform.json')
+            )
+            if ($PlyAllowScale) {
+                $compareArgs += '--allow-scale'
+            }
+            if ($PlyAllowReflection) {
+                $compareArgs += '--allow-reflection'
+            }
+            python @compareArgs
+            if ($LASTEXITCODE -ne 0) {
+                throw "PLY comparison failed for round=$round case=$case source=AftOptFront.ply. See $compareCsv"
+            }
         }
 
         Write-Host "=== RUN round=$round case=$case finished exit=$exitCode duration=$([int](($after-$before).TotalSeconds))s dir=$caseDir ==="

@@ -37,6 +37,15 @@ function Get-ConfigLabel {
     $hasBandTopK = $false
     $hasCap80 = $false
     $hasCap70 = $false
+    $hasLongRangeReserve = $false
+    $hasRuntimeQualityFilter = $false
+    $hasRuntimeQualityDownweight = $false
+    $hasRuntimeStableDownweight = $false
+    $hasRuntimeLongRangeAwareDownweight = $false
+    $hasRuntimeRoleAwareDownweight = $false
+    $hasRuntimeRecoveryDownweight = $false
+    $runtimeDownweightMaxPairs = ''
+    $qualityPolicy = ''
 
     foreach ($line in $Lines) {
         if ($line -match 'band-topk applied: policy=([^,\s]+)') {
@@ -49,8 +58,48 @@ function Get-ConfigLabel {
         if ($line -match 'distance-cap applied: cap=70\b') {
             $hasCap70 = $true
         }
+        if ($line -match 'long-range reserve:') {
+            $hasLongRangeReserve = $true
+        }
+        if ($line -match 'runtime quality filter (learned|applied|active): policy=([^,\s]+)') {
+            $hasRuntimeQualityFilter = $true
+        }
+        if ($line -match 'runtime quality downweight (learned|applied|active): policy=([^,\s]+)') {
+            $hasRuntimeQualityDownweight = $true
+            if ($Matches[2] -match 'stable') {
+                $hasRuntimeStableDownweight = $true
+            }
+            if ($Matches[2] -match 'longrange|long_range') {
+                $hasRuntimeStableDownweight = $true
+                $hasRuntimeLongRangeAwareDownweight = $true
+            }
+            if ($Matches[2] -match 'role_aware') {
+                $hasRuntimeStableDownweight = $true
+                $hasRuntimeRoleAwareDownweight = $true
+            }
+            if ($Matches[2] -match 'recovery') {
+                $hasRuntimeStableDownweight = $true
+                $hasRuntimeRecoveryDownweight = $true
+            }
+        }
+        if ($line -match 'runtime quality downweight learned:.+maxDownweightedGroupPairs=(\d+)') {
+            $runtimeDownweightMaxPairs = $Matches[1]
+        }
+        if ($line -match 'quality-policy applied: policy=([^,\s]+)') {
+            $qualityPolicy = $Matches[1]
+        }
     }
 
+    if ($qualityPolicy -and $hasRuntimeRoleAwareDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightRoleAware$runtimeDownweightMaxPairs" }
+    if ($qualityPolicy -and $hasRuntimeRecoveryDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightRecovery$runtimeDownweightMaxPairs" }
+    if ($qualityPolicy -and $hasRuntimeLongRangeAwareDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightStable${runtimeDownweightMaxPairs}LR" }
+    if ($qualityPolicy -and $hasRuntimeStableDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightStable$runtimeDownweightMaxPairs" }
+    if ($qualityPolicy -and $hasRuntimeQualityDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweight$runtimeDownweightMaxPairs" }
+    if ($qualityPolicy -and $hasRuntimeQualityDownweight) { return "quality=$qualityPolicy+runtimeDownweight" }
+    if ($qualityPolicy -and $hasRuntimeQualityFilter) { return "quality=$qualityPolicy+runtimeFilter" }
+    if ($hasCap80 -and $hasLongRangeReserve) { return 'cap80-longrange' }
+    if ($qualityPolicy -eq 'distance_weight_floor_v1') { return 'weight-floor-v1' }
+    if ($qualityPolicy) { return "quality=$qualityPolicy" }
     if ($hasCap80) { return 'cap80' }
     if ($hasCap70) { return 'cap70' }
     return 'no-cap'
@@ -69,12 +118,27 @@ function Summarize-Log {
     $coverageLine = $lines | Where-Object { $_ -match 'PairDiagnostics group-pair coverage:' } | Select-Object -Last 1
     $graphLine = $lines | Where-Object { $_ -match 'PairDiagnostics constraint graph:' } | Select-Object -Last 1
     $degreeLine = $lines | Where-Object { $_ -match 'PairDiagnostics constraint graph degree:' } | Select-Object -Last 1
+    $effectiveGroupLine = $lines | Where-Object { $_ -match 'PairDiagnostics effective group quality:' } | Select-Object -Last 1
+    $effectiveGroupPairLine = $lines | Where-Object { $_ -match 'PairDiagnostics effective group-pair quality:' } | Select-Object -Last 1
+    $roleLocalLine = $lines | Where-Object { $_ -match 'PairDiagnostics role quality local_support:' } | Select-Object -Last 1
+    $roleMidLine = $lines | Where-Object { $_ -match 'PairDiagnostics role quality mid_range:' } | Select-Object -Last 1
+    $roleLongLine = $lines | Where-Object { $_ -match 'PairDiagnostics role quality long_range:' } | Select-Object -Last 1
+    $grouperLine = $lines | Where-Object { $_ -match 'TeethScanGrouperDiagnostics:' } | Select-Object -Last 1
     $groupPairSummaryLine = $lines | Where-Object { $_ -match 'PairDiagnostics group-pair summary:' } | Select-Object -Last 1
     $qualityBucketLines = $lines | Where-Object { $_ -match 'PairDiagnostics quality bucket' }
     $refusionLine = $lines | Where-Object { $_ -match 'Clean re-fusion finished in' } | Select-Object -Last 1
     $icpLine = $lines | Where-Object { $_ -match 'ICP_SUMMARY' } | Select-Object -Last 1
+    $icpMetricLines = $lines | Where-Object { $_ -match 'ICP_METRIC' }
     $capLine = $lines | Where-Object { $_ -match 'distance-cap applied:' } | Select-Object -Last 1
     $bandLine = $lines | Where-Object { $_ -match 'band-topk applied:' } | Select-Object -Last 1
+    $qualityLine = $lines | Where-Object { $_ -match 'quality-policy applied:' } | Select-Object -Last 1
+    $qualityLowDegreeLine = $lines | Where-Object { $_ -match 'quality-policy low-degree reserve:' } | Select-Object -Last 1
+    $runtimeFilterLearnedLine = $lines | Where-Object { $_ -match 'runtime quality filter learned:' } | Select-Object -Last 1
+    $runtimeFilterAppliedLines = $lines | Where-Object { $_ -match 'runtime quality filter applied:' }
+    $runtimeDownweightLearnedLine = $lines | Where-Object { $_ -match 'runtime quality downweight learned:' } | Select-Object -Last 1
+    $runtimeDownweightAppliedLines = $lines | Where-Object { $_ -match 'runtime quality downweight applied:' }
+    $longRangeReserveLine = $lines | Where-Object { $_ -match 'long-range reserve:' } | Select-Object -Last 1
+    $graphProtectLine = $lines | Where-Object { $_ -match 'graph-protect:' } | Select-Object -Last 1
 
     $firstSummary = $summaryLines | Select-Object -First 1
     $lastSummary = $summaryLines | Select-Object -Last 1
@@ -99,11 +163,19 @@ function Summarize-Log {
         PairErrPerWeight = $null
         ValidGroupPairs = $null
         NoValidGroupPairs = $null
+        GrouperFinalGroups = $null
+        GrouperAvgGroupSize = $null
+        GrouperSplitCenterDiff = $null
         LongRangeSelected = 0
         LongRangeValid = 0
         LongRangeValidWeight = 0
         LongRangeValidGroupPairs = 0
         LongRangeErrPerWeight = $null
+        LongRangeReserveRestored = $null
+        QualityLowDegreeRestored = $null
+        GraphProtectBeforeComponents = $null
+        GraphProtectAfterComponents = $null
+        GraphProtectRestored = $null
         Over80Selected = 0
         Over80Valid = 0
         Over80ValidWeight = 0
@@ -117,9 +189,51 @@ function Summarize-Log {
         GraphDegreeAvg = $null
         GraphDegreeP95 = $null
         GraphDegreeMax = $null
+        EffectiveLowDegreeGroups = $null
+        EffectiveLowWeightGroups = $null
+        EffectiveHighErrGroups = $null
+        EffectiveGroupWeightAvg = $null
+        EffectiveGroupWeightP95 = $null
+        EffectiveGroupErrAvg = $null
+        EffectiveGroupErrP95 = $null
+        EffectiveLowWeightGroupPairs = $null
+        EffectiveHighErrGroupPairs = $null
+        EffectiveGroupPairWeightAvg = $null
+        EffectiveGroupPairWeightP95 = $null
+        EffectiveGroupPairErrAvg = $null
+        EffectiveGroupPairErrP95 = $null
+        RoleLocalValidGroupPairs = $null
+        RoleLocalBridgeGroupPairs = $null
+        RoleLocalValidWeight = $null
+        RoleLocalErrPerWeight = $null
+        RoleMidValidGroupPairs = $null
+        RoleMidBridgeGroupPairs = $null
+        RoleMidValidWeight = $null
+        RoleMidErrPerWeight = $null
+        RoleLongValidGroupPairs = $null
+        RoleLongBridgeGroupPairs = $null
+        RoleLongValidWeight = $null
+        RoleLongErrPerWeight = $null
+        RuntimeFilterBlockedGroupPairs = $null
+        RuntimeFilterSkippedPairs = 0
+        RuntimeDownweightGroupPairs = $null
+        RuntimeDownweightProtectedLongRange = $null
+        RuntimeDownweightProtectedBridge = $null
+        RuntimeDownweightProtectedRole = $null
+        RuntimeDownweightRecoveredGroupPairs = $null
+        RuntimeDownweightAppliedPairs = 0
+        RuntimeDownweightCoef = $null
         RefusionMs = $null
         IcpSuccessRate = $null
         RelocFailure = $null
+        IcpMetricFailureCount = 0
+        IcpMetricFirstFailureFrame = $null
+        IcpMetricLastFailureFrame = $null
+        IcpMetricMaxConsecutiveFailures = 0
+        IcpMetricAvgFailureResidual = $null
+        IcpMetricAvgFailureOverlapFix = $null
+        IcpMetricAvgFailureOverlapMove = $null
+        IcpMetricFailureRet7 = 0
     }
 
     if ($firstSummary -match 'groupPairs=(\d+).+rawSelectedPairs=(\d+), selectedPairs=(\d+)') {
@@ -132,6 +246,25 @@ function Summarize-Log {
     }
     if ($bandLine -match 'droppedSelectedPairs=(\d+)') {
         $result.DroppedSelected = [int]$Matches[1]
+    }
+    if ($qualityLine -match 'droppedSelectedPairs=(\d+)') {
+        $result.DroppedSelected = [int]$Matches[1]
+    }
+    if ($grouperLine -match 'finalGroups=(\d+), groupSize\[min=\d+, avg=([0-9.eE+-]+), p95=\d+, max=\d+\].+splits\[pairNum=\d+, meanDis=\d+, centerDiff=(\d+), angleDiff=\d+\]') {
+        $result.GrouperFinalGroups = [int]$Matches[1]
+        $result.GrouperAvgGroupSize = [double]$Matches[2]
+        $result.GrouperSplitCenterDiff = [int]$Matches[3]
+    }
+    if ($longRangeReserveLine -match 'restoredPairs=(\d+)') {
+        $result.LongRangeReserveRestored = [int]$Matches[1]
+    }
+    if ($qualityLowDegreeLine -match 'restoredPairs=(\d+)') {
+        $result.QualityLowDegreeRestored = [int]$Matches[1]
+    }
+    if ($graphProtectLine -match 'before\[activeGroups=\d+, edges=\d+, components=(\d+), largestComponentPct=[0-9.eE+-]+%, isolatedActiveGroups=\d+\], after\[edges=\d+, components=(\d+), largestComponentPct=[0-9.eE+-]+%, isolatedActiveGroups=\d+\], restoredPairs=(\d+)') {
+        $result.GraphProtectBeforeComponents = [int]$Matches[1]
+        $result.GraphProtectAfterComponents = [int]$Matches[2]
+        $result.GraphProtectRestored = [int]$Matches[3]
     }
     if ($lastSummary -match 'rawSelectedPairs=(\d+), selectedPairs=(\d+)') {
         $result.RawSelected = [int]$Matches[1]
@@ -198,6 +331,75 @@ function Summarize-Log {
         $result.GraphDegreeP95 = [double]$Matches[2]
         $result.GraphDegreeMax = [double]$Matches[3]
     }
+    if ($effectiveGroupLine -match 'lowDegreeGroups=(\d+), lowWeightGroups=(\d+), highErrGroups=(\d+), validWeight\[min=[^,]+, avg=([^,]+), p95=([^,]+), max=[^\]]+\], errPerWeight\[min=[^,]+, avg=([^,]+), p95=([^,]+),') {
+        $result.EffectiveLowDegreeGroups = [int]$Matches[1]
+        $result.EffectiveLowWeightGroups = [int]$Matches[2]
+        $result.EffectiveHighErrGroups = [int]$Matches[3]
+        $result.EffectiveGroupWeightAvg = [double]$Matches[4]
+        $result.EffectiveGroupWeightP95 = [double]$Matches[5]
+        $result.EffectiveGroupErrAvg = [double]$Matches[6]
+        $result.EffectiveGroupErrP95 = [double]$Matches[7]
+    }
+    if ($effectiveGroupPairLine -match 'lowWeightGroupPairs=(\d+), highErrGroupPairs=(\d+), validWeight\[min=[^,]+, avg=([^,]+), p95=([^,]+), max=[^\]]+\], errPerWeight\[min=[^,]+, avg=([^,]+), p95=([^,]+),') {
+        $result.EffectiveLowWeightGroupPairs = [int]$Matches[1]
+        $result.EffectiveHighErrGroupPairs = [int]$Matches[2]
+        $result.EffectiveGroupPairWeightAvg = [double]$Matches[3]
+        $result.EffectiveGroupPairWeightP95 = [double]$Matches[4]
+        $result.EffectiveGroupPairErrAvg = [double]$Matches[5]
+        $result.EffectiveGroupPairErrP95 = [double]$Matches[6]
+    }
+    if ($roleLocalLine -match 'validGroupPairs=(\d+), bridgeGroupPairs=(\d+), validPairs=\d+, validWeight=([0-9.eE+-]+), errPerWeight=([0-9.eE+-]+)') {
+        $result.RoleLocalValidGroupPairs = [int]$Matches[1]
+        $result.RoleLocalBridgeGroupPairs = [int]$Matches[2]
+        $result.RoleLocalValidWeight = [double]$Matches[3]
+        $result.RoleLocalErrPerWeight = [double]$Matches[4]
+    }
+    if ($roleMidLine -match 'validGroupPairs=(\d+), bridgeGroupPairs=(\d+), validPairs=\d+, validWeight=([0-9.eE+-]+), errPerWeight=([0-9.eE+-]+)') {
+        $result.RoleMidValidGroupPairs = [int]$Matches[1]
+        $result.RoleMidBridgeGroupPairs = [int]$Matches[2]
+        $result.RoleMidValidWeight = [double]$Matches[3]
+        $result.RoleMidErrPerWeight = [double]$Matches[4]
+    }
+    if ($roleLongLine -match 'validGroupPairs=(\d+), bridgeGroupPairs=(\d+), validPairs=\d+, validWeight=([0-9.eE+-]+), errPerWeight=([0-9.eE+-]+)') {
+        $result.RoleLongValidGroupPairs = [int]$Matches[1]
+        $result.RoleLongBridgeGroupPairs = [int]$Matches[2]
+        $result.RoleLongValidWeight = [double]$Matches[3]
+        $result.RoleLongErrPerWeight = [double]$Matches[4]
+    }
+    if ($runtimeFilterLearnedLine -match 'blockedGroupPairs=(\d+)') {
+        $result.RuntimeFilterBlockedGroupPairs = [int]$Matches[1]
+    }
+    foreach ($line in $runtimeFilterAppliedLines) {
+        if ($line -match 'skippedPairs=(\d+)') {
+            $result.RuntimeFilterSkippedPairs += [int]$Matches[1]
+        }
+    }
+    if ($runtimeDownweightLearnedLine -match 'downweightedGroupPairs=(\d+)') {
+        $result.RuntimeDownweightGroupPairs = [int]$Matches[1]
+    }
+    if ($runtimeDownweightLearnedLine -match 'protectedByLongRange=(\d+)') {
+        $result.RuntimeDownweightProtectedLongRange = [int]$Matches[1]
+    }
+    if ($runtimeDownweightLearnedLine -match 'protectedByBridge=(\d+)') {
+        $result.RuntimeDownweightProtectedBridge = [int]$Matches[1]
+    }
+    if ($runtimeDownweightLearnedLine -match 'protectedByRole=(\d+)') {
+        $result.RuntimeDownweightProtectedRole = [int]$Matches[1]
+    }
+    if ($runtimeDownweightLearnedLine -match 'recoveredGroupPairs=(\d+)') {
+        $result.RuntimeDownweightRecoveredGroupPairs = [int]$Matches[1]
+    }
+    if ($runtimeDownweightLearnedLine -match 'coef=([0-9.eE+-]+)') {
+        $result.RuntimeDownweightCoef = [double]$Matches[1]
+    }
+    foreach ($line in $runtimeDownweightAppliedLines) {
+        if ($line -match 'appliedPairs=(\d+)') {
+            $result.RuntimeDownweightAppliedPairs += [int]$Matches[1]
+        }
+        if ($line -match 'coef=([0-9.eE+-]+)') {
+            $result.RuntimeDownweightCoef = [double]$Matches[1]
+        }
+    }
     if ($refusionLine -match 'Clean re-fusion finished in (\d+) ms') {
         $result.RefusionMs = [int]$Matches[1]
     }
@@ -206,6 +408,49 @@ function Summarize-Log {
     }
     if ($icpLine -match 'relocFailure=(\d+)') {
         $result.RelocFailure = [int]$Matches[1]
+    }
+    $failureFrames = @()
+    $failureResidualSum = 0.0
+    $failureOverlapFixSum = 0.0
+    $failureOverlapMoveSum = 0.0
+    $failureRet7 = 0
+    foreach ($line in $icpMetricLines) {
+        if ($line -match 'frameId=(\d+) success=(true|false) icpRet=(-?\d+).+residual=([0-9.eE+-]+).+overlapFix=([0-9.eE+-]+) overlapMove=([0-9.eE+-]+)') {
+            $frameId = [int]$Matches[1]
+            $success = $Matches[2]
+            $icpRet = [int]$Matches[3]
+            if ($success -eq 'false') {
+                $failureFrames += $frameId
+                $failureResidualSum += [double]$Matches[4]
+                $failureOverlapFixSum += [double]$Matches[5]
+                $failureOverlapMoveSum += [double]$Matches[6]
+                if ($icpRet -eq 7) {
+                    ++$failureRet7
+                }
+            }
+        }
+    }
+    if ($failureFrames.Count -gt 0) {
+        $sortedFailureFrames = @($failureFrames | Sort-Object)
+        $result.IcpMetricFailureCount = $sortedFailureFrames.Count
+        $result.IcpMetricFirstFailureFrame = $sortedFailureFrames[0]
+        $result.IcpMetricLastFailureFrame = $sortedFailureFrames[$sortedFailureFrames.Count - 1]
+        $result.IcpMetricAvgFailureResidual = $failureResidualSum / $sortedFailureFrames.Count
+        $result.IcpMetricAvgFailureOverlapFix = $failureOverlapFixSum / $sortedFailureFrames.Count
+        $result.IcpMetricAvgFailureOverlapMove = $failureOverlapMoveSum / $sortedFailureFrames.Count
+        $result.IcpMetricFailureRet7 = $failureRet7
+
+        $maxRun = 1
+        $currentRun = 1
+        for ($i = 1; $i -lt $sortedFailureFrames.Count; ++$i) {
+            if ($sortedFailureFrames[$i] -eq $sortedFailureFrames[$i - 1] + 1) {
+                ++$currentRun
+            } else {
+                $maxRun = [Math]::Max($maxRun, $currentRun)
+                $currentRun = 1
+            }
+        }
+        $result.IcpMetricMaxConsecutiveFailures = [Math]::Max($maxRun, $currentRun)
     }
 
     $result.Class = Get-RunClass -FinalError $result.FinalError -IcpSuccessRate $result.IcpSuccessRate -RelocFailure $result.RelocFailure
@@ -294,9 +539,14 @@ function Get-SummaryByConfig {
             AvgPairErrPerWeight = Get-Average -Rows $items -Property PairErrPerWeight
             StdDevPairErrPerWeight = Get-SampleStdDev -Rows $items -Property PairErrPerWeight
             AvgValidGroupPairs = Get-Average -Rows $items -Property ValidGroupPairs
+            AvgGrouperFinalGroups = Get-Average -Rows $items -Property GrouperFinalGroups
+            AvgGrouperAvgGroupSize = Get-Average -Rows $items -Property GrouperAvgGroupSize
             AvgLongRangeValid = Get-Average -Rows $items -Property LongRangeValid
             AvgLongRangeValidWeight = Get-Average -Rows $items -Property LongRangeValidWeight
             AvgLongRangeErrPerWeight = Get-Average -Rows $items -Property LongRangeErrPerWeight
+            AvgLongRangeReserveRestored = Get-Average -Rows $items -Property LongRangeReserveRestored
+            AvgQualityLowDegreeRestored = Get-Average -Rows $items -Property QualityLowDegreeRestored
+            AvgGraphProtectRestored = Get-Average -Rows $items -Property GraphProtectRestored
             AvgOver80Valid = Get-Average -Rows $items -Property Over80Valid
             AvgOver80ValidWeight = Get-Average -Rows $items -Property Over80ValidWeight
             AvgFinalError = Get-Average -Rows $items -Property FinalError
@@ -319,6 +569,41 @@ function Get-SummaryByConfig {
             AvgGraphDegreeAvg = Get-Average -Rows $items -Property GraphDegreeAvg
             AvgGraphDegreeP95 = Get-Average -Rows $items -Property GraphDegreeP95
             AvgGraphDegreeMax = Get-Average -Rows $items -Property GraphDegreeMax
+            AvgEffectiveLowDegreeGroups = Get-Average -Rows $items -Property EffectiveLowDegreeGroups
+            AvgEffectiveLowWeightGroups = Get-Average -Rows $items -Property EffectiveLowWeightGroups
+            AvgEffectiveHighErrGroups = Get-Average -Rows $items -Property EffectiveHighErrGroups
+            AvgEffectiveGroupWeightAvg = Get-Average -Rows $items -Property EffectiveGroupWeightAvg
+            AvgEffectiveGroupErrAvg = Get-Average -Rows $items -Property EffectiveGroupErrAvg
+            AvgEffectiveLowWeightGroupPairs = Get-Average -Rows $items -Property EffectiveLowWeightGroupPairs
+            AvgEffectiveHighErrGroupPairs = Get-Average -Rows $items -Property EffectiveHighErrGroupPairs
+            AvgEffectiveGroupPairWeightAvg = Get-Average -Rows $items -Property EffectiveGroupPairWeightAvg
+            AvgEffectiveGroupPairErrAvg = Get-Average -Rows $items -Property EffectiveGroupPairErrAvg
+            AvgRoleLocalValidGroupPairs = Get-Average -Rows $items -Property RoleLocalValidGroupPairs
+            AvgRoleLocalBridgeGroupPairs = Get-Average -Rows $items -Property RoleLocalBridgeGroupPairs
+            AvgRoleLocalValidWeight = Get-Average -Rows $items -Property RoleLocalValidWeight
+            AvgRoleLocalErrPerWeight = Get-Average -Rows $items -Property RoleLocalErrPerWeight
+            AvgRoleMidValidGroupPairs = Get-Average -Rows $items -Property RoleMidValidGroupPairs
+            AvgRoleMidBridgeGroupPairs = Get-Average -Rows $items -Property RoleMidBridgeGroupPairs
+            AvgRoleMidValidWeight = Get-Average -Rows $items -Property RoleMidValidWeight
+            AvgRoleMidErrPerWeight = Get-Average -Rows $items -Property RoleMidErrPerWeight
+            AvgRoleLongValidGroupPairs = Get-Average -Rows $items -Property RoleLongValidGroupPairs
+            AvgRoleLongBridgeGroupPairs = Get-Average -Rows $items -Property RoleLongBridgeGroupPairs
+            AvgRoleLongValidWeight = Get-Average -Rows $items -Property RoleLongValidWeight
+            AvgRoleLongErrPerWeight = Get-Average -Rows $items -Property RoleLongErrPerWeight
+            AvgRuntimeFilterBlockedGroupPairs = Get-Average -Rows $items -Property RuntimeFilterBlockedGroupPairs
+            AvgRuntimeFilterSkippedPairs = Get-Average -Rows $items -Property RuntimeFilterSkippedPairs
+            AvgRuntimeDownweightGroupPairs = Get-Average -Rows $items -Property RuntimeDownweightGroupPairs
+            AvgRuntimeDownweightProtectedLongRange = Get-Average -Rows $items -Property RuntimeDownweightProtectedLongRange
+            AvgRuntimeDownweightProtectedBridge = Get-Average -Rows $items -Property RuntimeDownweightProtectedBridge
+            AvgRuntimeDownweightProtectedRole = Get-Average -Rows $items -Property RuntimeDownweightProtectedRole
+            AvgRuntimeDownweightRecoveredGroupPairs = Get-Average -Rows $items -Property RuntimeDownweightRecoveredGroupPairs
+            AvgRuntimeDownweightAppliedPairs = Get-Average -Rows $items -Property RuntimeDownweightAppliedPairs
+            AvgRuntimeDownweightCoef = Get-Average -Rows $items -Property RuntimeDownweightCoef
+            AvgIcpMetricFailureCount = Get-Average -Rows $items -Property IcpMetricFailureCount
+            AvgIcpMetricMaxConsecutiveFailures = Get-Average -Rows $items -Property IcpMetricMaxConsecutiveFailures
+            AvgIcpMetricFailureRet7 = Get-Average -Rows $items -Property IcpMetricFailureRet7
+            AvgIcpMetricFailureOverlapFix = Get-Average -Rows $items -Property IcpMetricAvgFailureOverlapFix
+            AvgIcpMetricFailureOverlapMove = Get-Average -Rows $items -Property IcpMetricAvgFailureOverlapMove
         }
     }
 }
@@ -354,7 +639,9 @@ if ($SummaryByConfig) {
         'AvgValidWeight', 'StdDevValidWeight',
         'AvgPairErrPerWeight', 'StdDevPairErrPerWeight',
         'AvgValidGroupPairs',
+        'AvgGrouperFinalGroups', 'AvgGrouperAvgGroupSize',
         'AvgLongRangeValid', 'AvgLongRangeValidWeight', 'AvgLongRangeErrPerWeight',
+        'AvgLongRangeReserveRestored', 'AvgQualityLowDegreeRestored', 'AvgGraphProtectRestored',
         'AvgOver80Valid', 'AvgOver80ValidWeight',
         'AvgFinalError', 'StdDevFinalError', 'VarFinalError',
         'AvgIcpSuccessRate', 'StdDevIcpSuccessRate', 'VarIcpSuccessRate',
@@ -363,7 +650,21 @@ if ($SummaryByConfig) {
         'AvgPoseRotP95', 'StdDevPoseRotP95',
         'AvgValidGroupCoverage', 'StdDevValidGroupCoverage',
         'AvgGraphLargestPct', 'StdDevGraphLargestPct',
-        'AvgGraphDegreeAvg', 'AvgGraphDegreeP95', 'AvgGraphDegreeMax'
+        'AvgGraphDegreeAvg', 'AvgGraphDegreeP95', 'AvgGraphDegreeMax',
+        'AvgEffectiveLowDegreeGroups', 'AvgEffectiveLowWeightGroups', 'AvgEffectiveHighErrGroups',
+        'AvgEffectiveGroupWeightAvg', 'AvgEffectiveGroupErrAvg',
+        'AvgEffectiveLowWeightGroupPairs', 'AvgEffectiveHighErrGroupPairs',
+        'AvgEffectiveGroupPairWeightAvg', 'AvgEffectiveGroupPairErrAvg',
+        'AvgRoleLocalValidGroupPairs', 'AvgRoleLocalBridgeGroupPairs', 'AvgRoleLocalValidWeight', 'AvgRoleLocalErrPerWeight',
+        'AvgRoleMidValidGroupPairs', 'AvgRoleMidBridgeGroupPairs', 'AvgRoleMidValidWeight', 'AvgRoleMidErrPerWeight',
+        'AvgRoleLongValidGroupPairs', 'AvgRoleLongBridgeGroupPairs', 'AvgRoleLongValidWeight', 'AvgRoleLongErrPerWeight',
+        'AvgRuntimeFilterBlockedGroupPairs', 'AvgRuntimeFilterSkippedPairs',
+        'AvgRuntimeDownweightGroupPairs', 'AvgRuntimeDownweightProtectedLongRange',
+        'AvgRuntimeDownweightProtectedBridge', 'AvgRuntimeDownweightProtectedRole',
+        'AvgRuntimeDownweightRecoveredGroupPairs',
+        'AvgRuntimeDownweightAppliedPairs', 'AvgRuntimeDownweightCoef',
+        'AvgIcpMetricFailureCount', 'AvgIcpMetricMaxConsecutiveFailures', 'AvgIcpMetricFailureRet7',
+        'AvgIcpMetricFailureOverlapFix', 'AvgIcpMetricFailureOverlapMove'
     )
 } else {
     $headers = @(
@@ -371,12 +672,29 @@ if ($SummaryByConfig) {
         'RawSelected', 'KeptSelected', 'DroppedSelected',
         'ValidPairs', 'ValidRatio', 'ValidWeight', 'PairErrPerWeight',
         'ValidGroupPairs', 'NoValidGroupPairs',
+        'GrouperFinalGroups', 'GrouperAvgGroupSize', 'GrouperSplitCenterDiff',
         'LongRangeSelected', 'LongRangeValid', 'LongRangeValidWeight', 'LongRangeValidGroupPairs', 'LongRangeErrPerWeight',
+        'LongRangeReserveRestored', 'QualityLowDegreeRestored', 'GraphProtectBeforeComponents', 'GraphProtectAfterComponents', 'GraphProtectRestored',
         'Over80Selected', 'Over80Valid', 'Over80ValidWeight',
         'FinalError', 'PoseTransP95', 'PoseRotP95',
         'ValidGroupCoverage', 'GraphComponents', 'GraphLargestPct',
         'GraphDegreeAvg', 'GraphDegreeP95', 'GraphDegreeMax',
-        'IcpSuccessRate', 'RelocFailure'
+        'EffectiveLowDegreeGroups', 'EffectiveLowWeightGroups', 'EffectiveHighErrGroups',
+        'EffectiveGroupWeightAvg', 'EffectiveGroupWeightP95', 'EffectiveGroupErrAvg', 'EffectiveGroupErrP95',
+        'EffectiveLowWeightGroupPairs', 'EffectiveHighErrGroupPairs',
+        'EffectiveGroupPairWeightAvg', 'EffectiveGroupPairWeightP95', 'EffectiveGroupPairErrAvg', 'EffectiveGroupPairErrP95',
+        'RoleLocalValidGroupPairs', 'RoleLocalBridgeGroupPairs', 'RoleLocalValidWeight', 'RoleLocalErrPerWeight',
+        'RoleMidValidGroupPairs', 'RoleMidBridgeGroupPairs', 'RoleMidValidWeight', 'RoleMidErrPerWeight',
+        'RoleLongValidGroupPairs', 'RoleLongBridgeGroupPairs', 'RoleLongValidWeight', 'RoleLongErrPerWeight',
+        'RuntimeFilterBlockedGroupPairs', 'RuntimeFilterSkippedPairs',
+        'RuntimeDownweightGroupPairs', 'RuntimeDownweightProtectedLongRange',
+        'RuntimeDownweightProtectedBridge', 'RuntimeDownweightProtectedRole',
+        'RuntimeDownweightRecoveredGroupPairs',
+        'RuntimeDownweightAppliedPairs', 'RuntimeDownweightCoef',
+        'IcpSuccessRate', 'RelocFailure',
+        'IcpMetricFailureCount', 'IcpMetricFirstFailureFrame', 'IcpMetricLastFailureFrame',
+        'IcpMetricMaxConsecutiveFailures', 'IcpMetricAvgFailureResidual',
+        'IcpMetricAvgFailureOverlapFix', 'IcpMetricAvgFailureOverlapMove', 'IcpMetricFailureRet7'
     )
 }
 "| $($headers -join ' | ') |"

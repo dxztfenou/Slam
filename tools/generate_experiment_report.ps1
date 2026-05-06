@@ -82,13 +82,23 @@ function Get-PlyAggregateRows {
             Case = $first.Case
             Reference = $first.ReferenceName
             Samples = $items.Count
+            AlignMode = $first.align_mode
+            Sigma = $first.sigma_threshold
+            AvgScale = Get-Average -Rows $items -Property transform_scale
+            AvgIcpInlier = Get-Average -Rows $items -Property icp_inlier_fraction
+            AvgS2RRawRMSE = Get-Average -Rows $items -Property source_to_ref_raw_rmse
+            AvgS2RKeep = Get-Average -Rows $items -Property source_to_ref_sigma_kept_fraction
             AvgS2RMean = Get-Average -Rows $items -Property source_to_ref_mean
             AvgS2RRMSE = Get-Average -Rows $items -Property source_to_ref_rmse
             AvgS2RP95 = Get-Average -Rows $items -Property source_to_ref_p95
             AvgS2RP99 = Get-Average -Rows $items -Property source_to_ref_p99
+            AvgS2RWithin020 = Get-Average -Rows $items -Property source_to_ref_within_0_20
+            AvgR2SRawRMSE = Get-Average -Rows $items -Property ref_to_source_raw_rmse
+            AvgR2SKeep = Get-Average -Rows $items -Property ref_to_source_sigma_kept_fraction
             AvgR2SMean = Get-Average -Rows $items -Property ref_to_source_mean
             AvgR2SRMSE = Get-Average -Rows $items -Property ref_to_source_rmse
             AvgR2SP95 = Get-Average -Rows $items -Property ref_to_source_p95
+            AvgR2SWithin020 = Get-Average -Rows $items -Property ref_to_source_within_0_20
             AvgIcpRMSE = Get-Average -Rows $items -Property icp_rmse
         }
     }
@@ -160,7 +170,7 @@ if ($logs.Count -gt 0) {
 Add-Section -Lines $report -Title 'PLY Reference Comparison'
 $plyRows = @(Get-PlyAggregateRows -Root $root)
 if ($plyRows.Count -gt 0) {
-    Add-Lines -Target $report -Lines (ConvertTo-MarkdownTable -Rows $plyRows -Headers @('Case', 'Reference', 'Samples', 'AvgS2RMean', 'AvgS2RRMSE', 'AvgS2RP95', 'AvgS2RP99', 'AvgR2SMean', 'AvgR2SRMSE', 'AvgR2SP95', 'AvgIcpRMSE'))
+    Add-Lines -Target $report -Lines (ConvertTo-MarkdownTable -Rows $plyRows -Headers @('Case', 'Reference', 'Samples', 'AlignMode', 'Sigma', 'AvgScale', 'AvgIcpInlier', 'AvgS2RKeep', 'AvgS2RRawRMSE', 'AvgS2RMean', 'AvgS2RRMSE', 'AvgS2RP95', 'AvgS2RP99', 'AvgS2RWithin020', 'AvgR2SKeep', 'AvgR2SRawRMSE', 'AvgR2SMean', 'AvgR2SRMSE', 'AvgR2SP95', 'AvgR2SWithin020', 'AvgIcpRMSE'))
 } else {
     $report.Add("No ply_compare.csv files found. Provide -ReferencePly to run_slam_experiments.ps1 to enable geometry comparison.")
 }
