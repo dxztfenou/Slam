@@ -12,6 +12,11 @@
 		struct PairInfo {
 			int site1 = -1;			//< 帧1
 			int site2 = -1;			//< 帧2
+			int diagGroup1 = -1;		//< 诊断: site1 所属组
+			int diagGroup2 = -1;		//< 诊断: site2 所属组
+			int diagRankInGroupPair = -1;	//< 诊断: group-pair 内的选择顺序
+			int diagSelectedInGroupPair = 0;	//< 诊断: 当前 group-pair 共选出多少 pair
+			double diagDistance = 0.0;	//< 诊断: 构造 pair 时的 center distance
 			CorrPointType types[3];	//< 为防止出现大量内存碎片，默认有3个type(目前也没有超过3个的场景)
 			std::vector<CorrPointType> typesEx;	//< type超过默认值时，存放在这里
 			unsigned char sz = 0;
@@ -29,6 +34,13 @@
 			}
 			void clear()
 			{
+				site1 = -1;
+				site2 = -1;
+				diagGroup1 = -1;
+				diagGroup2 = -1;
+				diagRankInGroupPair = -1;
+				diagSelectedInGroupPair = 0;
+				diagDistance = 0.0;
 				sz = 0;
 				typesEx.clear();
 			}

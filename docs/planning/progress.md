@@ -1,0 +1,155 @@
+# B 层内部一致性验证进度
+
+## 2026-04-29
+
+- 创建本次验证的轻量计划文件，目标锁定在 group-pair 约束图、pair 质量、稳定性统计。
+- 补齐 `tools/summarize_slam_logs.ps1` 的方差/标准差、long-range、over80、graph degree 输出。
+- 补齐 `tools/generate_experiment_report.ps1` 的全样本按策略聚合章节。
+- 用现有 `log_2026-04-29_*.log` 自检汇总脚本，确认 Markdown/CSV 可正常生成。
+- 编译 Release `SlamSample` 成功，并运行 no-cap smoke。
+- smoke 日志 `log_2026-04-29_17-19-02.log` 已确认包含 B 层新增诊断，汇总脚本能解析关键字段。
+- 首次启动 3x3 实验时发现 `-Cases` 参数绑定问题，改用 PowerShell 数组形式后成功。
+- 完成 3 轮 × 3 策略实验，实验目录为 `D:\code\slam-group\dist\experiments\20260429_172418`。
+- 修复多 log 路径传递给汇总脚本的后处理问题，并重新生成 `log_summary*.md/csv` 与 `report.md`。
+- 更新验证文档，新增“2026-04-29 B 层首次执行结果”。
+- 增强 `tools/run_slam_experiments.ps1`：现在同时接受逗号分隔字符串和 PowerShell 数组形式的 `-Cases`。
+- 用 `-Repeat 0 -Cases 'no-cap,cap80,bandTopK-d70'` 验证 runner 参数解析不再失败。
+- 记录下一阶段内部算法提升路线：group 数量口径、cap80 图保护、long-range 保底、质量感知筛选。
+- 新增 `TeethScanGrouperDiagnostics`，输出 finalGroups、组大小分布、分裂原因统计。
+- 改造 `OnePerGroupPair` 为 raw pair 生成后再筛选，并实现候选 group graph protect。
+- 新增长距离保底实验开关与 `cap80-longrange` runner case。
+- 新增 `SLAM_PAIR_QUALITY_POLICY=distance_rank_v1` 与 `quality-v1` runner case。
+- 编译 Release `SlamSample` 成功。
+- 完成 `no-cap / cap80 / cap80-longrange / quality-v1` 各 1 轮 smoke，实验目录为 `D:\code\slam-group\dist\experiments-internal-next\20260429_183257`。
+
+## 2026-04-30
+
+- 按无 reference PLY 内部质量提升目标，运行 `no-cap / cap80 / cap80-longrange / quality-v1` 各 3 轮。
+- 实验目录：`D:\code\slam-group\dist\experiments-internal-quality\20260430_111421`。
+- 12 次运行全部 `exit=0`，报告生成成功。
+- 更新验证文档，新增“2026-04-30 无 reference PLY 内部质量实验”。
+- 实现 `quality-v2` 并完成 smoke。第一版过激，随后改为 `quality-v1` 的保守增强版。
+- 运行 `no-cap / cap80 / quality-v1 / quality-v2` 各 3 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-v2\20260430_114357`。
+- 记录反证结论：`quality-v2` 不达预期，暂停；`quality-v1` 仍是当前内部质量候选。
+- 实现 `quality-v1-guard` 并运行 `no-cap / quality-v1 / quality-v1-guard` 各 3 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-guard\20260430_120847`。
+- 记录反证结论：`quality-v1-guard` 的低候选邻接度保护没有触发，候选图 degree 口径过粗，不适合作为默认候选。
+- 实现 `quality-v1-bridge` 并运行 `no-cap / quality-v1 / quality-v1-bridge` 各 3 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-bridge\20260430_124227`。
+- 记录正向结论：`quality-v1-bridge` 删除 `>80mm` pair 后仍保持约束图连通，3/3 valid，内部误差与 tracking 稳定性优于同批 `quality-v1`。
+- 扩大验证 `no-cap / cap80 / quality-v1 / quality-v1-bridge` 各 5 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-bridge-extended\20260430_132905`。
+- 记录反证结论：`quality-v1-bridge` 在 5 轮中出现 1 次 invalid，内部误差与稳定性不如 `quality-v1`，不能默认化。
+- 新增有效约束图质量诊断日志：effective group quality、effective group-pair quality、worst group-pairs by errPerWeight。
+- 扩展 `tools/summarize_slam_logs.ps1`，解析并聚合 EffectiveLowWeightGroups、EffectiveHighErrGroups、EffectiveLowWeightGroupPairs、EffectiveHighErrGroupPairs 等字段。
+- 完成 `quality-v1` smoke，实验目录为 `D:\code\slam-group\dist\experiments-effective-graph-smoke\20260430_140754`。
+- 完成 `no-cap / cap80 / quality-v1 / quality-v1-bridge` 各 3 轮新诊断对照，实验目录为 `D:\code\slam-group\dist\experiments-effective-graph-quality\20260430_140945`。
+- 实现 `SLAM_PAIR_RUNTIME_QUALITY_FILTER=low_weight_high_err_v1`，基于首轮有效 group-pair 的 lowWeight + highErr 诊断，在后续迭代过滤坏 group-pair。
+- runner 新增 `quality-v1-runtime-filter`。
+- 完成 runtime filter smoke，实验目录为 `D:\code\slam-group\dist\experiments-runtime-filter-smoke\20260430_150617`。
+- 完成 `quality-v1 / quality-v1-runtime-filter` 各 3 轮对照，实验目录为 `D:\code\slam-group\dist\experiments-runtime-filter-quality\20260430_150958`。
+- 完成 `quality-v1 / quality-v1-runtime-filter` 各 5 轮扩展验证，实验目录为 `D:\code\slam-group\dist\experiments-runtime-filter-extended\20260430_152212`。
+- 记录扩展结论：runtime filter 从 `2/2/1` 提升到 `4/1/0`，FinalError/ICP/relocFailure 明显改善，但仍有局部轮次 PairErrPerWeight 变差，不能直接默认化。
+- 继续执行 `no-cap / cap80 / quality-v1 / quality-v1-runtime-filter` 5 轮大矩阵。原始矩阵因外层超时停在最后一轮，目录为 `D:\code\slam-group\dist\experiments-runtime-filter-matrix\20260430_155548`。
+- 2026-05-05 补跑缺失的 `quality-v1 / quality-v1-runtime-filter`，目录为 `D:\code\slam-group\dist\experiments-runtime-filter-matrix-remainder\20260505_163326`。
+- 合并汇总目录为 `D:\code\slam-group\dist\experiments-runtime-filter-matrix-combined\20260505_163326`。
+- 记录反证结论：runtime filter hard delete 在 4 策略大矩阵中为 `1/4/0`，差于 `quality-v1` 和 `cap80` 的 `4/1/0`，不能默认化。
+
+## 2026-05-05
+
+- 实现 `SLAM_PAIR_RUNTIME_QUALITY_FILTER=low_weight_high_err_downweight_v1`，对 lowWeight + highErr group-pair 做运行时降权而不是 hard delete。
+- 新增 runner case：`quality-v1-runtime-downweight` 与 `quality-v1-runtime-downweight8`。
+- 扩展 `tools/summarize_slam_logs.ps1`，解析 `RuntimeDownweightGroupPairs`、`RuntimeDownweightAppliedPairs`、`RuntimeDownweightCoef`，并区分 `runtimeDownweight8`。
+- 编译 Release `SlamSample` 成功。
+- 完成 downweight smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-smoke\20260505_164437`，确认 learned/active/applied 日志出现。
+- 完成 downweight32 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-quality\20260505_164804`，结论为有降误差信号但出现 1 次 invalid，不能默认化。
+- 完成 downweight8 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight8-quality\20260505_165831`，结论为 tracking 指标较好但内部误差未同步改善，进入矩阵验证。
+- 完成 `no-cap / cap80 / quality-v1 / quality-v1-runtime-downweight8` 5 轮矩阵，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight8-matrix\20260505_170741`。
+- 记录矩阵结论：downweight8 降低 `AvgPairErrPerWeight` 与 `AvgFinalError`，但未改善 valid/borderline/invalid 分类，ICP/reloc 也未优于 `quality-v1`，暂不默认化。
+- 修改 `SlamSample` 和 runner，默认关闭参数打印、VTK 显示和 PLY 输出；无 reference PLY 时不再生成无用点云文件。
+- 完成 no-display smoke，目录为 `D:\code\slam-group\dist\experiments-no-display-smoke\20260505_174414`，确认 `printParams=false, vtkDisplay=false, exportMesh=false`。
+- 实现 stable evidence 版 runtime downweight：`low_weight_high_err_downweight_stable_v1`，新增 `quality-v1-runtime-downweight-stable8`。
+- 完成 stable8 smoke、3 轮对照和 4 策略 5 轮矩阵，矩阵目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-stable8-matrix\20260505_175741`。
+- 记录 stable8 结论：能降低内部误差，但未改善分类、ICP、reloc，不能默认化。
+- 实现 long-range aware stable downweight：`low_weight_high_err_downweight_longrange_aware_v1`，新增 `quality-v1-runtime-downweight-stable8-lrprotect`。
+- 完成 LR protect smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-lrprotect-smoke\20260505_182612`，确认 `protectedByLongRange` 日志出现。
+- 完成 `cap80 / quality-v1 / stable8 / stable8LR` 各 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-lrprotect-quality\20260505_182806`。
+- 记录 LR protect 结论：内部误差下降但出现 1 次 invalid，ICP/reloc 和有效约束量不稳，不能默认化。
+- 实现 role-aware 诊断，按 local/mid/long range 输出有效权重、errPerWeight 和 graph bridge group-pair。
+- 实现 `low_weight_high_err_downweight_role_aware_v1`，只允许 local support group-pair 进入持续性降权候选。
+- 新增 runner case：`quality-v1-runtime-downweight-roleaware8`。
+- 扩展汇总脚本，解析 role quality 字段和 `protectedByBridge / protectedByRole`。
+- 编译 Release `SlamSample` 成功。
+- 完成 role-aware smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-roleaware-smoke\20260506_112730`。
+- 完成 `cap80 / quality-v1 / stable8LR / role-aware8` 各 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-roleaware-quality\20260506_112936`。
+- 记录 role-aware 结论：能降低内部误差，但未改善分类和 tracking 稳定性，不能默认化。
+- 实现 `low_weight_high_err_downweight_recovery_v1`，支持已降权 group-pair 在后续证据消失时恢复。
+- 完成 recovery 第一版 smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-recovery-smoke\20260506_114806`，发现恢复没有触发。
+- 修正 recovery：策略启用时每轮重新计算质量证据，并限制总降权集合不超过 `maxDownweightedGroupPairs`。
+- 完成修正后 smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-recovery-smoke3\20260506_115246`。
+- 记录 recovery 反证：恢复机制真实生效，但 run 直接 invalid，说明每轮动态改变降权集合会破坏 tracking 稳定性，暂停矩阵验证。
+- 实现 `distance_weight_floor_v1` 静态 pair 生成策略，新增 runner case：`weight-floor-v1`。
+- 完成 weight-floor smoke，目录为 `D:\code\slam-group\dist\experiments-weight-floor-smoke\20260506_115836`，单次 invalid。
+- 完成 `cap80 / weight-floor-v1` 各 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-weight-floor-quality\20260506_120041`。
+- 记录 weight-floor 反证：没有稳定优于 `cap80`，不能默认化。
+- 扩展 `tools/summarize_slam_logs.ps1`，解析逐帧 `ICP_METRIC` 的失败数量、失败帧范围、最大连续失败、失败 overlap 等字段。
+- 记录当前阶段收束：无 reference PLY 的内部优化器误差阶段先停止扩展 pair/runtime/downweight 变体。
+- 明确 `ICP successRate / relocFailure` 属于后续 tracking/reloc 稳定性大阶段，本阶段不继续解决。
+- 明确下一阶段转入 reference PLY 外部几何验证，候选策略限制为 `cap80 / quality-v1 / quality-v1-runtime-downweight8 / stable8LR`，保守 smoke 可只跑 `cap80 / quality-v1`。
+- 补充当前执行状态：本阶段不再继续短期阈值微调或盲目扩展 pair/downweight 变体，等待 4 个 reference PLY 齐全后用外部几何误差验证是否真的提升精度。
+- 用户提供 `D:\Data\台扫模型260121_同一石膏模型旋转4次\ref-y-flip` 下 4 个 reference PLY。
+- 升级 `tools\compare_ply_to_reference.py`：支持坐标系不统一的 PCA 多初值 trimmed ICP、双向距离统计、transform JSON、aligned source PLY 导出、UTF-8 文件输出。
+- 升级 runner：提供 `-ReferencePly` 时自动重新开启 mesh 输出，并增加 PLY 对比参数；修复 reference 路径逗号绑定和 Python 对比失败不报错问题。
+- 升级报告：`PLY Reference Comparison` 增加配准模式、scale、ICP inlier、0.20mm 内比例等字段。
+- 完成 reference PLY 工具链 smoke，目录为 `D:\code\slam-group\dist\experiments-reference-ply-dev-smoke\20260506_150439`；该 smoke 的 `cap80` 日志为 invalid，仅证明工具链可用，不作为策略精度结论。
+- 增加默认 `2.0-sigma` 粗大误差剔除、raw RMSE 保留、sigma keep fraction、点数有效阈值检查，并支持 `--reference-dir` / `-ReferencePlyDir` 自动读取 4 个参考 PLY。
+- 完成 `2.0-sigma + ReferencePlyDir` 端到端 smoke，目录为 `D:\code\slam-group\dist\experiments-reference-ply-sigma-smoke\20260506_152249`；该 run 为 borderline，仅证明工具链可用。
+- 完成 reference PLY 首轮 4 策略 3 轮矩阵，目录为 `D:\code\slam-group\dist\experiments-reference-ply-matrix\20260506_161619`。
+- 外部几何误差全样本平均排序：`stable8LR` S2R 2σ RMSE 0.5888，`downweight8` 0.5909，`quality-v1` 0.5944，`cap80` 0.6351。
+- 稳定性排序更偏向 `downweight8`：`2 valid / 1 borderline / 0 invalid`，AvgICP 91.39，AvgRelocFailure 3.67；`stable8LR` 为 `1 valid / 2 borderline / 0 invalid`。
+- 当前候选结论：`downweight8` 是最均衡工程候选；`stable8LR` 外部误差最低但稳定性证据不足。
+- 用户替换 `ref-1.ply` 到 `ref-4.ply` 为 teeth-only reference，原全量 reference 保留为 `ref-*-all.ply`。
+- 复用已保存的 12 个 `AftOptFront.ply`，不重新跑 SlamSample，完成 teeth-only reference 重算，目录为 `D:\code\slam-group\dist\experiments-reference-ply-teethonly-recompare\20260506_170936`。
+- teeth-only reference 下主指标改为 `ref -> source`，因为 `source -> ref` 会被口扫输出中的牙龈/非牙齿点拉大。
+- teeth-only 全样本 R2S 2σ RMSE 排序：`cap80=0.5279`、`stable8LR=0.5417`、`downweight8=0.5422`、`quality-v1=0.5509`。
+- 当前修正结论：牙齿-only 精度更支持 `cap80`，但 `downweight8` 仍是稳定性最好的折中候选。
+- 针对第三方软件结果差异，新增 `tools\compare_mesh_to_reference_open3d.py`，改为 PLY face 面片距离 + Open3D 精配准，并输出 `RMS / Abs Avg / 10 Percentile / 90 Percentile / (90-10)/2` 等专业软件指标。
+- 在 `03_cap80 + ref-1.ply` 上，Open3D 面片距离 RMS 约 0.096mm，已接近第三方软件 0.091mm；但 `(90-10)/2` 仍约 0.126mm。
+- 进一步测试 central 50% signed interval 时 `(90-10)/2` 约 0.054mm，接近第三方软件 0.057mm，说明第三方软件的“排除低精度数据 / 百分比区间”仍有额外筛选口径需要对齐。
+- 用 Open3D 面片距离重算 4 策略 × 3 轮 × 4 refs，目录为 `D:\code\slam-group\dist\experiments-reference-ply-open3d-recompare\20260506_184351`。
+- Open3D 全样本 RMS 排序：`downweight8=0.0764`、`quality-v1=0.0867`、`stable8LR=0.0933`、`cap80=0.0963`。
+- Open3D 全样本 `(90-10)/2` 排序：`downweight8=0.1039`、`quality-v1=0.1128`、`stable8LR=0.1178`、`cap80=0.1234`。
+- 修正此前 teeth-only 旧脚本结论：`cap80` 优势来自点到点最近邻口径误判；更接近第三方软件的 Open3D 面片距离支持 `downweight8` 为当前最优候选。
+- 执行 `cap80 / quality-v1-runtime-downweight8` 3 轮复验矩阵，目录为 `D:\code\slam-group\dist\experiments-reference-ply-open3d-downweight8-repeat\20260506_191845`。
+- 复验中 `cap80` 为 `3 valid / 0 borderline / 0 invalid`，`downweight8` 为 `2 valid / 1 borderline / 0 invalid`。
+- Open3D accepted RMS：`cap80=0.0852`，`downweight8=0.1003`；`(90-10)/2`：`cap80=0.1116`，`downweight8=0.1289`。
+- 修正当前候选判断：`downweight8` 的外部精度收益没有稳定复现，不能默认化；`cap80` 仍是更稳的工程 baseline。
+- 实现 pair 策略从 `algPara.json` 参数化读取：新增 `realTimeReg.pairStrategy`，支持 `cap80 / quality-v1 / downweight8 / stable8LR / custom`。
+- 更新 runner：每个 case 生成 `algPara.case.json` 并传给 `SlamSample.exe`，实验切换也改为走 JSON。
+- 验证 `cap80`：`log_jsonCap80Full_2026-05-06_20-37-43.log` 中出现 `PairStrategyConfig: applied from JSON preset='cap80'` 和 `distance-cap applied: cap=80`。
+- 验证 `downweight8`：`dist\experiments-json-pair-strategy-smoke\20260506_203914` 中出现 `PairStrategyConfig: applied from JSON preset='downweight8'`、`downweightedGroupPairs=8` 和 `runtime quality downweight applied`。
+
+## 2026-05-07
+
+- 新建 tracking / ReLOC 失败段诊断阶段文档：`docs/plans/2026-05-07-tracking-reloc-failure-diagnostics.md`。
+- 明确本阶段边界：不回到 grouping / pair / downweight 阈值微调，继续以 `cap80` 作为工程 baseline。
+- 补齐 frame-level 诊断日志：`ICP_METRIC` 全量输出、`RELOC_METRIC / RELOC_CANDIDATE` 统一口径、`tools/summarize_slam_logs.ps1` 兼容新字段。
+- 完成 500 帧无 Pause 实验，目录为 `D:\code\slam-group\dist\experiments-tracking-reloc-diagnostics\20260507_111610`。
+- 记录 attempt 级结果：`ICP attempted=495 / success=436 / failure=59 / successRate=88.08%`，`relocTriggered=11 / success=1 / failure=10`。
+- 记录 frame 级结果：`success=436 / failure=48`，最长连续失败段为 `276-278`，所有失败段最终恢复。
+- 记录 ICP 失败原因占比：`ret7_no_correspondence=60.42%`，`ret7_low_overlap=27.08%`，`ret7_other=12.50%`。
+- 记录 ICP 主判断：粒子粗跟踪初值异常是主要根因之一，但问题同时绑定低 overlap / 无对应点，不应只盯粒子滤波。
+- 记录 ReLOC 主判断：失败主要来自候选仅 1 个且多数几何不可信，最终死在 `fine_regist`。
+- 下一步优先修复方向：particle 初值质量、fine ICP 前 fail-fast、ReLOC 候选合理性与 top-k 输出。
+- 实现可选 `SLAM_TRACK_INIT_GUARD=1`，默认关闭；启用后在 fine ICP 前基于初值投影 overlap 做预检，并输出 `INIT_GUARD`。
+- 新增 `RELOC_CANDIDATE_DETAIL`，输出候选 index、是否选中、与当前跟踪位姿差异和候选平移。
+- 编译 Release `SlamSample` 成功。
+- 完成 `cap80 + TrackInitGuard` 500 帧无 Pause 实验，目录为 `D:\code\slam-group\dist\experiments-track-init-guard\20260507_121355`。
+- 记录反证结论：TrackInitGuard 诊断有效，但直接 fail-fast 未改善总体 tracking；frame 级最终失败为 `50`，略差于 baseline `48`。
+- ReLOC 触发从 `11` 增至 `23`，成功从 `1` 增至 `4`，失败也增至 `19`；说明早触发 ReLOC 有恢复信号，但候选质量仍是主瓶颈。
+- 当前修正路线：不保留 TrackInitGuard 代码路径，下一步优先做 ReLOC 多候选输出与候选可信度排序。
+- 按用户指示撤销 TrackInitGuard 代码路径：移除 `SLAM_TRACK_INIT_GUARD` / `INIT_GUARD` / fail-fast 逻辑，仅保留已有 tracking / reloc 诊断日志。
+- 结论同步固化：TrackInitGuard 不能默认启用，也不继续做阈值微调；后续只把 overlap / corr 预检思路作为 ReLOC 候选评分特征参考。
+- 更新阶段判断：tracking ICP 和 ReLOC 可以分阶段推进；当前先聚焦 `initSource=particle && reloc=false` 的 tracking ICP。
+- 记录 tracking-only 口径：`473` 个 particle tracking frame 中 `434` 成功、`39` 失败；失败原因为 `ret7_no_correspondence:23 / ret7_low_overlap:11 / ret7_other:5`。
+- 当前证据支持 particle 粗跟踪初值是首要嫌疑点，但直接失败形态仍是低 overlap / 无对应点 / 大跳变；ReLOC 候选质量留到第二阶段处理。
+- 定位 `planning-with-files-zh` skill：其 `SKILL.md` 将 `task_plan.md / findings.md / progress.md` 和 hooks 硬编码在项目根目录，未发现 per-repo 输出目录配置。
+- 按仓库约定将规划文件迁移到 `docs/planning/`，并新增 `docs/planning/README.md` 说明不要再创建根目录规划文件。
+- 调整 `.gitignore`，移除 `docs/` 与 `/docs` 忽略规则，使 `docs` 下文档可被 Git 跟踪。

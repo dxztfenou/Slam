@@ -3,6 +3,8 @@
 #include "Log.h"
 #include <algorithm>
 #include <chrono>
+#include <cctype>
+#include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -35,6 +37,31 @@
 #endif // _GTEST
 
 using namespace mastercontrol;
+
+double GetEnvDoubleOrDefault(const char *name, double defaultValue) {
+  const char *value = std::getenv(name);
+  if (!value || value[0] == '\0') {
+    return defaultValue;
+  }
+  char *end = nullptr;
+  const double parsed = std::strtod(value, &end);
+  if (end == value) {
+    LogWarn("Invalid {}='{}', using default {}", name, value, defaultValue);
+    return defaultValue;
+  }
+  return parsed;
+}
+
+bool GetEnvFlagOrDefault(const char *name, bool defaultValue) {
+  const char *value = std::getenv(name);
+  if (!value || value[0] == '\0') {
+    return defaultValue;
+  }
+  std::string text(value);
+  std::transform(text.begin(), text.end(), text.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return text == "1" || text == "true" || text == "on" || text == "yes";
+}
 
 // 日志等级枚举
 enum class LogLevel {
@@ -414,7 +441,7 @@ bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
 
 int main(int argc, char *argv[]) {
   // 0.1 运行参数: 帧目录 起始索引 帧数量 配置文件路径，等等
-  std::string path = "D:\\Data\\output260128_CastModel_bareEquip_04\\Upper\\";
+  std::string path = "D:\\Data\\output260128_CastModel_bareEquip_01\\Upper\\";
   std::filesystem::path exeDir = std::filesystem::current_path();
   try {
     exeDir = std::filesystem::canonical(argv[0]).parent_path();
@@ -425,7 +452,7 @@ int main(int argc, char *argv[]) {
   std::string logTag;
   int finishTimeoutMs = 60000;
   int startIdx = 0;       // 起始ID
-  int step = 1;           // 步长
+  int step = 2;           // 步长
   int endIdx = 1110;      // 结束ID
   int nFPS = 22;          // 模拟输入帧率
   int pauseIdx = 1060;       // 暂停帧ID（如果为0则不暂停）
@@ -467,9 +494,15 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
+  const bool printInitParams = GetEnvFlagOrDefault("SLAM_SAMPLE_PRINT_PARAMS", false);
+  const bool enableVtkDisplay = GetEnvFlagOrDefault("SLAM_SAMPLE_ENABLE_VTK", false);
+  const bool exportMeshArtifacts = GetEnvFlagOrDefault("SLAM_SAMPLE_EXPORT_MESH", false);
+  LogInfo("SlamSample runtime output options: printParams={}, vtkDisplay={}, exportMesh={}",
+          printInitParams, enableVtkDisplay, exportMeshArtifacts);
+
   // 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）
   SlamInterface slam;
-  if (!slam.Init(jsonConfig, true)) {
+  if (!slam.Init(jsonConfig, printInitParams)) {
     LogError("Failed to init SlamInterface.");
     return -1;
   }
@@ -479,6 +512,32 @@ int main(int argc, char *argv[]) {
           -221.489465713501, 0, 0, 0, 3202.82728194167, 0, 0, -0.05515463140342577,
           31.56884695474645);
   slam.SetCameraMatrix(cameraParamsQ);
+
+  const bool useDirectImplOptimization = true;
+  const int directImplSimpleRate = 5;
+  const double directImplMaxDistance = 5.0;
+  const double directImplCenterDiffThr =
+      GetEnvDoubleOrDefault("SLAM_DIRECT_CENTER_DIFF_THR", 30.0);
+  const double directImplAngleDiffThr =
+      GetEnvDoubleOrDefault("SLAM_DIRECT_ANGLE_DIFF_THR", 30.0);
+  const double directImplAdjMeanDisThr = 0.5;
+  const double directImplDeleteThr = 10.0;
+  const bool directImplAccurateMode = true;
+  const int directImplLeastNum = 10;
+  const int directImplAdjPairNumThr = 10;
+
+  slam.SetOptimizationMode(useDirectImplOptimization);
+  if (useDirectImplOptimization) {
+    LogInfo(
+        "SlamSample: ConfigureTeethScanOptDirectImpl(simpleRate={}, maxDistance={}, centerDiffThr={}, angleDiffThr={}, adjMeanDisThr={}, deleteThr={}, accurateMode={}, leastNum={}, adjPairNumThr={})",
+        directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
+        directImplAngleDiffThr, directImplAdjMeanDisThr, directImplDeleteThr,
+        directImplAccurateMode, directImplLeastNum, directImplAdjPairNumThr);
+    slam.ConfigureTeethScanOptDirectImpl(
+        directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
+        directImplAngleDiffThr, directImplAdjMeanDisThr, directImplDeleteThr,
+        directImplAccurateMode, directImplLeastNum, directImplAdjPairNumThr);
+  }
 
   // 2. 启动SLAM系统
   if (!slam.Start()) {
@@ -545,9 +604,11 @@ int main(int argc, char *argv[]) {
         LogInfo(">>> [PauseTest] Pausing at frame i={}, id={}", i, id);
 
         // 3.5.0. 获取当前点云数据(未优化)
-        mastercontrol::MeshData pauseMeshDataBfOpt;
-        slam.GetFusionData(pauseMeshDataBfOpt, true, true);
-        ExportPlyFile(pauseMeshDataBfOpt, "PausedBfOpt.ply");
+        if (exportMeshArtifacts) {
+          mastercontrol::MeshData pauseMeshDataBfOpt;
+          slam.GetFusionData(pauseMeshDataBfOpt, true, true);
+          ExportPlyFile(pauseMeshDataBfOpt, "PausedBfOpt.ply");
+        }
 
         // 3.5.1. 调用 Pause() 通知 SLAM 系统扫描暂停
         slam.Pause();
@@ -557,13 +618,19 @@ int main(int argc, char *argv[]) {
 
         // 3.5.3. 获取当前点云数据
         mastercontrol::MeshData pauseMeshData;
-        slam.GetFusionData(pauseMeshData, true, true);
+        if (enableVtkDisplay || exportMeshArtifacts) {
+          slam.GetFusionData(pauseMeshData, true, true);
+        }
 
         // 3.5.4. VTK 显示（pauseDuration秒后自动关闭）并保存到磁盘
-        ShowMeshVTK(pauseMeshData,
-                    "Paused - will close and resume in few seconds",
-                    pauseDuration);
-        ExportPlyFile(pauseMeshData, "Paused.ply");
+        if (enableVtkDisplay) {
+          ShowMeshVTK(pauseMeshData,
+                      "Paused - will close and resume in few seconds",
+                      pauseDuration);
+        }
+        if (exportMeshArtifacts) {
+          ExportPlyFile(pauseMeshData, "Paused.ply");
+        }
 
         // 3.5.5. 调用 Start() (现在具备智能恢复功能) 重新启动 SLAM 处理
         slam.Start();
@@ -597,17 +664,27 @@ int main(int argc, char *argv[]) {
     slam.Finish(60000);
   }
 
-  // 6. 保存最终优化后点云数据
-  mastercontrol::MeshData AftOptMeshDataFront;
-  slam.GetFusionData(AftOptMeshDataFront, true, true);
-  ShowMeshVTK(AftOptMeshDataFront, "Self destroying in few seconds",
-              5); // VTK 可视化显示融合后的网格, 几秒后自动关闭窗口
-  ExportPlyFile(AftOptMeshDataFront, "AftOptFront.ply"); // 保存到磁盘
-  mastercontrol::MeshData AftOptMeshDataBack;
-  slam.GetFusionData(AftOptMeshDataBack, true, false);
-  ShowMeshVTK(AftOptMeshDataBack, "Self destroying in few seconds",
-      5); // VTK 可视化显示融合后的网格, 几秒后自动关闭窗口
-  ExportPlyFile(AftOptMeshDataBack, "AftOptBack.ply"); // 保存到磁盘
+  // 6. 可选保存最终优化后点云数据。内部日志实验默认关闭，避免 VTK/PLY I/O 干扰耗时。
+  if (enableVtkDisplay || exportMeshArtifacts) {
+    mastercontrol::MeshData AftOptMeshDataFront;
+    slam.GetFusionData(AftOptMeshDataFront, true, true);
+    if (enableVtkDisplay) {
+      ShowMeshVTK(AftOptMeshDataFront, "Self destroying in few seconds", 5);
+    }
+    if (exportMeshArtifacts) {
+      ExportPlyFile(AftOptMeshDataFront, "AftOptFront.ply");
+    }
+  }
+  if (enableVtkDisplay || exportMeshArtifacts) {
+    mastercontrol::MeshData AftOptMeshDataBack;
+    slam.GetFusionData(AftOptMeshDataBack, true, false);
+    if (enableVtkDisplay) {
+      ShowMeshVTK(AftOptMeshDataBack, "Self destroying in few seconds", 5);
+    }
+    if (exportMeshArtifacts) {
+      ExportPlyFile(AftOptMeshDataBack, "AftOptBack.ply");
+    }
+  }
   if (endMode != "stop") {
     slam.Stop();
   }

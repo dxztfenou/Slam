@@ -370,6 +370,29 @@ static void apply_to(ContinuousRegistrationOption& p, const json& j) {
         read_param(g, "maxDistance", p.grouping.maxDistance);
         read_param(g, "searchRadius", p.grouping.searchRadius);
     }
+    if (j.contains("pairStrategy") && j["pairStrategy"].is_object()) {
+        const auto& ps = j["pairStrategy"];
+        p.pairStrategy.configured = true;
+        read_param(ps, "preset", p.pairStrategy.preset);
+        read_param(ps, "enableDistanceCap", p.pairStrategy.enableDistanceCap);
+        read_param(ps, "distanceCap", p.pairStrategy.distanceCap);
+        read_param(ps, "bandTopKPolicy", p.pairStrategy.bandTopKPolicy);
+        read_param(ps, "enableGraphProtect", p.pairStrategy.enableGraphProtect);
+        read_param(ps, "enableLongRangeReserve", p.pairStrategy.enableLongRangeReserve);
+        read_param(ps, "longRangeThreshold", p.pairStrategy.longRangeThreshold);
+        read_param(ps, "longRangePerGroup", p.pairStrategy.longRangePerGroup);
+        read_param(ps, "qualityPolicy", p.pairStrategy.qualityPolicy);
+        read_param(ps, "qualityMinGroupDegree", p.pairStrategy.qualityMinGroupDegree);
+        read_param(ps, "runtimeQualityFilter", p.pairStrategy.runtimeQualityFilter);
+        read_param(ps, "runtimeLowWeightRatio", p.pairStrategy.runtimeLowWeightRatio);
+        read_param(ps, "runtimeHighErrRatio", p.pairStrategy.runtimeHighErrRatio);
+        read_param(ps, "runtimeMinGroupDegree", p.pairStrategy.runtimeMinGroupDegree);
+        read_param(ps, "runtimeMaxGroupPairs", p.pairStrategy.runtimeMaxGroupPairs);
+        read_param(ps, "runtimeDownweightCoef", p.pairStrategy.runtimeDownweightCoef);
+        read_param(ps, "runtimeMinEvidenceHits", p.pairStrategy.runtimeMinEvidenceHits);
+        read_param(ps, "runtimeLongRangeProtectThreshold", p.pairStrategy.runtimeLongRangeProtectThreshold);
+        read_param(ps, "runtimeLocalSupportThreshold", p.pairStrategy.runtimeLocalSupportThreshold);
+    }
 }
 
 static void apply_to(RealtimeRegistPar& p, const json& j) {

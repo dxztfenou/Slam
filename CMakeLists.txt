@@ -578,6 +578,13 @@ if(SLAMSAMPLE_SOURCES)
     # --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})
 
+    add_custom_command(TARGET SlamSample POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_CURRENT_SOURCE_DIR}/SlamSample/algPara.json"
+            "$<TARGET_FILE_DIR:SlamSample>/algPara.json"
+        COMMENT "Copying SlamSample algPara.json to output directory"
+    )
+
     # --- Visual Studio Folder Organization ---
     source_group("" FILES ${SLAMSAMPLE_SOURCES})
 

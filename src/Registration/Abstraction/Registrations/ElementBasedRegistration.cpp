@@ -5,8 +5,13 @@
 #include "../InterFaces/IRunningPairs.h"
 #include "../InterFaces/IMatSolver.h"
 #include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <Eigen/SparseCholesky>
 #include <array>
+#include <limits>
+#include <sstream>
+#include <string>
 #include "../RegistrationHelper.h"
 #include <commonTool.h>
 #include <RangeData.h>
@@ -31,6 +36,116 @@ using namespace RegistrationTest;
 		Eigen::Vector4d buf = p1 - p2;
 		return Vector3d(buf.data());
 	}
+
+	struct PairRuntimeDiag
+	{
+		bool visited = false;
+		bool valid = false;
+		bool skippedByActive = false;
+		bool skippedBySameGroup = false;
+		bool skippedByGroupCut = false;
+		bool skippedByFilter = false;
+		int totalCorrPoints = 0;
+		int acceptedCorrPoints = 0;
+		double weight = 0.0;
+		double err = 0.0;
+	};
+
+	static bool get_env_flag(const char* name, bool defaultValue)
+	{
+		const char* value = std::getenv(name);
+		if (!value)
+			return defaultValue;
+		const std::string text(value);
+		return text == "1" || text == "true" || text == "TRUE" || text == "on" || text == "ON" || text == "yes" || text == "YES";
+	}
+
+	static int get_env_int(const char* name, int defaultValue)
+	{
+		const char* value = std::getenv(name);
+		return value ? std::atoi(value) : defaultValue;
+	}
+
+	static double get_env_double(const char* name, double defaultValue)
+	{
+		const char* value = std::getenv(name);
+		return value ? std::atof(value) : defaultValue;
+	}
+
+	static std::pair<int, int> normalize_group_pair(int g1, int g2)
+	{
+		return g1 < g2 ? std::make_pair(g1, g2) : std::make_pair(g2, g1);
+	}
+
+	struct PairDistanceStats
+	{
+		size_t count = 0;
+		double min = 0.0;
+		double avg = 0.0;
+		double p95 = 0.0;
+		double max = 0.0;
+	};
+
+	static PairDistanceStats make_pair_distance_stats(std::vector<double> values)
+	{
+		PairDistanceStats stats;
+		stats.count = values.size();
+		if (values.empty())
+			return stats;
+		std::sort(values.begin(), values.end());
+		double sum = 0.0;
+		for (double value : values)
+			sum += value;
+		stats.min = values.front();
+		stats.avg = sum / static_cast<double>(values.size());
+		stats.p95 = values[std::min(values.size() - 1, static_cast<size_t>(values.size() * 0.95))];
+		stats.max = values.back();
+		return stats;
+	}
+
+	struct GroupPairRuntimeDiag
+	{
+		int g1 = -1;
+		int g2 = -1;
+		int selected = 0;
+		int valid = 0;
+		int acceptedCorrPoints = 0;
+		double selectedDistanceSum = 0.0;
+		double validDistanceSum = 0.0;
+		double weight = 0.0;
+		double err = 0.0;
+	};
+
+	struct PairQualityBucketDiag
+	{
+		std::string label;
+		int selected = 0;
+		int valid = 0;
+		double weight = 0.0;
+		double err = 0.0;
+		std::vector<bool> validGroupPair;
+	};
+
+	static std::string describe_group_pair_diag(const GroupPairRuntimeDiag& diag)
+	{
+		std::ostringstream oss;
+		const double validRatio = diag.selected > 0 ? static_cast<double>(diag.valid) * 100.0 / static_cast<double>(diag.selected) : 0.0;
+		const double selectedDistanceAvg = diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0;
+		const double validDistanceAvg = diag.valid > 0 ? diag.validDistanceSum / static_cast<double>(diag.valid) : 0.0;
+		const double errPerWeight = diag.weight > 0.0 ? diag.err / diag.weight : 0.0;
+		oss << "[g" << diag.g1 << "-g" << diag.g2
+			<< " selected=" << diag.selected
+			<< " valid=" << diag.valid
+			<< " ratio=" << validRatio
+			<< "% distAvg=" << selectedDistanceAvg
+			<< " validDistAvg=" << validDistanceAvg
+			<< " corr=" << diag.acceptedCorrPoints
+			<< " weight=" << diag.weight
+			<< " errPerWeight=" << errPerWeight
+			<< "]";
+		return oss.str();
+	}
+
 	// 根据点对构造系数矩阵
 	static inline void generate_coefs(const Vector4d& sp, const Vector4d& dp, const double weight, int srcId, int dstId, 
 		Matrix<double, 6, 6>* AMats, Matrix<double, 6, 1>* BMats,
@@ -837,6 +952,10 @@ using namespace RegistrationTest;
 		m_mapIndex.clear();
 		m_doubleBuf.clear();
 		m_trips.clear();
+		m_runtimeFilteredGroupPairs.clear();
+		m_runtimeDownweightedGroupPairs.clear();
+		m_runtimeQualityEvidenceHits.clear();
+		m_runtimeQualityEvidenceInitialized = false;
 		m_bValid = false;
 	}
 
@@ -848,6 +967,38 @@ using namespace RegistrationTest;
 		auto& groupInfo = m_grouper->group_info();
 		std::vector<int> sToGroup;
 		gen_site_to_group(sToGroup);
+		const char* runtimeQualityFilterEnv = std::getenv("SLAM_PAIR_RUNTIME_QUALITY_FILTER");
+		const std::string runtimeQualityFilter = runtimeQualityFilterEnv ? runtimeQualityFilterEnv : "";
+		const bool enableRuntimeQualityFilter = runtimeQualityFilter == "low_weight_high_err_v1";
+		const bool enableRuntimeLongRangeAware = runtimeQualityFilter == "low_weight_high_err_downweight_longrange_aware_v1";
+		const bool enableRuntimeRoleAware = runtimeQualityFilter == "low_weight_high_err_downweight_role_aware_v1";
+		const bool enableRuntimeRecovery = runtimeQualityFilter == "low_weight_high_err_downweight_recovery_v1";
+		const bool enableRuntimeStableEvidence = runtimeQualityFilter == "low_weight_high_err_downweight_stable_v1"
+			|| enableRuntimeLongRangeAware
+			|| enableRuntimeRoleAware
+			|| enableRuntimeRecovery;
+		const bool enableRuntimeQualityDownweight = runtimeQualityFilter == "low_weight_high_err_downweight_v1"
+			|| enableRuntimeStableEvidence;
+		const double runtimeLowWeightRatio = get_env_double("SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO", 0.25);
+		const double runtimeHighErrRatio = get_env_double("SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO", 2.0);
+		const int runtimeMinGroupDegree = std::max(0, get_env_int("SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE", 2));
+		const int runtimeMaxFilteredGroupPairs = std::max(0, get_env_int("SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS", 32));
+		const double runtimeDownweightCoef = std::max(0.0, std::min(1.0, get_env_double("SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF", 0.35)));
+		const int runtimeMinEvidenceHits = std::max(1, get_env_int("SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS", enableRuntimeStableEvidence ? 2 : 1));
+		const double runtimeLongRangeProtectThreshold = get_env_double("SLAM_PAIR_RUNTIME_LONG_RANGE_PROTECT_THRESHOLD", 80.0);
+		const double runtimeLocalSupportThreshold = get_env_double("SLAM_PAIR_RUNTIME_LOCAL_SUPPORT_THRESHOLD", 60.0);
+		std::atomic<int> runtimeSkippedPairs(0);
+		std::atomic<int> runtimeDownweightedPairs(0);
+		if (enableRuntimeQualityFilter && !m_runtimeFilteredGroupPairs.empty())
+		{
+			LogInfo("PairDiagnostics runtime quality filter active: policy={}, blockedGroupPairs={}, minGroupDegree={}",
+				runtimeQualityFilter, m_runtimeFilteredGroupPairs.size(), runtimeMinGroupDegree);
+		}
+		if (enableRuntimeQualityDownweight && !m_runtimeDownweightedGroupPairs.empty())
+		{
+			LogInfo("PairDiagnostics runtime quality downweight active: policy={}, downweightedGroupPairs={}, coef={}, minGroupDegree={}",
+				runtimeQualityFilter, m_runtimeDownweightedGroupPairs.size(), runtimeDownweightCoef, runtimeMinGroupDegree);
+		}
 		// [新增] 诊断日志：输出初始状态信息（注意：m_innerCounter 在 solve_once 中已递增，所以第一次调用时是 1）
 		{
 			// std::string msg = "ElementBasedRegistration::gen_mat: Starting, innerCounter=" + std::to_string(m_innerCounter) + ", groupInfo.size()=" + std::to_string(groupInfo.size()) + ", silence=" + (_silence ? "true" : "false");
@@ -873,6 +1024,7 @@ using namespace RegistrationTest;
 		int pairSz = 0;
 		m_runnint_pairs->reset();
 		pairSz = m_runnint_pairs->next_buf(&pInfo, -1);
+		std::vector<PairRuntimeDiag> pairRuntimeDiag(pairSz);
 		//init buffer internal
 		std::vector<int> transfer;
 		m_buffer.runningOrder.resize(pairSz);
@@ -1048,6 +1200,8 @@ using namespace RegistrationTest;
 				{
 					auto& dstBuffer = m_buffer.data[iii];
 					auto pairId = m_buffer.runningOrder[jjj];
+					auto& pairDiag = pairRuntimeDiag[pairId];
+					pairDiag.visited = true;
 					if (m_interrupt())
 						break;
 					auto& index = pInfo[pairId];
@@ -1083,11 +1237,24 @@ using namespace RegistrationTest;
 #endif
 					if (!active[sI] || !active[sJ] || gI < 0 || gJ < 0 || gI == gJ)
 					{
+						if (!active[sI] || !active[sJ] || gI < 0 || gJ < 0)
+							pairDiag.skippedByActive = true;
+						if (gI == gJ)
+							pairDiag.skippedBySameGroup = true;
+						buffer.valid = false;
+						continue;
+					}
+					if (enableRuntimeQualityFilter && !m_runtimeFilteredGroupPairs.empty()
+						&& m_runtimeFilteredGroupPairs.find(normalize_group_pair(gI, gJ)) != m_runtimeFilteredGroupPairs.end())
+					{
+						pairDiag.skippedByFilter = true;
+						++runtimeSkippedPairs;
 						buffer.valid = false;
 						continue;
 					}
 					if (m_groupCut->is_cutted(gI, gJ))
 					{
+						pairDiag.skippedByGroupCut = true;
 						// [新增] 诊断日志：记录被 groupCut 切断的帧对
 #ifdef DEBUG_ELEMENTBASEDREGISTRATION
 						if (m_innerCounter <= 1) {
@@ -1113,8 +1280,17 @@ using namespace RegistrationTest;
 						}
 #endif
 						if (!b)
+						{
+							pairDiag.skippedByFilter = true;
 							continue;
+						}
 					}
+
+					const bool runtimePairDownweighted = enableRuntimeQualityDownweight && !m_runtimeDownweightedGroupPairs.empty()
+						&& m_runtimeDownweightedGroupPairs.find(normalize_group_pair(gI, gJ)) != m_runtimeDownweightedGroupPairs.end();
+					const double runtimePairWeightCoef = runtimePairDownweighted ? runtimeDownweightCoef : 1.0;
+					if (runtimePairDownweighted)
+						++runtimeDownweightedPairs;
 
 					int disNum = 0;
 					Eigen::Vector4d c1(groupCenters[gI][0], groupCenters[gI][1], groupCenters[gI][2], 0.0);
@@ -1132,6 +1308,7 @@ using namespace RegistrationTest;
 							&& t.errorType != CorrPointErrorType_e::TYPE_MIX_DIS)
 							continue;
 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
+						pairDiag.totalCorrPoints += static_cast<int>(sPts.size());
 						// [新增] 记录每对帧的对应点数量，用于调试全局优化
 #ifdef DEBUG_ELEMENTBASEDREGISTRATION
 						if (m_innerCounter <= 1) {
@@ -1176,6 +1353,9 @@ using namespace RegistrationTest;
 						if (srcWeight.size() == weights.size())
 							for (int j = 0; j < weights.size(); ++j)
 								weights[j] *= srcWeight[j];
+						if (runtimePairDownweighted)
+							for (auto& w : weights)
+								w *= runtimePairWeightCoef;
 						if (opt.dump && opt.dumpCorrPoint && !opt.dumpRefCorrPointOnly)
 						{
 							CorrPoints corr;
@@ -1201,7 +1381,9 @@ using namespace RegistrationTest;
 							corrPoints.push_back(corr);
 						}
 
-						buffer.err += m_finder->cal_error_value_d(datas, t.errorType, weights);
+						const double errContribution = m_finder->cal_error_value_d(datas, t.errorType, weights);
+						buffer.err += errContribution;
+						pairDiag.err += errContribution;
 						auto avgErr = 0.0;
 						if (sPts.size() > 0 && dNorms.size() == sPts.size())
 						{
@@ -1280,8 +1462,16 @@ using namespace RegistrationTest;
 									generate_coefs_normal(sPts[i], dPts[i], dNorms[i], weights[i], gI, gJ, buffer.AMats, buffer.BMats, buffer61, dBuffer, vecBuffer);
 							}
 						}
-						for (auto& w : weights) buffer.weight += w;
+						double weightContribution = 0.0;
+						for (auto& w : weights)
+						{
+							buffer.weight += w;
+							weightContribution += w;
+						}
+						pairDiag.weight += weightContribution;
+						pairDiag.acceptedCorrPoints += static_cast<int>(sPts.size());
 						disNum += sPts.size();
+						pairDiag.valid = true;
 						buffer.valid = true;
 					}// round cloud
 
@@ -1294,6 +1484,7 @@ using namespace RegistrationTest;
 						if (t.errorType != CorrPointErrorType_e::TYPE_DIS && t.errorType != CorrPointErrorType_e::TYPE_NORMAL_DIS)
 							continue;
 						m_finder->get_corr_points_d(sI, sJ, t, datas, finderBuf);
+						pairDiag.totalCorrPoints += static_cast<int>(sPts.size());
 						// [新增] 记录 ref point 对应点数量
 #ifdef DEBUG_ELEMENTBASEDREGISTRATION
 						if (m_innerCounter <= 1 && sPts.size() > 0) {
@@ -1325,6 +1516,9 @@ using namespace RegistrationTest;
 								weights[k] *= opt.lenThre * opt.lenThre / dis2;
 							}
 						}
+						if (runtimePairDownweighted)
+							for (auto& w : weights)
+								w *= runtimePairWeightCoef;
 
 						if (opt.dump && opt.dumpCorrPoint)
 						{
@@ -1351,7 +1545,9 @@ using namespace RegistrationTest;
 							corrPoints.push_back(corr);
 						}
 
-						buffer.err += m_finder->cal_error_value_d(datas, t.errorType, weights);
+						const double errContribution = m_finder->cal_error_value_d(datas, t.errorType, weights);
+						buffer.err += errContribution;
+						pairDiag.err += errContribution;
 						for (auto& p : sPts) p -= c1;
 						for (auto& p : dPts) p -= c2;
 						if (t.errorType == CorrPointErrorType_e::TYPE_DIS)
@@ -1364,7 +1560,15 @@ using namespace RegistrationTest;
 							for (auto i = 0; i < sPts.size(); ++i)
 								generate_coefs_normal(sPts[i], dPts[i], dNorms[i], weights[i], gI, gJ, buffer.AMats, buffer.BMats, buffer61, dBuffer, vecBuffer);
 						}
-						for (auto& w : weights) buffer.weight += w;
+						double weightContribution = 0.0;
+						for (auto& w : weights)
+						{
+							buffer.weight += w;
+							weightContribution += w;
+						}
+						pairDiag.weight += weightContribution;
+						pairDiag.acceptedCorrPoints += static_cast<int>(sPts.size());
+						pairDiag.valid = true;
 						buffer.valid = true;
 					}// round ref
 				}//each pair
@@ -1405,36 +1609,706 @@ using namespace RegistrationTest;
 		}
 		else
 			one_round();
+		if (enableRuntimeQualityFilter && runtimeSkippedPairs.load() > 0)
+		{
+			LogInfo("PairDiagnostics runtime quality filter applied: policy={}, blockedGroupPairs={}, skippedPairs={}",
+				runtimeQualityFilter, m_runtimeFilteredGroupPairs.size(), runtimeSkippedPairs.load());
+		}
+		if (enableRuntimeQualityDownweight && runtimeDownweightedPairs.load() > 0)
+		{
+			LogInfo("PairDiagnostics runtime quality downweight applied: policy={}, downweightedGroupPairs={}, appliedPairs={}, coef={}",
+				runtimeQualityFilter, m_runtimeDownweightedGroupPairs.size(), runtimeDownweightedPairs.load(), runtimeDownweightCoef);
+		}
 		if (m_interrupt())
 			return -1;
 
-		// [新增] 在第一次迭代时输出对应点数量汇总统计
-		if (m_innerCounter <= 1) {
-			// 统计所有有效帧对的对应点数量
-			m_runnint_pairs->reset();
-			IRunningPairs::PairInfo* pInfo = 0;
-			int pairSz = m_runnint_pairs->next_buf(&pInfo, -1);
-			int totalPairs = 0;
+		// Tier-0 diagnostics: summarize selected pairs that actually generated constraints.
+		if (m_innerCounter <= 1 || enableRuntimeRecovery) {
+			int visitedPairs = 0;
 			int validPairs = 0;
 			int skippedByActive = 0;
+			int skippedBySameGroup = 0;
 			int skippedByGroupCut = 0;
 			int skippedByFilter = 0;
-			int skippedByFewPoints = 0;
-			
-			// 重新遍历所有帧对，统计被跳过的原因
+			int totalCorrPoints = 0;
+			int acceptedCorrPoints = 0;
+			double totalWeight = 0.0;
+			double totalErr = 0.0;
+			std::vector<double> selectedDistances;
+			std::vector<double> validDistances;
+			std::vector<double> invalidDistances;
+			const int groupSz = static_cast<int>(m_grouper->group_info().size());
+			std::vector<GroupPairRuntimeDiag> groupPairDiag(groupSz * groupSz);
+			std::vector<PairQualityBucketDiag> qualityBuckets(4);
+			qualityBuckets[0].label = "d0_40";
+			qualityBuckets[1].label = "d40_60";
+			qualityBuckets[2].label = "d60_80";
+			qualityBuckets[3].label = "d80_inf";
+			for (auto& bucket : qualityBuckets)
+				bucket.validGroupPair.assign(groupSz * groupSz, false);
+			auto bucketIndexForDistance = [](double distance) -> int
+			{
+				if (distance <= 40.0)
+					return 0;
+				if (distance <= 60.0)
+					return 1;
+				if (distance <= 80.0)
+					return 2;
+				return 3;
+			};
+
 			for (int i = 0; i < pairSz; ++i) {
 				auto& index = pInfo[i];
-				auto& buffer = m_buffer.get_data(i);
-				totalPairs++;
-				if (buffer.valid) {
-					validPairs++;
-				} else {
-					// 统计被跳过的原因（注意：这里只是粗略统计，实际原因可能更复杂）
-					// 由于 buffer.valid 可能因为多种原因被设置为 false，我们无法准确区分
-					// 但可以通过前面的日志来查看具体原因
+				auto& diag = pairRuntimeDiag[i];
+				if (diag.visited)
+					++visitedPairs;
+				if (diag.valid)
+					++validPairs;
+				if (diag.skippedByActive)
+					++skippedByActive;
+				if (diag.skippedBySameGroup)
+					++skippedBySameGroup;
+				if (diag.skippedByGroupCut)
+					++skippedByGroupCut;
+				if (diag.skippedByFilter)
+					++skippedByFilter;
+				totalCorrPoints += diag.totalCorrPoints;
+				acceptedCorrPoints += diag.acceptedCorrPoints;
+				totalWeight += diag.weight;
+				totalErr += diag.err;
+				selectedDistances.push_back(index.diagDistance);
+				if (diag.valid)
+					validDistances.push_back(index.diagDistance);
+				else
+					invalidDistances.push_back(index.diagDistance);
+
+				int g1 = index.diagGroup1;
+				int g2 = index.diagGroup2;
+				if ((g1 < 0 || g2 < 0) && index.site1 >= 0 && index.site2 >= 0
+					&& index.site1 < sToGroup.size() && index.site2 < sToGroup.size())
+				{
+					g1 = sToGroup[index.site1];
+					g2 = sToGroup[index.site2];
+				}
+				if (g1 < 0 || g2 < 0 || g1 >= groupSz || g2 >= groupSz)
+					continue;
+
+				auto& bucket = qualityBuckets[bucketIndexForDistance(index.diagDistance)];
+				++bucket.selected;
+				auto& groupDiag = groupPairDiag[g1 * groupSz + g2];
+				groupDiag.g1 = g1;
+				groupDiag.g2 = g2;
+				++groupDiag.selected;
+				groupDiag.selectedDistanceSum += index.diagDistance;
+				if (diag.valid)
+				{
+					++groupDiag.valid;
+					groupDiag.validDistanceSum += index.diagDistance;
+					groupDiag.acceptedCorrPoints += diag.acceptedCorrPoints;
+					groupDiag.weight += diag.weight;
+					groupDiag.err += diag.err;
+					++bucket.valid;
+					bucket.weight += diag.weight;
+					bucket.err += diag.err;
+					bucket.validGroupPair[g1 * groupSz + g2] = true;
 				}
 			}
-			log("Correspondence points summary: Total pairs=" + std::to_string(totalPairs) + ", Valid pairs=" + std::to_string(validPairs));
+
+			int validBuffers = 0;
+			for (auto& buffer : m_buffer.data)
+				if (buffer.valid)
+					++validBuffers;
+
+			auto selectedStats = make_pair_distance_stats(selectedDistances);
+			auto validStats = make_pair_distance_stats(validDistances);
+			auto invalidStats = make_pair_distance_stats(invalidDistances);
+			const double validRatio = pairSz > 0 ? static_cast<double>(validPairs) * 100.0 / static_cast<double>(pairSz) : 0.0;
+			const double errPerWeight = totalWeight > 0.0 ? totalErr / totalWeight : 0.0;
+
+			LogInfo("Correspondence points summary: Total pairs={}, Valid pairs={}", pairSz, validPairs);
+			LogInfo("PairDiagnostics summary: selectedPairs={}, visitedPairs={}, validPairs={}, validRatio={}%, skipped[active={}, sameGroup={}, groupCut={}, filter={}], corrPoints[total={}, accepted={}], weight={}, errPerWeight={}",
+				pairSz, visitedPairs, validPairs, validRatio, skippedByActive, skippedBySameGroup, skippedByGroupCut, skippedByFilter,
+				totalCorrPoints, acceptedCorrPoints, totalWeight, errPerWeight);
+			LogInfo("PairDiagnostics distance: selected[count={}, min={}, avg={}, p95={}, max={}], valid[count={}, min={}, avg={}, p95={}, max={}], invalid[count={}, min={}, avg={}, p95={}, max={}]",
+				selectedStats.count, selectedStats.min, selectedStats.avg, selectedStats.p95, selectedStats.max,
+				validStats.count, validStats.min, validStats.avg, validStats.p95, validStats.max,
+				invalidStats.count, invalidStats.min, invalidStats.avg, invalidStats.p95, invalidStats.max);
+			LogInfo("PairDiagnostics buffer summary: bufferEntries={}, validBuffers={}", m_buffer.data.size(), validBuffers);
+			for (const auto& bucket : qualityBuckets)
+			{
+				int bucketValidGroupPairs = 0;
+				for (bool hasValidGroupPair : bucket.validGroupPair)
+					if (hasValidGroupPair)
+						++bucketValidGroupPairs;
+				const double bucketValidRatio = bucket.selected > 0
+					? static_cast<double>(bucket.valid) * 100.0 / static_cast<double>(bucket.selected)
+					: 0.0;
+				const double bucketErrPerWeight = bucket.weight > 0.0 ? bucket.err / bucket.weight : 0.0;
+				LogInfo("PairDiagnostics quality bucket {}: selected={}, valid={}, validRatio={}%, validWeight={}, errPerWeight={}, validGroupPairs={}",
+					bucket.label, bucket.selected, bucket.valid, bucketValidRatio, bucket.weight, bucketErrPerWeight, bucketValidGroupPairs);
+			}
+
+			int groupPairsWithSelected = 0;
+			int groupPairsWithValid = 0;
+			int groupPairsWithoutValid = 0;
+			std::vector<GroupPairRuntimeDiag> groupPairs;
+			for (auto& diag : groupPairDiag)
+			{
+				if (diag.selected <= 0)
+					continue;
+				++groupPairsWithSelected;
+				if (diag.valid > 0)
+					++groupPairsWithValid;
+				else
+					++groupPairsWithoutValid;
+				groupPairs.push_back(diag);
+			}
+			LogInfo("PairDiagnostics group-pair summary: selectedGroupPairs={}, validGroupPairs={}, noValidGroupPairs={}",
+				groupPairsWithSelected, groupPairsWithValid, groupPairsWithoutValid);
+
+			std::vector<std::vector<int>> validGroupAdj(groupSz);
+			std::vector<int> validGroupDegree(groupSz, 0);
+			int validGroupEdgeCount = 0;
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0 || diag.g1 < 0 || diag.g2 < 0 || diag.g1 >= groupSz || diag.g2 >= groupSz || diag.g1 == diag.g2)
+					continue;
+				++validGroupEdgeCount;
+				validGroupAdj[diag.g1].push_back(diag.g2);
+				validGroupAdj[diag.g2].push_back(diag.g1);
+				++validGroupDegree[diag.g1];
+				++validGroupDegree[diag.g2];
+			}
+			int activeGroups = 0;
+			int validConstraintGroups = 0;
+			int isolatedActiveGroups = 0;
+			int degreeGe2Groups = 0;
+			int degreeGe4Groups = 0;
+			std::vector<double> activeGroupDegrees;
+			std::vector<char> activeGroup(groupSz, 0);
+			for (int g = 0; g < groupSz; ++g)
+			{
+				const bool active = g < groupInfo.size() && !groupInfo[g].empty();
+				activeGroup[g] = active ? 1 : 0;
+				if (!active)
+					continue;
+				++activeGroups;
+				activeGroupDegrees.push_back(static_cast<double>(validGroupDegree[g]));
+				if (validGroupDegree[g] > 0)
+					++validConstraintGroups;
+				else
+					++isolatedActiveGroups;
+				if (validGroupDegree[g] >= 2)
+					++degreeGe2Groups;
+				if (validGroupDegree[g] >= 4)
+					++degreeGe4Groups;
+			}
+			std::vector<char> visitedGroup(groupSz, 0);
+			std::vector<int> stack;
+			int componentCount = 0;
+			int largestComponentGroups = 0;
+			for (int g = 0; g < groupSz; ++g)
+			{
+				if (!activeGroup[g] || visitedGroup[g])
+					continue;
+				++componentCount;
+				int componentSize = 0;
+				stack.clear();
+				stack.push_back(g);
+				visitedGroup[g] = 1;
+				while (!stack.empty())
+				{
+					const int cur = stack.back();
+					stack.pop_back();
+					++componentSize;
+					for (int next : validGroupAdj[cur])
+					{
+						if (next < 0 || next >= groupSz || !activeGroup[next] || visitedGroup[next])
+							continue;
+						visitedGroup[next] = 1;
+						stack.push_back(next);
+					}
+				}
+				largestComponentGroups = std::max(largestComponentGroups, componentSize);
+			}
+			const double selectedToValidGroupPairPct = groupPairsWithSelected > 0
+				? static_cast<double>(groupPairsWithValid) * 100.0 / static_cast<double>(groupPairsWithSelected)
+				: 0.0;
+			const double validGroupCoveragePct = activeGroups > 0
+				? static_cast<double>(validConstraintGroups) * 100.0 / static_cast<double>(activeGroups)
+				: 0.0;
+			const double largestComponentPct = activeGroups > 0
+				? static_cast<double>(largestComponentGroups) * 100.0 / static_cast<double>(activeGroups)
+				: 0.0;
+			const auto degreeStats = make_pair_distance_stats(activeGroupDegrees);
+			LogInfo("PairDiagnostics group-pair coverage: selectedToValidGroupPairPct={}%, validGroupCoverage={}%, activeGroups={}, validConstraintGroups={}, isolatedActiveGroups={}",
+				selectedToValidGroupPairPct, validGroupCoveragePct, activeGroups, validConstraintGroups, isolatedActiveGroups);
+			LogInfo("PairDiagnostics constraint graph: validEdges={}, components={}, largestComponentGroups={}, largestComponentPct={}%",
+				validGroupEdgeCount, componentCount, largestComponentGroups, largestComponentPct);
+			LogInfo("PairDiagnostics constraint graph degree: activeGroups={}, min={}, avg={}, p95={}, max={}, degreeGe2Groups={}, degreeGe4Groups={}",
+				degreeStats.count, degreeStats.min, degreeStats.avg, degreeStats.p95, degreeStats.max, degreeGe2Groups, degreeGe4Groups);
+
+			std::set<std::pair<int, int>> bridgeGroupPairs;
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0 || diag.g1 < 0 || diag.g2 < 0 || diag.g1 >= groupSz || diag.g2 >= groupSz || diag.g1 == diag.g2)
+					continue;
+				std::vector<char> seen(groupSz, 0);
+				std::vector<int> bridgeStack;
+				bridgeStack.push_back(diag.g1);
+				seen[diag.g1] = 1;
+				while (!bridgeStack.empty())
+				{
+					const int cur = bridgeStack.back();
+					bridgeStack.pop_back();
+					for (int next : validGroupAdj[cur])
+					{
+						if (next < 0 || next >= groupSz || !activeGroup[next] || seen[next])
+							continue;
+						if ((cur == diag.g1 && next == diag.g2) || (cur == diag.g2 && next == diag.g1))
+							continue;
+						seen[next] = 1;
+						bridgeStack.push_back(next);
+					}
+				}
+				if (!seen[diag.g2])
+					bridgeGroupPairs.insert(normalize_group_pair(diag.g1, diag.g2));
+			}
+
+			struct RoleQualityStats
+			{
+				int selectedGroupPairs = 0;
+				int validGroupPairs = 0;
+				int bridgeGroupPairs = 0;
+				int validPairs = 0;
+				double weight = 0.0;
+				double err = 0.0;
+			};
+			auto addRoleStats = [&](const char* label, const std::function<bool(const GroupPairRuntimeDiag&)>& accept)
+			{
+				RoleQualityStats stats;
+				for (const auto& diag : groupPairs)
+				{
+					if (!accept(diag))
+						continue;
+					++stats.selectedGroupPairs;
+					if (diag.valid <= 0)
+						continue;
+					++stats.validGroupPairs;
+					stats.validPairs += diag.valid;
+					stats.weight += diag.weight;
+					stats.err += diag.err;
+					if (bridgeGroupPairs.find(normalize_group_pair(diag.g1, diag.g2)) != bridgeGroupPairs.end())
+						++stats.bridgeGroupPairs;
+				}
+				const double errPerWeight = stats.weight > 0.0 ? stats.err / stats.weight : 0.0;
+				LogInfo("PairDiagnostics role quality {}: selectedGroupPairs={}, validGroupPairs={}, bridgeGroupPairs={}, validPairs={}, validWeight={}, errPerWeight={}",
+					label, stats.selectedGroupPairs, stats.validGroupPairs, stats.bridgeGroupPairs, stats.validPairs, stats.weight, errPerWeight);
+			};
+			addRoleStats("local_support", [](const GroupPairRuntimeDiag& diag)
+			{
+				const double avgDistance = diag.valid > 0
+					? diag.validDistanceSum / static_cast<double>(diag.valid)
+					: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+				return avgDistance <= 60.0;
+			});
+			addRoleStats("mid_range", [](const GroupPairRuntimeDiag& diag)
+			{
+				const double avgDistance = diag.valid > 0
+					? diag.validDistanceSum / static_cast<double>(diag.valid)
+					: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+				return avgDistance > 60.0 && avgDistance <= 80.0;
+			});
+			addRoleStats("long_range", [](const GroupPairRuntimeDiag& diag)
+			{
+				const double avgDistance = diag.valid > 0
+					? diag.validDistanceSum / static_cast<double>(diag.valid)
+					: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+				return avgDistance > 80.0;
+			});
+
+			std::vector<double> groupValidWeights(groupSz, 0.0);
+			std::vector<double> groupValidErrs(groupSz, 0.0);
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0 || diag.g1 < 0 || diag.g2 < 0 || diag.g1 >= groupSz || diag.g2 >= groupSz || diag.g1 == diag.g2)
+					continue;
+				groupValidWeights[diag.g1] += diag.weight;
+				groupValidWeights[diag.g2] += diag.weight;
+				groupValidErrs[diag.g1] += diag.err;
+				groupValidErrs[diag.g2] += diag.err;
+			}
+			std::vector<double> activeGroupWeights;
+			std::vector<double> activeGroupErrPerWeights;
+			activeGroupWeights.reserve(groupSz);
+			activeGroupErrPerWeights.reserve(groupSz);
+			for (int g = 0; g < groupSz; ++g)
+			{
+				if (!activeGroup[g])
+					continue;
+				activeGroupWeights.push_back(groupValidWeights[g]);
+				activeGroupErrPerWeights.push_back(groupValidWeights[g] > 0.0 ? groupValidErrs[g] / groupValidWeights[g] : 0.0);
+			}
+			const auto groupWeightStats = make_pair_distance_stats(activeGroupWeights);
+			const auto groupErrStats = make_pair_distance_stats(activeGroupErrPerWeights);
+			int lowValidDegreeGroups = 0;
+			int lowValidWeightGroups = 0;
+			int highErrGroups = 0;
+			const double lowWeightThreshold = groupWeightStats.avg * 0.25;
+			const double highErrThreshold = groupErrStats.avg * 2.0;
+			for (int g = 0; g < groupSz; ++g)
+			{
+				if (!activeGroup[g])
+					continue;
+				if (validGroupDegree[g] < 2)
+					++lowValidDegreeGroups;
+				if (groupValidWeights[g] <= lowWeightThreshold)
+					++lowValidWeightGroups;
+				const double groupErrPerWeight = groupValidWeights[g] > 0.0 ? groupValidErrs[g] / groupValidWeights[g] : 0.0;
+				if (groupErrPerWeight >= highErrThreshold && groupValidWeights[g] > 0.0)
+					++highErrGroups;
+			}
+			LogInfo("PairDiagnostics effective group quality: activeGroups={}, lowDegreeGroups={}, lowWeightGroups={}, highErrGroups={}, validWeight[min={}, avg={}, p95={}, max={}], errPerWeight[min={}, avg={}, p95={}, max={}]",
+				activeGroups, lowValidDegreeGroups, lowValidWeightGroups, highErrGroups,
+				groupWeightStats.min, groupWeightStats.avg, groupWeightStats.p95, groupWeightStats.max,
+				groupErrStats.min, groupErrStats.avg, groupErrStats.p95, groupErrStats.max);
+
+			std::vector<double> validGroupPairWeights;
+			std::vector<double> validGroupPairErrPerWeights;
+			validGroupPairWeights.reserve(groupPairsWithValid);
+			validGroupPairErrPerWeights.reserve(groupPairsWithValid);
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0)
+					continue;
+				validGroupPairWeights.push_back(diag.weight);
+				validGroupPairErrPerWeights.push_back(diag.weight > 0.0 ? diag.err / diag.weight : 0.0);
+			}
+			const auto groupPairWeightStats = make_pair_distance_stats(validGroupPairWeights);
+			const auto groupPairErrStats = make_pair_distance_stats(validGroupPairErrPerWeights);
+			int lowWeightGroupPairs = 0;
+			int highErrGroupPairs = 0;
+			const double lowGroupPairWeightThreshold = groupPairWeightStats.avg * 0.25;
+			const double highGroupPairErrThreshold = groupPairErrStats.avg * 2.0;
+			for (const auto& diag : groupPairs)
+			{
+				if (diag.valid <= 0)
+					continue;
+				const double groupPairErrPerWeight = diag.weight > 0.0 ? diag.err / diag.weight : 0.0;
+				if (diag.weight <= lowGroupPairWeightThreshold)
+					++lowWeightGroupPairs;
+				if (groupPairErrPerWeight >= highGroupPairErrThreshold && diag.weight > 0.0)
+					++highErrGroupPairs;
+			}
+			LogInfo("PairDiagnostics effective group-pair quality: validGroupPairs={}, lowWeightGroupPairs={}, highErrGroupPairs={}, validWeight[min={}, avg={}, p95={}, max={}], errPerWeight[min={}, avg={}, p95={}, max={}]",
+				groupPairsWithValid, lowWeightGroupPairs, highErrGroupPairs,
+				groupPairWeightStats.min, groupPairWeightStats.avg, groupPairWeightStats.p95, groupPairWeightStats.max,
+				groupPairErrStats.min, groupPairErrStats.avg, groupPairErrStats.p95, groupPairErrStats.max);
+
+			auto worstGroupPairs = groupPairs;
+			worstGroupPairs.erase(std::remove_if(worstGroupPairs.begin(), worstGroupPairs.end(),
+				[](const GroupPairRuntimeDiag& diag)
+			{
+				return diag.valid <= 0 || diag.weight <= 0.0;
+			}), worstGroupPairs.end());
+			std::sort(worstGroupPairs.begin(), worstGroupPairs.end(),
+				[](const GroupPairRuntimeDiag& lhs, const GroupPairRuntimeDiag& rhs)
+			{
+				const double lhsErrPerWeight = lhs.weight > 0.0 ? lhs.err / lhs.weight : 0.0;
+				const double rhsErrPerWeight = rhs.weight > 0.0 ? rhs.err / rhs.weight : 0.0;
+				if (lhsErrPerWeight != rhsErrPerWeight)
+					return lhsErrPerWeight > rhsErrPerWeight;
+				return lhs.weight < rhs.weight;
+			});
+			std::ostringstream worstGroupPairMessage;
+			const int worstGroupPairCount = std::min<int>(5, static_cast<int>(worstGroupPairs.size()));
+			for (int i = 0; i < worstGroupPairCount; ++i)
+			{
+				if (i > 0)
+					worstGroupPairMessage << " ";
+				worstGroupPairMessage << describe_group_pair_diag(worstGroupPairs[i]);
+			}
+			LogInfo("PairDiagnostics worst group-pairs by errPerWeight: {}", worstGroupPairMessage.str());
+
+			if (enableRuntimeQualityFilter || enableRuntimeQualityDownweight)
+			{
+				int protectedByLongRange = 0;
+				int protectedByBridge = 0;
+				int protectedByRole = 0;
+				auto candidateGroupPairs = groupPairs;
+				candidateGroupPairs.erase(std::remove_if(candidateGroupPairs.begin(), candidateGroupPairs.end(),
+					[&](const GroupPairRuntimeDiag& diag)
+				{
+					if (diag.valid <= 0 || diag.weight <= 0.0 || diag.g1 < 0 || diag.g2 < 0 || diag.g1 >= groupSz || diag.g2 >= groupSz || diag.g1 == diag.g2)
+						return true;
+					const double errPerWeight = diag.err / diag.weight;
+					const double avgDistance = diag.valid > 0
+						? diag.validDistanceSum / static_cast<double>(diag.valid)
+						: (diag.selected > 0 ? diag.selectedDistanceSum / static_cast<double>(diag.selected) : 0.0);
+					if (enableRuntimeLongRangeAware && avgDistance > runtimeLongRangeProtectThreshold)
+					{
+						++protectedByLongRange;
+						return true;
+					}
+					if (enableRuntimeRoleAware)
+					{
+						if (avgDistance > runtimeLocalSupportThreshold)
+						{
+							++protectedByRole;
+							return true;
+						}
+						if (bridgeGroupPairs.find(normalize_group_pair(diag.g1, diag.g2)) != bridgeGroupPairs.end())
+						{
+							++protectedByBridge;
+							return true;
+						}
+					}
+					return diag.weight > groupPairWeightStats.avg * runtimeLowWeightRatio
+						|| errPerWeight < groupPairErrStats.avg * runtimeHighErrRatio;
+				}), candidateGroupPairs.end());
+				std::sort(candidateGroupPairs.begin(), candidateGroupPairs.end(),
+					[](const GroupPairRuntimeDiag& lhs, const GroupPairRuntimeDiag& rhs)
+				{
+					const double lhsErrPerWeight = lhs.weight > 0.0 ? lhs.err / lhs.weight : 0.0;
+					const double rhsErrPerWeight = rhs.weight > 0.0 ? rhs.err / rhs.weight : 0.0;
+					if (lhsErrPerWeight != rhsErrPerWeight)
+						return lhsErrPerWeight > rhsErrPerWeight;
+					return lhs.weight < rhs.weight;
+				});
+
+				auto protectedDegree = validGroupDegree;
+				int learnedGroupPairs = 0;
+				int blockedByDegree = 0;
+				int waitingForEvidence = 0;
+				if (!m_runtimeQualityEvidenceInitialized)
+				{
+					m_runtimeFilteredGroupPairs.clear();
+					m_runtimeDownweightedGroupPairs.clear();
+					m_runtimeQualityEvidenceHits.clear();
+					m_runtimeQualityEvidenceInitialized = true;
+				}
+				auto& runtimeTargetGroupPairs = enableRuntimeQualityDownweight
+					? m_runtimeDownweightedGroupPairs
+					: m_runtimeFilteredGroupPairs;
+				std::set<std::pair<int, int>> currentEvidenceGroupPairs;
+				if (enableRuntimeStableEvidence)
+				{
+					for (const auto& diag : candidateGroupPairs)
+						currentEvidenceGroupPairs.insert(normalize_group_pair(diag.g1, diag.g2));
+					for (auto it = m_runtimeQualityEvidenceHits.begin(); it != m_runtimeQualityEvidenceHits.end();)
+					{
+						if (currentEvidenceGroupPairs.find(it->first) == currentEvidenceGroupPairs.end())
+							it = m_runtimeQualityEvidenceHits.erase(it);
+						else
+							++it;
+					}
+				}
+				int recoveredGroupPairs = 0;
+				if (enableRuntimeRecovery)
+				{
+					for (auto it = runtimeTargetGroupPairs.begin(); it != runtimeTargetGroupPairs.end();)
+					{
+						const auto evidenceIt = m_runtimeQualityEvidenceHits.find(*it);
+						if (currentEvidenceGroupPairs.find(*it) == currentEvidenceGroupPairs.end()
+							|| evidenceIt == m_runtimeQualityEvidenceHits.end()
+							|| evidenceIt->second < runtimeMinEvidenceHits)
+						{
+							it = runtimeTargetGroupPairs.erase(it);
+							++recoveredGroupPairs;
+						}
+						else
+						{
+							++it;
+						}
+					}
+				}
+				for (const auto& diag : candidateGroupPairs)
+				{
+					if (runtimeMaxFilteredGroupPairs > 0
+						&& static_cast<int>(runtimeTargetGroupPairs.size()) >= runtimeMaxFilteredGroupPairs)
+						break;
+					const auto groupPair = normalize_group_pair(diag.g1, diag.g2);
+					if (enableRuntimeStableEvidence)
+					{
+						const int evidenceHits = ++m_runtimeQualityEvidenceHits[groupPair];
+						if (evidenceHits < runtimeMinEvidenceHits)
+						{
+							++waitingForEvidence;
+							continue;
+						}
+					}
+					if (protectedDegree[diag.g1] <= runtimeMinGroupDegree || protectedDegree[diag.g2] <= runtimeMinGroupDegree)
+					{
+						++blockedByDegree;
+						continue;
+					}
+					if (runtimeTargetGroupPairs.insert(groupPair).second)
+					{
+						--protectedDegree[diag.g1];
+						--protectedDegree[diag.g2];
+						++learnedGroupPairs;
+					}
+				}
+				if (enableRuntimeQualityFilter)
+				{
+					LogInfo("PairDiagnostics runtime quality filter learned: policy={}, candidates={}, blockedGroupPairs={}, blockedByDegree={}, lowWeightRatio={}, highErrRatio={}, minGroupDegree={}, maxBlockedGroupPairs={}",
+						runtimeQualityFilter, candidateGroupPairs.size(), m_runtimeFilteredGroupPairs.size(), blockedByDegree,
+						runtimeLowWeightRatio, runtimeHighErrRatio, runtimeMinGroupDegree, runtimeMaxFilteredGroupPairs);
+				}
+				if (enableRuntimeQualityDownweight)
+				{
+					LogInfo("PairDiagnostics runtime quality downweight learned: policy={}, candidates={}, downweightedGroupPairs={}, blockedByDegree={}, waitingForEvidence={}, recoveredGroupPairs={}, protectedByLongRange={}, protectedByBridge={}, protectedByRole={}, longRangeProtectThreshold={}, localSupportThreshold={}, lowWeightRatio={}, highErrRatio={}, minGroupDegree={}, maxDownweightedGroupPairs={}, minEvidenceHits={}, coef={}",
+						runtimeQualityFilter, candidateGroupPairs.size(), m_runtimeDownweightedGroupPairs.size(), blockedByDegree,
+						waitingForEvidence, recoveredGroupPairs, protectedByLongRange, protectedByBridge, protectedByRole,
+						runtimeLongRangeProtectThreshold, runtimeLocalSupportThreshold, runtimeLowWeightRatio, runtimeHighErrRatio, runtimeMinGroupDegree,
+						runtimeMaxFilteredGroupPairs, runtimeMinEvidenceHits, runtimeDownweightCoef);
+				}
+			}
+
+			auto logDryRun = [&](const std::string& label, const std::function<bool(const IRunningPairs::PairInfo&)>& keepPair)
+			{
+				int keptSelected = 0;
+				int droppedSelected = 0;
+				int keptValid = 0;
+				int droppedValid = 0;
+				double keptValidWeight = 0.0;
+				double droppedValidWeight = 0.0;
+				std::vector<bool> keptValidGroupPair(groupSz * groupSz, false);
+				std::vector<bool> droppedValidGroupPair(groupSz * groupSz, false);
+
+				for (int i = 0; i < pairSz; ++i)
+				{
+					auto& index = pInfo[i];
+					auto& diag = pairRuntimeDiag[i];
+					const bool keep = keepPair(index);
+					if (keep)
+						++keptSelected;
+					else
+						++droppedSelected;
+
+					if (!diag.valid)
+						continue;
+
+					int g1 = index.diagGroup1;
+					int g2 = index.diagGroup2;
+					if ((g1 < 0 || g2 < 0) && index.site1 >= 0 && index.site2 >= 0
+						&& index.site1 < sToGroup.size() && index.site2 < sToGroup.size())
+					{
+						g1 = sToGroup[index.site1];
+						g2 = sToGroup[index.site2];
+					}
+					const int groupPairIdx = (g1 >= 0 && g2 >= 0 && g1 < groupSz && g2 < groupSz) ? g1 * groupSz + g2 : -1;
+					if (keep)
+					{
+						++keptValid;
+						keptValidWeight += diag.weight;
+						if (groupPairIdx >= 0)
+							keptValidGroupPair[groupPairIdx] = true;
+					}
+					else
+					{
+						++droppedValid;
+						droppedValidWeight += diag.weight;
+						if (groupPairIdx >= 0)
+							droppedValidGroupPair[groupPairIdx] = true;
+					}
+				}
+
+				int keptValidGroupPairs = 0;
+				int droppedOnlyValidGroupPairs = 0;
+				for (int i = 0; i < keptValidGroupPair.size(); ++i)
+				{
+					if (keptValidGroupPair[i])
+						++keptValidGroupPairs;
+					if (!keptValidGroupPair[i] && droppedValidGroupPair[i])
+						++droppedOnlyValidGroupPairs;
+				}
+
+				LogInfo("PairDiagnostics dry-run {}: keptSelected={}, droppedSelected={}, keptValid={}, droppedValid={}, keptValidWeight={}, droppedValidWeight={}, keptValidGroupPairs={}, droppedOnlyValidGroupPairs={}",
+					label, keptSelected, droppedSelected, keptValid, droppedValid, keptValidWeight, droppedValidWeight,
+					keptValidGroupPairs, droppedOnlyValidGroupPairs);
+			};
+
+			const double distanceCaps[] = { 60.0, 70.0, 80.0, 90.0 };
+			for (double cap : distanceCaps)
+			{
+				logDryRun("distanceCap=" + std::to_string(static_cast<int>(cap)),
+					[cap](const IRunningPairs::PairInfo& info)
+				{
+					return info.diagDistance <= cap;
+				});
+			}
+
+			const int topKs[] = { 1, 2, 3, 5 };
+			for (int topK : topKs)
+			{
+				logDryRun("topK=" + std::to_string(topK),
+					[topK](const IRunningPairs::PairInfo& info)
+				{
+					return info.diagRankInGroupPair < 0 || info.diagRankInGroupPair < topK;
+				});
+			}
+
+			auto keepByRank = [](const IRunningPairs::PairInfo& info, int topK)
+			{
+				return info.diagRankInGroupPair < 0 || info.diagRankInGroupPair < topK;
+			};
+			logDryRun("bandTopK=d70_all_d80_k5",
+				[keepByRank](const IRunningPairs::PairInfo& info)
+			{
+				if (info.diagDistance <= 70.0)
+					return true;
+				if (info.diagDistance <= 80.0)
+					return keepByRank(info, 5);
+				return false;
+			});
+			logDryRun("bandTopK=d60_all_d80_k5",
+				[keepByRank](const IRunningPairs::PairInfo& info)
+			{
+				if (info.diagDistance <= 60.0)
+					return true;
+				if (info.diagDistance <= 80.0)
+					return keepByRank(info, 5);
+				return false;
+			});
+			logDryRun("bandTopK=d50_all_d70_k5_d80_k3",
+				[keepByRank](const IRunningPairs::PairInfo& info)
+			{
+				if (info.diagDistance <= 50.0)
+					return true;
+				if (info.diagDistance <= 70.0)
+					return keepByRank(info, 5);
+				if (info.diagDistance <= 80.0)
+					return keepByRank(info, 3);
+				return false;
+			});
+
+			auto invalidHeavy = groupPairs;
+			std::sort(invalidHeavy.begin(), invalidHeavy.end(), [](const GroupPairRuntimeDiag& a, const GroupPairRuntimeDiag& b)
+			{
+				const int invalidA = a.selected - a.valid;
+				const int invalidB = b.selected - b.valid;
+				if (invalidA != invalidB)
+					return invalidA > invalidB;
+				return a.selected > b.selected;
+			});
+			std::ostringstream invalidHeavyMsg;
+			for (size_t i = 0; i < invalidHeavy.size() && i < 8; ++i)
+				invalidHeavyMsg << describe_group_pair_diag(invalidHeavy[i]) << " ";
+			LogInfo("PairDiagnostics invalid-heavy group-pairs: {}", invalidHeavyMsg.str());
+
+			auto weightHeavy = groupPairs;
+			std::sort(weightHeavy.begin(), weightHeavy.end(), [](const GroupPairRuntimeDiag& a, const GroupPairRuntimeDiag& b)
+			{
+				if (a.weight != b.weight)
+					return a.weight > b.weight;
+				return a.valid > b.valid;
+			});
+			std::ostringstream weightHeavyMsg;
+			for (size_t i = 0; i < weightHeavy.size() && i < 8; ++i)
+				weightHeavyMsg << describe_group_pair_diag(weightHeavy[i]) << " ";
+			LogInfo("PairDiagnostics weight-heavy group-pairs: {}", weightHeavyMsg.str());
+
 			if (validPairs == 0) {
 				log("WARNING: No valid pairs found! Possible reasons:");
 				log("  1. All frame pairs were filtered out (check logs above for 'skipped' messages)");
