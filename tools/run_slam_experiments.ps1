@@ -18,7 +18,14 @@ param(
     [int]$PlyMinEvalPoints = 5000,
     [int]$PlyMinSigmaPoints = 1000,
     [switch]$Build,
-    [string]$ExePath = 'dist\bin\Release\SlamSample.exe'
+    [string]$ExePath = 'dist\bin\Release\SlamSample.exe',
+    [string]$DataPath = 'D:\Data\output260128_CastModel_bareEquip_01\Upper\',
+    [int]$StartIdx = 0,
+    [int]$EndIdx = 1110,
+    [string]$ConfigPath = 'SlamSample\algPara.json',
+    [string]$EndMode = 'finish',
+    [string]$LogTag = '',
+    [int]$FinishTimeoutMs = 60000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -224,8 +231,138 @@ function Remove-StaleArtifacts {
     }
 }
 
+function Get-CasePairStrategy {
+    param([string]$Case)
+
+    switch ($Case) {
+        'no-cap' { return @{ preset = 'no-cap' } }
+        'cap80' { return @{ preset = 'cap80'; distanceCap = 80.0 } }
+        'bandTopK-d70' { return @{ preset = 'bandTopK-d70'; bandTopKPolicy = 'd70_all_d80_k5' } }
+        'cap80-longrange' {
+            return @{
+                preset = 'cap80'
+                distanceCap = 80.0
+                enableLongRangeReserve = $true
+                longRangeThreshold = 80.0
+                longRangePerGroup = 1
+            }
+        }
+        'quality-v1' { return @{ preset = 'quality-v1' } }
+        'quality-v1-runtime-filter' {
+            return @{
+                preset = 'quality-v1'
+                runtimeQualityFilter = 'low_weight_high_err_v1'
+                runtimeLowWeightRatio = 0.25
+                runtimeHighErrRatio = 2.0
+                runtimeMinGroupDegree = 2
+                runtimeMaxGroupPairs = 32
+            }
+        }
+        'quality-v1-runtime-downweight' {
+            return @{
+                preset = 'quality-v1'
+                runtimeQualityFilter = 'low_weight_high_err_downweight_v1'
+                runtimeLowWeightRatio = 0.25
+                runtimeHighErrRatio = 2.0
+                runtimeMinGroupDegree = 2
+                runtimeMaxGroupPairs = 32
+                runtimeDownweightCoef = 0.35
+            }
+        }
+        'quality-v1-runtime-downweight8' { return @{ preset = 'downweight8' } }
+        'quality-v1-runtime-downweight-stable8' {
+            return @{
+                preset = 'quality-v1'
+                runtimeQualityFilter = 'low_weight_high_err_downweight_stable_v1'
+                runtimeLowWeightRatio = 0.25
+                runtimeHighErrRatio = 2.0
+                runtimeMinGroupDegree = 4
+                runtimeMaxGroupPairs = 8
+                runtimeDownweightCoef = 0.35
+                runtimeMinEvidenceHits = 2
+            }
+        }
+        'quality-v1-runtime-downweight-stable8-lrprotect' { return @{ preset = 'stable8LR' } }
+        'quality-v1-runtime-downweight-roleaware8' {
+            return @{
+                preset = 'quality-v1'
+                runtimeQualityFilter = 'low_weight_high_err_downweight_role_aware_v1'
+                runtimeLowWeightRatio = 0.25
+                runtimeHighErrRatio = 2.0
+                runtimeMinGroupDegree = 4
+                runtimeMaxGroupPairs = 8
+                runtimeDownweightCoef = 0.35
+                runtimeMinEvidenceHits = 2
+                runtimeLocalSupportThreshold = 60.0
+            }
+        }
+        'quality-v1-runtime-downweight-recovery8' {
+            return @{
+                preset = 'quality-v1'
+                runtimeQualityFilter = 'low_weight_high_err_downweight_recovery_v1'
+                runtimeLowWeightRatio = 0.25
+                runtimeHighErrRatio = 2.0
+                runtimeMinGroupDegree = 4
+                runtimeMaxGroupPairs = 8
+                runtimeDownweightCoef = 0.35
+                runtimeMinEvidenceHits = 2
+            }
+        }
+        'quality-v1-guard' {
+            return @{
+                preset = 'custom'
+                qualityPolicy = 'distance_rank_v1_guard'
+                qualityMinGroupDegree = 3
+            }
+        }
+        'quality-v1-bridge' {
+            return @{
+                preset = 'custom'
+                qualityPolicy = 'distance_rank_v1_bridge'
+            }
+        }
+        'quality-v2' {
+            return @{
+                preset = 'custom'
+                qualityPolicy = 'distance_rank_v2'
+                qualityMinGroupDegree = 16
+                enableLongRangeReserve = $true
+                longRangeThreshold = 80.0
+                longRangePerGroup = 1
+            }
+        }
+        'weight-floor-v1' {
+            return @{
+                preset = 'custom'
+                qualityPolicy = 'distance_weight_floor_v1'
+                enableLongRangeReserve = $true
+                longRangeThreshold = 80.0
+                longRangePerGroup = 1
+            }
+        }
+        default { throw "Unknown case '$Case'" }
+    }
+}
+
+function New-CaseConfig {
+    param(
+        [string]$BaseConfig,
+        [string]$Destination,
+        [string]$Case
+    )
+
+    $json = Get-Content -LiteralPath $BaseConfig -Raw | ConvertFrom-Json
+    if (-not $json.PSObject.Properties['realTimeReg']) {
+        $json | Add-Member -MemberType NoteProperty -Name realTimeReg -Value ([pscustomobject]@{})
+    }
+    $strategy = [pscustomobject](Get-CasePairStrategy -Case $Case)
+    $json.realTimeReg | Add-Member -MemberType NoteProperty -Name pairStrategy -Value $strategy -Force
+    $json | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $Destination -Encoding UTF8
+}
+
 $repo = (Resolve-Path '.').Path
 $exe = Resolve-Path $ExePath
+$baseConfig = Resolve-Path $ConfigPath
 $runStamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $runRoot = Join-Path (Join-Path $repo $OutputRoot) $runStamp
 New-Item -ItemType Directory -Force -Path $runRoot | Out-Null
@@ -248,6 +385,8 @@ for ($round = 1; $round -le $Repeat; ++$round) {
         }
         $caseDir = Join-Path $runRoot ("{0:D2}_{1}" -f $round, $case)
         New-Item -ItemType Directory -Force -Path $caseDir | Out-Null
+        $caseConfigPath = Join-Path $caseDir 'algPara.case.json'
+        New-CaseConfig -BaseConfig $baseConfig -Destination $caseConfigPath -Case $case
         $consolePath = Join-Path $caseDir 'console.log'
         $before = Get-Date
 
@@ -255,7 +394,7 @@ for ($round = 1; $round -le $Repeat; ++$round) {
         Remove-StaleArtifacts -Repo $repo
         Push-Location $repo
         try {
-            & $exe *> $consolePath
+            & $exe $DataPath $StartIdx $EndIdx $caseConfigPath $EndMode $LogTag $FinishTimeoutMs *> $consolePath
             $exitCode = $LASTEXITCODE
         } finally {
             Pop-Location

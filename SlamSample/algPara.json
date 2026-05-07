@@ -141,6 +141,9 @@
 			"angleDiffThr": 45.0,
 			"maxDistance": 5.0,
 			"searchRadius": 10.0
+		},
+		"pairStrategy": {
+			"preset": "cap80"
 		}
 	}
 }

@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <string>
+
 struct LargeScaleKeyframeOpt
 {
 	float sampleRate = 1.0;		//< 转换3DImage的时候，这个参数用来控制sampleRate
@@ -74,6 +76,34 @@ struct GroupingOption
 	double searchRadius = 10.0;     //< 配准对搜索半径 (Used in DynamicAppendPairs)
 };
 
+struct PairStrategyOption
+{
+	bool configured = false;			//< true when pairStrategy exists in JSON
+	std::string preset;				//< no-cap / cap80 / quality-v1 / downweight8 / stable8LR / custom
+
+	bool enableDistanceCap = false;
+	double distanceCap = 80.0;
+	std::string bandTopKPolicy;
+	bool enableGraphProtect = false;
+
+	bool enableLongRangeReserve = false;
+	double longRangeThreshold = 80.0;
+	int longRangePerGroup = 1;
+
+	std::string qualityPolicy;
+	int qualityMinGroupDegree = 0;
+
+	std::string runtimeQualityFilter;
+	double runtimeLowWeightRatio = 0.25;
+	double runtimeHighErrRatio = 2.0;
+	int runtimeMinGroupDegree = 4;
+	int runtimeMaxGroupPairs = 8;
+	double runtimeDownweightCoef = 0.35;
+	int runtimeMinEvidenceHits = 1;
+	double runtimeLongRangeProtectThreshold = 80.0;
+	double runtimeLocalSupportThreshold = 60.0;
+};
+
 struct RegistrationCheckOption
 {
 	bool enable = false;
@@ -96,6 +126,7 @@ struct ContinuousRegistrationOption
 	int switchFrameThreshold = 50;				//< 后台帧数累积到强制自行优化与切换阈值
 	double minSeedZThre = 55.0;            //< 种子点最小Z轴过滤阈值
 	GroupingOption grouping;				//< 分组参数
+	PairStrategyOption pairStrategy;		//< pair selection/runtime weighting strategy
 	static ContinuousRegistrationOption defaul() { return ContinuousRegistrationOption(); }
 };
 
