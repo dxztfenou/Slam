@@ -2442,3 +2442,153 @@ downweight8 是当前最优候选。
 ```
 
 后续如果要继续推进工程默认策略，应优先围绕 `downweight8` 做复验，而不是继续在 `cap80` 与 `stable8LR` 之间摇摆。
+
+### 24.11 2026-05-06 downweight8 复验矩阵
+
+为验证 24.10 的 `downweight8` 优势是否稳定复现，本节按更严格但收敛的口径复验：
+
+```text
+cap80
+quality-v1-runtime-downweight8
+```
+
+实验目录：
+
+```text
+D:\code\slam-group\dist\experiments-reference-ply-open3d-downweight8-repeat\20260506_191845
+```
+
+执行口径：
+
+- 原计划 8 轮，后按当前验证需要收敛为 3 轮。
+- 每轮保存 `AftOptFront.ply`，共 2 策略 × 3 轮 = 6 个输出 mesh。
+- 每个 mesh 对 teeth-only `ref-1.ply` 到 `ref-4.ply` 做 Open3D 面片距离，共 24 个 comparison。
+- 本次主指标继续使用 reference-to-source signed surface distance，因为 source-to-reference 会被口扫输出中非牙齿区域放大。
+- 旧点到点 `ply_compare.csv` 仅作为历史工具链产物，不作为本节结论依据。
+
+日志稳定性：
+
+| 策略 | Valid / Borderline / Invalid | AvgFinalError | AvgICP | AvgRelocFailure |
+|---|---:|---:|---:|---:|
+| `cap80` | 3 / 0 / 0 | 0.0009247 | 90.20 | 6.67 |
+| `downweight8` | 2 / 1 / 0 | 0.0010619 | 87.77 | 10.67 |
+
+Open3D accepted（valid + borderline）结果：
+
+| 策略 | Runs | Comparisons | RMS | AbsAvg | `(90-10)/2` | Central80 `(90-10)/2` |
+|---|---:|---:|---:|---:|---:|---:|
+| `cap80` | 3 | 12 | 0.0852 | 0.0716 | 0.1116 | 0.0859 |
+| `downweight8` | 3 | 12 | 0.1003 | 0.0833 | 0.1289 | 0.0961 |
+
+Open3D valid-only 结果：
+
+| 策略 | Runs | Comparisons | RMS | AbsAvg | `(90-10)/2` | Central80 `(90-10)/2` |
+|---|---:|---:|---:|---:|---:|---:|
+| `cap80` | 3 | 12 | 0.0852 | 0.0716 | 0.1116 | 0.0859 |
+| `downweight8` | 2 | 8 | 0.1036 | 0.0855 | 0.1314 | 0.0977 |
+
+分 reference accepted 结果也全部支持 `cap80`：
+
+| Ref | `cap80` RMS | `downweight8` RMS |
+|---|---:|---:|
+| `ref-1.ply` | 0.0838 | 0.1031 |
+| `ref-2.ply` | 0.0829 | 0.0968 |
+| `ref-3.ply` | 0.0845 | 0.0986 |
+| `ref-4.ply` | 0.0895 | 0.1029 |
+
+#### 24.11.1 修正判断
+
+本次复验没有支持 `downweight8` 优势稳定复现，反而显示：
+
+```text
+cap80 在本次 3 轮复验中同时赢得日志稳定性和 Open3D 外部几何指标。
+```
+
+因此，24.10 的“downweight8 是当前最优候选”应降级为：
+
+```text
+downweight8 曾在一批样本上表现最优，但收益存在批次波动，不能默认化；
+cap80 仍是当前更稳的工程 baseline，也是下一轮对照必须保留的策略。
+```
+
+下一步如果继续推进，不应直接把 `downweight8` 合入默认策略。更稳妥的方向是：
+
+- 固定 `cap80` 作为基线。
+- 继续保留 `downweight8` 作为候选，但必须找出它“何时好、何时变差”的触发条件。
+- 对比每轮 pose / group-pair 质量 / Open3D 误差，定位 downweight8 是否在某些扫描轨迹或 tracking 边界条件下削弱了关键约束。
+
+### 24.12 2026-05-06 pair 策略 JSON 参数化
+
+为避免继续依赖实验环境变量，本节将 pair 策略入口迁移到 `algPara.json`：
+
+```json
+"realTimeReg": {
+  "pairStrategy": {
+    "preset": "cap80"
+  }
+}
+```
+
+当前支持的主要 preset：
+
+| preset | 含义 |
+|---|---|
+| `no-cap` | 不启用额外 pair 策略，使用默认行为 |
+| `cap80` | 设置 `SLAM_PAIR_DISTANCE_CAP=80`，删除 `>80mm` selected pair |
+| `quality-v1` | 启用 `distance_rank_v1` 与 long-range reserve |
+| `downweight8` | 启用 `quality-v1 + low_weight_high_err_downweight_v1`，最多降权 8 个 group-pair |
+| `stable8LR` | 启用 long-range aware stable downweight |
+| `custom` | 使用显式字段，如 `qualityPolicy`、`runtimeQualityFilter`、`distanceCap` 等 |
+
+实现方式：
+
+- `GlobalRegistPar.h` 新增 `PairStrategyOption`。
+- `ParamsJson.cpp` 从 `realTimeReg.pairStrategy` 解析 preset 和显式字段。
+- `SlamInterface::Init()` 在 manager 初始化前应用 pair strategy。
+- 当前底层 `OnePerGroupPair / ElementBasedRegistration` 仍复用既有 `SLAM_PAIR_*` 读取逻辑，因此 JSON 配置会先展开为这些底层开关。
+- 如果 JSON 中没有 `pairStrategy`，则保留原环境变量 fallback，兼容旧实验。
+
+runner 也已迁移：
+
+- `tools/run_slam_experiments.ps1` 会为每个 case 生成 `algPara.case.json`。
+- `SlamSample.exe` 运行时接收该临时配置文件路径。
+- 因此实验切换也走 JSON，而不是只靠外部环境变量。
+
+验收证据：
+
+`cap80` smoke：
+
+```text
+D:\code\slam-group\log_jsonCap80Full_2026-05-06_20-37-43.log
+```
+
+关键日志：
+
+```text
+PairStrategyConfig: applied from JSON preset='cap80' ...
+OnePerGroupPair::update: enabling selected-pair distance cap from SLAM_PAIR_DISTANCE_CAP=80
+OnePerGroupPair::update distance-cap applied: cap=80
+PairDiagnostics quality bucket d80_inf: selected=0
+```
+
+`downweight8` smoke：
+
+```text
+D:\code\slam-group\dist\experiments-json-pair-strategy-smoke\20260506_203914
+```
+
+关键日志：
+
+```text
+PairStrategyConfig: applied from JSON preset='downweight8' ...
+OnePerGroupPair::update: enabling quality-aware policy from SLAM_PAIR_QUALITY_POLICY=distance_rank_v1
+PairDiagnostics runtime quality downweight learned: ... downweightedGroupPairs=8 ... coef=0.35
+PairDiagnostics runtime quality downweight applied: ... appliedPairs=30 ... coef=0.35
+```
+
+当前验收结论：
+
+```text
+pair 策略已经可以从 algPara.json / runner 生成的 algPara.case.json 参数化切换，
+并且 cap80 与 downweight8 均已通过日志验证底层生效。
+```

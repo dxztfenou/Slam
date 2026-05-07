@@ -1817,7 +1817,14 @@ bool TeethSLAM::groud_regist_and_delete_noise(const PointImage& referFrame, Poin
 	return true;
 }
 
-bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& currentFrameCloud, const int currFramePointsNum, float& residual, int frameId, bool& isTrackWithPreFrame)
+namespace
+{
+double rigid_rotation_delta_deg(const RigidMatrix& a, const RigidMatrix& b);
+double rigid_translation_delta(const RigidMatrix& a, const RigidMatrix& b);
+}
+
+bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& currentFrameCloud, const int currFramePointsNum, float& residual, int frameId, bool& isTrackWithPreFrame,
+	const char* initSource, bool usedReLoc, double roughCostMs, double roughResidual)
 {
 	auto fineStart = std::chrono::steady_clock::now();
 	RetVal finalIcpRet = RetVal_OK;
@@ -1826,6 +1833,7 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 
 	//SCOPE_LOG_WITHOUT_CHECK_MEM_TRACE("Fine track");
 	RigidMatrix rtToGlobal = _dataForTrack._globalPos;//参考帧2世界坐标系
+	const RigidMatrix initialRt = _groudIcpResult;
 	RetVal icpFailResult = _pIcpFine->realTime_icp_and_check_teeth(referFrame, currentFrameCloud, _rtTwoFrame, _groudIcpResult, frameId, _viewBox, 0, 1, 0);
 	finalIcpRet = icpFailResult;
 	bool isStable = _pIcpFine->get_isStable_icp();
@@ -1835,6 +1843,12 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 	const double fineCostMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fineStart).count();
 	const double stepTranslation = _rtTwoFrame.get_translation().norm();
 	double stepRotationDeg = 0.0;
+	const double initToFinalTrans = rigid_translation_delta(initialRt, _rtTwoFrame);
+	const double initToFinalRotDeg = rigid_rotation_delta_deg(initialRt, _rtTwoFrame);
+	const RigidMatrix globalAfter = rtToGlobal * _rtTwoFrame;
+	const double globalStepTrans = rigid_translation_delta(rtToGlobal, globalAfter);
+	const double globalStepRotDeg = rigid_rotation_delta_deg(rtToGlobal, globalAfter);
+	const bool largePoseJump = initToFinalTrans > 20.0 || initToFinalRotDeg > 10.0 || globalStepTrans > 20.0 || globalStepRotDeg > 10.0;
 
 	if (RetVal_OK != icpFailResult)
 	{
@@ -1904,18 +1918,20 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 
 			//}
 			//isStable = _pIcpFine->get_isStable_icp();
-			record_icp_frame_metrics(frameId, false, isStable, false, false, finalIcpRet, residual,
+			record_icp_frame_metrics(frameId, false, isStable, usedReLoc, false, initSource, finalIcpRet, residual,
 				referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), corrPar[0], corrPar[1], corrPar[2],
-				fineCostMs, 0.0, fineCostMs, stepTranslation, stepRotationDeg);
+				fineCostMs, roughCostMs, roughCostMs + fineCostMs, stepTranslation, stepRotationDeg,
+				initToFinalTrans, initToFinalRotDeg, globalStepTrans, globalStepRotDeg, roughResidual, largePoseJump, nullptr);
 			return false;
 		}
 		else
 		{
 			//LOG(info) << "realTimeIcp residual = " << residual;
 			//LOG(info) << "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@fine icp false@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@";
-			record_icp_frame_metrics(frameId, false, isStable, false, false, finalIcpRet, residual,
+			record_icp_frame_metrics(frameId, false, isStable, usedReLoc, false, initSource, finalIcpRet, residual,
 				referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), corrPar[0], corrPar[1], corrPar[2],
-				fineCostMs, 0.0, fineCostMs, stepTranslation, stepRotationDeg);
+				fineCostMs, roughCostMs, roughCostMs + fineCostMs, stepTranslation, stepRotationDeg,
+				initToFinalTrans, initToFinalRotDeg, globalStepTrans, globalStepRotDeg, roughResidual, largePoseJump, nullptr);
 			return false;
 		}
 		}
@@ -1933,9 +1949,10 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 		}
 
 		//LOG(info) << "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@fine icp false@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@";
-		record_icp_frame_metrics(frameId, false, isStable, false, false, finalIcpRet, residual,
+		record_icp_frame_metrics(frameId, false, isStable, usedReLoc, false, initSource, finalIcpRet, residual,
 			referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), corrPar[0], corrPar[1], corrPar[2],
-			fineCostMs, 0.0, fineCostMs, stepTranslation, stepRotationDeg);
+			fineCostMs, roughCostMs, roughCostMs + fineCostMs, stepTranslation, stepRotationDeg,
+			initToFinalTrans, initToFinalRotDeg, globalStepTrans, globalStepRotDeg, roughResidual, largePoseJump, nullptr);
 		return false;
 	}
 
@@ -1958,14 +1975,16 @@ bool TeethSLAM::fine_regist(const PointImage& referFrame, const PointImage& curr
 		{
 			//debug_Printf_Frame(currentFrameCloud, referFrame, rtToGlobal, _rtTwoFrame, 0, _groudIcpResult, residual);
 		}
-		record_icp_frame_metrics(frameId, false, isStable, false, false, finalIcpRet, residual,
+		record_icp_frame_metrics(frameId, false, isStable, usedReLoc, false, initSource, finalIcpRet, residual,
 			referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), corrPar[0], corrPar[1], corrPar[2],
-			fineCostMs, 0.0, fineCostMs, stepTranslation, stepRotationDeg);
+			fineCostMs, roughCostMs, roughCostMs + fineCostMs, stepTranslation, stepRotationDeg,
+			initToFinalTrans, initToFinalRotDeg, globalStepTrans, globalStepRotDeg, roughResidual, largePoseJump, "rotation_jump");
 		return false;
 	}
-	record_icp_frame_metrics(frameId, true, isStable, false, isTrackWithPreFrame, finalIcpRet, residual,
+	record_icp_frame_metrics(frameId, true, isStable, usedReLoc, isTrackWithPreFrame, initSource, finalIcpRet, residual,
 		referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), corrPar[0], corrPar[1], corrPar[2],
-		fineCostMs, 0.0, fineCostMs, stepTranslation, stepRotationDeg);
+		fineCostMs, roughCostMs, roughCostMs + fineCostMs, stepTranslation, stepRotationDeg,
+		initToFinalTrans, initToFinalRotDeg, globalStepTrans, globalStepRotDeg, roughResidual, largePoseJump, nullptr);
 	return true;
 }
 
@@ -2136,6 +2155,9 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	//LogInfo("Begin Feature align ");
 	RigidMatrix featureAlignResult; featureAlignResult.set_identity();
 	const Cloud* cloudPtr = nullptr;
+	int relocCandidateCount = 0;
+	int relocSelectedCandidate = -1;
+	float relocSelectedDelta = -1.0f;
 
 	int validNum(0);
 
@@ -2146,9 +2168,13 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 		cloudPtr = &(dataForTrack._referFrame);
 	}
 
-	if (!feature_align_and_check(currentFrameData, cloudPtr, featureAlignResult))
+	if (!feature_align_and_check(currentFrameData, cloudPtr, featureAlignResult,
+		&relocCandidateCount, &relocSelectedCandidate, &relocSelectedDelta))
 	{
 		_icpBenchmarkStats.relocFailure++;
+		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=feature_align_and_check candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data())->get_frameId(),
+			relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogWarn("TeethSLAM: ReLOC failed at feature_align_and_check. frameId={}, referValid={}, framePreValid={}, lastFrameValid={}, projectGuidValid={}, picId={}, globalT=({:.3f},{:.3f},{:.3f})",
 			dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data())->get_frameId(),
 			dataForTrack._referFrame.count_vaildNum(), _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(), dataForTrack._picId,
@@ -2173,6 +2199,8 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	if (relocRaycastResult != RetVal_OK)
 	{
 		_icpBenchmarkStats.relocFailure++;
+		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=raycast candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogWarn("TeethSLAM: ReLOC failed at raycast. frameId={}, raycastRet={}, featureAlignT=({:.3f},{:.3f},{:.3f}), currValid={}, oldReferValid={}, picId={}",
 			fusionData->get_frameId(), (int)relocRaycastResult,
 			featureAlignResult.get_translation()[0], featureAlignResult.get_translation()[1], featureAlignResult.get_translation()[2],
@@ -2185,6 +2213,8 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	if (dataForTrack._referFrame.count_vaildNum() < _icpLimitNum)
 	{
 		_icpBenchmarkStats.relocFailure++;
+		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=refer_too_small candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogWarn("TeethSLAM: ReLOC failed because refer frame too small. frameId={}, referValid={}, icpLimitNum={}, featureAlignT=({:.3f},{:.3f},{:.3f}), currValid={}, tempReferValid={}",
 			fusionData->get_frameId(), dataForTrack._referFrame.count_vaildNum(), _icpLimitNum,
 			featureAlignResult.get_translation()[0], featureAlignResult.get_translation()[1], featureAlignResult.get_translation()[2],
@@ -2201,9 +2231,14 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	//---------------------------------------------------------------//
 	//以featureAlignSet为初始位置再进行依次粗配和精配
 	int deletedFrameNum;
+	double roughCostMs = 0.0;
+	double roughResidual = 0.0;
 	{
 		//"Rough track"
+		auto roughStart = std::chrono::steady_clock::now();
 		_particleTrackRough->/*partical_track*/partical_track_teeth(dataForTrack._referFrame, currentFrameCloud, _icpIniPosition, fusionData->get_frameId());
+		roughCostMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - roughStart).count();
+		roughResidual = _particleTrackRough->get_the_min_residual();
 
 		//LogInfo("Frame ID:{} check ReLOC\nPF:\n{} ", fusionData->get_frameId(), eigen_to_string(_icpIniPosition.matrixf()));
 
@@ -2218,7 +2253,8 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	bool isTrackWithPreFrame(false);
 	bool icpFineResult(false);
 	const PointImage& thisFrame = currentFrameCloud;
-	icpFineResult = fine_regist(dataForTrack._referFrame, thisFrame, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+	icpFineResult = fine_regist(dataForTrack._referFrame, thisFrame, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame,
+		"reloc_particle", true, roughCostMs, roughResidual);
 	//---------------------------------------------------------------//
 	//---------------------------------------------------------------//
 	//---------------------------------------------------------------//
@@ -2252,6 +2288,8 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	if (icpFineResult)
 	{
 		_icpBenchmarkStats.relocSuccess++;
+		LogInfo("RELOC_METRIC frameId={} triggered=true success=true reason=refined candidateCount={} selectedCandidate={} selectedDelta={:.3f} roughResidual={:.6f} fineResidual={:.6f}",
+			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta, roughResidual, residual);
 		// v7 correct: Use the refined pose (ReLOC + ICP)
 		RigidMatrix refinedGlobalPos = featureAlignResult * _rtTwoFrame;
 		dataForTrack._globalPos = refinedGlobalPos;
@@ -2272,6 +2310,8 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	else
 	{
 		_icpBenchmarkStats.relocFailure++;
+		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=fine_regist candidateCount={} selectedCandidate={} selectedDelta={:.3f} roughResidual={:.6f} fineResidual={:.6f}",
+			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta, roughResidual, residual);
 		LogWarn("TeethSLAM: ReLOC failed at fine_regist. frameId={}, residual={:.6f}, referValid={}, currValid={}, featureAlignT=({:.3f},{:.3f},{:.3f}), globalBeforeT=({:.3f},{:.3f},{:.3f})",
 			fusionData->get_frameId(), residual,
 			dataForTrack._referFrame.count_vaildNum(), thisFrame.count_vaildNum(),
@@ -2295,13 +2335,17 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	return true;
 }
 
-bool TeethSLAM::feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult)
+bool TeethSLAM::feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult,
+	int* candidateCount, int* selectedCandidateIndex, float* selectedCandidateDelta)
 {
 	static int count(0);
 
 	//这里设置成一个位姿数组，为了后续对前面全局点云重定位找到多个候选位姿用，目前和前一个referframe拼的情况，数组里就一个结果
 	std::vector<RigidMatrix> featureAlignSet;
 	bool isReLOC = feature_align(thisFrameData, cloud, featureAlignSet);
+	if (candidateCount) {
+		*candidateCount = static_cast<int>(featureAlignSet.size());
+	}
 	if (isReLOC)
 	{
 		const auto& globalT = _dataForTrack._globalPos.get_translation();
@@ -2334,11 +2378,37 @@ bool TeethSLAM::feature_align_and_check(const ptrScanData thisFrameData, const C
 		featureAlignResult = featureAlignSet[bestCandidateIndex];
 		const auto& faT = featureAlignResult.get_translation();
 		const float delta = (faT - globalT).norm();
+		const int candidateLogCount = std::min<int>(static_cast<int>(featureAlignSet.size()), 5);
+		for (int i = 0; i < candidateLogCount; ++i)
+		{
+			const auto& candT = featureAlignSet[i].get_translation();
+			const float candidateDelta = (candT - globalT).norm();
+			LogInfo("RELOC_CANDIDATE_DETAIL frameId={} candidateIndex={} selected={} deltaToGlobal={:.3f} T=({:.3f},{:.3f},{:.3f})",
+				dynamic_cast<FusionDataTeeth*>(thisFrameData->get_fusion_data())->get_frameId(),
+				i, i == bestCandidateIndex, candidateDelta, candT[0], candT[1], candT[2]);
+		}
+		if (selectedCandidateIndex) {
+			*selectedCandidateIndex = bestCandidateIndex;
+		}
+		if (selectedCandidateDelta) {
+			*selectedCandidateDelta = delta;
+		}
+		LogInfo("RELOC_CANDIDATE frameId={} candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			dynamic_cast<FusionDataTeeth*>(thisFrameData->get_fusion_data())->get_frameId(),
+			static_cast<int>(featureAlignSet.size()), bestCandidateIndex, delta);
 		LogInfo("TeethSLAM: feature_align_and_check success. frameId={}, selectedCandidate={}, featureAlignT=({:.3f},{:.3f},{:.3f}), globalBeforeT=({:.3f},{:.3f},{:.3f}), delta={:.3f}",
 			dynamic_cast<FusionDataTeeth*>(thisFrameData->get_fusion_data())->get_frameId(),
 			bestCandidateIndex,
 			faT[0], faT[1], faT[2],
 			globalT[0], globalT[1], globalT[2], delta);
+	}
+	else {
+		if (selectedCandidateIndex) {
+			*selectedCandidateIndex = -1;
+		}
+		if (selectedCandidateDelta) {
+			*selectedCandidateDelta = -1.0f;
+		}
 	}
 
 	//"is_feature_aline_right_thread failed !!!!";
@@ -2468,10 +2538,61 @@ bool TeethSLAM::feature_align(const ptrScanData thisFrameData, const Cloud* clou
 		}
 }
 
-void TeethSLAM::record_icp_frame_metrics(int frameId, bool success, bool isStable, bool usedReLoc, bool isTrackWithPreFrame,
+namespace
+{
+double rigid_rotation_delta_deg(const RigidMatrix& a, const RigidMatrix& b)
+{
+	Eigen::Matrix3d delta = a.get_rotation().inverse() * b.get_rotation();
+	double trace = delta.trace();
+	trace = std::max(-1.0, std::min(3.0, trace));
+	const double cosTheta = std::max(-1.0, std::min(1.0, (trace - 1.0) * 0.5));
+	return std::acos(cosTheta) * 180.0 / M_PI;
+}
+
+double rigid_translation_delta(const RigidMatrix& a, const RigidMatrix& b)
+{
+	return (a.get_translation() - b.get_translation()).norm();
+}
+
+const char* classify_icp_failure_reason(RetVal icpRet, bool isStable, float corrCount, double overlapFix, double overlapMove,
+	double initToFinalTrans, double initToFinalRotDeg, double residual)
+{
+	if (icpRet != RetVal_OK) {
+		if (icpRet == 7 && corrCount <= 0.5f) {
+			return "ret7_no_correspondence";
+		}
+		if (icpRet == 7 && (overlapFix < 0.02 || overlapMove < 0.02)) {
+			return "ret7_low_overlap";
+		}
+		if (icpRet == 7) {
+			return "ret7_other";
+		}
+		return "ret_non_ok";
+	}
+	if (!isStable) {
+		if (overlapFix < 0.05 || overlapMove < 0.05) {
+			return "unstable_low_overlap";
+		}
+		return "unstable_degenerate";
+	}
+	if (initToFinalRotDeg > 20.0) {
+		return "rotation_jump";
+	}
+	if (initToFinalTrans > 20.0) {
+		return "translation_jump";
+	}
+	if (residual > 0.1f) {
+		return "high_residual";
+	}
+	return "other";
+}
+}
+
+void TeethSLAM::record_icp_frame_metrics(int frameId, bool success, bool isStable, bool usedReLoc, bool isTrackWithPreFrame, const char* initSource,
 	RetVal icpRet, float residual, int referValid, int currValid, float corrCount, float corrThresholdFix,
 	float corrThresholdMove, double fineCostMs, double roughCostMs, double trackCostMs, double stepTranslation,
-	double stepRotationDeg)
+	double stepRotationDeg, double initToFinalTrans, double initToFinalRotDeg, double globalStepTrans,
+	double globalStepRotDeg, double roughResidual, bool largePoseJump, const char* failureReason)
 {
 	IcpBenchmarkStats& stats = _icpBenchmarkStats;
 	stats.framesSeen++;
@@ -2512,34 +2633,42 @@ void TeethSLAM::record_icp_frame_metrics(int frameId, bool success, bool isStabl
 	stats.corrCounts.push_back(corrCount);
 	const double overlapFix = safe_ratio(static_cast<double>(corrCount), std::max(1, referValid));
 	const double overlapMove = safe_ratio(static_cast<double>(corrCount), std::max(1, currValid));
+	const char* reason = success ? "success" : (failureReason ? failureReason :
+		classify_icp_failure_reason(icpRet, isStable, corrCount, overlapFix, overlapMove, initToFinalTrans, initToFinalRotDeg, residual));
 	stats.sumOverlapFix += overlapFix;
 	stats.sumOverlapMove += overlapMove;
 	stats.overlapFix.push_back(overlapFix);
 	stats.overlapMove.push_back(overlapMove);
 
-	if (frameId <= 5 || frameId % 50 == 0 || !success || usedReLoc) {
-		LogInfo(
-			"ICP_METRIC frameId={} success={} icpRet={} stable={} reloc={} preFrame={} residual={:.6f} corrCount={:.0f} corrFixTh={:.0f} corrMoveTh={:.0f} overlapFix={:.4f} overlapMove={:.4f} fineMs={:.3f} roughMs={:.3f} trackMs={:.3f} stepT={:.3f} stepRDeg={:.3f} referValid={} currValid={}",
-			frameId,
-			success,
-			static_cast<int>(icpRet),
-			isStable,
-			usedReLoc,
-			isTrackWithPreFrame,
-			residual,
-			corrCount,
-			corrThresholdFix,
-			corrThresholdMove,
-			overlapFix,
-			overlapMove,
-			fineCostMs,
-			roughCostMs,
-			trackCostMs,
-			stepTranslation,
-			stepRotationDeg,
-			referValid,
-			currValid);
-	}
+	LogInfo(
+		"ICP_METRIC frameId={} success={} reason={} initSource={} icpRet={} stable={} reloc={} preFrame={} residual={:.6f} roughResidual={:.6f} corrCount={:.0f} corrFixTh={:.0f} corrMoveTh={:.0f} overlapFix={:.4f} overlapMove={:.4f} fineMs={:.3f} roughMs={:.3f} trackMs={:.3f} stepT={:.3f} stepRDeg={:.3f} initToFinalT={:.3f} initToFinalRDeg={:.3f} globalStepT={:.3f} globalStepRDeg={:.3f} largeJump={} referValid={} currValid={}",
+		frameId,
+		success,
+		reason,
+		(initSource ? initSource : "unknown"),
+		static_cast<int>(icpRet),
+		isStable,
+		usedReLoc,
+		isTrackWithPreFrame,
+		residual,
+		roughResidual,
+		corrCount,
+		corrThresholdFix,
+		corrThresholdMove,
+		overlapFix,
+		overlapMove,
+		fineCostMs,
+		roughCostMs,
+		trackCostMs,
+		stepTranslation,
+		stepRotationDeg,
+		initToFinalTrans,
+		initToFinalRotDeg,
+		globalStepTrans,
+		globalStepRotDeg,
+		largePoseJump,
+		referValid,
+		currValid);
 }
 
 void TeethSLAM::log_icp_benchmark_summary() const
@@ -2842,17 +2971,24 @@ void TeethSLAM::track_and_fusion_thread_function()
 
 			//<***********track***********
 			int deletedFrameNum;
+			double roughCostMs = 0.0;
+			double roughResidual = 0.0;
+			const char* initSource = "particle";
 			if (!isFirstFrame) // 非首帧才进行粒子滤波跟踪
 			{
 				if (_isFirstFrameForFusionTrack)
 				{
 					_icpIniPosition.set_identity();
+					initSource = "resume_identity";
 					LogInfo("TeethSLAM: Skip rough track in first resume tracking window. frameId={}", fusionData->get_frameId());
 				}
 				else
 				{
 					//"Rough track"
+					auto roughStart = std::chrono::steady_clock::now();
 					_particleTrackRough->/*partical_track*/partical_track_teeth(referFrame, *pCurrentFrameCloud, _icpIniPosition, fusionData->get_frameId());
+					roughCostMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - roughStart).count();
+					roughResidual = _particleTrackRough->get_the_min_residual();
 				}
 
 				/*		cout << "Frame ID: " << fusionData->get_frameId()
@@ -2938,9 +3074,14 @@ void TeethSLAM::track_and_fusion_thread_function()
 			if (!isFirstFrame) // 非首帧才进行精拼接
 			{
 				if (!_isScanPlant || 0)
-					icpFineResult = fine_regist(referFrame, *pCurrentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+				{
+					icpFineResult = fine_regist(referFrame, *pCurrentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame,
+						initSource, false, roughCostMs, roughResidual);
+				}
 				else
+				{
 					icpFineResult = fine_regist_nonRigid(referFrame, *pCurrentFrameCloud, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame);
+				}
 
 				if (_resumePoseGuardRemaining > 0)
 				{

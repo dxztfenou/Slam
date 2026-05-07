@@ -285,9 +285,8 @@ FakesAssemblies/
 .ntvs_analysis.dat
 node_modules/
 
-# Local agent artifacts and planning docs
+# Local agent artifacts
 .opencode/
-docs/
 
 # Project documentation (auto-generated)
 AGENTS.md
@@ -381,4 +380,7 @@ FodyWeavers.xsd
 /.claude/skills
 /.codex/skills
 /.opencode/skills
-/docs
+
+# Keep repository documentation trackable even if a generic rule matches.
+!/docs/
+!/docs/**

@@ -206,3 +206,96 @@
 - 首批候选建议：`cap80`、`quality-v1`、`quality-v1-runtime-downweight8`、`quality-v1-runtime-downweight-stable8-lrprotect`。
 - 更保守的首批 smoke：只跑 `cap80` 与 `quality-v1`。
 - 只有当某策略在多个高精度 reference PLY 上同时降低 `RMSE / p95 / p99`，且没有明显增加 invalid/borderline 风险，才可以宣称具备几何精度收益。
+
+## 2026-05-06 downweight8 Open3D 复验
+
+- 复验目录：`D:\code\slam-group\dist\experiments-reference-ply-open3d-downweight8-repeat\20260506_191845`。
+- 本轮按用户指示收敛为 3 轮：`cap80 / quality-v1-runtime-downweight8` 各 3 次，每次保存 `AftOptFront.ply`，再对 4 个 teeth-only reference 做 Open3D 面片距离。
+- 日志稳定性：`cap80=3 valid / 0 borderline / 0 invalid`，`downweight8=2 valid / 1 borderline / 0 invalid`。
+- Open3D accepted RMS：`cap80=0.0852`，`downweight8=0.1003`。
+- Open3D accepted `(90-10)/2`：`cap80=0.1116`，`downweight8=0.1289`。
+- 4 个 reference 的 accepted RMS 均支持 `cap80`。
+- 当前修正结论：`downweight8` 在 24.10 中出现过外部精度优势，但本轮没有稳定复现，不能默认化；`cap80` 仍是更稳的工程 baseline，后续若继续研究 downweight8，应先解释其批次波动来源。
+
+## 2026-05-06 pair 策略 JSON 参数化
+
+- 已新增 `realTimeReg.pairStrategy` 配置入口，支持 `cap80 / quality-v1 / downweight8 / stable8LR / custom`。
+- `SlamInterface::Init()` 会在初始化 manager 前读取 JSON pair strategy，并展开到当前底层 `SLAM_PAIR_*` 策略开关。
+- 如果 JSON 不包含 `pairStrategy`，仍保留旧环境变量 fallback。
+- `SlamSample/algPara.json` 当前默认设置为 `preset=cap80`，并通过 CMake post-build 复制到 `dist/bin/Release/algPara.json`。
+- `tools/run_slam_experiments.ps1` 已改为每个 case 生成 `algPara.case.json` 并作为配置文件传入 `SlamSample.exe`。
+- `cap80` 验收日志：`log_jsonCap80Full_2026-05-06_20-37-43.log`，已看到 JSON preset 应用、`SLAM_PAIR_DISTANCE_CAP=80`、`distance-cap applied: cap=80`、`d80_inf selected=0`。
+- `downweight8` 验收目录：`D:\code\slam-group\dist\experiments-json-pair-strategy-smoke\20260506_203914`，已看到 JSON preset 应用、`distance_rank_v1`、`downweightedGroupPairs=8`、`runtime quality downweight applied`。
+
+## 2026-05-07 tracking / ReLOC 失败段诊断
+
+- 已新建阶段文档：`docs/plans/2026-05-07-tracking-reloc-failure-diagnostics.md`。
+- 本阶段确认不回到 grouping / pair / downweight 阈值微调，继续以 `cap80` 作为工程 baseline。
+- 已补齐 frame-level 诊断日志：
+  - `ICP_METRIC` 现为每帧全量输出。
+  - 新增 `reason / initSource / roughResidual / initToFinalT / initToFinalRDeg / globalStepT / globalStepRDeg / largeJump`。
+  - 新增统一 `RELOC_METRIC / RELOC_CANDIDATE`。
+- `tools/summarize_slam_logs.ps1` 已兼容新的 `ICP_METRIC` 顺序，并能解析 ICP / ReLOC 失败原因摘要。
+- 已完成 500 帧无 Pause 实验：
+  - 目录：`D:\code\slam-group\dist\experiments-tracking-reloc-diagnostics\20260507_111610`
+  - 日志：`D:\code\slam-group\dist\experiments-tracking-reloc-diagnostics\20260507_111610\01_cap80\log_60000_2026-05-07_11-16-10.log`
+  - 说明：由于 `SlamSample` 默认 `step=2`，本轮使用 `StartIdx=0, EndIdx=998` 以保证真实输入 500 帧。
+- attempt 级结果（`ICP_SUMMARY`）：
+  - `attempted=495`
+  - `success=436`
+  - `failure=59`
+  - `successRate=88.08%`
+  - `relocTriggered=11`
+  - `relocSuccess=1`
+  - `relocFailure=10`
+- 按 `frameId` 去重后的最终 frame 级结果：
+  - `success=436`
+  - `failure=48`
+  - `successRate=90.08%`
+  - 最长连续失败段：`276-278`
+  - 所有失败段最终都恢复。
+- frame 级 ICP 失败原因：
+  - `ret7_no_correspondence=29 (60.42%)`
+  - `ret7_low_overlap=13 (27.08%)`
+  - `ret7_other=6 (12.50%)`
+- frame 级 ICP 失败辅助特征：
+  - `particle` 初值占失败帧 `81.25%`
+  - `largeJump=true` 占失败帧 `70.83%`
+  - 低 overlap 占失败帧 `87.50%`
+  - `corrCount=0` 占失败帧 `60.42%`
+- 当前 ICP 主判断：
+  - 粒子粗跟踪初值异常是主要根因之一，证据较强。
+  - 但问题不应被简化成“只修粒子滤波”，因为失败同时和低 overlap / 无对应点强绑定。
+- ReLOC 侧结论：
+  - 11 次触发中只有 1 次成功。
+  - 10 次失败全部落在 `fine_regist`。
+  - 所有 ReLOC 触发都只有 `1` 个候选。
+  - 失败样本平均 `selectedDelta=110.08mm`，其中 `8/10 > 40mm`，`6/10 > 100mm`。
+- 当前 ReLOC 主判断：
+  - 主要问题不是“根本没触发”，也不是“Hough/RANSAC 完全没候选”，而是“只有一个候选，且多数几何上不可信，最终死在 fine ICP”。
+- 下一步修复方向应优先围绕：
+  - particle 初值质量
+  - fine ICP 前的 overlap / jump fail-fast
+  - ReLOC 候选合理性与 top-k 候选输出
+- 当前不建议回到：
+  - pair 数量 / grouping 阈值
+  - 新 downweight 变体
+
+## 2026-05-07 TrackInitGuard 修复实验
+
+- 曾实现可选 `SLAM_TRACK_INIT_GUARD=1`，用于在 fine ICP 前做初值 overlap 预检；该实验代码已按反证结果撤销，不进入当前实现。
+- `INIT_GUARD` 和由 guard 直接 fail-fast 的路径已移除；不继续围绕 guard 阈值做短期微调。
+- `RELOC_CANDIDATE_DETAIL` 保留，用于输出 top-k 候选明细；本轮实际仍为 `candidateCount=1`。
+- 实验目录：`D:\code\slam-group\dist\experiments-track-init-guard\20260507_121355`。
+- 500 帧无 Pause 实验结果：attempt 级 ICP successRate 从 baseline `88.08%` 变为 `85.16%`，frame 级最终失败为 `50`，没有优于 baseline 的 `48`。
+- ReLOC 触发从 `11` 增到 `23`，成功从 `1` 增到 `4`，失败也从 `10` 增到 `19`。
+- TrackInitGuard 证明低 overlap / 少对应点可以被 fine ICP 前低成本识别，但直接 fail-fast 会增加 ReLOC 压力，不能默认启用。
+- 修正下一步：不保留 TrackInitGuard 代码路径，仅把 overlap / corr 预检思想作为后续 ReLOC 候选评分特征；优先解决 ReLOC 候选数量和候选可信度排序。
+
+## 2026-05-07 tracking ICP / ReLOC 分阶段判断
+
+- 诊断上可以先拆 tracking ICP 和 ReLOC：tracking ICP 优先看 `initSource=particle` 且 `reloc=false` 的普通跟踪路径，ReLOC 作为第二阶段单独看候选质量。
+- 当前更适合先关注 tracking ICP，因为 baseline 最终失败 frame 中 `particle` 初值占 `39/48 = 81.25%`，低 overlap 占 `42/48 = 87.50%`，`corrCount=0` 占 `29/48 = 60.42%`，`largeJump=true` 占 `34/48 = 70.83%`。
+- 进一步按 tracking-only 口径过滤后，`initSource=particle && reloc=false` 有 `473` 个 frame，其中成功 `434`、失败 `39`；失败原因是 `ret7_no_correspondence:23`、`ret7_low_overlap:11`、`ret7_other:5`。
+- 这支持“particle 粗跟踪初值质量是 tracking ICP 首要嫌疑点”，但不能简化为唯一根因；直接失败形态仍然是低重叠 / 无对应点 / 大跳变。
+- ReLOC 仍然是第二阶段独立瓶颈：baseline `11` 次触发只成功 `1` 次，且 `candidateCount=1` 是 `11/11`。

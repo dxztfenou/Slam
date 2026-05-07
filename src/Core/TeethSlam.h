@@ -194,18 +194,21 @@ protected:
 		tbb::concurrent_vector<MiddleTree::middleTreeNode*>* changeMiddleNodePtr, const float reWeightRatio);
 	void get_projectguid_thread(const RigidMatrix& rtBeFrame, const PointImage& mapCurr, const PointImage& mapPre, PointImage& projectGuid);
 	void fusion(ptrScanData currFrame, const RigidMatrix& rtToglobalPos, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb, bool isRayCastBothWay = false);
-	bool fine_regist(const PointImage& referFrame, const PointImage& currFrame, const int currFramePointsNum, float& residual, int frameId, bool& isTrackWithPreFrame);
+	bool fine_regist(const PointImage& referFrame, const PointImage& currFrame, const int currFramePointsNum, float& residual, int frameId, bool& isTrackWithPreFrame,
+		const char* initSource = "particle", bool usedReLoc = false, double roughCostMs = 0.0, double roughResidual = 0.0);
 	bool fine_regist_nonRigid(const PointImage& referFrame, const PointImage& currFrame, const int currFramePointsNum, float& residual, int frameId, bool& isTrackWithPreFrame);
 	void rayCast(const PointImage& currFrame, const RigidMatrix& currRt);
 	RetVal raycast(const PointImage& guildFrame, const RigidMatrix& viewPoint, PointImage& resultFrame, const bool ifGuild, const bool usePCA = false);
 	void deletePointsOfOutDepth(PointImage& currentFrame);
 	bool feature_align_updata_dataForTrack(ptrScanData currentFrameData, MiddleDataForTrack& dataForTrack);
-	bool feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult);
+	bool feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult,
+		int* candidateCount = nullptr, int* selectedCandidateIndex = nullptr, float* selectedCandidateDelta = nullptr);
 	bool feature_align(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult);
-	void record_icp_frame_metrics(int frameId, bool success, bool isStable, bool usedReLoc, bool isTrackWithPreFrame,
+	void record_icp_frame_metrics(int frameId, bool success, bool isStable, bool usedReLoc, bool isTrackWithPreFrame, const char* initSource,
 		RetVal icpRet, float residual, int referValid, int currValid, float corrCount, float corrThresholdFix,
 		float corrThresholdMove, double fineCostMs, double roughCostMs, double trackCostMs, double stepTranslation,
-		double stepRotationDeg);
+		double stepRotationDeg, double initToFinalTrans, double initToFinalRotDeg, double globalStepTrans,
+		double globalStepRotDeg, double roughResidual, bool largePoseJump, const char* failureReason);
 
 	// Thread loops
 	bool kill_all_thread_and_buffer();

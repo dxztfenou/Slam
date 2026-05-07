@@ -58,4 +58,9 @@
 | 27 | complete | 4 个 reference PLY 已提供；外部 PLY 对比工具链已支持 2.0-sigma 粗差剔除、点数阈值和 reference 目录自动对比；已完成 4 策略 × 3 轮外部几何精度矩阵 |
 | 28 | complete | 复用已保存 PLY，对用户替换后的 teeth-only reference 重新计算外部误差；结论为牙齿-only R2S 口径更支持 `cap80`，稳定性折中仍看 `downweight8` |
 | 29 | complete | 对齐第三方软件偏差统计口径；已新增 Open3D 面片距离脚本并重算策略矩阵，当前更可信结论为 `downweight8` 最优 |
-| 30 | pending | 围绕 `downweight8` 做复验矩阵，确认 Open3D 面片距离收益在更多轮次下稳定复现 |
+| 30 | complete | 围绕 `downweight8` 做 3 轮复验矩阵；Open3D 面片距离收益未稳定复现，本轮 `cap80` 在外部几何和日志稳定性上更优 |
+| 31 | complete | 实现 pair 策略从 `algPara.json` 参数化读取，并验证 `cap80 / downweight8` 均能通过 JSON 配置生效 |
+| 32 | complete | 进入 tracking / ReLOC 失败段诊断阶段；补齐 frame-level `ICP_METRIC / RELOC_METRIC / RELOC_CANDIDATE`，完成 500 帧无 Pause 实验，并确认主根因为 particle 初值质量与 ReLOC 候选可信度不足 |
+| 33 | complete | 验证并撤销 TrackInitGuard fail-fast；结论为能识别坏初值但未改善 tracking，且增加 ReLOC 压力，不默认化也不继续调阈值 |
+| 34 | complete | 分阶段推进 tracking ICP 与 ReLOC；先聚焦 `initSource=particle && reloc=false` 的 tracking ICP，验证 particle 初值质量是否为首要卡点 |
+| 35 | complete | 迁移规划文件到 `docs/planning/`，解除 `.gitignore` 对 `docs/` 的忽略，并补充仓库内约定说明 |

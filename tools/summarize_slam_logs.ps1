@@ -48,6 +48,17 @@ function Get-ConfigLabel {
     $qualityPolicy = ''
 
     foreach ($line in $Lines) {
+        if ($line -match "PairStrategyConfig: applied from JSON preset='([^']+)'") {
+            $preset = $Matches[1]
+            switch ($preset) {
+                'cap80' { return 'cap80' }
+                'no-cap' { return 'no-cap' }
+                'downweight8' { return 'quality=distance_rank_v1+runtimeDownweight8' }
+                'stable8LR' { return 'quality=distance_rank_v1+runtimeDownweightStable8LR' }
+                'quality-v1' { return 'quality=distance_rank_v1' }
+                default { return $preset }
+            }
+        }
         if ($line -match 'band-topk applied: policy=([^,\s]+)') {
             $hasBandTopK = $true
             return "bandTopK=$($Matches[1])"
@@ -129,6 +140,7 @@ function Summarize-Log {
     $refusionLine = $lines | Where-Object { $_ -match 'Clean re-fusion finished in' } | Select-Object -Last 1
     $icpLine = $lines | Where-Object { $_ -match 'ICP_SUMMARY' } | Select-Object -Last 1
     $icpMetricLines = $lines | Where-Object { $_ -match 'ICP_METRIC' }
+    $relocMetricLines = $lines | Where-Object { $_ -match 'RELOC_METRIC' }
     $capLine = $lines | Where-Object { $_ -match 'distance-cap applied:' } | Select-Object -Last 1
     $bandLine = $lines | Where-Object { $_ -match 'band-topk applied:' } | Select-Object -Last 1
     $qualityLine = $lines | Where-Object { $_ -match 'quality-policy applied:' } | Select-Object -Last 1
@@ -226,6 +238,7 @@ function Summarize-Log {
         RefusionMs = $null
         IcpSuccessRate = $null
         RelocFailure = $null
+        IcpMetricSuccessCount = 0
         IcpMetricFailureCount = 0
         IcpMetricFirstFailureFrame = $null
         IcpMetricLastFailureFrame = $null
@@ -234,6 +247,15 @@ function Summarize-Log {
         IcpMetricAvgFailureOverlapFix = $null
         IcpMetricAvgFailureOverlapMove = $null
         IcpMetricFailureRet7 = 0
+        IcpFailureReasonSummary = ''
+        IcpFailureInitSourceSummary = ''
+        RelocMetricTriggered = 0
+        RelocMetricSuccess = 0
+        RelocMetricFailure = 0
+        RelocMetricFirstFailureFrame = $null
+        RelocMetricLastFailureFrame = $null
+        RelocMetricMaxConsecutiveFailures = 0
+        RelocFailureReasonSummary = ''
     }
 
     if ($firstSummary -match 'groupPairs=(\d+).+rawSelectedPairs=(\d+), selectedPairs=(\d+)') {
@@ -414,19 +436,33 @@ function Summarize-Log {
     $failureOverlapFixSum = 0.0
     $failureOverlapMoveSum = 0.0
     $failureRet7 = 0
+    $failureReasonCounts = @{}
+    $failureInitSourceCounts = @{}
     foreach ($line in $icpMetricLines) {
-        if ($line -match 'frameId=(\d+) success=(true|false) icpRet=(-?\d+).+residual=([0-9.eE+-]+).+overlapFix=([0-9.eE+-]+) overlapMove=([0-9.eE+-]+)') {
+        if ($line -match 'frameId=(\d+) success=(true|false)(?: reason=([^ ]+))?(?: initSource=([^ ]+))?.+?icpRet=(-?\d+).+?residual=([0-9.eE+-]+).+?overlapFix=([0-9.eE+-]+) overlapMove=([0-9.eE+-]+)') {
             $frameId = [int]$Matches[1]
             $success = $Matches[2]
-            $icpRet = [int]$Matches[3]
+            $reason = if ($Matches[3]) { $Matches[3] } else { 'unknown' }
+            $initSource = if ($Matches[4]) { $Matches[4] } else { 'unknown' }
+            $icpRet = [int]$Matches[5]
             if ($success -eq 'false') {
                 $failureFrames += $frameId
-                $failureResidualSum += [double]$Matches[4]
-                $failureOverlapFixSum += [double]$Matches[5]
-                $failureOverlapMoveSum += [double]$Matches[6]
+                $failureResidualSum += [double]$Matches[6]
+                $failureOverlapFixSum += [double]$Matches[7]
+                $failureOverlapMoveSum += [double]$Matches[8]
+                if (-not $failureReasonCounts.ContainsKey($reason)) {
+                    $failureReasonCounts[$reason] = 0
+                }
+                $failureReasonCounts[$reason]++
+                if (-not $failureInitSourceCounts.ContainsKey($initSource)) {
+                    $failureInitSourceCounts[$initSource] = 0
+                }
+                $failureInitSourceCounts[$initSource]++
                 if ($icpRet -eq 7) {
                     ++$failureRet7
                 }
+            } else {
+                $result.IcpMetricSuccessCount++
             }
         }
     }
@@ -451,6 +487,55 @@ function Summarize-Log {
             }
         }
         $result.IcpMetricMaxConsecutiveFailures = [Math]::Max($maxRun, $currentRun)
+    }
+    if ($failureReasonCounts.Count -gt 0) {
+        $result.IcpFailureReasonSummary = (($failureReasonCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+    if ($failureInitSourceCounts.Count -gt 0) {
+        $result.IcpFailureInitSourceSummary = (($failureInitSourceCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+
+    $relocFailureFrames = @()
+    $relocFailureReasonCounts = @{}
+    foreach ($line in $relocMetricLines) {
+        if ($line -match 'frameId=(\d+) triggered=(true|false) success=(true|false) reason=([^ ]+)') {
+            $frameId = [int]$Matches[1]
+            $triggered = $Matches[2]
+            $success = $Matches[3]
+            $reason = $Matches[4]
+            if ($triggered -eq 'true') {
+                $result.RelocMetricTriggered++
+            }
+            if ($success -eq 'true') {
+                $result.RelocMetricSuccess++
+            } elseif ($triggered -eq 'true') {
+                $result.RelocMetricFailure++
+                $relocFailureFrames += $frameId
+                if (-not $relocFailureReasonCounts.ContainsKey($reason)) {
+                    $relocFailureReasonCounts[$reason] = 0
+                }
+                $relocFailureReasonCounts[$reason]++
+            }
+        }
+    }
+    if ($relocFailureFrames.Count -gt 0) {
+        $sortedRelocFailureFrames = @($relocFailureFrames | Sort-Object)
+        $result.RelocMetricFirstFailureFrame = $sortedRelocFailureFrames[0]
+        $result.RelocMetricLastFailureFrame = $sortedRelocFailureFrames[$sortedRelocFailureFrames.Count - 1]
+        $maxRun = 1
+        $currentRun = 1
+        for ($i = 1; $i -lt $sortedRelocFailureFrames.Count; ++$i) {
+            if ($sortedRelocFailureFrames[$i] -eq $sortedRelocFailureFrames[$i - 1] + 1) {
+                ++$currentRun
+            } else {
+                $maxRun = [Math]::Max($maxRun, $currentRun)
+                $currentRun = 1
+            }
+        }
+        $result.RelocMetricMaxConsecutiveFailures = [Math]::Max($maxRun, $currentRun)
+    }
+    if ($relocFailureReasonCounts.Count -gt 0) {
+        $result.RelocFailureReasonSummary = (($relocFailureReasonCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
     }
 
     $result.Class = Get-RunClass -FinalError $result.FinalError -IcpSuccessRate $result.IcpSuccessRate -RelocFailure $result.RelocFailure
@@ -599,11 +684,16 @@ function Get-SummaryByConfig {
             AvgRuntimeDownweightRecoveredGroupPairs = Get-Average -Rows $items -Property RuntimeDownweightRecoveredGroupPairs
             AvgRuntimeDownweightAppliedPairs = Get-Average -Rows $items -Property RuntimeDownweightAppliedPairs
             AvgRuntimeDownweightCoef = Get-Average -Rows $items -Property RuntimeDownweightCoef
+            AvgIcpMetricSuccessCount = Get-Average -Rows $items -Property IcpMetricSuccessCount
             AvgIcpMetricFailureCount = Get-Average -Rows $items -Property IcpMetricFailureCount
             AvgIcpMetricMaxConsecutiveFailures = Get-Average -Rows $items -Property IcpMetricMaxConsecutiveFailures
             AvgIcpMetricFailureRet7 = Get-Average -Rows $items -Property IcpMetricFailureRet7
             AvgIcpMetricFailureOverlapFix = Get-Average -Rows $items -Property IcpMetricAvgFailureOverlapFix
             AvgIcpMetricFailureOverlapMove = Get-Average -Rows $items -Property IcpMetricAvgFailureOverlapMove
+            AvgRelocMetricTriggered = Get-Average -Rows $items -Property RelocMetricTriggered
+            AvgRelocMetricSuccess = Get-Average -Rows $items -Property RelocMetricSuccess
+            AvgRelocMetricFailure = Get-Average -Rows $items -Property RelocMetricFailure
+            AvgRelocMetricMaxConsecutiveFailures = Get-Average -Rows $items -Property RelocMetricMaxConsecutiveFailures
         }
     }
 }
@@ -663,8 +753,9 @@ if ($SummaryByConfig) {
         'AvgRuntimeDownweightProtectedBridge', 'AvgRuntimeDownweightProtectedRole',
         'AvgRuntimeDownweightRecoveredGroupPairs',
         'AvgRuntimeDownweightAppliedPairs', 'AvgRuntimeDownweightCoef',
-        'AvgIcpMetricFailureCount', 'AvgIcpMetricMaxConsecutiveFailures', 'AvgIcpMetricFailureRet7',
-        'AvgIcpMetricFailureOverlapFix', 'AvgIcpMetricFailureOverlapMove'
+        'AvgIcpMetricSuccessCount', 'AvgIcpMetricFailureCount', 'AvgIcpMetricMaxConsecutiveFailures', 'AvgIcpMetricFailureRet7',
+        'AvgIcpMetricFailureOverlapFix', 'AvgIcpMetricFailureOverlapMove',
+        'AvgRelocMetricTriggered', 'AvgRelocMetricSuccess', 'AvgRelocMetricFailure', 'AvgRelocMetricMaxConsecutiveFailures'
     )
 } else {
     $headers = @(
@@ -692,9 +783,14 @@ if ($SummaryByConfig) {
         'RuntimeDownweightRecoveredGroupPairs',
         'RuntimeDownweightAppliedPairs', 'RuntimeDownweightCoef',
         'IcpSuccessRate', 'RelocFailure',
+        'IcpMetricSuccessCount',
         'IcpMetricFailureCount', 'IcpMetricFirstFailureFrame', 'IcpMetricLastFailureFrame',
         'IcpMetricMaxConsecutiveFailures', 'IcpMetricAvgFailureResidual',
-        'IcpMetricAvgFailureOverlapFix', 'IcpMetricAvgFailureOverlapMove', 'IcpMetricFailureRet7'
+        'IcpMetricAvgFailureOverlapFix', 'IcpMetricAvgFailureOverlapMove', 'IcpMetricFailureRet7',
+        'IcpFailureReasonSummary', 'IcpFailureInitSourceSummary',
+        'RelocMetricTriggered', 'RelocMetricSuccess', 'RelocMetricFailure',
+        'RelocMetricFirstFailureFrame', 'RelocMetricLastFailureFrame', 'RelocMetricMaxConsecutiveFailures',
+        'RelocFailureReasonSummary'
     )
 }
 "| $($headers -join ' | ') |"
