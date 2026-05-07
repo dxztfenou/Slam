@@ -3740,8 +3740,9 @@ bool TeethSLAM::global_optimization()
 		// Step 1: Retrieve historical frames from FusionAlgoManagerTeeth
 		std::vector<RangeImage*> historicalFrames;
 		std::vector<PointImage*> historicalPointFrames;
+		FinderForRangeImage::ImageExtraInfo historicalFinderExtra(5);
 		if (_fusionMgr) {
-			_fusionMgr->get_record_track_result(historicalFrames, historicalPointFrames);
+			_fusionMgr->get_record_track_result(historicalFrames, historicalPointFrames, historicalFinderExtra);
 			LogInfo(
 				"TeethSLAM::global_optimization: Retrieved {} range frames and {} cached point frames from FusionAlgoManagerTeeth",
 				historicalFrames.size(),
@@ -3758,6 +3759,23 @@ bool TeethSLAM::global_optimization()
 
 		const std::string frameEqMode = get_registration_membership_mode();
 		const std::string membershipPath = get_registration_membership_capture_path();
+		auto rebuild_extra_info = [](const FinderForRangeImage::ImageExtraInfo& source, const std::vector<size_t>& indices)
+		{
+			FinderForRangeImage::ImageExtraInfo selected(source.simpleRate > 0 ? source.simpleRate : 5);
+			for (size_t idx : indices) {
+				if (idx >= source.m_indexMaps->size() || idx >= source.m_localBoxs->size() || idx >= source.m_centers->size() ||
+					idx >= source.m_radius->size() || idx >= source.m_camDir->size() || idx >= source.m_gBuf->size()) {
+					continue;
+				}
+				selected.m_indexMaps->push_back(source.m_indexMaps->at(idx));
+				selected.m_localBoxs->push_back(source.m_localBoxs->at(idx));
+				selected.m_centers->push_back(source.m_centers->at(idx));
+				selected.m_radius->push_back(source.m_radius->at(idx));
+				selected.m_camDir->push_back(source.m_camDir->at(idx));
+				selected.m_gBuf->push_back(source.m_gBuf->at(idx));
+			}
+			return selected;
+		};
 		if (frameEqMode == "capture") {
 			save_registration_membership_capture(historicalFrames, membershipPath);
 		}
@@ -3770,10 +3788,12 @@ bool TeethSLAM::global_optimization()
 		// Step 1: filter to keep only frames with frameId <= 1044
 		std::vector<RangeImage*> filteredFrames;
 		std::vector<PointImage*> filteredPointFrames;
+		std::vector<size_t> filteredIndices;
 		filteredFrames.reserve(originalSize);
 		if (!historicalPointFrames.empty()) {
 			filteredPointFrames.reserve(originalSize);
 		}
+		filteredIndices.reserve(originalSize);
 		for (size_t i = 0; i < historicalFrames.size(); ++i) {
 			RangeImage* frame = historicalFrames[i];
 			if (frame && frame->get_id() <= static_cast<int>(kFrameIdMax)) {
@@ -3781,6 +3801,7 @@ bool TeethSLAM::global_optimization()
 				if (!historicalPointFrames.empty()) {
 					filteredPointFrames.push_back(historicalPointFrames[i]);
 				}
+				filteredIndices.push_back(i);
 			}
 		}
 		LogInfo("[PERF][FRAME_EQ] filter frameId<={}: {} original -> {} kept",
@@ -3789,6 +3810,7 @@ bool TeethSLAM::global_optimization()
 		if (!historicalPointFrames.empty()) {
 			historicalPointFrames = std::move(filteredPointFrames);
 		}
+		historicalFinderExtra = rebuild_extra_info(historicalFinderExtra, filteredIndices);
 
 		if (frameEqMode == "replay") {
 			std::vector<int> replayIds;
@@ -3802,10 +3824,12 @@ bool TeethSLAM::global_optimization()
 				}
 				std::vector<RangeImage*> replayFrames;
 				std::vector<PointImage*> replayPointFrames;
+				std::vector<size_t> replayIndices;
 				replayFrames.reserve(replayIds.size());
 				if (!historicalPointFrames.empty()) {
 					replayPointFrames.reserve(replayIds.size());
 				}
+				replayIndices.reserve(replayIds.size());
 				int missingCount = 0;
 				for (int id : replayIds) {
 					auto it = indexById.find(id);
@@ -3819,6 +3843,7 @@ bool TeethSLAM::global_optimization()
 					if (!historicalPointFrames.empty()) {
 						replayPointFrames.push_back(historicalPointFrames[idx]);
 					}
+					replayIndices.push_back(idx);
 				}
 				LogInfo("[PERF][FRAME_EQ] replay membership file={} target_count={} selected_count={} missing_count={}",
 					membershipPath,
@@ -3830,6 +3855,7 @@ bool TeethSLAM::global_optimization()
 					if (!historicalPointFrames.empty()) {
 						historicalPointFrames = std::move(replayPointFrames);
 					}
+					historicalFinderExtra = rebuild_extra_info(historicalFinderExtra, replayIndices);
 				}
 			}
 		}
@@ -3842,6 +3868,14 @@ bool TeethSLAM::global_optimization()
 				if (!historicalPointFrames.empty()) {
 					historicalPointFrames.resize(kFrameEqTarget);
 				}
+				historicalFinderExtra = rebuild_extra_info(historicalFinderExtra, [&]() {
+					std::vector<size_t> indices;
+					indices.reserve(kFrameEqTarget);
+					for (size_t i = 0; i < kFrameEqTarget; ++i) {
+						indices.push_back(i);
+					}
+					return indices;
+				}());
 				LogInfo("[PERF][FRAME_EQ] truncated: {} -> {}", filteredSize, historicalFrames.size());
 			} else {
 				RangeImage* lastFrame = historicalFrames.back();
@@ -3850,6 +3884,17 @@ bool TeethSLAM::global_optimization()
 					PointImage* lastPointFrame = historicalPointFrames.back();
 					historicalPointFrames.resize(kFrameEqTarget, lastPointFrame);
 				}
+				auto paddedExtra = historicalFinderExtra;
+				const size_t lastIdx = filteredSize - 1;
+				for (size_t i = filteredSize; i < kFrameEqTarget; ++i) {
+					paddedExtra.m_indexMaps->push_back(historicalFinderExtra.m_indexMaps->at(lastIdx));
+					paddedExtra.m_localBoxs->push_back(historicalFinderExtra.m_localBoxs->at(lastIdx));
+					paddedExtra.m_centers->push_back(historicalFinderExtra.m_centers->at(lastIdx));
+					paddedExtra.m_radius->push_back(historicalFinderExtra.m_radius->at(lastIdx));
+					paddedExtra.m_camDir->push_back(historicalFinderExtra.m_camDir->at(lastIdx));
+					paddedExtra.m_gBuf->push_back(historicalFinderExtra.m_gBuf->at(lastIdx));
+				}
+				historicalFinderExtra = std::move(paddedExtra);
 				LogInfo("[PERF][FRAME_EQ] padded: {} -> {}", filteredSize, historicalFrames.size());
 			}
 		}
@@ -3877,7 +3922,7 @@ bool TeethSLAM::global_optimization()
 		// Step 3: Execute optimization
 		LogInfo("Starting global optimization with {} frames using TeethScanOptDirectImpl...", constFrames.size());
 		
-		RetVal ret = _teethScanOptDirectImpl->registration(constFrames, deltaRigids, isDel, nullptr);
+		RetVal ret = _teethScanOptDirectImpl->registration(constFrames, deltaRigids, isDel, nullptr, &historicalFinderExtra);
 
 		// 不等于0且不等于1才有问题
 		if (ret != RetVal_OK && ret != RetVal_FINISHED) {
@@ -3913,12 +3958,41 @@ bool TeethSLAM::global_optimization()
 		int changedFrameCount = 0;
 		int firstChangedFrame = -1;
 		int lastChangedFrame = -1;
+		double maxTranslationDelta = 0.0;
+		double maxRotationDeltaDeg = 0.0;
+		int translationOver1umCount = 0;
+		int translationOver10umCount = 0;
+		int translationOver100umCount = 0;
+		int rotationOver0_01DegCount = 0;
+		int rotationOver0_1DegCount = 0;
 		for (size_t i = 0; i < historicalFrames.size() && i < deltaRigids.size(); ++i) {
 			if (historicalFrames[i]) {
 				RigidMatrix oldRT = historicalFrames[i]->get_rigidMatrix();
 				// 增量通常是左乘：New = Delta * Old
 				RigidMatrix newRT = deltaRigids[i] * oldRT;
 				historicalFrames[i]->set_rigidMatrix(newRT);
+
+				const double translationDelta = deltaRigids[i].get_translation().norm();
+				const double traceValue = std::max(-1.0, std::min(1.0,
+					(deltaRigids[i].get_rotation().trace() - 1.0) * 0.5));
+				const double rotationDeltaDeg = std::acos(traceValue) * 180.0 / M_PI;
+				maxTranslationDelta = std::max(maxTranslationDelta, translationDelta);
+				maxRotationDeltaDeg = std::max(maxRotationDeltaDeg, rotationDeltaDeg);
+				if (translationDelta > 1e-3) {
+					++translationOver1umCount;
+				}
+				if (translationDelta > 1e-2) {
+					++translationOver10umCount;
+				}
+				if (translationDelta > 1e-1) {
+					++translationOver100umCount;
+				}
+				if (rotationDeltaDeg > 0.01) {
+					++rotationOver0_01DegCount;
+				}
+				if (rotationDeltaDeg > 0.1) {
+					++rotationOver0_1DegCount;
+				}
 
 				if (!(i < isDel.size() && isDel[i]) && hasMeaningfulPoseDelta(deltaRigids[i])) {
 					++changedFrameCount;
@@ -3942,6 +4016,15 @@ bool TeethSLAM::global_optimization()
 			deletedCount,
 			firstChangedFrame,
 			lastChangedFrame);
+		LogInfo(
+			"TeethSLAM::global_optimization: Delta stats maxTranslationMm={:.6f} maxRotationDeg={:.6f} trans>0.001mm={} trans>0.01mm={} trans>0.1mm={} rot>0.01deg={} rot>0.1deg={}",
+			maxTranslationDelta,
+			maxRotationDeltaDeg,
+			translationOver1umCount,
+			translationOver10umCount,
+			translationOver100umCount,
+			rotationOver0_01DegCount,
+			rotationOver0_1DegCount);
 
 		if (_volumeBehind && _volumeBehind->_pFusion) 
 		{

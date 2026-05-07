@@ -21,7 +21,7 @@ using namespace std;
 		_deleteThr(10.0), _refWeight(0.3), _accrateMode(true)
 	{}
 
-	RetVal TeethScanOpt::registration(const std::vector<const RangeImage*>& datas, std::vector<RigidMatrix>& deltaRigids, std::vector<bool>& isDel, RegProcessCallBack* callBack)
+	RetVal TeethScanOpt::registration(const std::vector<const RangeImage*>& datas, std::vector<RigidMatrix>& deltaRigids, std::vector<bool>& isDel, RegProcessCallBack* callBack, const FinderForRangeImage::ImageExtraInfo* extraInfo)
 	{
 		auto totalTimer = std::chrono::steady_clock::now();
 		//异常情况处理
@@ -80,8 +80,21 @@ using namespace std;
 		finderOption.useCamPos = !_accrateMode;
 		double finderOptionMs = elapsed_ms(finderOptionTimer);
 		auto finderSetDataTimer = std::chrono::steady_clock::now();
-		finder->set_data(datas, refPointsNoID, nullptr, deltaRigids, finderOption);
+		int finderSetDataRet = 0;
+		if (extraInfo) {
+			finderSetDataRet = finder->set_data(datas, refPointsNoID, nullptr, deltaRigids, finderOption, *extraInfo);
+		} else {
+			finderSetDataRet = finder->set_data(datas, refPointsNoID, nullptr, deltaRigids, finderOption);
+		}
 		double finderSetDataMs = elapsed_ms(finderSetDataTimer);
+		if (finderSetDataRet != 0) {
+			LogError("FinderForRangeImage::set_data failed with ret={} frame_count={} extraInfoProvided={}",
+				finderSetDataRet,
+				static_cast<int>(datas.size()),
+				extraInfo != nullptr);
+			delete finder;
+			return RetVal_RUNNING_ERROR;
+		}
 		LogInfo("[PERF][REG2] finder_prep_ms={} frame_count={} simpleRate={} maxDistance={:.3f} adjMeanDisThr={:.3f} centerDiffThr={:.3f} leastNum={} adjPairNumThr={}",
 			elapsed_ms(finderPrepTimer),
 			static_cast<int>(datas.size()),

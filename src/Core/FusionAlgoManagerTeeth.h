@@ -3,6 +3,7 @@
 #include "LoadDataTeeth.h"
 #include "ScanResultDataTeeth.h"
 #include "RangeImage.h"
+#include "Registration/Abstraction/Finders/FinderForRangeImage.h"
 
 #include "Workers/AddFrameWorker.h"
 #include "Workers/FusionTrackWorker.h"
@@ -28,6 +29,7 @@ public:
 		int frameId = -1;
 		std::unique_ptr<RangeImage> range;
 		std::shared_ptr<PointImage> pointForRefusion;
+		std::shared_ptr<FinderForRangeImage::ImageExtraInfo> finderExtra;
 	};
 
 	enum class PauseResumeState {
@@ -94,6 +96,7 @@ public:
 	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId, ptrScanData frameOwner);
 	void get_record_track_result(std::vector<RangeImage*>& rImgs);   //@@@@@@@@@@@
 	void get_record_track_result(std::vector<RangeImage*>& rImgs, std::vector<PointImage*>& pImgs);
+	void get_record_track_result(std::vector<RangeImage*>& rImgs, std::vector<PointImage*>& pImgs, FinderForRangeImage::ImageExtraInfo& extraInfo);
 	void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
 
 	const TrackParameter& get_trackParam() { return _trackParam; }
