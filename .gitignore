@@ -384,3 +384,5 @@ FodyWeavers.xsd
 # Keep repository documentation trackable even if a generic rule matches.
 !/docs/
 !/docs/**
+/docs/*.log
+/docs/**/*.log
