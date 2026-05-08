@@ -201,14 +201,8 @@ struct Reg9PairSample
 				totalQueryMs += sample.queryMs;
 				totalPairNum += sample.pairNum;
 			}
-			LogInfo("[PERF][REG9] grouper_pair_summary pair_count={} total_query_ms={:.3f} avg_query_ms={:.3f} total_pair_num={} avg_pair_num={:.3f}",
+			LogInfo("[PERF] component=registration event=grouper_pair_summary pair_count={} total_query_ms={:.3f} avg_query_ms={:.3f} total_pair_num={} avg_pair_num={:.3f}",
 				static_cast<int>(pairSamples.size()), totalQueryMs, totalQueryMs / pairSamples.size(), totalPairNum, static_cast<double>(totalPairNum) / pairSamples.size());
-			for (size_t i = 0; i < topPairs.size() && i < 20; ++i)
-			{
-				const auto& sample = topPairs[i];
-				LogInfo("[PERF][REG9] grouper_top_pair rank={} chainId={} src={} dst={} query_ms={:.3f} pairNum={} meanDis={:.6f}",
-					static_cast<int>(i + 1), sample.chainId, sample.src, sample.dst, sample.queryMs, sample.pairNum, sample.meanDis);
-			}
 		}
 
 		// for (int i = 1; i < sz; ++i) {

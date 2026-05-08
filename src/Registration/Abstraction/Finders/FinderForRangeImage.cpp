@@ -16,57 +16,18 @@ inline double elapsed_ms(const std::chrono::steady_clock::time_point& start)
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
-inline bool perf_watch_calculate_buffer_frame(int frameId)
-{
-	return frameId == 590 || frameId == 598 || frameId == 608 || frameId == 615
-		|| frameId == 623 || frameId == 624 || frameId == 626 || frameId == 628 || frameId == 640;
-}
-
-struct Reg6FrameSample
-{
-	int idx = -1;
-	int frameId = -1;
-	int vn = 0;
-	double mapMs = 0.0;
-	double gbufMs = 0.0;
-	double boxMs = 0.0;
-	double centerMs = 0.0;
-	double radiusMs = 0.0;
-	double camdirMs = 0.0;
-	double dx = 0.0;
-	double dy = 0.0;
-	double dz = 0.0;
-	double volume = 0.0;
-	int gbufSize = 0;
-	int mapRows = 0;
-	int mapCols = 0;
-	int refPts = 0;
-};
-
-inline double percentile_sorted_copy(std::vector<double> values, double ratio)
-{
-	if (values.empty())
-	{
-		return 0.0;
-	}
-	std::sort(values.begin(), values.end());
-	const double clamped = std::max(0.0, std::min(1.0, ratio));
-	const size_t idx = static_cast<size_t>(clamped * static_cast<double>(values.size() - 1));
-	return values[idx];
-}
 }
 
 #define LOCAL_MAX 32767
 
 void FinderForRangeImage::ImageExtraInfo::add_frame(const RangeImage* img, double& mapMs, double& gbufMs, double& boxMs, double& centerMs, double& radiusMs, double& camdirMs)
 {
-	auto sz = m_indexMaps->size();
-	m_indexMaps->push_back(std::shared_ptr<Eigen::MatrixXi>(new Eigen::MatrixXi()));
-	m_localBoxs->resize(sz + 1);
-	m_centers->resize(sz + 1);
-	m_radius->resize(sz + 1);
-	m_camDir->resize(sz + 1);
-	m_gBuf->resize(sz + 1);
+	m_indexMaps->emplace_back(std::make_shared<Eigen::MatrixXi>());
+	m_localBoxs->emplace_back();
+	m_centers->emplace_back();
+	m_radius->emplace_back();
+	m_camDir->emplace_back();
+	m_gBuf->emplace_back();
 	if (img)
 		FinderForRangeImage::calculate_buffer(img, *m_indexMaps->back(), m_localBoxs->back(), m_centers->back(), m_radius->back(), m_camDir->back(), m_gBuf->back(), simpleRate, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
 }
@@ -171,6 +132,16 @@ FinderForRangeImage::ImageExtraInfo::ImageExtraInfo(int simpleRate)
 	m_gBuf = std::make_shared<std::vector<std::vector<Eigen::Vector3i>>>();
 }
 
+void FinderForRangeImage::ImageExtraInfo::reserve_frames(size_t n)
+{
+	m_indexMaps->reserve(n);
+	m_localBoxs->reserve(n);
+	m_centers->reserve(n);
+	m_radius->reserve(n);
+	m_camDir->reserve(n);
+	m_gBuf->reserve(n);
+}
+
 FinderForRangeImage::FinderForRangeImage(RegistrationObject* parent, bool useRefPoint, bool useRefPointNoId, bool useCloud)
 	:RegistrationObject(parent),
 	useRefPoint(useRefPoint),
@@ -192,7 +163,7 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	double initMs = elapsed_ms(initTimer);
 	if (ret != 0)
 	{
-		LogInfo("[PERF][REG5] finder_set_data_total_ms={} init_ms={} ret={} frame_count={}",
+		LogInfo("[PERF] component=registration event=finder_set_data total_ms={} init_ms={} ret={} frame_count={}",
 			elapsed_ms(totalTimer),
 			initMs,
 			ret,
@@ -203,137 +174,33 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	//init_buf();
 
 	//测试代码，主动add_frame
-	auto extraInfoTimer = std::chrono::steady_clock::now();
 	ImageExtraInfo info(opt.simpleRate);
-	double extraInfoCtorMs = elapsed_ms(extraInfoTimer);
+	info.reserve_frames(datas.size());
 	auto addFrameLoopTimer = std::chrono::steady_clock::now();
-	double totalMapMs = 0.0, totalGbufMs = 0.0, totalBoxMs = 0.0, totalCenterMs = 0.0, totalRadiusMs = 0.0, totalCamdirMs = 0.0;
-	std::vector<Reg6FrameSample> reg6Samples;
-	reg6Samples.reserve(datas.size());
-	int frameIdx = 0;
 	for (const auto* img : datas)
 	{
 		double mapMs = 0.0, gbufMs = 0.0, boxMs = 0.0, centerMs = 0.0, radiusMs = 0.0, camdirMs = 0.0;
 		info.add_frame(img, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
-		totalMapMs += mapMs;
-		totalGbufMs += gbufMs;
-		totalBoxMs += boxMs;
-		totalCenterMs += centerMs;
-		totalRadiusMs += radiusMs;
-		totalCamdirMs += camdirMs;
-
-		Reg6FrameSample sample;
-		sample.idx = frameIdx;
-		if (img)
-		{
-			sample.frameId = img->get_id();
-			sample.vn = static_cast<int>(img->get_vn());
-			sample.refPts = static_cast<int>(img->get_refPts().size());
-		}
-		sample.mapMs = mapMs;
-		sample.gbufMs = gbufMs;
-		sample.boxMs = boxMs;
-		sample.centerMs = centerMs;
-		sample.radiusMs = radiusMs;
-		sample.camdirMs = camdirMs;
-		if (img)
-		{
-			Eigen::Vector3f minBox, maxBox;
-			sample.gbufSize = static_cast<int>(info.m_gBuf->back().size());
-			sample.mapRows = info.m_indexMaps->back()->rows();
-			sample.mapCols = info.m_indexMaps->back()->cols();
-			info.m_localBoxs->back().get_bounding_box(minBox, maxBox);
-			sample.dx = static_cast<double>(maxBox.x() - minBox.x());
-			sample.dy = static_cast<double>(maxBox.y() - minBox.y());
-			sample.dz = static_cast<double>(maxBox.z() - minBox.z());
-			sample.volume = sample.dx * sample.dy * sample.dz;
-		}
-		reg6Samples.push_back(sample);
-		++frameIdx;
 	}
 	double addFrameLoopMs = elapsed_ms(addFrameLoopTimer);
-	if (!reg6Samples.empty())
-	{
-		std::vector<double> boxValues;
-		std::vector<double> mapValues;
-		boxValues.reserve(reg6Samples.size());
-		mapValues.reserve(reg6Samples.size());
-		for (const auto& sample : reg6Samples)
-		{
-			boxValues.push_back(sample.boxMs);
-			mapValues.push_back(sample.mapMs);
-		}
-
-		auto boxTop = reg6Samples;
-		std::sort(boxTop.begin(), boxTop.end(), [](const Reg6FrameSample& a, const Reg6FrameSample& b) { return a.boxMs > b.boxMs; });
-		auto mapTop = reg6Samples;
-		std::sort(mapTop.begin(), mapTop.end(), [](const Reg6FrameSample& a, const Reg6FrameSample& b) { return a.mapMs > b.mapMs; });
-
-		double top3Box = 0.0, top5Box = 0.0, top3Map = 0.0, top5Map = 0.0;
-		for (size_t i = 0; i < boxTop.size() && i < 5; ++i)
-		{
-			top5Box += boxTop[i].boxMs;
-			if (i < 3) top3Box += boxTop[i].boxMs;
-		}
-		for (size_t i = 0; i < mapTop.size() && i < 5; ++i)
-		{
-			top5Map += mapTop[i].mapMs;
-			if (i < 3) top3Map += mapTop[i].mapMs;
-		}
-
-		LogInfo("[PERF][REG7] add_frame_summary avg_box={:.3f} p95_box={:.3f} max_box={:.3f} top3_box_share={:.3f} top5_box_share={:.3f} avg_map={:.3f} p95_map={:.3f} max_map={:.3f} top3_map_share={:.3f} top5_map_share={:.3f} frame_count={}",
-			totalBoxMs / reg6Samples.size(),
-			percentile_sorted_copy(boxValues, 0.95),
-			boxTop.front().boxMs,
-			totalBoxMs > 0.0 ? top3Box / totalBoxMs : 0.0,
-			totalBoxMs > 0.0 ? top5Box / totalBoxMs : 0.0,
-			totalMapMs / reg6Samples.size(),
-			percentile_sorted_copy(mapValues, 0.95),
-			mapTop.front().mapMs,
-			totalMapMs > 0.0 ? top3Map / totalMapMs : 0.0,
-			totalMapMs > 0.0 ? top5Map / totalMapMs : 0.0,
-			static_cast<int>(reg6Samples.size()));
-
-		for (size_t i = 0; i < boxTop.size() && i < 5; ++i)
-		{
-			const auto& sample = boxTop[i];
-			LogInfo("[PERF][REG7] top_box rank={} idx={} frameId={} vn={} gbufSize={} mapRows={} mapCols={} refPts={} box={:.3f} map={:.3f} gbuf={:.3f} bbox_vol={:.3f} bbox_dx={:.3f} bbox_dy={:.3f} bbox_dz={:.3f}",
-				static_cast<int>(i + 1), sample.idx, sample.frameId, sample.vn, sample.gbufSize, sample.mapRows, sample.mapCols, sample.refPts, sample.boxMs, sample.mapMs, sample.gbufMs, sample.volume, sample.dx, sample.dy, sample.dz);
-		}
-		for (size_t i = 0; i < mapTop.size() && i < 5; ++i)
-		{
-			const auto& sample = mapTop[i];
-			LogInfo("[PERF][REG7] top_map rank={} idx={} frameId={} vn={} gbufSize={} mapRows={} mapCols={} refPts={} map={:.3f} box={:.3f} gbuf={:.3f} bbox_vol={:.3f} bbox_dx={:.3f} bbox_dy={:.3f} bbox_dz={:.3f}",
-				static_cast<int>(i + 1), sample.idx, sample.frameId, sample.vn, sample.gbufSize, sample.mapRows, sample.mapCols, sample.refPts, sample.mapMs, sample.boxMs, sample.gbufMs, sample.volume, sample.dx, sample.dy, sample.dz);
-		}
-	}
-	LogInfo("[PERF][REG6] add_frame_breakdown_ms map={:.3f} gbuf={:.3f} box={:.3f} center={:.3f} radius={:.3f} camdir={:.3f} frame_count={}",
-		totalMapMs, totalGbufMs, totalBoxMs, totalCenterMs, totalRadiusMs, totalCamdirMs, static_cast<int>(datas.size()));
 
 	//将计算好的缓存赋值给成员变量
-	auto assignTimer = std::chrono::steady_clock::now();
 	m_maps = info.m_indexMaps;
 	m_localBoxs = info.m_localBoxs;
 	m_centers = info.m_centers;
 	m_radius = info.m_radius;
 	m_camDir = info.m_camDir;
 	m_gBuf = info.m_gBuf;
-	double assignMs = elapsed_ms(assignTimer);
 
 	//注意, 如果是 set data, 通常需要将 center 转换到当前世界坐标系
-	auto centerTransformTimer = std::chrono::steady_clock::now();
 	for (int i = 0; i < m_centers->size(); ++i)
 	{
 		m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
 	}
-	double centerTransformMs = elapsed_ms(centerTransformTimer);
-	LogInfo("[PERF][REG5] finder_set_data_total_ms={} init_ms={} extra_info_ctor_ms={} add_frame_loop_ms={} assign_ms={} center_transform_ms={} frame_count={} simpleRate={} refNoId_groups={}",
+	LogInfo("[PERF] component=registration event=finder_set_data total_ms={} init_ms={} add_frame_loop_ms={} frame_count={} simpleRate={} refNoId_groups={}",
 		elapsed_ms(totalTimer),
 		initMs,
-		extraInfoCtorMs,
 		addFrameLoopMs,
-		assignMs,
-		centerTransformMs,
 		static_cast<int>(datas.size()),
 		opt.simpleRate,
 		static_cast<int>(refPointsNoID.size()));
@@ -366,10 +233,6 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	m_localBoxs = info.m_localBoxs;
 	m_centers = std::make_shared<std::vector<Eigen::Vector3d>>();
 	*m_centers = *info.m_centers;
-	for (int i = 0; i < sz; ++i)
-	{
-		m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
-	}
 	m_radius = info.m_radius;
 	m_camDir = info.m_camDir;
 	m_gBuf = info.m_gBuf;
@@ -855,20 +718,6 @@ void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixX
 	dir = p2 - p1;
 	dir.normalize();
 	camdirMs = elapsed_ms(camdirTimer);
-	if (perf_watch_calculate_buffer_frame(img->get_id()))
-	{
-		LogInfo(
-			"[PERF][BUFSTEP] frameId={} mapMs={:.4f} gbufMs={:.4f} boxMs={:.4f} centerMs={:.4f} radiusMs={:.4f} camdirMs={:.4f} gbufSize={} vn={}",
-			img->get_id(),
-			mapMs,
-			gbufMs,
-			boxMs,
-			centerMs,
-			radiusMs,
-			camdirMs,
-			static_cast<int>(gBuf.size()),
-			img->get_vn());
-	}
 	return;
 }
 
@@ -1040,7 +889,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 
 	log("hasRefPoint: " + to_string(hasRefPoint));
 	log("hasRefPointNoId: " + to_string(hasRefPointNoId));
-	LogInfo("[PERF][REG9] init_breakdown total_ms={:.3f} alloc_ms={:.3f} map_build_ms={:.3f} mean_distance_ms={:.3f} rejected_ms={:.3f} ref_with_id_ms={:.3f} ref_no_id_ms={:.3f} frame_count={} hasMap={} mapBuildCount={} totalRefPts={} totalRefNoId={} meanDis={:.6f}",
+	LogInfo("[PERF] component=registration event=finder_init total_ms={:.3f} alloc_ms={:.3f} map_build_ms={:.3f} mean_distance_ms={:.3f} rejected_ms={:.3f} ref_with_id_ms={:.3f} ref_no_id_ms={:.3f} frame_count={} hasMap={} mapBuildCount={} totalRefPts={} totalRefNoId={} meanDis={:.6f}",
 		elapsed_ms(initTotalTimer), allocMs, mapBuildMs, meanMs, rejectedMs, refWithIdMs, refNoIdMs,
 		static_cast<int>(datas.size()), hasMap, mapBuildCount, totalRefPts, totalRefNoId, m_meanDis);
 

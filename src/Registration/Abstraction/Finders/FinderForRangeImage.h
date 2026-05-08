@@ -34,6 +34,7 @@ public:
 	{
 		ImageExtraInfo() {}
 		ImageExtraInfo(int simpleRate);
+		void reserve_frames(size_t n);
 		void add_frame(const RangeImage* img);
 		void add_frame(const RangeImage* img, double timeStamp, double receiveTime);
 		void add_frame(const RangeImage* img, double& mapMs, double& gbufMs, double& boxMs, double& centerMs, double& radiusMs, double& camdirMs);

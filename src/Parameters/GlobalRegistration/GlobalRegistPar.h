@@ -103,6 +103,7 @@ struct RealtimeRegistPar
 {
 	bool bEnable = true; //是否开启实时优化
 	ContinuousRegistrationOption opt;
+	bool precomputeFinderExtraDuringScan = false; // 默认仍在暂停时计算，打开后可前移到扫描阶段
 	//是否应用实时优化结果，如果为false,仍进行后场融合，不进行后场切换
 	bool isApplayRealtimeReg = true;
 	bool setFlag = false;

@@ -6,7 +6,6 @@
 #include <vector>
 #include <set>
 #include <future>
-#include <cmath>
 #include "TeethSlam.h" // Required for casting _pFusionTrack and calling methods
 
 static std::shared_ptr<PointImage> make_owned_point_image(PointImage* pImg, const ptrScanData& frameOwner)
@@ -15,43 +14,6 @@ static std::shared_ptr<PointImage> make_owned_point_image(PointImage* pImg, cons
 		return std::shared_ptr<PointImage>(frameOwner, pImg);
 	}
 	return std::shared_ptr<PointImage>();
-}
-
-static bool perf_shape_watch_frame(int frameId)
-{
-	return frameId == 585 || frameId == 590 || frameId == 598 || frameId == 608 || frameId == 615
-		|| frameId == 623 || frameId == 624 || frameId == 626 || frameId == 628 || frameId == 640;
-}
-
-static int count_valid_coords(const Cloud& cloud)
-{
-	int valid = 0;
-	for (int i = 0; i < cloud.get_vn(); ++i) {
-		const auto& p = cloud.get_vCoord(i);
-		if (std::fabs(p[2]) > 1e-6f && !std::isnan(p[2])) {
-			++valid;
-		}
-	}
-	return valid;
-}
-
-static void log_point_range_shape_summary(const char* tag, int frameId, const PointImage& pointImg, const RangeImage& rangeImg, const RigidMatrix& rt)
-{
-	Eigen::Vector3f pMin, pMax, rMin, rMax;
-	pointImg.get_boundBox(pMin, pMax);
-	rangeImg.get_boundBox(rMin, rMax);
-	const auto t = rt.get_translation();
-	LogInfo(
-		"[PERF][SHAPE] {} frameId={} pointValid={} rangeValid={} pointBoxMin=({:.3f},{:.3f},{:.3f}) pointBoxMax=({:.3f},{:.3f},{:.3f}) rangeBoxMin=({:.3f},{:.3f},{:.3f}) rangeBoxMax=({:.3f},{:.3f},{:.3f}) rtT=({:.3f},{:.3f},{:.3f})",
-		tag,
-		frameId,
-		pointImg.count_vaildNum(),
-		count_valid_coords(rangeImg),
-		pMin.x(), pMin.y(), pMin.z(),
-		pMax.x(), pMax.y(), pMax.z(),
-		rMin.x(), rMin.y(), rMin.z(),
-		rMax.x(), rMax.y(), rMax.z(),
-		 t.x(), t.y(), t.z());
 }
 
 FusionAlgoManagerTeeth::FusionAlgoManagerTeeth()
@@ -90,6 +52,8 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 
 	_deleteIsLandPar = pFusionParam->get_deleteIsLandPara();
 	_realTimeRegPar = pFusionParam->get_realTimeRegPar();
+	_precomputeFinderExtraDuringScan = _realTimeRegPar.precomputeFinderExtraDuringScan;
+	LogInfo("FusionAlgoManagerTeeth: precomputeFinderExtraDuringScan={}", _precomputeFinderExtraDuringScan);
 
 	_fusionTrackWorker = new FusionTrackWorker(this);
 	_addFrameWorker = new AddFrameWorker(this);
@@ -525,17 +489,16 @@ void FusionAlgoManagerTeeth::record_track_result(PointImage* pImg, RigidMatrix r
 	PointImage_convert_to_RangeImage(*pImg, *rangeImg);
 	
 	rangeImg->set_rigidMatrix(rt);
-	auto finderExtra = std::make_shared<FinderForRangeImage::ImageExtraInfo>(5);
-	finderExtra->add_frame(rangeImg.get());
+	std::shared_ptr<FinderForRangeImage::ImageExtraInfo> finderExtra;
+	if (_precomputeFinderExtraDuringScan) {
+		finderExtra = std::make_shared<FinderForRangeImage::ImageExtraInfo>(5);
+		finderExtra->add_frame(rangeImg.get());
+	}
 	std::shared_ptr<PointImage> pointImg = make_owned_point_image(pImg, frameOwner);
 	if (!pointImg) {
 		pointImg = std::make_shared<PointImage>(*pImg);
 		pointImg->set_rt(rt);
 	}
-	if (perf_shape_watch_frame(frameId)) {
-		log_point_range_shape_summary("record_track_result", frameId, *pImg, *rangeImg, rt);
-	}
-
 	HistoricalFrameRecord record;
 	record.frameId = frameId;
 	record.range = std::move(rangeImg);
@@ -611,7 +574,6 @@ void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& r
 	std::lock_guard<std::recursive_mutex> lock(_mtxForRangeImgs);
 	rgImgs.clear();
 	ptImgs.clear();
-	int finderExtraRecordCount = 0;
 	extraInfo = FinderForRangeImage::ImageExtraInfo(extraInfo.simpleRate > 0 ? extraInfo.simpleRate : 5);
 	rgImgs.reserve(_historyFrames.size());
 	ptImgs.reserve(_historyFrames.size());
@@ -619,7 +581,6 @@ void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& r
 		rgImgs.push_back(record.range.get());
 		ptImgs.push_back(record.pointForRefusion.get());
 		if (record.finderExtra) {
-			++finderExtraRecordCount;
 			if (record.finderExtra->simpleRate > 0) {
 				extraInfo.simpleRate = record.finderExtra->simpleRate;
 			}
@@ -643,17 +604,6 @@ void FusionAlgoManagerTeeth::get_record_track_result(std::vector<RangeImage*>& r
 			}
 		}
 	}
-	LogInfo("[PERF][EXTRA] historyFrames={} pointFrames={} finderExtraRecords={} maps={} boxs={} centers={} radius={} camDir={} gBuf={} simpleRate={}",
-		static_cast<int>(rgImgs.size()),
-		static_cast<int>(ptImgs.size()),
-		finderExtraRecordCount,
-		static_cast<int>(extraInfo.m_indexMaps->size()),
-		static_cast<int>(extraInfo.m_localBoxs->size()),
-		static_cast<int>(extraInfo.m_centers->size()),
-		static_cast<int>(extraInfo.m_radius->size()),
-		static_cast<int>(extraInfo.m_camDir->size()),
-		static_cast<int>(extraInfo.m_gBuf->size()),
-		extraInfo.simpleRate);
 }
 
 void FusionAlgoManagerTeeth::delete_Frames_form_record(std::vector<int>& deleteIndex)

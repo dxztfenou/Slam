@@ -95,7 +95,7 @@ using namespace std;
 			delete finder;
 			return RetVal_RUNNING_ERROR;
 		}
-		LogInfo("[PERF][REG2] finder_prep_ms={} frame_count={} simpleRate={} maxDistance={:.3f} adjMeanDisThr={:.3f} centerDiffThr={:.3f} leastNum={} adjPairNumThr={}",
+		LogInfo("[PERF] component=registration event=finder_prep finder_prep_ms={} frame_count={} simpleRate={} maxDistance={:.3f} adjMeanDisThr={:.3f} centerDiffThr={:.3f} leastNum={} adjPairNumThr={}",
 			elapsed_ms(finderPrepTimer),
 			static_cast<int>(datas.size()),
 			_simpleRate,
@@ -104,13 +104,6 @@ using namespace std;
 			_centerDiffThr,
 			_leastNum,
 			_adjPairNumThr);
-		LogInfo("[PERF][REG4] finder_refpts_build_ms={} finder_alloc_ms={} finder_option_ms={} finder_set_data_ms={} total_ref_points={}",
-			refPointsBuildMs,
-			finderAllocMs,
-			finderOptionMs,
-			finderSetDataMs,
-			static_cast<long long>(totalRefPointCount));
-
 		// grouper
 		auto grouperTimer = std::chrono::steady_clock::now();
 		if (callBack) callBack->notify(0.0);
@@ -129,43 +122,43 @@ using namespace std;
 		optGrouper.defaultOption.maxDeleteFrameRate = _deleteThr / 100.0;
 		IGrouper* grouper = new TeethScanGrouper(RTs0, finder, optGrouper, &topObj);
 		if (callBack) callBack->notify(0.03);
-		LogInfo("[PERF][REG2] grouper_build_ms={} deleteThr={:.3f}", elapsed_ms(grouperTimer), _deleteThr);
+		LogInfo("[PERF] component=registration event=grouper_build grouper_build_ms={} deleteThr={:.3f}", elapsed_ms(grouperTimer), _deleteThr);
 
 		finderOption.percentage = _percentage;
 		auto finderUpdateTimer = std::chrono::steady_clock::now();
 		finder->set_opt(finderOption);
-		LogInfo("[PERF][REG2] finder_update_opt_ms={} percentage={:.3f}", elapsed_ms(finderUpdateTimer), _percentage);
+		LogInfo("[PERF] component=registration event=finder_update_opt finder_update_opt_ms={} percentage={:.3f}", elapsed_ms(finderUpdateTimer), _percentage);
 
 		// pairs
 		auto pairsTimer = std::chrono::steady_clock::now();
 		OnePerGroupPair::Option optPairs;
 		IRunningPairs* pairs = new OnePerGroupPair(finder, grouper, optPairs, &topObj);
 		if (callBack) callBack->notify(0.1);
-		LogInfo("[PERF][REG2] pairs_build_ms={}", elapsed_ms(pairsTimer));
+		LogInfo("[PERF] component=registration event=pairs_build pairs_build_ms={}", elapsed_ms(pairsTimer));
 
 		// gourp cut
 		auto groupCutTimer = std::chrono::steady_clock::now();
 		IGroupCut* groupCut = new NullGroupCut(&topObj);
 		groupCut->update(grouper, pairs);
-		LogInfo("[PERF][REG2] group_cut_ms={}", elapsed_ms(groupCutTimer));
+		LogInfo("[PERF] component=registration event=group_cut group_cut_ms={}", elapsed_ms(groupCutTimer));
 
 		// solver
 		auto solverBuildTimer = std::chrono::steady_clock::now();
 		IMatSolver* solver = new SparseSolver(&topObj);
-		LogInfo("[PERF][REG2] solver_build_ms={}", elapsed_ms(solverBuildTimer));
+		LogInfo("[PERF] component=registration event=solver_build solver_build_ms={}", elapsed_ms(solverBuildTimer));
 
 		// matGen
 		auto matGenBuildTimer = std::chrono::steady_clock::now();
 		ElementBasedRegistration::Option optGen;
 		
 		IRegistration* matGen = new ElementBasedRegistration(optGen, &topObj);
-		LogInfo("[PERF][REG2] matgen_build_ms={}", elapsed_ms(matGenBuildTimer));
+		LogInfo("[PERF] component=registration event=matgen_build matgen_build_ms={}", elapsed_ms(matGenBuildTimer));
 
 		// con
 		auto convergeBuildTimer = std::chrono::steady_clock::now();
 		DefaultIConverge* con = new DefaultIConverge(m_infoConverge, m_maxIter, &topObj);
 		con->set_leastNum(_leastNum);
-		LogInfo("[PERF][REG2] converge_build_ms={} maxIter={} infoConverge={:.6f}", elapsed_ms(convergeBuildTimer), m_maxIter, m_infoConverge);
+		LogInfo("[PERF] component=registration event=converge_build converge_build_ms={} maxIter={} infoConverge={:.6f}", elapsed_ms(convergeBuildTimer), m_maxIter, m_infoConverge);
 
 		// proc
 		auto execTimer = std::chrono::steady_clock::now();
@@ -173,7 +166,7 @@ using namespace std;
 		auto ret = RegistrationHelper::exec(matGen, grouper, finder, pairs, groupCut, solver, con, 
 			RegistrationHelper::ExecOption(_maxDistance, _maxDistance, callBack),
 			&err);
-		LogInfo("[PERF][REG2] exec_ms={} ret={} err={:.6f}", elapsed_ms(execTimer), static_cast<int>(ret), err);
+		LogInfo("[PERF] component=registration event=solver_exec exec_ms={} ret={} err={:.6f}", elapsed_ms(execTimer), static_cast<int>(ret), err);
 
 
 		// [修改] 将优化后的位姿从 finder 同步回 deltaRigids，否则外部拿不到优化结果
@@ -182,13 +175,13 @@ using namespace std;
 		{
 			deltaRigids[i] = finder->get_delta_rt(i);
 		}
-		LogInfo("[PERF][REG2] delta_sync_ms={}", elapsed_ms(syncTimer));
+		LogInfo("[PERF] component=registration event=delta_sync delta_sync_ms={}", elapsed_ms(syncTimer));
 
 		auto deleteCollectTimer = std::chrono::steady_clock::now();
 		auto deleted = grouper->deleted_frames();
 		for (auto& f : deleted)
 			isDel[f] = true;
-		LogInfo("[PERF][REG2] deleted_collect_ms={} deleted_count={}", elapsed_ms(deleteCollectTimer), static_cast<int>(deleted.size()));
+		LogInfo("[PERF] component=registration event=deleted_collect deleted_collect_ms={} deleted_count={}", elapsed_ms(deleteCollectTimer), static_cast<int>(deleted.size()));
 
 		// 释放资源
 		auto cleanupTimer = std::chrono::steady_clock::now();
@@ -199,7 +192,7 @@ using namespace std;
 		delete solver;
 		delete matGen;
 		delete con;
-		LogInfo("[PERF][REG2] cleanup_ms={} total_ms={}", elapsed_ms(cleanupTimer), elapsed_ms(totalTimer));
+		LogInfo("[PERF] component=registration event=total cleanup_ms={} total_ms={}", elapsed_ms(cleanupTimer), elapsed_ms(totalTimer));
 
 		return ret;
 	}

@@ -253,7 +253,7 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 				if (i == iterTime - 1 || convergedNow)
 				{
 					if (printTime && time0 > 1.0e4) buf += "init cost " + to_string_d(time0 / 1.0e6) + "s\t";
-					LogInfo("[PERF][REG3] iter={} radius={:.6f} radius_update_ms={} init_corr_1_ms={} calculate_ms={} solve_wall_ms={} solve_perf_ms={} converge_ms={} update_ms={} total_iter_ms={} converged={} finishHit={} regions={} error={:.9f}",
+					LogInfo("[PERF] component=registration event=solver_iter iter={} radius={:.6f} radius_update_ms={} init_corr_1_ms={} calculate_ms={} solve_wall_ms={} solve_perf_ms={} converge_ms={} update_ms={} total_iter_ms={} converged={} finishHit={} regions={} error={:.9f}",
 						i,
 						radius,
 						radiusUpdateMs,
@@ -301,7 +301,7 @@ static int RangeData_compute_mean_distance(const RangeData& range, const Eigen::
 				if (interrupt()) return RetVal_CANCELLED;
 				double time2 = q.microsecond();
 				if (printTime) buf += string("update cost ") + to_string(time2 / 1.0e6) + "s\t";
-				LogInfo("[PERF][REG3] iter={} radius={:.6f} radius_update_ms={} init_corr_1_ms={} calculate_ms={} solve_wall_ms={} solve_perf_ms={} converge_ms={} init_corr_2_ms={} pairs_update_ms={} update_perf_ms={} total_iter_ms={} converged={} finishHit={} regions={} error={:.9f}",
+				LogInfo("[PERF] component=registration event=solver_iter iter={} radius={:.6f} radius_update_ms={} init_corr_1_ms={} calculate_ms={} solve_wall_ms={} solve_perf_ms={} converge_ms={} init_corr_2_ms={} pairs_update_ms={} update_perf_ms={} total_iter_ms={} converged={} finishHit={} regions={} error={:.9f}",
 					i,
 					radius,
 					radiusUpdateMs,

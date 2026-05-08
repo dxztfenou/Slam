@@ -91,187 +91,9 @@ static double safe_ratio(double num, double den)
 	return den > 0.0 ? num / den : 0.0;
 }
 
-static std::string get_registration_membership_capture_path()
+static double elapsed_ms(const std::chrono::steady_clock::time_point& start)
 {
-	return "D:/code/slam-baseline/perf-logs/frame-eq-membership.json";
-}
-
-static std::string get_registration_membership_mode()
-{
-	const char* env = std::getenv("SLAM_FRAME_EQ_MODE");
-	if (!env) {
-		return "";
-	}
-	return std::string(env);
-}
-
-static void log_registration_input_summary(const char* tag, const std::vector<const RangeImage*>& frames)
-{
-	int totalValid = 0;
-	int minValid = std::numeric_limits<int>::max();
-	int maxValid = 0;
-	int nonNullCount = 0;
-	long long idSum = 0;
-	int firstId = -1;
-	int lastId = -1;
-	Eigen::Vector3d sumT = Eigen::Vector3d::Zero();
-
-	for (size_t i = 0; i < frames.size(); ++i)
-	{
-		const RangeImage* frame = frames[i];
-		if (!frame) {
-			continue;
-		}
-		++nonNullCount;
-		const int vn = frame->get_vn();
-		const int id = frame->get_id();
-		totalValid += vn;
-		minValid = std::min(minValid, vn);
-		maxValid = std::max(maxValid, vn);
-		idSum += id;
-		if (firstId < 0) {
-			firstId = id;
-		}
-		lastId = id;
-		sumT += frame->get_rigidMatrix().get_translation();
-	}
-
-	if (nonNullCount == 0) {
-		LogInfo("[PERF][REG_INPUT] {} frames=0 nonNull=0", tag);
-		return;
-	}
-
-	const double avgValid = static_cast<double>(totalValid) / static_cast<double>(nonNullCount);
-	const Eigen::Vector3d avgT = sumT / static_cast<double>(nonNullCount);
-	LogInfo(
-		"[PERF][REG_INPUT] {} frames={} nonNull={} totalValid={} minValid={} maxValid={} avgValid={:.2f} firstId={} lastId={} idSum={} avgT=({:.3f},{:.3f},{:.3f})",
-		tag,
-		frames.size(),
-		nonNullCount,
-		totalValid,
-		minValid,
-		maxValid,
-		avgValid,
-		firstId,
-		lastId,
-		idSum,
-		avgT.x(), avgT.y(), avgT.z());
-
-	const size_t previewCount = std::min<size_t>(frames.size(), 5);
-	for (size_t i = 0; i < previewCount; ++i)
-	{
-		const RangeImage* frame = frames[i];
-		if (!frame) {
-			LogInfo("[PERF][REG_INPUT] {} preview[{}] null", tag, i);
-			continue;
-		}
-		auto t = frame->get_rigidMatrix().get_translation();
-		LogInfo("[PERF][REG_INPUT] {} preview[{}] id={} vn={} T=({:.3f},{:.3f},{:.3f})",
-			tag, i, frame->get_id(), frame->get_vn(), t.x(), t.y(), t.z());
-	}
-
-	if (frames.size() > previewCount) {
-		for (size_t i = frames.size() - previewCount; i < frames.size(); ++i)
-		{
-			const RangeImage* frame = frames[i];
-			if (!frame) {
-				LogInfo("[PERF][REG_INPUT] {} tail[{}] null", tag, i);
-				continue;
-			}
-			auto t = frame->get_rigidMatrix().get_translation();
-			LogInfo("[PERF][REG_INPUT] {} tail[{}] id={} vn={} T=({:.3f},{:.3f},{:.3f})",
-				tag, i, frame->get_id(), frame->get_vn(), t.x(), t.y(), t.z());
-		}
-	}
-}
-
-static bool perf_shape_watch_frame_for_registration(int frameId)
-{
-	return frameId == 585 || frameId == 590 || frameId == 598 || frameId == 608 || frameId == 615
-		|| frameId == 623 || frameId == 624 || frameId == 626 || frameId == 628 || frameId == 640;
-}
-
-static void log_registration_watch_frames(const char* tag, const std::vector<const RangeImage*>& frames)
-{
-	for (size_t i = 0; i < frames.size(); ++i)
-	{
-		const RangeImage* frame = frames[i];
-		if (!frame) {
-			continue;
-		}
-		const int frameId = frame->get_id();
-		if (!perf_shape_watch_frame_for_registration(frameId)) {
-			continue;
-		}
-		Eigen::Vector3f boxMin, boxMax;
-		frame->get_boundBox(boxMin, boxMax);
-		auto t = frame->get_rigidMatrix().get_translation();
-		LogInfo(
-			"[PERF][REG_SHAPE] {} pos={} frameId={} vn={} boxMin=({:.3f},{:.3f},{:.3f}) boxMax=({:.3f},{:.3f},{:.3f}) rtT=({:.3f},{:.3f},{:.3f})",
-			tag,
-			static_cast<int>(i),
-			frameId,
-			frame->get_vn(),
-			boxMin.x(), boxMin.y(), boxMin.z(),
-			boxMax.x(), boxMax.y(), boxMax.z(),
-			t.x(), t.y(), t.z());
-	}
-}
-
-bool TeethSLAM::save_registration_membership_capture(const std::vector<RangeImage*>& frames, const std::string& capturePath) const
-{
-	try {
-		nlohmann::json j;
-		j["version"] = 1;
-		j["count"] = static_cast<int>(frames.size());
-		j["frameIds"] = nlohmann::json::array();
-		for (auto* frame : frames) {
-			j["frameIds"].push_back(frame ? frame->get_id() : -1);
-		}
-		std::ofstream ofs(capturePath, std::ios::out | std::ios::trunc);
-		if (!ofs.is_open()) {
-			LogWarn("[PERF][FRAME_EQ] capture open failed: {}", capturePath);
-			return false;
-		}
-		ofs << j.dump(2);
-		LogInfo("[PERF][FRAME_EQ] captured membership file={} count={}", capturePath, static_cast<int>(frames.size()));
-		return true;
-	}
-	catch (const std::exception& e) {
-		LogWarn("[PERF][FRAME_EQ] capture exception: {}", e.what());
-		return false;
-	}
-}
-
-bool TeethSLAM::load_registration_membership_replay(const std::string& capturePath, std::vector<int>& frameIds) const
-{
-	try {
-		if (!std::filesystem::exists(capturePath)) {
-			LogWarn("[PERF][FRAME_EQ] replay file missing: {}", capturePath);
-			return false;
-		}
-		std::ifstream ifs(capturePath, std::ios::in);
-		if (!ifs.is_open()) {
-			LogWarn("[PERF][FRAME_EQ] replay open failed: {}", capturePath);
-			return false;
-		}
-		nlohmann::json j;
-		ifs >> j;
-		if (!j.contains("frameIds") || !j["frameIds"].is_array()) {
-			LogWarn("[PERF][FRAME_EQ] replay invalid format: {}", capturePath);
-			return false;
-		}
-		frameIds.clear();
-		for (const auto& item : j["frameIds"]) {
-			frameIds.push_back(item.get<int>());
-		}
-		LogInfo("[PERF][FRAME_EQ] loaded replay membership file={} count={}", capturePath, static_cast<int>(frameIds.size()));
-		return !frameIds.empty();
-	}
-	catch (const std::exception& e) {
-		LogWarn("[PERF][FRAME_EQ] replay exception: {}", e.what());
-		return false;
-	}
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
 
 TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& trackPar, const FusionParameter& fusionPar)
@@ -1135,10 +957,16 @@ RetVal TeethSLAM::fusion_frames_in_behind_volume(const std::vector<PointImage*>&
 
 	// 使用批量融合函数（高效版本）
 	LogInfo("fusion_frames_in_behind_volume: Batch fusing {} frames into behind volume...", pointImagesSize);
+	auto batchFuseStart = std::chrono::steady_clock::now();
 	tbb::concurrent_vector<MiddleTree::middleTreeNode*> changeIdTbb;
 	int fusedFrameCount = _volumeBehind->_pFusion->fusion_all_frames_parallel_teeth(
 		pointImageSet, rt, changeIdTbb, colorImageSet);
+	const double batchFuseMs = elapsed_ms(batchFuseStart);
 	LogInfo("fusion_frames_in_behind_volume: Successfully fused {} / {} frames", fusedFrameCount, pointImagesSize);
+	LogInfo("[PERF] component=refusion event=batch_fuse batch_fuse_ms={:.3f} fusedFrames={} inputFrames={}",
+		batchFuseMs,
+		fusedFrameCount,
+		pointImagesSize);
 
 	if (fusedFrameCount == 0 && pointImagesSize > 0)
 	{
@@ -1155,21 +983,29 @@ RetVal TeethSLAM::ini_volume_and_fusion_all_frame(std::vector<PointImage*>& poin
 	auto startTime = std::chrono::steady_clock::now();
 	
 	//设置后场的核数
+	auto resetCodeStart = std::chrono::steady_clock::now();
 	_volumeBehind->reset_code_Num(codeNum);
+	const double resetCodeMs = elapsed_ms(resetCodeStart);
 	
 	// Use topology-preserving cleanup to avoid rebuilding the whole octree.
 	// This keeps the clean rebuild semantics for TSDF values while reusing
 	// the existing top/middle/leaf structure accumulated during scanning.
 	LogInfo("ini_volume_and_fusion_all_frame: Reset-cleaning behind volume before fusion (preserve octree topology)...");
+	auto resetCleanStart = std::chrono::steady_clock::now();
 	_volumeBehind->reset_clean();
 	_volumeBehind->_pFusion->reset_pointsCone();
+	const double resetCleanMs = elapsed_ms(resetCleanStart);
 	
 	// 强制同步坐标原点。坐标系原点一致是保证场切换后追踪不丢失的前提。
 	// 继承前台场的 treeShift，防止后台场重建时因 get_shift 产生坐标阶跃。
+	auto setShiftStart = std::chrono::steady_clock::now();
 	_volumeBehind->_pFusion->set_shift(_volumeFront->_pFusion->get_treeShift());
+	const double setShiftMs = elapsed_ms(setShiftStart);
 
 	///< 在这个函数操作的时候已经默认后台场在场切换过程中被清理干净
+	auto fusionCallStart = std::chrono::steady_clock::now();
 	RetVal ret = fusion_frames_in_behind_volume(pointImageSet, rt, colorImageSet, codeNum);
+	const double fusionCallMs = elapsed_ms(fusionCallStart);
 	if (ret != RetVal_OK) {
 		return ret;
 	}
@@ -1178,11 +1014,21 @@ RetVal TeethSLAM::ini_volume_and_fusion_all_frame(std::vector<PointImage*>& poin
 	//这里实现一下抽网格代码块
 
 	//恢复后场并行核数
+	auto restoreCodeStart = std::chrono::steady_clock::now();
 	_volumeBehind->reset_code_Num(_codeNumSet);
+	const double restoreCodeMs = elapsed_ms(restoreCodeStart);
 	
 	auto endTime = std::chrono::steady_clock::now();
 	timeCost = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(endTime - startTime).count());
 	LogInfo("ini_volume_and_fusion_all_frame: Completed in {} ms", timeCost);
+	LogInfo(
+		"[PERF] component=refusion event=loop_breakdown reset_code_ms={:.3f} reset_clean_ms={:.3f} set_shift_ms={:.3f} fusion_call_ms={:.3f} restore_code_ms={:.3f} total_ms={}",
+		resetCodeMs,
+		resetCleanMs,
+		setShiftMs,
+		fusionCallMs,
+		restoreCodeMs,
+		timeCost);
 	
 	return RetVal_OK;
 }
@@ -3757,164 +3603,8 @@ bool TeethSLAM::global_optimization()
 			return false;
 		}
 
-		const std::string frameEqMode = get_registration_membership_mode();
-		const std::string membershipPath = get_registration_membership_capture_path();
-		auto rebuild_extra_info = [](const FinderForRangeImage::ImageExtraInfo& source, const std::vector<size_t>& indices)
-		{
-			FinderForRangeImage::ImageExtraInfo selected(source.simpleRate > 0 ? source.simpleRate : 5);
-			for (size_t idx : indices) {
-				if (idx >= source.m_indexMaps->size() || idx >= source.m_localBoxs->size() || idx >= source.m_centers->size() ||
-					idx >= source.m_radius->size() || idx >= source.m_camDir->size() || idx >= source.m_gBuf->size()) {
-					continue;
-				}
-				selected.m_indexMaps->push_back(source.m_indexMaps->at(idx));
-				selected.m_localBoxs->push_back(source.m_localBoxs->at(idx));
-				selected.m_centers->push_back(source.m_centers->at(idx));
-				selected.m_radius->push_back(source.m_radius->at(idx));
-				selected.m_camDir->push_back(source.m_camDir->at(idx));
-				selected.m_gBuf->push_back(source.m_gBuf->at(idx));
-			}
-			return selected;
-		};
-		if (frameEqMode == "capture") {
-			save_registration_membership_capture(historicalFrames, membershipPath);
-		}
-
-		// [PERF][FRAME_EQ] Experiment: normalize + filter historicalFrames to exactly 975 for timing isolation
-		const size_t kFrameEqTarget = 975;
-		const size_t kFrameIdMax = 1044;
-		const size_t originalSize = historicalFrames.size();
-
-		// Step 1: filter to keep only frames with frameId <= 1044
-		std::vector<RangeImage*> filteredFrames;
-		std::vector<PointImage*> filteredPointFrames;
-		std::vector<size_t> filteredIndices;
-		filteredFrames.reserve(originalSize);
-		if (!historicalPointFrames.empty()) {
-			filteredPointFrames.reserve(originalSize);
-		}
-		filteredIndices.reserve(originalSize);
-		for (size_t i = 0; i < historicalFrames.size(); ++i) {
-			RangeImage* frame = historicalFrames[i];
-			if (frame && frame->get_id() <= static_cast<int>(kFrameIdMax)) {
-				filteredFrames.push_back(frame);
-				if (!historicalPointFrames.empty()) {
-					filteredPointFrames.push_back(historicalPointFrames[i]);
-				}
-				filteredIndices.push_back(i);
-			}
-		}
-		LogInfo("[PERF][FRAME_EQ] filter frameId<={}: {} original -> {} kept",
-			kFrameIdMax, originalSize, filteredFrames.size());
-		historicalFrames = std::move(filteredFrames);
-		if (!historicalPointFrames.empty()) {
-			historicalPointFrames = std::move(filteredPointFrames);
-		}
-		historicalFinderExtra = rebuild_extra_info(historicalFinderExtra, filteredIndices);
-
-		if (frameEqMode == "replay") {
-			std::vector<int> replayIds;
-			if (load_registration_membership_replay(membershipPath, replayIds)) {
-				std::unordered_map<int, std::vector<size_t>> indexById;
-				for (size_t i = 0; i < historicalFrames.size(); ++i) {
-					auto* frame = historicalFrames[i];
-					if (frame) {
-						indexById[frame->get_id()].push_back(i);
-					}
-				}
-				std::vector<RangeImage*> replayFrames;
-				std::vector<PointImage*> replayPointFrames;
-				std::vector<size_t> replayIndices;
-				replayFrames.reserve(replayIds.size());
-				if (!historicalPointFrames.empty()) {
-					replayPointFrames.reserve(replayIds.size());
-				}
-				replayIndices.reserve(replayIds.size());
-				int missingCount = 0;
-				for (int id : replayIds) {
-					auto it = indexById.find(id);
-					if (it == indexById.end() || it->second.empty()) {
-						++missingCount;
-						continue;
-					}
-					const size_t idx = it->second.front();
-					it->second.erase(it->second.begin());
-					replayFrames.push_back(historicalFrames[idx]);
-					if (!historicalPointFrames.empty()) {
-						replayPointFrames.push_back(historicalPointFrames[idx]);
-					}
-					replayIndices.push_back(idx);
-				}
-				LogInfo("[PERF][FRAME_EQ] replay membership file={} target_count={} selected_count={} missing_count={}",
-					membershipPath,
-					static_cast<int>(replayIds.size()),
-					static_cast<int>(replayFrames.size()),
-					missingCount);
-				if (!replayFrames.empty()) {
-					historicalFrames = std::move(replayFrames);
-					if (!historicalPointFrames.empty()) {
-						historicalPointFrames = std::move(replayPointFrames);
-					}
-					historicalFinderExtra = rebuild_extra_info(historicalFinderExtra, replayIndices);
-				}
-			}
-		}
-
-		// Step 2: pad/truncate back to exactly 975
-		const size_t filteredSize = historicalFrames.size();
-		if (filteredSize != kFrameEqTarget && filteredSize > 0) {
-			if (filteredSize > kFrameEqTarget) {
-				historicalFrames.resize(kFrameEqTarget);
-				if (!historicalPointFrames.empty()) {
-					historicalPointFrames.resize(kFrameEqTarget);
-				}
-				historicalFinderExtra = rebuild_extra_info(historicalFinderExtra, [&]() {
-					std::vector<size_t> indices;
-					indices.reserve(kFrameEqTarget);
-					for (size_t i = 0; i < kFrameEqTarget; ++i) {
-						indices.push_back(i);
-					}
-					return indices;
-				}());
-				LogInfo("[PERF][FRAME_EQ] truncated: {} -> {}", filteredSize, historicalFrames.size());
-			} else {
-				RangeImage* lastFrame = historicalFrames.back();
-				historicalFrames.resize(kFrameEqTarget, lastFrame);
-				if (!historicalPointFrames.empty()) {
-					PointImage* lastPointFrame = historicalPointFrames.back();
-					historicalPointFrames.resize(kFrameEqTarget, lastPointFrame);
-				}
-				auto paddedExtra = historicalFinderExtra;
-				const size_t lastIdx = filteredSize - 1;
-				for (size_t i = filteredSize; i < kFrameEqTarget; ++i) {
-					paddedExtra.m_indexMaps->push_back(historicalFinderExtra.m_indexMaps->at(lastIdx));
-					paddedExtra.m_localBoxs->push_back(historicalFinderExtra.m_localBoxs->at(lastIdx));
-					paddedExtra.m_centers->push_back(historicalFinderExtra.m_centers->at(lastIdx));
-					paddedExtra.m_radius->push_back(historicalFinderExtra.m_radius->at(lastIdx));
-					paddedExtra.m_camDir->push_back(historicalFinderExtra.m_camDir->at(lastIdx));
-					paddedExtra.m_gBuf->push_back(historicalFinderExtra.m_gBuf->at(lastIdx));
-				}
-				historicalFinderExtra = std::move(paddedExtra);
-				LogInfo("[PERF][FRAME_EQ] padded: {} -> {}", filteredSize, historicalFrames.size());
-			}
-		}
-
 		// Convert to const pointers as required by TeethScanOpt interface
 		std::vector<const RangeImage*> constFrames(historicalFrames.begin(), historicalFrames.end());
-		log_registration_input_summary("before_registration", constFrames);
-		log_registration_watch_frames("before_registration", constFrames);
-
-		// Log frame poses for debugging
-		LogDebug("TeethSLAM::global_optimization: Frame poses summary:");
-		for (size_t i = 0; i < constFrames.size(); ++i) {
-			if (constFrames[i]) {
-				auto trans = constFrames[i]->get_rigidMatrix().get_translation();
-				LogDebug("  Frame {}: Translation=[{:.3f}, {:.3f}, {:.3f}], ValidPoints={}", 
-					i, trans.x(), trans.y(), trans.z(), 
-					constFrames[i]->get_vn());
-			}
-		}
-
 		// Step 2: Prepare output containers
 		std::vector<RigidMatrix> deltaRigids;
 		std::vector<bool> isDel;
@@ -3922,7 +3612,15 @@ bool TeethSLAM::global_optimization()
 		// Step 3: Execute optimization
 		LogInfo("Starting global optimization with {} frames using TeethScanOptDirectImpl...", constFrames.size());
 		
-		RetVal ret = _teethScanOptDirectImpl->registration(constFrames, deltaRigids, isDel, nullptr, &historicalFinderExtra);
+		const bool useCachedFinderExtra = _fusionMgr && _fusionMgr->get_precompute_finder_extra_during_scan()
+			&& historicalFinderExtra.m_indexMaps && historicalFinderExtra.m_indexMaps->size() == constFrames.size();
+		LogInfo("TeethSLAM::global_optimization: finder extra mode={}", useCachedFinderExtra ? "scan-time cached" : "pause-time build");
+		RetVal ret = _teethScanOptDirectImpl->registration(
+			constFrames,
+			deltaRigids,
+			isDel,
+			nullptr,
+			useCachedFinderExtra ? &historicalFinderExtra : nullptr);
 
 		// 不等于0且不等于1才有问题
 		if (ret != RetVal_OK && ret != RetVal_FINISHED) {
@@ -4002,11 +3700,6 @@ bool TeethSLAM::global_optimization()
 					lastChangedFrame = static_cast<int>(i);
 				}
 
-				// 输出 RT 变化日志，使用 Vector3f 方便打印
-				auto oldT = oldRT.get_translation();
-				auto newT = newRT.get_translation();
-				LogInfo("  Frame {} Pose Update: Trans Old[{:.3f},{:.3f},{:.3f}] -> New[{:.3f},{:.3f},{:.3f}] (Diff: {:.4f}mm)", 
-					i, oldT.x(), oldT.y(), oldT.z(), newT.x(), newT.y(), newT.z(), (newT - oldT).norm());
 			}
 		}
 		LogInfo(
@@ -4030,6 +3723,13 @@ bool TeethSLAM::global_optimization()
 		{
 			int fusedCount = 0;
 			std::vector<int> deletedFrameIndices;
+			double refusionPrepareMs = 0.0;
+			double refusionResetConeMs = 0.0;
+			double refusionDeleteHistoryMs = 0.0;
+			double refusionFetchMeshMs = 0.0;
+			double refusionCallbackMs = 0.0;
+			double refusionLoopMs = 0.0;
+			bool cleanRefusionExecuted = false;
 			{
 				auto prepareStartTime = std::chrono::steady_clock::now();
 				std::vector<PointImage> pointImageStorage;
@@ -4127,6 +3827,7 @@ bool TeethSLAM::global_optimization()
 				}
 
 				auto prepareEndTime = std::chrono::steady_clock::now();
+				refusionPrepareMs = elapsed_ms(prepareStartTime);
 				const int prepareTimeMs = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(prepareEndTime - prepareStartTime).count());
 				LogInfo(
 					"TeethSLAM::global_optimization: Prepared {} surviving frames for re-fusion in {} ms (cachedPointImages={}, fallbackConversions={}).",
@@ -4143,12 +3844,15 @@ bool TeethSLAM::global_optimization()
 				}
 				else {
 					int refusionTimeMs = 0;
+					cleanRefusionExecuted = true;
 					LogInfo(
 						"TeethSLAM::global_optimization: Clean re-fusion triggered. survivingFrames={}, changedFrames={}, deletedFrames={}",
 						static_cast<int>(ptsImgs.size()),
 						changedFrameCount,
 						static_cast<int>(deletedFrameIndices.size()));
+					auto refusionLoopStart = std::chrono::steady_clock::now();
 					RetVal refusionRet = ini_volume_and_fusion_all_frame(ptsImgs, rts, _codeNumSet, refusionTimeMs, nullptr);
+					refusionLoopMs = elapsed_ms(refusionLoopStart);
 					if (refusionRet != RetVal_OK) {
 						LogError(
 							"TeethSLAM::global_optimization: Clean re-fusion failed with error code {}.",
@@ -4164,10 +3868,14 @@ bool TeethSLAM::global_optimization()
 			}
 
 			// [修改] 重融合完成后，清空视锥缓存，强制由于位姿变动带来的重新计算
+			auto resetConeStart = std::chrono::steady_clock::now();
 			_volumeBehind->_pFusion->reset_pointsCone();
+			refusionResetConeMs = elapsed_ms(resetConeStart);
 
 			if (!deletedFrameIndices.empty() && _fusionMgr) {
+				auto deleteHistoryStart = std::chrono::steady_clock::now();
 				_fusionMgr->delete_Frames_form_record(deletedFrameIndices);
+				refusionDeleteHistoryMs = elapsed_ms(deleteHistoryStart);
 				LogInfo("TeethSLAM::global_optimization: Removed {} deleted frames from optimization history.", deletedFrameIndices.size());
 			}
 				
@@ -4182,18 +3890,35 @@ bool TeethSLAM::global_optimization()
 			// 使用 get_fusion_data 接口直接获取后台场的最新数据
 			mastercontrol::MeshData optimizedData;
 			// isMesh=false (获取点云), isFront=false (从后台场获取)
+			auto fetchMeshStart = std::chrono::steady_clock::now();
 			if (get_fusion_data(optimizedData, true, false)) {
+				refusionFetchMeshMs = elapsed_ms(fetchMeshStart);
 				if (_globalOptimizationPointCloudCallback) {
+					auto callbackStart = std::chrono::steady_clock::now();
 					auto& vCoord = std::get<0>(optimizedData);
 					auto& vNormal = std::get<2>(optimizedData);
 					LogInfo("global_optimization: callback triggered with {} optimized points.", (int)vCoord.size());
 					// 直接关联函数对象，避免解引用错误
 					if (_globalOptimizationFrameRtCallback) _globalOptimizationFrameRtCallback(frameIds, frameRts);
 					_globalOptimizationPointCloudCallback(vCoord, vNormal);
+					refusionCallbackMs = elapsed_ms(callbackStart);
 				}
 			} else {
+				refusionFetchMeshMs = elapsed_ms(fetchMeshStart);
 				LogWarn("TeethSLAM::global_optimization: get_fusion_data failed for background volume.");
 			}
+			LogInfo(
+				"[PERF] component=refusion event=stage_breakdown prepare_ms={:.3f} refusion_loop_ms={:.3f} reset_cone_ms={:.3f} delete_history_ms={:.3f} fetch_mesh_ms={:.3f} callback_ms={:.3f} clean_refusion={} survivingFrames={} changedFrames={} deletedFrames={}",
+				refusionPrepareMs,
+				refusionLoopMs,
+				refusionResetConeMs,
+				refusionDeleteHistoryMs,
+				refusionFetchMeshMs,
+				refusionCallbackMs,
+				cleanRefusionExecuted,
+				fusedCount,
+				changedFrameCount,
+				deletedCount);
 		} else {
 			LogWarn("TeethSLAM::global_optimization: _volumeBehind not available, skipping point cloud regeneration.");
 		}

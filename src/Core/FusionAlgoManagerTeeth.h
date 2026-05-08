@@ -101,6 +101,7 @@ public:
 
 	const TrackParameter& get_trackParam() { return _trackParam; }
 	const RealtimeRegistPar& get_realTimeRegParam() { return _realTimeRegPar; }
+	bool get_precompute_finder_extra_during_scan() const { return _precomputeFinderExtraDuringScan; }
 	const DeleteIslandPar& get_deleteIsLandParam() { return _deleteIsLandPar; }
 
 	bool finalize_pending_optimization_update();
@@ -167,5 +168,6 @@ private:
 	std::recursive_mutex _mtxForRangeImgs; // 保护历史帧集合，支持递归访问以防死锁
 	std::set<int> _recordedFrameIds;      // 记录已录入的帧 ID，用于去重
 	bool _useTeethScanOptDirectImpl = false; // Track current optimization mode
+	bool _precomputeFinderExtraDuringScan = false;
 	PauseResumeState _pauseResumeState = PauseResumeState::Running;
 };
