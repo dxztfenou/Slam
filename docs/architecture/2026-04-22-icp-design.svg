@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="001000800">
+ <style>
+ .title { font: bold18px sans-serif; }
+ .box { fill:#DAE8FC; stroke:#6C8EBF; stroke-width:2; }
+ .data { fill:#FFF2CC; stroke:#D6B656; stroke-width:2; }
+ .dep { fill:#E2F0D9; stroke:#7FB36F; stroke-width:2; }
+ .step-pink { fill:#F8CECC; stroke:#B85450; stroke-width:2; }
+ .step-gray { fill:#F5F5F5; stroke:#999999; stroke-width:2; }
+ .step-purple { fill:#E1D5E7; stroke:#8E6AA8; stroke-width:2; }
+ .text { font:12px sans-serif; }
+ .muted { fill:#333; font:12px sans-serif; }
+ </style>
+
+ <text x="20" y="30" class="title">IcpBaseOnCam - Overview</text>
+
+ <!-- Class box -->
+ <rect x="30" y="50" width="340" height="110" rx="8" class="box" />
+ <text x="40" y="75" class="text">IcpBaseOnCam</text>
+ <text x="40" y="95" class="text">+ realTime_icp(...)</text>
+ <text x="40" y="110" class="text">+ find_correspond_*()</text>
+ <text x="40" y="125" class="text">+ getmat_*() / getmat_parallel()</text>
+ <text x="40" y="140" class="text">+ prepare_for_next_inter()</text>
+
+ <!-- Data members -->
+ <rect x="30" y="180" width="340" height="170" rx="8" class="data" />
+ <text x="40" y="200" class="text">Key members:</text>
+ <text x="40" y="220" class="text">- const PointImage* _cloudFixCopy</text>
+ <text x="40" y="235" class="text">- const PointImage* _cloudMoveCopy</text>
+ <text x="40" y="250" class="text">- std::vector&lt;float&gt; _disCorrespond</text>
+ <text x="40" y="265" class="text">- std::vector&lt;Eigen::Vector4i&gt; _cloudCorr</text>
+ <text x="40" y="280" class="text">- Eigen::Matrix&lt;double,6,6&gt; _covMat, _covMatT</text>
+ <text x="40" y="295" class="text">- RigidMatrix _rtIterNow, _rtIter</text>
+
+ <!-- Dependencies -->
+ <rect x="420" y="50" width="320" height="120" rx="8" class="dep" />
+ <text x="430" y="70" class="text">Dependencies:</text>
+ <text x="430" y="90" class="text">- PointImage / Cloud</text>
+ <text x="430" y="105" class="text">- CameraInParam</text>
+ <text x="430" y="120" class="text">- RigidMatrix</text>
+ <text x="430" y="135" class="text">- getIcpMat (TBB helper)</text>
+
+ <!-- Steps -->
+ <rect x="420" y="180" width="240" height="70" rx="8" class="step-pink" />
+ <text x="435" y="205" class="text">find_correspond_parallel</text>
+ <text x="435" y="220" class="text">/ get_correspond_and_disAvg</text>
+
+ <rect x="420" y="270" width="320" height="70" rx="8" class="step-gray" />
+ <text x="435" y="295" class="text">getmat_tbb / getmat_parallel</text>
+ <text x="435" y="310" class="text">-> builds covMat &amp; covMatT (AX=B)</text>
+
+ <rect x="420" y="360" width="320" height="70" rx="8" class="step-purple" />
+ <text x="435" y="385" class="text">get_iterRT()</text>
+ <text x="435" y="400" class="text">- solve (LLT), compute incremental R &amp; t</text>
+ <text x="435" y="415" class="text">- update _rtIterNow</text>
+
+ <!-- Arrows -->
+ <defs>
+ <marker id="arrow" markerWidth="10" markerHeight="10" refX="0" refY="3" orient="auto">
+ <path d="M0,0 L0,6 L6,3 z" fill="#333"/>
+ </marker>
+ </defs>
+ <line x1="560" y1="230" x2="560" y2="270" stroke="#333" stroke-width="2" marker-end="url(#arrow)" />
+ <line x1="560" y1="340" x2="560" y2="360" stroke="#333" stroke-width="2" marker-end="url(#arrow)" />
+ <line x1="740" y1="395" x2="370" y2="115" stroke="#333" stroke-width="2" marker-end="url(#arrow)" />
+
+ <!-- Notes -->
+ <rect x="30" y="360" width="340" height="120" rx="8" fill="#ffffff" stroke="#AAAAAA" />
+ <text x="40" y="385" class="text">Loop: iterId =0 .. _iterNum</text>
+ <text x="40" y="400" class="text">- sampleRate changes</text>
+ <text x="40" y="415" class="text">- find correspond -> build matrices -> solve -> check residual/convergence</text>
+
+ <!-- Legend -->
+ <rect x="420" y="450" width="320" height="90" rx="4" fill="none" stroke="#AAA" />
+ <text x="430" y="470" class="text">Legend:</text>
+ <text x="430" y="485" class="text">- pink = correspondence stage</text>
+ <text x="430" y="500" class="text">- gray = matrix assembly</text>
+ <text x="430" y="515" class="text">- purple = solver / update</text>
+
+</svg>

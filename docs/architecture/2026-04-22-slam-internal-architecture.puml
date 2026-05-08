@@ -1,0 +1,46 @@
+@startuml
+title SLAM �ڲ��߼��ܹ�ͼ
+skinparam packageStyle rectangle
+
+package "Application / CLI" {
+ [SlamSample]
+}
+
+component "SlamInterface\n(Init/Start/Pause/Stop)" as SI
+component "AddFrameWorker\n(InputFrameMat -> ScanData)" as AFW
+component "SlamBuffer<ScanData>\n(Producer/Consumer Queue)" as SB
+component "FusionTrackWorker\n(Tracking / ICP / Pose Est.)" as FTW
+component "FusionAlgoManagerTeeth\n(���� / Fusion / TSDF / Octree)" as FM
+
+component "FusionTsdf / FusionParIScan" as TSDF
+component "Octree / Chunk Manager" as OCT
+component "Cloud / CloudForParallel" as CLOUD
+component "IcpBaseOnCam / getIcpMat" as ICP
+
+package "Callbacks / Output" {
+ [PointCloud Callback]
+ [Mesh / Chunk Mesh Callback]
+}
+
+' ���ù�ϵ
+SlamSample --> SI : ��ʼ�� / ���ò��� / ����֡
+SI --> AFW : InputFrameMat
+AFW --> SB : push(ScanData)
+SB --> FTW : pop() / �ṩ֡
+FTW --> FM : pose / tracking updates
+FM --> TSDF : ���� TSDF
+FM --> OCT : ���� Octree / chunk
+FM --> CLOUD : ���� ����
+FTW --> ICP : ���� ICP ���λ��
+
+' �����ص�
+FM --> "PointCloud Callback"
+FM --> "Mesh / Chunk Mesh Callback"
+SI --> "PointCloud Callback" : ת���ص�
+SI --> "Mesh / Chunk Mesh Callback" : ת���ص�
+
+' ����ģ��
+SI ..> "Parameters/*" :��ȡ����
+SI ..> "Log (spdlog)" :��Ӧ�ó�ʼ��
+
+@enduml
