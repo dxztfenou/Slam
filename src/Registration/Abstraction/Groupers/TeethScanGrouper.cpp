@@ -5,6 +5,7 @@
 #include <DebugHelper.h>
 #include <algorithm>
 #include <chrono>
+#include <limits>
 
 using namespace std;
 
@@ -212,6 +213,7 @@ struct Reg9PairSample
 		//分组
 		groupInfo.clear();
 		std::vector<bool> flag(finder->frame_size(), false);
+		const int pregroupedCount = pregrouped ? static_cast<int>(pregrouped->size()) : 0;
 		if (pregrouped)
 		{
 			groupInfo = *pregrouped;
@@ -219,6 +221,10 @@ struct Reg9PairSample
 				for (auto& s : g)
 					flag[s] = true;
 		}
+		int splitByPairNum = 0;
+		int splitByMeanDis = 0;
+		int splitByCenterDiff = 0;
+		int splitByAngleDiff = 0;
 		int beginId = 0;
 		while (true)
 		{
@@ -237,10 +243,12 @@ struct Reg9PairSample
 				if (pairNum[endId] < opt.adjPairNumThr) {
 					LogWarn("!!! GROUP SPLIT (PairNum) at frame {}-{}: current={} < thrill={}", chain[endId], chain[endId-1], pairNum[endId], opt.adjPairNumThr);
 					exceedThr = true;
+					++splitByPairNum;
 				}
 				if (!exceedThr && meanDis[endId] > opt.adjMeanDisThr) {
 					LogWarn("!!! GROUP SPLIT (MeanDis) at frame {}-{}: current={:.4f} > thrill={:.4f}", chain[endId], chain[endId-1], meanDis[endId], opt.adjMeanDisThr);
 					exceedThr = true;
+					++splitByMeanDis;
 				}
 
 				const Eigen::Vector3d& currCameraPos = RTs[chain[endId]].get_translation();
@@ -255,10 +263,14 @@ struct Reg9PairSample
 					if ((currGCenter - prevGCenter).norm() > opt.centerDiffThr) {
 						LogInfo("Split at local {} (frame {}) vs {}: centerDiff {} > {}", endId, chain[endId], chain[fId1], (currGCenter - prevGCenter).norm(), opt.centerDiffThr);
 						exceedThr = true;
+						++splitByCenterDiff;
 					}
-					if (std::acos(currViewDir.dot(prevViewDir)) * 180.0 >opt.angleDiffThr) {
-						LogInfo("Split at local {} (frame {}) vs {}: angleDiff {} > {}", endId, chain[endId], chain[fId1], std::acos(currViewDir.dot(prevViewDir)) * 180.0, opt.angleDiffThr);
+					const double viewDot = std::max(-1.0, std::min(1.0, currViewDir.dot(prevViewDir)));
+					const double angleDiff = std::acos(viewDot) * 180.0;
+					if (angleDiff > opt.angleDiffThr) {
+						LogInfo("Split at local {} (frame {}) vs {}: angleDiff {} > {}", endId, chain[endId], chain[fId1], angleDiff, opt.angleDiffThr);
 						exceedThr = true;
+						++splitByAngleDiff;
 					}
 				}
 
@@ -275,7 +287,46 @@ struct Reg9PairSample
 
 		}
 		if (!silence)
-			//LogInfo("group Num: %llu \n", groupInfo.size());
+		{
+			std::vector<int> groupSizes;
+			groupSizes.reserve(groupInfo.size());
+			int minGroupSize = groupInfo.empty() ? 0 : std::numeric_limits<int>::max();
+			int maxGroupSize = 0;
+			int totalGroupSize = 0;
+			for (const auto& group : groupInfo)
+			{
+				const int groupSize = static_cast<int>(group.size());
+				groupSizes.push_back(groupSize);
+				minGroupSize = std::min(minGroupSize, groupSize);
+				maxGroupSize = std::max(maxGroupSize, groupSize);
+				totalGroupSize += groupSize;
+			}
+			std::sort(groupSizes.begin(), groupSizes.end());
+			const double avgGroupSize = groupInfo.empty()
+				? 0.0
+				: static_cast<double>(totalGroupSize) / static_cast<double>(groupInfo.size());
+			const int p95GroupSize = groupSizes.empty()
+				? 0
+				: groupSizes[std::min(groupSizes.size() - 1, static_cast<size_t>(groupSizes.size() * 0.95))];
+			LogInfo("TeethScanGrouperDiagnostics: frameSize={}, validChainFrames={}, pregroupedGroups={}, finalGroups={}, groupSize[min={}, avg={}, p95={}, max={}], params[centerDiffThr={}, angleDiffThr={}, adjMeanDisThr={}, adjPairNumThr={}, maxDistance={}], splits[pairNum={}, meanDis={}, centerDiff={}, angleDiff={}]",
+				finder->frame_size(),
+				chain.size(),
+				pregroupedCount,
+				groupInfo.size(),
+				minGroupSize,
+				avgGroupSize,
+				p95GroupSize,
+				maxGroupSize,
+				opt.centerDiffThr,
+				opt.angleDiffThr,
+				opt.adjMeanDisThr,
+				opt.adjPairNumThr,
+				opt.maxDistance,
+				splitByPairNum,
+				splitByMeanDis,
+				splitByCenterDiff,
+				splitByAngleDiff);
+		}
 
 		return 0;
 	}

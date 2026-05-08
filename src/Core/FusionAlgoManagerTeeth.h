@@ -110,7 +110,7 @@ public:
 	// Global optimization configuration (TeethScanOptDirectImpl)
 	void set_optimization_mode(bool useTeethScanOptDirectImpl);
 	void configure_teeth_scan_opt_direct_impl(int simpleRate, double maxDistance, double centerDiffThr,
-		double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
+		double angleDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
 	
 	//读取SLAM 前台场或后台场数据 outData:输出的数据  isMesh:网格或点云  isFront:前台场或者后台场
 	bool get_fusion_data(mastercontrol::MeshData& outData, bool isMesh, bool isFront);

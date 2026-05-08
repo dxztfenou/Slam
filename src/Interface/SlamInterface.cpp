@@ -16,8 +16,201 @@
 #include "FusionDataTeeth.h"
 #include "ReturnDataFusionTeeth.h"
 #include "Log.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdlib>
+#include <sstream>
 
 static void DefaultMapCallback(void*, PointImage*, RigidMatrix) {}
+
+namespace {
+
+std::string ToEnvString(double value)
+{
+    std::ostringstream oss;
+    oss << value;
+    return oss.str();
+}
+
+std::string ToEnvString(int value)
+{
+    return std::to_string(value);
+}
+
+void SetPairEnv(const char* name, const std::string& value)
+{
+    _putenv_s(name, value.c_str());
+}
+
+void ClearPairEnv(const char* name)
+{
+    _putenv_s(name, "");
+}
+
+std::string NormalizePreset(std::string preset)
+{
+    std::transform(preset.begin(), preset.end(), preset.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return preset;
+}
+
+void ClearPairStrategyEnvironment()
+{
+    const char* names[] = {
+        "SLAM_PAIR_DISTANCE_CAP",
+        "SLAM_PAIR_BAND_TOPK_POLICY",
+        "SLAM_PAIR_GRAPH_PROTECT",
+        "SLAM_PAIR_LONG_RANGE_RESERVE",
+        "SLAM_PAIR_LONG_RANGE_THRESHOLD",
+        "SLAM_PAIR_LONG_RANGE_PER_GROUP",
+        "SLAM_PAIR_QUALITY_POLICY",
+        "SLAM_PAIR_QUALITY_MIN_GROUP_DEGREE",
+        "SLAM_PAIR_RUNTIME_QUALITY_FILTER",
+        "SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO",
+        "SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO",
+        "SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE",
+        "SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS",
+        "SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF",
+        "SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS",
+        "SLAM_PAIR_RUNTIME_LONG_RANGE_PROTECT_THRESHOLD",
+        "SLAM_PAIR_RUNTIME_LOCAL_SUPPORT_THRESHOLD"
+    };
+    for (const char* name : names) {
+        ClearPairEnv(name);
+    }
+}
+
+void ApplyPairStrategyConfig(const PairStrategyOption& cfg)
+{
+    if (!cfg.configured) {
+        LogInfo("PairStrategyConfig: no pairStrategy in JSON; using environment/default pair strategy.");
+        return;
+    }
+
+    ClearPairStrategyEnvironment();
+
+    bool enableDistanceCap = false;
+    double distanceCap = cfg.distanceCap;
+    std::string bandTopKPolicy = cfg.bandTopKPolicy;
+    bool enableGraphProtect = cfg.enableGraphProtect;
+    bool enableLongRangeReserve = false;
+    double longRangeThreshold = cfg.longRangeThreshold;
+    int longRangePerGroup = cfg.longRangePerGroup;
+    std::string qualityPolicy;
+    int qualityMinGroupDegree = cfg.qualityMinGroupDegree;
+    std::string runtimeQualityFilter;
+    double runtimeLowWeightRatio = cfg.runtimeLowWeightRatio;
+    double runtimeHighErrRatio = cfg.runtimeHighErrRatio;
+    int runtimeMinGroupDegree = cfg.runtimeMinGroupDegree;
+    int runtimeMaxGroupPairs = cfg.runtimeMaxGroupPairs;
+    double runtimeDownweightCoef = cfg.runtimeDownweightCoef;
+    int runtimeMinEvidenceHits = cfg.runtimeMinEvidenceHits;
+    double runtimeLongRangeProtectThreshold = cfg.runtimeLongRangeProtectThreshold;
+    double runtimeLocalSupportThreshold = cfg.runtimeLocalSupportThreshold;
+
+    const std::string preset = NormalizePreset(cfg.preset);
+    if (preset.empty() || preset == "default" || preset == "no-cap" || preset == "none") {
+        // Intentionally empty: clearing the env above selects the default behavior.
+    } else if (preset == "cap80") {
+        enableDistanceCap = true;
+        distanceCap = cfg.distanceCap > 0.0 ? cfg.distanceCap : 80.0;
+    } else if (preset == "bandtopk-d70") {
+        bandTopKPolicy = "d70_all_d80_k5";
+    } else if (preset == "quality-v1") {
+        qualityPolicy = "distance_rank_v1";
+        enableLongRangeReserve = true;
+        longRangeThreshold = 80.0;
+        longRangePerGroup = 1;
+    } else if (preset == "downweight8" || preset == "quality-v1-runtime-downweight8") {
+        qualityPolicy = "distance_rank_v1";
+        enableLongRangeReserve = true;
+        longRangeThreshold = 80.0;
+        longRangePerGroup = 1;
+        runtimeQualityFilter = "low_weight_high_err_downweight_v1";
+        runtimeLowWeightRatio = 0.25;
+        runtimeHighErrRatio = 2.0;
+        runtimeMinGroupDegree = 4;
+        runtimeMaxGroupPairs = 8;
+        runtimeDownweightCoef = 0.35;
+    } else if (preset == "stable8lr" || preset == "quality-v1-runtime-downweight-stable8-lrprotect") {
+        qualityPolicy = "distance_rank_v1";
+        enableLongRangeReserve = true;
+        longRangeThreshold = 80.0;
+        longRangePerGroup = 1;
+        runtimeQualityFilter = "low_weight_high_err_downweight_longrange_aware_v1";
+        runtimeLowWeightRatio = 0.25;
+        runtimeHighErrRatio = 2.0;
+        runtimeMinGroupDegree = 4;
+        runtimeMaxGroupPairs = 8;
+        runtimeDownweightCoef = 0.35;
+        runtimeMinEvidenceHits = 2;
+        runtimeLongRangeProtectThreshold = 80.0;
+    } else if (preset != "custom") {
+        LogWarn("PairStrategyConfig: unknown preset '{}'; applying explicit custom fields only.", cfg.preset);
+    }
+
+    if (cfg.enableDistanceCap) {
+        enableDistanceCap = true;
+        distanceCap = cfg.distanceCap;
+    }
+    if (!cfg.bandTopKPolicy.empty()) {
+        bandTopKPolicy = cfg.bandTopKPolicy;
+    }
+    if (cfg.enableGraphProtect) {
+        enableGraphProtect = true;
+    }
+    if (cfg.enableLongRangeReserve) {
+        enableLongRangeReserve = true;
+        longRangeThreshold = cfg.longRangeThreshold;
+        longRangePerGroup = cfg.longRangePerGroup;
+    }
+    if (!cfg.qualityPolicy.empty()) {
+        qualityPolicy = cfg.qualityPolicy;
+    }
+    if (!cfg.runtimeQualityFilter.empty()) {
+        runtimeQualityFilter = cfg.runtimeQualityFilter;
+    }
+
+    if (enableDistanceCap) {
+        SetPairEnv("SLAM_PAIR_DISTANCE_CAP", ToEnvString(distanceCap));
+    }
+    if (!bandTopKPolicy.empty()) {
+        SetPairEnv("SLAM_PAIR_BAND_TOPK_POLICY", bandTopKPolicy);
+    }
+    if (enableGraphProtect) {
+        SetPairEnv("SLAM_PAIR_GRAPH_PROTECT", "1");
+    }
+    if (enableLongRangeReserve) {
+        SetPairEnv("SLAM_PAIR_LONG_RANGE_RESERVE", "1");
+        SetPairEnv("SLAM_PAIR_LONG_RANGE_THRESHOLD", ToEnvString(longRangeThreshold));
+        SetPairEnv("SLAM_PAIR_LONG_RANGE_PER_GROUP", ToEnvString(longRangePerGroup));
+    }
+    if (!qualityPolicy.empty()) {
+        SetPairEnv("SLAM_PAIR_QUALITY_POLICY", qualityPolicy);
+    }
+    if (qualityMinGroupDegree > 0) {
+        SetPairEnv("SLAM_PAIR_QUALITY_MIN_GROUP_DEGREE", ToEnvString(qualityMinGroupDegree));
+    }
+    if (!runtimeQualityFilter.empty()) {
+        SetPairEnv("SLAM_PAIR_RUNTIME_QUALITY_FILTER", runtimeQualityFilter);
+        SetPairEnv("SLAM_PAIR_RUNTIME_LOW_WEIGHT_RATIO", ToEnvString(runtimeLowWeightRatio));
+        SetPairEnv("SLAM_PAIR_RUNTIME_HIGH_ERR_RATIO", ToEnvString(runtimeHighErrRatio));
+        SetPairEnv("SLAM_PAIR_RUNTIME_MIN_GROUP_DEGREE", ToEnvString(runtimeMinGroupDegree));
+        SetPairEnv("SLAM_PAIR_RUNTIME_MAX_GROUP_PAIRS", ToEnvString(runtimeMaxGroupPairs));
+        SetPairEnv("SLAM_PAIR_RUNTIME_DOWNWEIGHT_COEF", ToEnvString(runtimeDownweightCoef));
+        SetPairEnv("SLAM_PAIR_RUNTIME_MIN_EVIDENCE_HITS", ToEnvString(runtimeMinEvidenceHits));
+        SetPairEnv("SLAM_PAIR_RUNTIME_LONG_RANGE_PROTECT_THRESHOLD", ToEnvString(runtimeLongRangeProtectThreshold));
+        SetPairEnv("SLAM_PAIR_RUNTIME_LOCAL_SUPPORT_THRESHOLD", ToEnvString(runtimeLocalSupportThreshold));
+    }
+
+    LogInfo(
+        "PairStrategyConfig: applied from JSON preset='{}', distanceCapEnabled={}, distanceCap={}, bandTopKPolicy='{}', graphProtect={}, qualityPolicy='{}', longRangeReserve={}, longRangeThreshold={}, longRangePerGroup={}, runtimeFilter='{}', runtimeMaxGroupPairs={}, runtimeMinGroupDegree={}, runtimeDownweightCoef={}",
+        cfg.preset, enableDistanceCap, distanceCap, bandTopKPolicy, enableGraphProtect, qualityPolicy, enableLongRangeReserve,
+        longRangeThreshold, longRangePerGroup, runtimeQualityFilter, runtimeMaxGroupPairs,
+        runtimeMinGroupDegree, runtimeDownweightCoef);
+}
+
+} // namespace
 
 SlamInterface::SlamInterface()
 {
@@ -51,6 +244,8 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 			LogError("SlamInterface Init: Failed to load params from JSON: " + err);
 		}
 	}
+
+    ApplyPairStrategyConfig(regPar.opt.pairStrategy);
 
 	// 3)组装 FusionParIScan
 	FusionParIScan allPar(fusionPar, trackPar, commonPar, regPar, deletePar);
@@ -205,11 +400,11 @@ void SlamInterface::SetOptimizationMode(bool useTeethScanOptDirectImpl)
  * 配置 TeethScanOptDirectImpl 参数
  ---------------------------------------*/
 void SlamInterface::ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
-    double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
+    double angleDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr)
 {
     if (_fusionMgr) {
-        _fusionMgr->configure_teeth_scan_opt_direct_impl(simpleRate, maxDistance, centerDiffThr, 
-            adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
+        _fusionMgr->configure_teeth_scan_opt_direct_impl(simpleRate, maxDistance, centerDiffThr,
+            angleDiffThr, adjMeanDisThr, deleteThr, accurateMode, leastNum, adjPairNumThr);
     }
 }
 

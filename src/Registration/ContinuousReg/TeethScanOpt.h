@@ -24,6 +24,7 @@
 			_maxDistance = maxD;
 		}
 		void set_center_diff_thr(double c) { _centerDiffThr = c; }
+		void set_angle_diff_thr(double a) { _angleDiffThr = a; }
 		void set_adj_mean_dis_thr(double a) { _adjMeanDisThr = a; }
 		void set_delete_thr(double d) { _deleteThr = d; }
 		void set_mode(bool b){ _accrateMode = b; }

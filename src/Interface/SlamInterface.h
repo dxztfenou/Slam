@@ -86,7 +86,7 @@ public:
     // ===== 全局优化配置 (新方法) =====
     void SetOptimizationMode(bool useTeethScanOptDirectImpl);
     void ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
-        double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
+        double angleDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
 
     // ===== 数据输入/输出,相机参数设置 =====
     void SetCameraMatrix(cv::Mat& cameraparam);
