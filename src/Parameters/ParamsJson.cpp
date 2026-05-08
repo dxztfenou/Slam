@@ -398,6 +398,7 @@ static void apply_to(ContinuousRegistrationOption& p, const json& j) {
 static void apply_to(RealtimeRegistPar& p, const json& j) {
     read_param(j, "bEnable", p.bEnable);
     read_param(j, "isApplayRealtimeReg", p.isApplayRealtimeReg);
+    read_param(j, "precomputeFinderExtraDuringScan", p.precomputeFinderExtraDuringScan);
     apply_to(p.opt, j);
 
     // Nested parsing (legacy support)

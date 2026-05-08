@@ -216,13 +216,13 @@ int PoseFusionWorker::add_frames_from_buffer()
 				frameData.currentFrame, frameData.currentPose, frameData.fusionSuccess))
 			{
 				++addFramesCount;
-				_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameData.frameId);
+				_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameData.frameId, frameData.scanData);
 			}
 		}
 		else
 		{
 			++addFramesCount;
-			_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameData.frameId);
+			_parentPtr->record_track_result(frameData.currentFrame, frameData.currentPose, frameData.frameId, frameData.scanData);
 		}
 	}
 	_newAddFrameBuffer.clear();

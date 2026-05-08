@@ -3,30 +3,65 @@
 #include "FinderBaseImp.h"
 #include "../RegistrationHelper.h"
 #include <unordered_map>
+#include <chrono>
+#include <algorithm>
 #include <DebugHelper.h>
 using namespace Registration;
 using namespace std;
 using namespace Eigen;
 
+namespace {
+inline double elapsed_ms(const std::chrono::steady_clock::time_point& start)
+{
+	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+}
+
+}
+
 #define LOCAL_MAX 32767
+
+void FinderForRangeImage::ImageExtraInfo::add_frame(const RangeImage* img, double& mapMs, double& gbufMs, double& boxMs, double& centerMs, double& radiusMs, double& camdirMs)
+{
+	m_indexMaps->emplace_back(std::make_shared<Eigen::MatrixXi>());
+	m_localBoxs->emplace_back();
+	m_centers->emplace_back();
+	m_radius->emplace_back();
+	m_camDir->emplace_back();
+	m_gBuf->emplace_back();
+	if (img)
+		FinderForRangeImage::calculate_buffer(img, *m_indexMaps->back(), m_localBoxs->back(), m_centers->back(), m_radius->back(), m_camDir->back(), m_gBuf->back(), simpleRate, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
+}
 
 void FinderForRangeImage::ImageExtraInfo::add_frame(const RangeImage* img)
 {
-	auto sz = m_indexMaps->size();
-	m_indexMaps->push_back(std::shared_ptr<Eigen::MatrixXi>(new Eigen::MatrixXi()));
-	m_localBoxs->resize(sz + 1);
-	m_centers->resize(sz + 1);
-	m_radius->resize(sz + 1);
-	m_camDir->resize(sz + 1);
-	m_gBuf->resize(sz + 1);
+	double mapMs = 0.0, gbufMs = 0.0, boxMs = 0.0, centerMs = 0.0, radiusMs = 0.0, camdirMs = 0.0;
+	add_frame(img, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
+}
+
+void FinderForRangeImage::ImageExtraInfo::add_frame(const RangeImage* img, double timeStamp, double receiveTime)
+{
+	(void)timeStamp;
+	(void)receiveTime;
+	add_frame(img);
+}
+
+void FinderForRangeImage::ImageExtraInfo::update_frame(int id, const RangeImage* img, double& mapMs, double& gbufMs, double& boxMs, double& centerMs, double& radiusMs, double& camdirMs)
+{
 	if (img)
-		FinderForRangeImage::calculate_buffer(img, *m_indexMaps->back(), m_localBoxs->back(), m_centers->back(), m_radius->back(), m_camDir->back(), m_gBuf->back(), simpleRate);
+		FinderForRangeImage::calculate_buffer(img, *m_indexMaps->at(id), m_localBoxs->at(id), m_centers->at(id), m_radius->at(id), m_camDir->at(id), m_gBuf->at(id), simpleRate, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
 }
 
 void FinderForRangeImage::ImageExtraInfo::update_frame(int id, const RangeImage* img)
 {
-	if (img)
-		FinderForRangeImage::calculate_buffer(img, *m_indexMaps->at(id), m_localBoxs->at(id), m_centers->at(id), m_radius->at(id), m_camDir->at(id), m_gBuf->at(id), simpleRate);
+	double mapMs = 0.0, gbufMs = 0.0, boxMs = 0.0, centerMs = 0.0, radiusMs = 0.0, camdirMs = 0.0;
+	update_frame(id, img, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
+}
+
+void FinderForRangeImage::ImageExtraInfo::update_frame(int id, const RangeImage* img, double timeStamp, double receiveTime)
+{
+	(void)timeStamp;
+	(void)receiveTime;
+	update_frame(id, img);
 }
 
 template<typename T>
@@ -97,6 +132,16 @@ FinderForRangeImage::ImageExtraInfo::ImageExtraInfo(int simpleRate)
 	m_gBuf = std::make_shared<std::vector<std::vector<Eigen::Vector3i>>>();
 }
 
+void FinderForRangeImage::ImageExtraInfo::reserve_frames(size_t n)
+{
+	m_indexMaps->reserve(n);
+	m_localBoxs->reserve(n);
+	m_centers->reserve(n);
+	m_radius->reserve(n);
+	m_camDir->reserve(n);
+	m_gBuf->reserve(n);
+}
+
 FinderForRangeImage::FinderForRangeImage(RegistrationObject* parent, bool useRefPoint, bool useRefPointNoId, bool useCloud)
 	:RegistrationObject(parent),
 	useRefPoint(useRefPoint),
@@ -112,18 +157,32 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	std::vector<RigidMatrix>& rigids,
 	Option opt)
 {
+	auto totalTimer = std::chrono::steady_clock::now();
+	auto initTimer = std::chrono::steady_clock::now();
 	auto ret = init(datas, refPointsNoID, rejected, rigids, opt);
+	double initMs = elapsed_ms(initTimer);
 	if (ret != 0)
+	{
+		LogInfo("[PERF] component=registration event=finder_set_data total_ms={} init_ms={} ret={} frame_count={}",
+			elapsed_ms(totalTimer),
+			initMs,
+			ret,
+			static_cast<int>(datas.size()));
 		return ret;
+	}
 	//// 计算缓存
 	//init_buf();
 
 	//测试代码，主动add_frame
 	ImageExtraInfo info(opt.simpleRate);
+	info.reserve_frames(datas.size());
+	auto addFrameLoopTimer = std::chrono::steady_clock::now();
 	for (const auto* img : datas)
 	{
-		info.add_frame(img);
+		double mapMs = 0.0, gbufMs = 0.0, boxMs = 0.0, centerMs = 0.0, radiusMs = 0.0, camdirMs = 0.0;
+		info.add_frame(img, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
 	}
+	double addFrameLoopMs = elapsed_ms(addFrameLoopTimer);
 
 	//将计算好的缓存赋值给成员变量
 	m_maps = info.m_indexMaps;
@@ -138,6 +197,13 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	{
 		m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
 	}
+	LogInfo("[PERF] component=registration event=finder_set_data total_ms={} init_ms={} add_frame_loop_ms={} frame_count={} simpleRate={} refNoId_groups={}",
+		elapsed_ms(totalTimer),
+		initMs,
+		addFrameLoopMs,
+		static_cast<int>(datas.size()),
+		opt.simpleRate,
+		static_cast<int>(refPointsNoID.size()));
 
 	return 0;
 }
@@ -167,10 +233,6 @@ int FinderForRangeImage::set_data(const std::vector<const RangeImage*>& datas,
 	m_localBoxs = info.m_localBoxs;
 	m_centers = std::make_shared<std::vector<Eigen::Vector3d>>();
 	*m_centers = *info.m_centers;
-	for (int i = 0; i < sz; ++i)
-	{
-		m_centers->at(i) = m_prigids.at(i) * m_centers->at(i);
-	}
 	m_radius = info.m_radius;
 	m_camDir = info.m_camDir;
 	m_gBuf = info.m_gBuf;
@@ -571,8 +633,9 @@ void FinderForRangeImage::use_point_dis(bool b)
 	return;
 }
 
-void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixXi& map, BoundingBox& box, Eigen::Vector3d& center, double& radius, Eigen::Vector3d& camDir, std::vector<Eigen::Vector3i>& gBuf, int simpleRate)
+void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixXi& map, BoundingBox& box, Eigen::Vector3d& center, double& radius, Eigen::Vector3d& camDir, std::vector<Eigen::Vector3i>& gBuf, int simpleRate, double& mapMs, double& gbufMs, double& boxMs, double& centerMs, double& radiusMs, double& camdirMs)
 {
+	mapMs = gbufMs = boxMs = centerMs = radiusMs = camdirMs = 0.0;
 	if (!img)
 	{
 		map.resize(0, 0);
@@ -583,7 +646,8 @@ void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixX
 		gBuf.clear();
 		return;
 	}
-	// 不使用AVX，直接使用非AVX实现
+	// build_index_map
+	auto mapTimer = std::chrono::steady_clock::now();
 	gBuf.clear();
 	map.resize(img->get_height(), img->get_width());
 	map.setConstant(-1);
@@ -596,6 +660,10 @@ void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixX
 			map(u, v) = i1;
 		}
 	}
+	mapMs = elapsed_ms(mapTimer);
+
+	// build_gBuf
+	auto gbufTimer = std::chrono::steady_clock::now();
 	for (int row = 0; row < img->get_height(); row += simpleRate)
 	{
 		for (int j = 0; j < img->get_width(); j += simpleRate)
@@ -605,11 +673,17 @@ void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixX
 			gBuf.push_back(Eigen::Vector3i(row, j, map(row, j)));
 		}
 	}
+	gbufMs = elapsed_ms(gbufTimer);
 
+	// get_boundBox
+	auto boxTimer = std::chrono::steady_clock::now();
 	Vector3f minBox, maxBox;
 	img->get_boundBox(minBox, maxBox);
 	box.set_bounding_box(minBox, maxBox);
+	boxMs = elapsed_ms(boxTimer);
 
+	// compute_center
+	auto centerTimer = std::chrono::steady_clock::now();
 	auto& data = *img;
 	center.setZero();
 	for (int j = 0; j < data.get_vn(); ++j)
@@ -617,7 +691,10 @@ void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixX
 		center += data.get_vCoord(j).cast<double>();
 	}
 	center /= data.get_vn();
+	centerMs = elapsed_ms(centerTimer);
 
+	// compute_radius
+	auto radiusTimer = std::chrono::steady_clock::now();
 	auto& r = radius;
 	r = 0;
 	for (int j = 0; j < data.get_vn(); ++j)
@@ -627,8 +704,10 @@ void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixX
 	}
 	center = data.get_rigidMatrix() * center;
 	r = std::sqrt(r);
+	radiusMs = elapsed_ms(radiusTimer);
 
-	//相机朝向
+	// compute_camDir
+	auto camdirTimer = std::chrono::steady_clock::now();
 	auto rtInverse = data.get_rigidMatrix().inverse();
 	auto camInfo = data.get_modified_camera_in_param();
 	Eigen::Vector3d p1(-camInfo.get_cx() / camInfo.get_fx(), -camInfo.get_cy() / camInfo.get_fy(), 1);
@@ -638,16 +717,19 @@ void FinderForRangeImage::calculate_buffer(const RangeImage* img, Eigen::MatrixX
 	auto& dir = camDir;
 	dir = p2 - p1;
 	dir.normalize();
+	camdirMs = elapsed_ms(camdirTimer);
 	return;
 }
 
 int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const std::vector<std::vector<Eigen::Vector3d>>& refPointsNoID, const std::vector<std::pair<int, int>>* rejected, std::vector<RigidMatrix>& rigids, Option opt)
 {
+	auto initTotalTimer = std::chrono::steady_clock::now();
 	if (datas.empty())
 	{
 		log("empty data!!");
 		return -1;
 	}
+	auto allocTimer = std::chrono::steady_clock::now();
 	// LogInfo("init: this={}, m_localBoxs ptr before={}", fmt::ptr(this), fmt::ptr(m_localBoxs.get()));
 	// printf("INIT CALL: name=%s, this=%p\n", m_name.c_str(), this);
 	bool hasMap = m_maps.get();
@@ -666,6 +748,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		m_camDir = std::make_shared<std::vector<Eigen::Vector3d>>();
 	if (!m_gBuf.get())
 		m_gBuf = std::make_shared<std::vector<std::vector<Eigen::Vector3i>>>();
+	double allocMs = elapsed_ms(allocTimer);
 	m_specialRF = nullptr;
 	hasRefPoint = false;
 	hasRefPointNoId = false;
@@ -682,6 +765,8 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 	std::vector<Eigen::MatrixXi> _maps;
 	_maps.reserve(datas.size());
 	std::vector<const Eigen::MatrixXi*> pmaps;
+	auto mapBuildTimer = std::chrono::steady_clock::now();
+	int mapBuildCount = 0;
 	for (auto& t : datas)
 	{
 		int idx = &t - &datas.front();
@@ -692,16 +777,23 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		}
 		Eigen::MatrixXi tmp;
 		if (t)
+		{
 			t->create_vertices_index_map(tmp);
+			++mapBuildCount;
+		}
 		_maps.push_back(tmp);
 		pmaps.push_back(&_maps.back());
 	}
+	double mapBuildMs = elapsed_ms(mapBuildTimer);
 
+	auto meanTimer = std::chrono::steady_clock::now();
 	m_meanDis = RegistrationHelper::calc_models_average_distance(datas, pmaps);
+	double meanMs = elapsed_ms(meanTimer);
 	m_meanThre = m_meanDis * m_meanDis;
 	m_prigids = rigids;
 	m_imgs = datas;
 	m_refNoId = refPointsNoID;
+	auto rejectedTimer = std::chrono::steady_clock::now();
 	m_rejected->resize(datas.size());
 	for (auto& t : *m_rejected)
 		t.assign(datas.size(), false);
@@ -718,6 +810,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 			m_rejected->at(t.second)[t.first] = true;
 		}
 	}
+	double rejectedMs = elapsed_ms(rejectedTimer);
 	this->opt = opt;
 	if (!this->opt.useCamPos)
 	{
@@ -732,6 +825,8 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 	unordered_map<int, int> idNum;
 	hasRefPoint = true;
 	int has = false;
+	auto refWithIdTimer = std::chrono::steady_clock::now();
+	int totalRefPts = 0;
 	for (auto& data : datas)
 	{
 		if (!hasRefPoint)
@@ -741,6 +836,7 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 		if (data->get_refPts().size() > 0)
 		{
 			has = true;
+			totalRefPts += static_cast<int>(data->get_refPts().size());
 			auto& rt = data->get_rigidMatrix();
 			for (auto& t : data->get_refPts())
 			{
@@ -769,13 +865,17 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 	if (!has) hasRefPoint = false;
 	if (useRefPoint && hasRefPoint)
 		m_support.insert(CorrPointType(CorrPointClass_e::CLASS_REF_WITH_ID, CorrPointErrorType_e::TYPE_DIS));
+	double refWithIdMs = elapsed_ms(refWithIdTimer);
 
 	//不带id标志点
+	auto refNoIdTimer = std::chrono::steady_clock::now();
+	int totalRefNoId = 0;
 	if (refPointsNoID.size() == datas.size())
 	{
 		hasRefPointNoId = false;
 		for (auto& t : refPointsNoID)
 		{
+			totalRefNoId += static_cast<int>(t.size());
 			if (t.size() > 0)
 			{
 				hasRefPointNoId = true;
@@ -785,9 +885,13 @@ int FinderForRangeImage::init(const std::vector<const RangeImage*>& datas, const
 	}
 	if (hasRefPointNoId && useRefPointNoId)
 		m_support.insert(CorrPointType(CorrPointClass_e::CLASS_REF, CorrPointErrorType_e::TYPE_DIS));
+	double refNoIdMs = elapsed_ms(refNoIdTimer);
 
 	log("hasRefPoint: " + to_string(hasRefPoint));
 	log("hasRefPointNoId: " + to_string(hasRefPointNoId));
+	LogInfo("[PERF] component=registration event=finder_init total_ms={:.3f} alloc_ms={:.3f} map_build_ms={:.3f} mean_distance_ms={:.3f} rejected_ms={:.3f} ref_with_id_ms={:.3f} ref_no_id_ms={:.3f} frame_count={} hasMap={} mapBuildCount={} totalRefPts={} totalRefNoId={} meanDis={:.6f}",
+		elapsed_ms(initTotalTimer), allocMs, mapBuildMs, meanMs, rejectedMs, refWithIdMs, refNoIdMs,
+		static_cast<int>(datas.size()), hasMap, mapBuildCount, totalRefPts, totalRefNoId, m_meanDis);
 
 	return 0;
 }
@@ -833,8 +937,9 @@ void FinderForRangeImage::init_buf()
 				if (!m_datas[i]) continue;
 
 				// 调用核心计算函数
+				double mapMs = 0.0, gbufMs = 0.0, boxMs = 0.0, centerMs = 0.0, radiusMs = 0.0, camdirMs = 0.0;
 				calculate_buffer(m_datas[i], *maps[i], boxs[i], centers[i],
-					radius[i], dirs[i], gbufs[i], simpleRate);
+					radius[i], dirs[i], gbufs[i], simpleRate, mapMs, gbufMs, boxMs, centerMs, radiusMs, camdirMs);
 
 				// 关键：确保 prigids[i] 已经被 init() 函数正确赋值
 				// prigids 是在此函数之前的 init() 中完成赋值的，只读访问是线程安全的

@@ -3,12 +3,14 @@
 #include "LoadDataTeeth.h"
 #include "ScanResultDataTeeth.h"
 #include "RangeImage.h"
+#include "Registration/Abstraction/Finders/FinderForRangeImage.h"
 
 #include "Workers/AddFrameWorker.h"
 #include "Workers/FusionTrackWorker.h"
 #include "Workers/PoseFusionWorker.h"
 
 #include <Eigen/Core>
+#include <memory>
 #include <vector>
 #include <mutex>
 #include <set>
@@ -23,6 +25,13 @@ class FusionAlgoManagerTeeth
 {
 	friend class TeethSLAM;
 public:
+	struct HistoricalFrameRecord {
+		int frameId = -1;
+		std::unique_ptr<RangeImage> range;
+		std::shared_ptr<PointImage> pointForRefusion;
+		std::shared_ptr<FinderForRangeImage::ImageExtraInfo> finderExtra;
+	};
+
 	enum class PauseResumeState {
 		Running,
 		PauseOptimizing,
@@ -84,12 +93,15 @@ public:
 
 	//记录跟踪融合成功的单帧及其RT
 	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId);
+	void record_track_result(PointImage* pImg, RigidMatrix rt, int frameId, ptrScanData frameOwner);
 	void get_record_track_result(std::vector<RangeImage*>& rImgs);   //@@@@@@@@@@@
 	void get_record_track_result(std::vector<RangeImage*>& rImgs, std::vector<PointImage*>& pImgs);
+	void get_record_track_result(std::vector<RangeImage*>& rImgs, std::vector<PointImage*>& pImgs, FinderForRangeImage::ImageExtraInfo& extraInfo);
 	void delete_Frames_form_record(std::vector<int>& deleteIndex);       //@@@@@@@@@@@
 
 	const TrackParameter& get_trackParam() { return _trackParam; }
 	const RealtimeRegistPar& get_realTimeRegParam() { return _realTimeRegPar; }
+	bool get_precompute_finder_extra_during_scan() const { return _precomputeFinderExtraDuringScan; }
 	const DeleteIslandPar& get_deleteIsLandParam() { return _deleteIsLandPar; }
 
 	bool finalize_pending_optimization_update();
@@ -145,8 +157,7 @@ private:
 	Cloud _scanCloud;
 
 	//// 历史帧缓存：RangeImage 给优化器，PointImage 给 pause 后 clean re-fusion 直接复用
-	std::vector<RangeImage*> _rangeImgs;
-	std::vector<PointImage*> _pointImgs;
+	std::vector<HistoricalFrameRecord> _historyFrames;
 	bool _isScanPlant; //是否扫描种植杆
 	//当前扫描对应的groupId
 	unsigned int _groupId;
@@ -157,5 +168,6 @@ private:
 	std::recursive_mutex _mtxForRangeImgs; // 保护历史帧集合，支持递归访问以防死锁
 	std::set<int> _recordedFrameIds;      // 记录已录入的帧 ID，用于去重
 	bool _useTeethScanOptDirectImpl = false; // Track current optimization mode
+	bool _precomputeFinderExtraDuringScan = false;
 	PauseResumeState _pauseResumeState = PauseResumeState::Running;
 };

@@ -5,6 +5,7 @@
 #include <common/nearestSearch.h>
 #include <RangeImage.h>
 #include <BoundingBox.h>
+#include "../Abstraction/Finders/FinderForRangeImage.h"
 
 #include <stdio.h>
 #include <set>
@@ -30,7 +31,7 @@
 		void set_leastNum(int num){ _leastNum = num; }
 		void set_adj_pair_num_thr(int num) { _adjPairNumThr = num; }
 
-		RetVal registration(const std::vector<const RangeImage*>& datas, std::vector<RigidMatrix>& deltaRigids, std::vector<bool>& isDel, RegProcessCallBack* callBack);
+		RetVal registration(const std::vector<const RangeImage*>& datas, std::vector<RigidMatrix>& deltaRigids, std::vector<bool>& isDel, RegProcessCallBack* callBack, const FinderForRangeImage::ImageExtraInfo* extraInfo);
 	
 	protected:
 	

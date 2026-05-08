@@ -382,7 +382,7 @@ void FusionTrackWorker::DoFusionSuccess(ptrScanData buildFusionData)
 		RigidMatrix rt = returnDataFusion->_currentFramRT;
 		
 		// 直接调用 record_track_result，将 PointImage 和 RT 转换为 RangeImage 并记录
-		_parentPtr->record_track_result(pImg, rt, fusionData->get_frameId());
+		_parentPtr->record_track_result(pImg, rt, fusionData->get_frameId(), buildFusionData);
 		LogInfo("FusionTrackWorker: Recorded frame fused into TSDF volume (isNeed={}, frameId={})", 
 			thisIsNeed, fusionData->get_frameId());
 	} else {
