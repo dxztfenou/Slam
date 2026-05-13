@@ -83,7 +83,8 @@ public:
 		const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread,
 		const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform,
 		const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland,
-		int minTrackPointCount);
+		int minTrackPointCount, const Eigen::Vector3i& particleCubeDistribution, const Eigen::Vector3f& particleDis,
+		float particleTrackCorrDelRate, bool particleEllipsoid, bool particleTrackDiagnostics);
 
 	// Getters and Setters
 	void set_texParams(const CameraInParam& texcameraInParam, const RigidMatrix& cam2texRT, const Eigen::Vector2i& texImgSize, const int texSampleRata, const Eigen::Vector3f& moulageColor);

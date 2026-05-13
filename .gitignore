@@ -289,7 +289,6 @@ node_modules/
 .opencode/
 
 # Project documentation (auto-generated)
-AGENTS.md
 CLAUDE.md
 
 # Visual Studio 6 build log

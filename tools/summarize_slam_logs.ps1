@@ -32,7 +32,24 @@ function Get-RunClass {
 }
 
 function Get-ConfigLabel {
-    param([string[]]$Lines)
+    param(
+        [string[]]$Lines,
+        [string]$FilePath = ''
+    )
+
+    # First try to extract case label from directory name if path is provided
+    if ($FilePath) {
+        $dir = Split-Path -Parent $FilePath
+        $dirName = Split-Path -Leaf $dir
+        # Match patterns like "01_particle-baseline", "01_particle-dense-1500", etc.
+        if ($dirName -match '^(\d+_)?(.+)$') {
+            $caseName = $Matches[2]
+            # Only use case name if it looks like a particle config
+            if ($caseName -and $caseName.StartsWith('particle')) {
+                return $caseName
+            }
+        }
+    }
 
     $hasBandTopK = $false
     $hasCap80 = $false
@@ -46,18 +63,33 @@ function Get-ConfigLabel {
     $hasRuntimeRecoveryDownweight = $false
     $runtimeDownweightMaxPairs = ''
     $qualityPolicy = ''
+    $pairPreset = ''
 
     foreach ($line in $Lines) {
+        if ($line -match 'particleTrackPtAfterSample\s*=\s*(\d+)') {
+            $samplePoints = [int]$Matches[1]
+            continue
+        }
+        if ($line -match 'PARTICLE_TRACK_METRIC .+samplePoints=(\d+)') {
+            $samplePoints = [int]$Matches[1]
+        }
+        if ($line -match 'particleCubeDistribution\s*=\s*(\d+)\s+(\d+)\s+(\d+)') {
+            $particleCube = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+            continue
+        }
+        if ($line -match 'PARTICLE_TRACK_METRIC .+particleCube=\((\d+),\s*(\d+),\s*(\d+)\)') {
+            $particleCube = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+        }
+        if ($line -match 'particleDis\s*=\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)') {
+            $particleDis = @([double]$Matches[1], [double]$Matches[2], [double]$Matches[3])
+            continue
+        }
+        if ($line -match 'PARTICLE_TRACK_METRIC .+particleDis=\(([0-9.]+),\s*([0-9.]+),\s*([0-9.]+)\)') {
+            $particleDis = @([double]$Matches[1], [double]$Matches[2], [double]$Matches[3])
+        }
         if ($line -match "PairStrategyConfig: applied from JSON preset='([^']+)'") {
-            $preset = $Matches[1]
-            switch ($preset) {
-                'cap80' { return 'cap80' }
-                'no-cap' { return 'no-cap' }
-                'downweight8' { return 'quality=distance_rank_v1+runtimeDownweight8' }
-                'stable8LR' { return 'quality=distance_rank_v1+runtimeDownweightStable8LR' }
-                'quality-v1' { return 'quality=distance_rank_v1' }
-                default { return $preset }
-            }
+            $pairPreset = $Matches[1]
+            continue
         }
         if ($line -match 'band-topk applied: policy=([^,\s]+)') {
             $hasBandTopK = $true
@@ -99,6 +131,22 @@ function Get-ConfigLabel {
         if ($line -match 'quality-policy applied: policy=([^,\s]+)') {
             $qualityPolicy = $Matches[1]
         }
+    }
+
+    if ($samplePoints -eq 1500 -and ($particleCube -join ',') -eq '7,7,3' -and ($particleDis -join ',') -eq '2,2,0.1') { return 'particle-baseline' }
+    if ($samplePoints -eq 2000 -and ($particleCube -join ',') -eq '9,9,3' -and ($particleDis -join ',') -eq '1,1,0.05') { return 'particle-dense' }
+    if ($samplePoints -eq 1500 -and ($particleCube -join ',') -eq '9,9,3' -and ($particleDis -join ',') -eq '1,1,0.05') { return 'particle-dense-1500' }
+    if ($samplePoints -eq 2000 -and ($particleCube -join ',') -eq '7,7,3' -and ($particleDis -join ',') -eq '1,1,0.05') { return 'particle-dense-7cube-2000' }
+    if ($samplePoints -eq 1800 -and ($particleCube -join ',') -eq '9,9,3' -and ($particleDis -join ',') -eq '1.5,1.5,0.075') { return 'particle-mid' }
+
+    switch ($pairPreset) {
+        'cap80' { return 'cap80' }
+        'no-cap' { return 'no-cap' }
+        'downweight8' { return 'quality=distance_rank_v1+runtimeDownweight8' }
+        'stable8LR' { return 'quality=distance_rank_v1+runtimeDownweightStable8LR' }
+        'quality-v1' { return 'quality=distance_rank_v1' }
+        '' { }
+        default { return $pairPreset }
     }
 
     if ($qualityPolicy -and $hasRuntimeRoleAwareDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightRoleAware$runtimeDownweightMaxPairs" }
@@ -162,7 +210,7 @@ function Summarize-Log {
 
     $result = [ordered]@{
         Log = $File.Name
-        Config = Get-ConfigLabel -Lines $lines
+        Config = Get-ConfigLabel -Lines $lines -FilePath $File.FullName
         Class = 'unknown'
         Frames = $null
         GroupPairs = $null
@@ -252,9 +300,11 @@ function Summarize-Log {
         RelocMetricTriggered = 0
         RelocMetricSuccess = 0
         RelocMetricFailure = 0
+        RelocMetricSuccessRate = $null
         RelocMetricFirstFailureFrame = $null
         RelocMetricLastFailureFrame = $null
         RelocMetricMaxConsecutiveFailures = 0
+        RelocMetricTriggeredFrames = ''
         RelocFailureReasonSummary = ''
     }
 
@@ -496,6 +546,7 @@ function Summarize-Log {
     }
 
     $relocFailureFrames = @()
+    $relocTriggeredFrames = @()
     $relocFailureReasonCounts = @{}
     foreach ($line in $relocMetricLines) {
         if ($line -match 'frameId=(\d+) triggered=(true|false) success=(true|false) reason=([^ ]+)') {
@@ -505,6 +556,7 @@ function Summarize-Log {
             $reason = $Matches[4]
             if ($triggered -eq 'true') {
                 $result.RelocMetricTriggered++
+                $relocTriggeredFrames += $frameId
             }
             if ($success -eq 'true') {
                 $result.RelocMetricSuccess++
@@ -517,6 +569,10 @@ function Summarize-Log {
                 $relocFailureReasonCounts[$reason]++
             }
         }
+    }
+    if ($result.RelocMetricTriggered -gt 0) {
+        $result.RelocMetricSuccessRate = [Math]::Round(100.0 * $result.RelocMetricSuccess / $result.RelocMetricTriggered, 3)
+        $result.RelocMetricTriggeredFrames = (($relocTriggeredFrames | Sort-Object -Unique) -join ',')
     }
     if ($relocFailureFrames.Count -gt 0) {
         $sortedRelocFailureFrames = @($relocFailureFrames | Sort-Object)
@@ -693,6 +749,7 @@ function Get-SummaryByConfig {
             AvgRelocMetricTriggered = Get-Average -Rows $items -Property RelocMetricTriggered
             AvgRelocMetricSuccess = Get-Average -Rows $items -Property RelocMetricSuccess
             AvgRelocMetricFailure = Get-Average -Rows $items -Property RelocMetricFailure
+            AvgRelocMetricSuccessRate = Get-Average -Rows $items -Property RelocMetricSuccessRate
             AvgRelocMetricMaxConsecutiveFailures = Get-Average -Rows $items -Property RelocMetricMaxConsecutiveFailures
         }
     }
@@ -703,7 +760,7 @@ if (-not $Path -or $Path.Count -eq 0) {
 }
 
 $files = foreach ($item in $Path) {
-    Get-ChildItem -Path $item | Where-Object { -not $_.PSIsContainer } | Sort-Object Name
+    Get-ChildItem -Path $item -Filter '*.log' -Recurse | Where-Object { -not $_.PSIsContainer } | Where-Object { $_.Name -match '^log_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.log$' } | Sort-Object Name
 }
 
 $rows = foreach ($file in $files) {
@@ -755,7 +812,7 @@ if ($SummaryByConfig) {
         'AvgRuntimeDownweightAppliedPairs', 'AvgRuntimeDownweightCoef',
         'AvgIcpMetricSuccessCount', 'AvgIcpMetricFailureCount', 'AvgIcpMetricMaxConsecutiveFailures', 'AvgIcpMetricFailureRet7',
         'AvgIcpMetricFailureOverlapFix', 'AvgIcpMetricFailureOverlapMove',
-        'AvgRelocMetricTriggered', 'AvgRelocMetricSuccess', 'AvgRelocMetricFailure', 'AvgRelocMetricMaxConsecutiveFailures'
+        'AvgRelocMetricTriggered', 'AvgRelocMetricSuccess', 'AvgRelocMetricFailure', 'AvgRelocMetricSuccessRate', 'AvgRelocMetricMaxConsecutiveFailures'
     )
 } else {
     $headers = @(
@@ -788,9 +845,9 @@ if ($SummaryByConfig) {
         'IcpMetricMaxConsecutiveFailures', 'IcpMetricAvgFailureResidual',
         'IcpMetricAvgFailureOverlapFix', 'IcpMetricAvgFailureOverlapMove', 'IcpMetricFailureRet7',
         'IcpFailureReasonSummary', 'IcpFailureInitSourceSummary',
-        'RelocMetricTriggered', 'RelocMetricSuccess', 'RelocMetricFailure',
+        'RelocMetricTriggered', 'RelocMetricSuccess', 'RelocMetricFailure', 'RelocMetricSuccessRate',
         'RelocMetricFirstFailureFrame', 'RelocMetricLastFailureFrame', 'RelocMetricMaxConsecutiveFailures',
-        'RelocFailureReasonSummary'
+        'RelocMetricTriggeredFrames', 'RelocFailureReasonSummary'
     )
 }
 "| $($headers -join ' | ') |"

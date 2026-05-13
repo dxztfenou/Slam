@@ -21,6 +21,8 @@ public:
 
 	Eigen::Vector3f get_particleSize();
 
+	void set_diagnostics_enabled(bool enabled);
+
 	//void count_one_particle(const int interNum, const RigidMatrix&particleinput,RigidMatrix&particleoutput, float&avgDis, const int picNum,
 	//	const int particleId, const bool isDebug, const int corrThread, const std::string&pathName, std::shared_ptr<AVXImp::Algorithmavx> functor);
 	void count_one_particle(const int interNum, const RigidMatrix& particleinput, RigidMatrix& particleoutput, float& avgDis, const int picNum,
@@ -129,6 +131,10 @@ protected:
 	std::vector<RigidMatrix>_particleResultNextSet;///<更精细一步跟踪的查找结果位置
 	std::vector<float>_weightRecord;///<用于记录每个采样点的可靠值
 	int _patricleSecondFlow;///<经过一轮计算之后留下的粒子的个数，进行第二轮优化粒子的个数
+	int _lastInitialParticleNum = 0;
+	int _lastSelectedParticleNum = 0;
+	int _lastResampleParticleNum = 0;
+	int _lastBestParticleId = -1;
 	int _zRoationparticlNum;///<绕Z轴原地旋转的粒子个数
 	bool _isResidualCountAllCorr;///<在计算对应点误差的时候是否统计所有对应点的误差还是只统计参与rt计算的对应点的误差
 	std::vector<bool>_fixVaildMap;///<固定点有效点查找表
@@ -144,4 +150,5 @@ protected:
 
 	std::unordered_map<std::string, std::vector<std::tuple<int, int, int>>> _particleTable;// 粒子播撒位置的记录表
 	bool _sowEllipsoid;		// 粒子播撒范围是否为椭球形。flase的话为立方体
+	bool _diagnosticsEnabled = false;
 };

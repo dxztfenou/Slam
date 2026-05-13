@@ -62,6 +62,20 @@
 			0.5
 		],
 		"icpParticleSize": 10.0,
+		"particleTrackPtAfterSample": 2000,
+		"particleCubeDistribution": [
+			9,
+			9,
+			3
+		],
+		"particleDis": [
+			1.0,
+			1.0,
+			0.05
+		],
+		"particleEllipsoid": false,
+		"particleTrackCorrDelRate": 0.5,
+		"particleTrackDiagnostics": true,
 		"disUniform": 0.3,
 		"icpDisAvgThreadMax": 0.06,
 		"icpRataRayMax": 0.5,

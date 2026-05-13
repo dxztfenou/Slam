@@ -228,9 +228,11 @@ static void apply_to(TrackParameter& p, const json& j) {
     read_param(j, "disUniform", p.disUniform);
     read_param(j, "particleTrackPtAfterSample", p.particleTrackPtAfterSample);
     read_param_convert(j, "particleCubeDistribution", p.particleCubeDistribution, json_util::to_vec3i);
+    read_param_convert(j, "particleDis", p.particleDis, json_util::to_vec3f);
     
     read_param(j, "particleEllipsoid", p.particleEllipsoid);
     read_param(j, "particleTrackCorrDelRate", p.particleTrackCorrDelRate);
+    read_param(j, "particleTrackDiagnostics", p.particleTrackDiagnostics);
     read_param(j, "planeRateForTrack", p.planeRateForTrack);
     read_param(j, "planerateforfeaturealign", p.planeRateForFeatureAlign);
     read_param(j, "use_cuda", p.use_cuda);

@@ -23,10 +23,17 @@ public:
     float               icpParticleSize;            //<跟踪时，跟踪粒子之间的距离
     float               icpPoorDisRate;             // ICP判定为POOR时误差阈值的扩大倍率。<=1表示不启用该功能
     float               disUniform;                 //<深度一致性阈值，在跟踪的时候如果发现连续帧之间深度不一致达到这个阈值将判断这些点为杂点
-    int                 particleTrackPtAfterSample = 1500;      // 粒子滤波目标点数
-    Eigen::Vector3i     particleCubeDistribution;               // 粒子滤波分布
+    // 粒子粗配准默认候选参数：
+    //   当前成功率优先候选 particle-dense: [9,9,3] + [1.0,1.0,0.05] + 2000。
+    //   上一版低耗时基线 particle-baseline: [7,7,3] + [2.0,2.0,0.1] + 1500。
+    // 调参取舍：增大 particleTrackPtAfterSample、扩大 particleCubeDistribution、减小 particleDis
+    // 通常提升 ICP successRate，但会增加粗配准搜索/采样成本；反向调整更适合降低耗时。
+    int                 particleTrackPtAfterSample = 2000;      // 粒子滤波目标点数：2000 偏成功率；1500 偏低耗时
+    Eigen::Vector3i     particleCubeDistribution;               // 粒子滤波分布：[9,9,3] 偏成功率；[7,7,3] 偏低耗时
+    Eigen::Vector3f     particleDis;                            // 粒子滤波粒子间距：[1,1,0.05] 偏成功率；[2,2,0.1] 偏低耗时
     bool                particleEllipsoid;                      // 粒子播撒范围是否为椭球形。false为立方体
     float               particleTrackCorrDelRate = 0.8f;
+    bool                particleTrackDiagnostics = false;       // 是否输出粒子粗配准诊断日志
     float               planeRateForTrack = 0.3f;
     float               planeRateForFeatureAlign = 0.6f;
     bool                use_cuda = false;                       // 跟踪融合是否使用GPU

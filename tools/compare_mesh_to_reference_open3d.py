@@ -65,6 +65,11 @@ class MeshMetrics:
     ref_to_source_central_interval_p10: float
     ref_to_source_central_interval_p90: float
     ref_to_source_central_interval_p90_p10_half: float
+    ref_to_source_central50_rms: float
+    ref_to_source_central50_abs_avg: float
+    ref_to_source_central50_p25: float
+    ref_to_source_central50_p75: float
+    ref_to_source_central50_p75_p25_half: float
     ref_to_source_mean: float
     ref_to_source_median: float
     ref_to_source_rmse: float
@@ -93,6 +98,11 @@ class MeshMetrics:
     source_to_ref_central_interval_p10: float
     source_to_ref_central_interval_p90: float
     source_to_ref_central_interval_p90_p10_half: float
+    source_to_ref_central50_rms: float
+    source_to_ref_central50_abs_avg: float
+    source_to_ref_central50_p25: float
+    source_to_ref_central50_p75: float
+    source_to_ref_central50_p75_p25_half: float
     source_to_ref_mean: float
     source_to_ref_median: float
     source_to_ref_rmse: float
@@ -221,6 +231,21 @@ def central_interval_stats(distances: np.ndarray, interval_percent: float) -> tu
     )
 
 
+def central50_stats(distances: np.ndarray) -> tuple[float, ...]:
+    low_value = np.percentile(distances, 25)
+    high_value = np.percentile(distances, 75)
+    central = distances[(distances >= low_value) & (distances <= high_value)]
+    p25 = float(np.percentile(central, 25))
+    p75 = float(np.percentile(central, 75))
+    return (
+        float(np.sqrt(np.mean(central * central))),
+        float(np.mean(np.abs(central))),
+        p25,
+        p75,
+        (p75 - p25) / 2.0,
+    )
+
+
 def compare_one(
     source_path: Path,
     reference_path: Path,
@@ -302,6 +327,8 @@ def compare_one(
     s2r_signed_stats = signed_stats(s2r_signed_clipped)
     r2s_central_stats = central_interval_stats(r2s_signed_clipped, central_interval_percent)
     s2r_central_stats = central_interval_stats(s2r_signed_clipped, central_interval_percent)
+    r2s_central50_stats = central50_stats(r2s_signed_clipped)
+    s2r_central50_stats = central50_stats(s2r_signed_clipped)
 
     return MeshMetrics(
         source=str(source_path),
@@ -337,6 +364,11 @@ def compare_one(
         ref_to_source_central_interval_p10=r2s_central_stats[2],
         ref_to_source_central_interval_p90=r2s_central_stats[3],
         ref_to_source_central_interval_p90_p10_half=r2s_central_stats[4],
+        ref_to_source_central50_rms=r2s_central50_stats[0],
+        ref_to_source_central50_abs_avg=r2s_central50_stats[1],
+        ref_to_source_central50_p25=r2s_central50_stats[2],
+        ref_to_source_central50_p75=r2s_central50_stats[3],
+        ref_to_source_central50_p75_p25_half=r2s_central50_stats[4],
         ref_to_source_mean=r2s_stats[0],
         ref_to_source_median=r2s_stats[1],
         ref_to_source_rmse=r2s_stats[2],
@@ -365,6 +397,11 @@ def compare_one(
         source_to_ref_central_interval_p10=s2r_central_stats[2],
         source_to_ref_central_interval_p90=s2r_central_stats[3],
         source_to_ref_central_interval_p90_p10_half=s2r_central_stats[4],
+        source_to_ref_central50_rms=s2r_central50_stats[0],
+        source_to_ref_central50_abs_avg=s2r_central50_stats[1],
+        source_to_ref_central50_p25=s2r_central50_stats[2],
+        source_to_ref_central50_p75=s2r_central50_stats[3],
+        source_to_ref_central50_p75_p25_half=s2r_central50_stats[4],
         source_to_ref_mean=s2r_stats[0],
         source_to_ref_median=s2r_stats[1],
         source_to_ref_rmse=s2r_stats[2],

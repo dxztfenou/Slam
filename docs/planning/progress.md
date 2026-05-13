@@ -1,155 +1,137 @@
-# B 层内部一致性验证进度
+# 粒子粗配准调参 — 进度日志
 
-## 2026-04-29
+## 2026-05-09
 
-- 创建本次验证的轻量计划文件，目标锁定在 group-pair 约束图、pair 质量、稳定性统计。
-- 补齐 `tools/summarize_slam_logs.ps1` 的方差/标准差、long-range、over80、graph degree 输出。
-- 补齐 `tools/generate_experiment_report.ps1` 的全样本按策略聚合章节。
-- 用现有 `log_2026-04-29_*.log` 自检汇总脚本，确认 Markdown/CSV 可正常生成。
-- 编译 Release `SlamSample` 成功，并运行 no-cap smoke。
-- smoke 日志 `log_2026-04-29_17-19-02.log` 已确认包含 B 层新增诊断，汇总脚本能解析关键字段。
-- 首次启动 3x3 实验时发现 `-Cases` 参数绑定问题，改用 PowerShell 数组形式后成功。
-- 完成 3 轮 × 3 策略实验，实验目录为 `D:\code\slam-group\dist\experiments\20260429_172418`。
-- 修复多 log 路径传递给汇总脚本的后处理问题，并重新生成 `log_summary*.md/csv` 与 `report.md`。
-- 更新验证文档，新增“2026-04-29 B 层首次执行结果”。
-- 增强 `tools/run_slam_experiments.ps1`：现在同时接受逗号分隔字符串和 PowerShell 数组形式的 `-Cases`。
-- 用 `-Repeat 0 -Cases 'no-cap,cap80,bandTopK-d70'` 验证 runner 参数解析不再失败。
-- 记录下一阶段内部算法提升路线：group 数量口径、cap80 图保护、long-range 保底、质量感知筛选。
-- 新增 `TeethScanGrouperDiagnostics`，输出 finalGroups、组大小分布、分裂原因统计。
-- 改造 `OnePerGroupPair` 为 raw pair 生成后再筛选，并实现候选 group graph protect。
-- 新增长距离保底实验开关与 `cap80-longrange` runner case。
-- 新增 `SLAM_PAIR_QUALITY_POLICY=distance_rank_v1` 与 `quality-v1` runner case。
-- 编译 Release `SlamSample` 成功。
-- 完成 `no-cap / cap80 / cap80-longrange / quality-v1` 各 1 轮 smoke，实验目录为 `D:\code\slam-group\dist\experiments-internal-next\20260429_183257`。
+- 阅读两篇诊断/思考文档，提取 ICP 失败与粗配准初值的因果链。
+- 搜索 ParticleTrack 粗配准参数、调用链和可调项，整理为 findings.md。
+- 更新 docs/planning 下的 task_plan.md、findings.md、progress.md。
+- 与用户确认：参数硬编码需提取、失败帧场景未分类、需要帮忙搭 A/B 实验环境。
+- 已将 `particleTrackPtAfterSample`、`particleCubeDistribution`、`particleDis`、`particleEllipsoid`、`particleTrackCorrDelRate`、`particleTrackDiagnostics` 打通到 JSON 配置。
+- 已新增 `PARTICLE_TRACK_METRIC` 粗配准诊断日志，记录粒子数量、筛选数量、最优粒子和 residual。
+- 已扩展 `tools/run_slam_experiments.ps1`，支持 `particle-baseline`、`particle-wide`、`particle-dense` 三个 A/B case。
+- 编译验证通过：`cmake --build "dist/build" --config Release --target SlamSample` 成功，仅有既有 warning。
+- 20 帧 smoke 通过：`particle-baseline` 正常运行，`PARTICLE_TRACK_METRIC` 从 frame 5 起出现。
+- 已按计划执行 500 帧三组 A/B 实验，目录：`dist/experiments-particle-track/20260509_151259`。
+- 三组均 `ExitCode=0`：baseline 21s，wide 20s，dense 20s。
+- 结果显示：`particle-dense` 最优（ICP successRate 97.17%，失败 attempts 7）；`particle-wide` 明显劣化（ICP successRate 29.29%，RelocFailure 83）。
+- 本轮结论：当前不应盲目扩大搜索范围，优先验证更密粒子/局部精细搜索方向。
+- 已追加 dense 方向对照实验：`particle-baseline / particle-dense-1500 / particle-dense-7cube / particle-dense`，目录：`dist/experiments-particle-track-contrast/20260509_211355`。
+- 四组均 `ExitCode=0`，duration 都为 20s。
+- 结果显示：`particleDis` 变密本身就有效；`particleCube` 从 7 扩到 9 的收益不明显；`samplePoints` 从 1500 提升到 2000 的收益非常明显。
+- 当前更新后的优先方向：保留 dense 路线，并追加 `particle-dense-7cube-2000` 验证最小有效改动组合。
 
-## 2026-04-30
+## 2026-05-11
 
-- 按无 reference PLY 内部质量提升目标，运行 `no-cap / cap80 / cap80-longrange / quality-v1` 各 3 轮。
-- 实验目录：`D:\code\slam-group\dist\experiments-internal-quality\20260430_111421`。
-- 12 次运行全部 `exit=0`，报告生成成功。
-- 更新验证文档，新增“2026-04-30 无 reference PLY 内部质量实验”。
-- 实现 `quality-v2` 并完成 smoke。第一版过激，随后改为 `quality-v1` 的保守增强版。
-- 运行 `no-cap / cap80 / quality-v1 / quality-v2` 各 3 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-v2\20260430_114357`。
-- 记录反证结论：`quality-v2` 不达预期，暂停；`quality-v1` 仍是当前内部质量候选。
-- 实现 `quality-v1-guard` 并运行 `no-cap / quality-v1 / quality-v1-guard` 各 3 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-guard\20260430_120847`。
-- 记录反证结论：`quality-v1-guard` 的低候选邻接度保护没有触发，候选图 degree 口径过粗，不适合作为默认候选。
-- 实现 `quality-v1-bridge` 并运行 `no-cap / quality-v1 / quality-v1-bridge` 各 3 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-bridge\20260430_124227`。
-- 记录正向结论：`quality-v1-bridge` 删除 `>80mm` pair 后仍保持约束图连通，3/3 valid，内部误差与 tracking 稳定性优于同批 `quality-v1`。
-- 扩大验证 `no-cap / cap80 / quality-v1 / quality-v1-bridge` 各 5 轮，实验目录为 `D:\code\slam-group\dist\experiments-quality-bridge-extended\20260430_132905`。
-- 记录反证结论：`quality-v1-bridge` 在 5 轮中出现 1 次 invalid，内部误差与稳定性不如 `quality-v1`，不能默认化。
-- 新增有效约束图质量诊断日志：effective group quality、effective group-pair quality、worst group-pairs by errPerWeight。
-- 扩展 `tools/summarize_slam_logs.ps1`，解析并聚合 EffectiveLowWeightGroups、EffectiveHighErrGroups、EffectiveLowWeightGroupPairs、EffectiveHighErrGroupPairs 等字段。
-- 完成 `quality-v1` smoke，实验目录为 `D:\code\slam-group\dist\experiments-effective-graph-smoke\20260430_140754`。
-- 完成 `no-cap / cap80 / quality-v1 / quality-v1-bridge` 各 3 轮新诊断对照，实验目录为 `D:\code\slam-group\dist\experiments-effective-graph-quality\20260430_140945`。
-- 实现 `SLAM_PAIR_RUNTIME_QUALITY_FILTER=low_weight_high_err_v1`，基于首轮有效 group-pair 的 lowWeight + highErr 诊断，在后续迭代过滤坏 group-pair。
-- runner 新增 `quality-v1-runtime-filter`。
-- 完成 runtime filter smoke，实验目录为 `D:\code\slam-group\dist\experiments-runtime-filter-smoke\20260430_150617`。
-- 完成 `quality-v1 / quality-v1-runtime-filter` 各 3 轮对照，实验目录为 `D:\code\slam-group\dist\experiments-runtime-filter-quality\20260430_150958`。
-- 完成 `quality-v1 / quality-v1-runtime-filter` 各 5 轮扩展验证，实验目录为 `D:\code\slam-group\dist\experiments-runtime-filter-extended\20260430_152212`。
-- 记录扩展结论：runtime filter 从 `2/2/1` 提升到 `4/1/0`，FinalError/ICP/relocFailure 明显改善，但仍有局部轮次 PairErrPerWeight 变差，不能直接默认化。
-- 继续执行 `no-cap / cap80 / quality-v1 / quality-v1-runtime-filter` 5 轮大矩阵。原始矩阵因外层超时停在最后一轮，目录为 `D:\code\slam-group\dist\experiments-runtime-filter-matrix\20260430_155548`。
-- 2026-05-05 补跑缺失的 `quality-v1 / quality-v1-runtime-filter`，目录为 `D:\code\slam-group\dist\experiments-runtime-filter-matrix-remainder\20260505_163326`。
-- 合并汇总目录为 `D:\code\slam-group\dist\experiments-runtime-filter-matrix-combined\20260505_163326`。
-- 记录反证结论：runtime filter hard delete 在 4 策略大矩阵中为 `1/4/0`，差于 `quality-v1` 和 `cap80` 的 `4/1/0`，不能默认化。
+- 已新增 `particle-dense-7cube-2000` case，用于验证 7cube + denseDis + 2000 点是否能逼近 `particle-dense`。
+- 已在数据集 `01 / 03 / 04` 上执行两组对照：`particle-dense` vs `particle-dense-7cube-2000`，每组 500 帧。
+- `...02` 数据集 500 帧实验 1 秒内结束，表现异常，本轮不纳入结论。
+- 跨数据集结果显示：`particle-dense` 在三个数据集上均优于 `particle-dense-7cube-2000`，平均 successRate 优势约 `+5.07%`。
+- 更新判断：`particleCubeDistribution=[9,9,3]` 的收益在跨数据集条件下是稳定成立的，不再建议回退到 `[7,7,3]`。
+- 当前建议：暂不急于扩大到 1000 帧，先将 `[9,9,3] + [1,1,0.05] + 2000` 作为默认候选继续推进。
+- 已执行 `particle-dense` 在 `01 / 03 / 04` 三个数据集上的 `500` 帧 × `3` 轮稳定性实验。
+- 数据集 `01` 稳定性最好：successRate `96.76% ~ 97.17%`，`std=0.19`。
+- 数据集 `03` 存在中等波动：successRate `94.38% ~ 97.20%`，`std=1.19`。
+- 数据集 `04` 波动最大：successRate `90.84% ~ 95.18%`，且第 3 轮出现 `relocFailure=2`。
+- 更新判断：`particle-dense` 已可作为默认候选参数，但定版前仍建议针对 `04` 的退化段做补充分析，必要时补 1000 帧验证。
+- 已完成 `04` 第 3 轮失败段调试：主失败模式不是 `no_best_particle`，而是粒子粗配准仍返回 success，但 fine ICP 落入 `corrCount=0 / overlap≈0` 的无对应点区域。
+- 当前 root cause 判断：dataset 04 中后段进入对 overlap 更敏感的扫描区间，后段连续失败簇更像参考帧/可见区域退化，而不是单纯的搜索空间不足。
+- 更新决策：1000 帧验证可以继续后置；下一步更值得做参考帧质量与失败簇前后 overlap 变化分析。
+- 已继续完成代码层核查：`referFrame` 在 tracking 中由 raycast 直接覆盖 `_dataForTrack._referFrame`；ReLOC 路径若新 refer 太小会回退旧 refer。
+- 已确认 fine ICP 的最终拒绝 gate 位于 `check_overlap_rate_and_Stable_after_icp_teeth()`，其核心依据是 correspondence 数和 overlap 阈值，而不是 ParticleTrack 的 success/fail 状态。
+- 更新判断：dataset 04 的问题更像“referFrame 几何重叠退化 + fine ICP gate 拒绝”，不是单纯的粒子搜索不足。
+- 已提取 `04` 第 3 轮失败簇前后窗口（220-224、225、239-243、244-251）的 `referValid/currValid/overlap/roughResidual` 变化。
+- 新证据显示：`referValid` 始终固定为 `169600`，没有点数级退化；剧烈变化的是 `currValid`、`corrCount` 和 overlap。
+- 更新判断：问题更像当前帧有效几何/可见区域突变导致与 referFrame 的 overlap 断裂，而不是 referFrame 本身变小或永久失效。
+- 已形成 referFrame 局部质量/更新触发机制设计：推荐先实现“成功帧局部质量预警 + 失败后质量驱动 re-reference”的两阶段方案。
+- 初始先只加 `REFER_QUALITY_METRIC` 诊断，不改行为；验证能否提前覆盖 `04` 的 `225` 与 `239-243` 脆弱区间，再启用 re-reference / ReLOC 触发。
+- 已实现第一阶段 `REFER_QUALITY_METRIC` 诊断，挂在 `record_icp_frame_metrics()` 后，不改变 ICP gate、raycast、ReLOC 或位姿更新行为。
+- 新诊断维护最近 8 个成功帧窗口，输出 `currValidRatioToRecent`、`overlapFix`、`overlapMove`、`roughResidualRatioToRecent`、`largeJump`、`qualityWeak` 和 `action=diagnose_only`。
+- 构建验证通过：`cmake --build "dist/build" --config Release --target SlamSample`，生成 `Slam.dll` 与 `SlamSample.exe`。
+- 04 片段 smoke 通过：`dist/experiments-refer-quality-04/20260511_164458`，`particle-dense` exit=0，日志出现 `REFER_QUALITY_METRIC`。
+- 新证据：frame `100` 失败时 `currValidRatioToRecent=0.1850`、`overlapFix=0`、`overlapMove=0`、`qualityWeak=true`；frame `101/102` 虽然 ICP 成功，但 `currValidRatioToRecent=0.5489/0.6324`，仍被标记为 `qualityWeak=true`。
+- 当前结论：该诊断能捕获失败帧和成功但脆弱的低局部质量帧，支持进入第二阶段“只在 qualityWeak 时尝试更保守的 re-reference / ReLOC 触发”。但阈值不能直接定版，因为早期 frame `4` 也会因 overlap 为 0 被标弱，需要后续基于全量 04 失败簇统计误报率。
+- 已对 `dist/experiments-refer-quality-04/20260511_164458` 做 `qualityWeak` 覆盖率统计：125 个有 ICP 指标的帧中，成功 121、失败 4、`qualityWeak` 26。
+- 4 个失败帧 `61 / 96 / 100 / 122` 全部被 `qualityWeak=true` 覆盖，失败覆盖率 `100%`；成功帧中有 22 个被标弱，成功弱标记率 `18.18%`。
+- 更保守的 `weak && overlapFix < 0.08` 仍覆盖全部 4 个失败帧，同时成功弱标记降到 10 帧，成功标记率 `8.26%`。
+- 最保守的失败后触发规则 `ret7 + qualityWeak` 或 `ret7 + hard_overlap_zero` 在当前样本中覆盖 4/4 失败帧，且不会影响成功帧。
+- 成功帧预警规则若用“连续 2 帧 weak 且 overlapFix < 0.08”，只会标记 frame `66 / 109`，成功触发率 `1.65%`；若用“5 帧内 3 帧满足 weak+lowOverlap”，只标记 frame `109`，成功触发率 `0.83%`。
+- 当前阶段结论：可以先实现失败后保守补救（`ret7 + qualityWeak/hardOverlapZero` 立即 ReLOC 或 re-reference），成功帧提前 re-reference 仍建议继续保持诊断，不宜马上改行为。
+- 用户复核后认为该方案整体效果一般：它解释失败有帮助，但新增实时诊断和后续触发机制的工程收益不足以支撑继续推进。
+- 已先回退 `REFER_QUALITY_METRIC` 相关 C++ 代码：移除 `record_refer_quality_metric()`、滚动窗口状态和 `REFER_QUALITY_METRIC` 日志输出；保留已有 `ICP_METRIC`、`PARTICLE_TRACK_METRIC`、粒子参数配置化和实验脚本。
+- 文档保留该方案的分析结论，作为后续如果重新讨论 referFrame 局部质量机制时的参考，但当前不进入第二阶段触发实现。
+- 用户明确：`02` 数据集暂不考虑；当前电脑较忙，先不做耗时测试，优先做第三项“最终 mesh 精度/完整度验证”。
+- 已搜索并确认此前的精度对比工具仍在：`tools/compare_ply_to_reference.py`、`tools/compare_mesh_to_reference_open3d.py`、`tools/run_slam_experiments.ps1`、`tools/generate_experiment_report.ps1`。
+- 本轮采用更可信的 Open3D 面片距离脚本 `tools/compare_mesh_to_reference_open3d.py`，以 teeth-only reference 的 `reference -> source` signed RMS / AbsAvg / `(90-10)/2` / Central80 为主指标。
+- 已在 `01 / 03 / 04` 上重新导出 `particle-baseline` 与 `particle-dense` 的 `AftOptFront.ply`，实验目录：`dist/experiments-particle-mesh-quality-open3d/20260511_184017`。
+- 已对 6 个输出 mesh 分别与 4 个 reference PLY 做 Open3D 面片距离对比，并生成 `mesh_compare_open3d_all.csv`、`mesh_compare_open3d_summary.csv`、`mesh_compare_open3d_deltas.csv`、`mesh_compare_open3d_overall.csv`。
+- Mesh 结果：三数据集平均 R2S RMS 从 baseline `0.361497` 降到 dense `0.327897`，约 `-9.3%`；AbsAvg、`(90-10)/2`、Central80 也整体下降。
+- 分数据集看：`03` 改善最明显（R2S RMS `-0.099665mm / -12.27%`），`01` 小幅改善，`04` 的 RMS/AbsAvg 略差但 `(90-10)/2` 略好。
+- 当前结论更新：`particle-dense` 已证明能显著提升 tracking ICP successRate；最终 mesh Open3D 指标整体偏正向，但 mesh 精度收益还没有达到多轮稳定复现的定版证据强度。
 
-## 2026-05-05
 
-- 实现 `SLAM_PAIR_RUNTIME_QUALITY_FILTER=low_weight_high_err_downweight_v1`，对 lowWeight + highErr group-pair 做运行时降权而不是 hard delete。
-- 新增 runner case：`quality-v1-runtime-downweight` 与 `quality-v1-runtime-downweight8`。
-- 扩展 `tools/summarize_slam_logs.ps1`，解析 `RuntimeDownweightGroupPairs`、`RuntimeDownweightAppliedPairs`、`RuntimeDownweightCoef`，并区分 `runtimeDownweight8`。
-- 编译 Release `SlamSample` 成功。
-- 完成 downweight smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-smoke\20260505_164437`，确认 learned/active/applied 日志出现。
-- 完成 downweight32 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-quality\20260505_164804`，结论为有降误差信号但出现 1 次 invalid，不能默认化。
-- 完成 downweight8 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight8-quality\20260505_165831`，结论为 tracking 指标较好但内部误差未同步改善，进入矩阵验证。
-- 完成 `no-cap / cap80 / quality-v1 / quality-v1-runtime-downweight8` 5 轮矩阵，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight8-matrix\20260505_170741`。
-- 记录矩阵结论：downweight8 降低 `AvgPairErrPerWeight` 与 `AvgFinalError`，但未改善 valid/borderline/invalid 分类，ICP/reloc 也未优于 `quality-v1`，暂不默认化。
-- 修改 `SlamSample` 和 runner，默认关闭参数打印、VTK 显示和 PLY 输出；无 reference PLY 时不再生成无用点云文件。
-- 完成 no-display smoke，目录为 `D:\code\slam-group\dist\experiments-no-display-smoke\20260505_174414`，确认 `printParams=false, vtkDisplay=false, exportMesh=false`。
-- 实现 stable evidence 版 runtime downweight：`low_weight_high_err_downweight_stable_v1`，新增 `quality-v1-runtime-downweight-stable8`。
-- 完成 stable8 smoke、3 轮对照和 4 策略 5 轮矩阵，矩阵目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-stable8-matrix\20260505_175741`。
-- 记录 stable8 结论：能降低内部误差，但未改善分类、ICP、reloc，不能默认化。
-- 实现 long-range aware stable downweight：`low_weight_high_err_downweight_longrange_aware_v1`，新增 `quality-v1-runtime-downweight-stable8-lrprotect`。
-- 完成 LR protect smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-lrprotect-smoke\20260505_182612`，确认 `protectedByLongRange` 日志出现。
-- 完成 `cap80 / quality-v1 / stable8 / stable8LR` 各 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-lrprotect-quality\20260505_182806`。
-- 记录 LR protect 结论：内部误差下降但出现 1 次 invalid，ICP/reloc 和有效约束量不稳，不能默认化。
-- 实现 role-aware 诊断，按 local/mid/long range 输出有效权重、errPerWeight 和 graph bridge group-pair。
-- 实现 `low_weight_high_err_downweight_role_aware_v1`，只允许 local support group-pair 进入持续性降权候选。
-- 新增 runner case：`quality-v1-runtime-downweight-roleaware8`。
-- 扩展汇总脚本，解析 role quality 字段和 `protectedByBridge / protectedByRole`。
-- 编译 Release `SlamSample` 成功。
-- 完成 role-aware smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-roleaware-smoke\20260506_112730`。
-- 完成 `cap80 / quality-v1 / stable8LR / role-aware8` 各 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-roleaware-quality\20260506_112936`。
-- 记录 role-aware 结论：能降低内部误差，但未改善分类和 tracking 稳定性，不能默认化。
-- 实现 `low_weight_high_err_downweight_recovery_v1`，支持已降权 group-pair 在后续证据消失时恢复。
-- 完成 recovery 第一版 smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-recovery-smoke\20260506_114806`，发现恢复没有触发。
-- 修正 recovery：策略启用时每轮重新计算质量证据，并限制总降权集合不超过 `maxDownweightedGroupPairs`。
-- 完成修正后 smoke，目录为 `D:\code\slam-group\dist\experiments-runtime-downweight-recovery-smoke3\20260506_115246`。
-- 记录 recovery 反证：恢复机制真实生效，但 run 直接 invalid，说明每轮动态改变降权集合会破坏 tracking 稳定性，暂停矩阵验证。
-- 实现 `distance_weight_floor_v1` 静态 pair 生成策略，新增 runner case：`weight-floor-v1`。
-- 完成 weight-floor smoke，目录为 `D:\code\slam-group\dist\experiments-weight-floor-smoke\20260506_115836`，单次 invalid。
-- 完成 `cap80 / weight-floor-v1` 各 3 轮对照，目录为 `D:\code\slam-group\dist\experiments-weight-floor-quality\20260506_120041`。
-- 记录 weight-floor 反证：没有稳定优于 `cap80`，不能默认化。
-- 扩展 `tools/summarize_slam_logs.ps1`，解析逐帧 `ICP_METRIC` 的失败数量、失败帧范围、最大连续失败、失败 overlap 等字段。
-- 记录当前阶段收束：无 reference PLY 的内部优化器误差阶段先停止扩展 pair/runtime/downweight 变体。
-- 明确 `ICP successRate / relocFailure` 属于后续 tracking/reloc 稳定性大阶段，本阶段不继续解决。
-- 明确下一阶段转入 reference PLY 外部几何验证，候选策略限制为 `cap80 / quality-v1 / quality-v1-runtime-downweight8 / stable8LR`，保守 smoke 可只跑 `cap80 / quality-v1`。
-- 补充当前执行状态：本阶段不再继续短期阈值微调或盲目扩展 pair/downweight 变体，等待 4 个 reference PLY 齐全后用外部几何误差验证是否真的提升精度。
-- 用户提供 `D:\Data\台扫模型260121_同一石膏模型旋转4次\ref-y-flip` 下 4 个 reference PLY。
-- 升级 `tools\compare_ply_to_reference.py`：支持坐标系不统一的 PCA 多初值 trimmed ICP、双向距离统计、transform JSON、aligned source PLY 导出、UTF-8 文件输出。
-- 升级 runner：提供 `-ReferencePly` 时自动重新开启 mesh 输出，并增加 PLY 对比参数；修复 reference 路径逗号绑定和 Python 对比失败不报错问题。
-- 升级报告：`PLY Reference Comparison` 增加配准模式、scale、ICP inlier、0.20mm 内比例等字段。
-- 完成 reference PLY 工具链 smoke，目录为 `D:\code\slam-group\dist\experiments-reference-ply-dev-smoke\20260506_150439`；该 smoke 的 `cap80` 日志为 invalid，仅证明工具链可用，不作为策略精度结论。
-- 增加默认 `2.0-sigma` 粗大误差剔除、raw RMSE 保留、sigma keep fraction、点数有效阈值检查，并支持 `--reference-dir` / `-ReferencePlyDir` 自动读取 4 个参考 PLY。
-- 完成 `2.0-sigma + ReferencePlyDir` 端到端 smoke，目录为 `D:\code\slam-group\dist\experiments-reference-ply-sigma-smoke\20260506_152249`；该 run 为 borderline，仅证明工具链可用。
-- 完成 reference PLY 首轮 4 策略 3 轮矩阵，目录为 `D:\code\slam-group\dist\experiments-reference-ply-matrix\20260506_161619`。
-- 外部几何误差全样本平均排序：`stable8LR` S2R 2σ RMSE 0.5888，`downweight8` 0.5909，`quality-v1` 0.5944，`cap80` 0.6351。
-- 稳定性排序更偏向 `downweight8`：`2 valid / 1 borderline / 0 invalid`，AvgICP 91.39，AvgRelocFailure 3.67；`stable8LR` 为 `1 valid / 2 borderline / 0 invalid`。
-- 当前候选结论：`downweight8` 是最均衡工程候选；`stable8LR` 外部误差最低但稳定性证据不足。
-- 用户替换 `ref-1.ply` 到 `ref-4.ply` 为 teeth-only reference，原全量 reference 保留为 `ref-*-all.ply`。
-- 复用已保存的 12 个 `AftOptFront.ply`，不重新跑 SlamSample，完成 teeth-only reference 重算，目录为 `D:\code\slam-group\dist\experiments-reference-ply-teethonly-recompare\20260506_170936`。
-- teeth-only reference 下主指标改为 `ref -> source`，因为 `source -> ref` 会被口扫输出中的牙龈/非牙齿点拉大。
-- teeth-only 全样本 R2S 2σ RMSE 排序：`cap80=0.5279`、`stable8LR=0.5417`、`downweight8=0.5422`、`quality-v1=0.5509`。
-- 当前修正结论：牙齿-only 精度更支持 `cap80`，但 `downweight8` 仍是稳定性最好的折中候选。
-- 针对第三方软件结果差异，新增 `tools\compare_mesh_to_reference_open3d.py`，改为 PLY face 面片距离 + Open3D 精配准，并输出 `RMS / Abs Avg / 10 Percentile / 90 Percentile / (90-10)/2` 等专业软件指标。
-- 在 `03_cap80 + ref-1.ply` 上，Open3D 面片距离 RMS 约 0.096mm，已接近第三方软件 0.091mm；但 `(90-10)/2` 仍约 0.126mm。
-- 进一步测试 central 50% signed interval 时 `(90-10)/2` 约 0.054mm，接近第三方软件 0.057mm，说明第三方软件的“排除低精度数据 / 百分比区间”仍有额外筛选口径需要对齐。
-- 用 Open3D 面片距离重算 4 策略 × 3 轮 × 4 refs，目录为 `D:\code\slam-group\dist\experiments-reference-ply-open3d-recompare\20260506_184351`。
-- Open3D 全样本 RMS 排序：`downweight8=0.0764`、`quality-v1=0.0867`、`stable8LR=0.0933`、`cap80=0.0963`。
-- Open3D 全样本 `(90-10)/2` 排序：`downweight8=0.1039`、`quality-v1=0.1128`、`stable8LR=0.1178`、`cap80=0.1234`。
-- 修正此前 teeth-only 旧脚本结论：`cap80` 优势来自点到点最近邻口径误判；更接近第三方软件的 Open3D 面片距离支持 `downweight8` 为当前最优候选。
-- 执行 `cap80 / quality-v1-runtime-downweight8` 3 轮复验矩阵，目录为 `D:\code\slam-group\dist\experiments-reference-ply-open3d-downweight8-repeat\20260506_191845`。
-- 复验中 `cap80` 为 `3 valid / 0 borderline / 0 invalid`，`downweight8` 为 `2 valid / 1 borderline / 0 invalid`。
-- Open3D accepted RMS：`cap80=0.0852`，`downweight8=0.1003`；`(90-10)/2`：`cap80=0.1116`，`downweight8=0.1289`。
-- 修正当前候选判断：`downweight8` 的外部精度收益没有稳定复现，不能默认化；`cap80` 仍是更稳的工程 baseline。
-- 实现 pair 策略从 `algPara.json` 参数化读取：新增 `realTimeReg.pairStrategy`，支持 `cap80 / quality-v1 / downweight8 / stable8LR / custom`。
-- 更新 runner：每个 case 生成 `algPara.case.json` 并传给 `SlamSample.exe`，实验切换也改为走 JSON。
-- 验证 `cap80`：`log_jsonCap80Full_2026-05-06_20-37-43.log` 中出现 `PairStrategyConfig: applied from JSON preset='cap80'` 和 `distance-cap applied: cap=80`。
-- 验证 `downweight8`：`dist\experiments-json-pair-strategy-smoke\20260506_203914` 中出现 `PairStrategyConfig: applied from JSON preset='downweight8'`、`downweightedGroupPairs=8` 和 `runtime quality downweight applied`。
+## 2026-05-12：粒子 timing 与 successRate 帕累托分析
 
-## 2026-05-07
+- 已完成全部 13 个历史 experiment 目录的 timing 数据提取（extract_timing.ps1），共计 30 行原始数据、25 行聚合数据。
+- 已编译 xisting_timing_data.csv（30 行）和 xisting_timing_aggregate.csv（25 行）。
+- 已完成 pareto_analysis.ps1 的完整实现（从 9 行 stub 扩展为 168 行），支持 baseline/dense 对比、帕累托边界标记和 markdown/CSV 双输出。
+- 已对全部历史数据运行帕累托分析：preliminary_pareto.md（5365 字节）和 preliminary_pareto.csv（2354 字节）。
+- **历史初步结论（已被下方受控计时最终结论 supersede）**：
+  - dense 平均每帧多耗约 +0.73ms（AvgTrackMs），换取 +3.73% successRate。
+  - 但 P95TrackMs 在 01/04 数据集上反而**降低**，说明 dense 的长尾更稳（失败减少→尾部耗时回归均值）。
+  - Pareto 分析：27 个数据点中 26 个 dense 为 frontier，1 个 dominated（03 数据集某 run）。
+  - 现有历史数据足以给出初步方向建议；正式定论需补充 idle-machine 受控计时实验。
 
-- 新建 tracking / ReLOC 失败段诊断阶段文档：`docs/plans/2026-05-07-tracking-reloc-failure-diagnostics.md`。
-- 明确本阶段边界：不回到 grouping / pair / downweight 阈值微调，继续以 `cap80` 作为工程 baseline。
-- 补齐 frame-level 诊断日志：`ICP_METRIC` 全量输出、`RELOC_METRIC / RELOC_CANDIDATE` 统一口径、`tools/summarize_slam_logs.ps1` 兼容新字段。
-- 完成 500 帧无 Pause 实验，目录为 `D:\code\slam-group\dist\experiments-tracking-reloc-diagnostics\20260507_111610`。
-- 记录 attempt 级结果：`ICP attempted=495 / success=436 / failure=59 / successRate=88.08%`，`relocTriggered=11 / success=1 / failure=10`。
-- 记录 frame 级结果：`success=436 / failure=48`，最长连续失败段为 `276-278`，所有失败段最终恢复。
-- 记录 ICP 失败原因占比：`ret7_no_correspondence=60.42%`，`ret7_low_overlap=27.08%`，`ret7_other=12.50%`。
-- 记录 ICP 主判断：粒子粗跟踪初值异常是主要根因之一，但问题同时绑定低 overlap / 无对应点，不应只盯粒子滤波。
-- 记录 ReLOC 主判断：失败主要来自候选仅 1 个且多数几何不可信，最终死在 `fine_regist`。
-- 下一步优先修复方向：particle 初值质量、fine ICP 前 fail-fast、ReLOC 候选合理性与 top-k 输出。
-- 实现可选 `SLAM_TRACK_INIT_GUARD=1`，默认关闭；启用后在 fine ICP 前基于初值投影 overlap 做预检，并输出 `INIT_GUARD`。
-- 新增 `RELOC_CANDIDATE_DETAIL`，输出候选 index、是否选中、与当前跟踪位姿差异和候选平移。
-- 编译 Release `SlamSample` 成功。
-- 完成 `cap80 + TrackInitGuard` 500 帧无 Pause 实验，目录为 `D:\code\slam-group\dist\experiments-track-init-guard\20260507_121355`。
-- 记录反证结论：TrackInitGuard 诊断有效，但直接 fail-fast 未改善总体 tracking；frame 级最终失败为 `50`，略差于 baseline `48`。
-- ReLOC 触发从 `11` 增至 `23`，成功从 `1` 增至 `4`，失败也增至 `19`；说明早触发 ReLOC 有恢复信号，但候选质量仍是主瓶颈。
-- 当前修正路线：不保留 TrackInitGuard 代码路径，下一步优先做 ReLOC 多候选输出与候选可信度排序。
-- 按用户指示撤销 TrackInitGuard 代码路径：移除 `SLAM_TRACK_INIT_GUARD` / `INIT_GUARD` / fail-fast 逻辑，仅保留已有 tracking / reloc 诊断日志。
-- 结论同步固化：TrackInitGuard 不能默认启用，也不继续做阈值微调；后续只把 overlap / corr 预检思路作为 ReLOC 候选评分特征参考。
-- 更新阶段判断：tracking ICP 和 ReLOC 可以分阶段推进；当前先聚焦 `initSource=particle && reloc=false` 的 tracking ICP。
-- 记录 tracking-only 口径：`473` 个 particle tracking frame 中 `434` 成功、`39` 失败；失败原因为 `ret7_no_correspondence:23 / ret7_low_overlap:11 / ret7_other:5`。
-- 当前证据支持 particle 粗跟踪初值是首要嫌疑点，但直接失败形态仍是低 overlap / 无对应点 / 大跳变；ReLOC 候选质量留到第二阶段处理。
-- 定位 `planning-with-files-zh` skill：其 `SKILL.md` 将 `task_plan.md / findings.md / progress.md` 和 hooks 硬编码在项目根目录，未发现 per-repo 输出目录配置。
-- 按仓库约定将规划文件迁移到 `docs/planning/`，并新增 `docs/planning/README.md` 说明不要再创建根目录规划文件。
-- 调整 `.gitignore`，移除 `docs/` 与 `/docs` 忽略规则，使 `docs` 下文档可被 Git 跟踪。
+### 进度状态总览
+
+| 任务 | 状态 | 备注 |
+|------|------|------|
+| T1（case 定义核查） | **done** | 3/6 case 缺失已记录 |
+| T2（case 配置实现） | **done** | pareto_analysis.ps1 完成 |
+| T3（现有数据汇总） | **done** | 30 行 master CSV |
+| T4（受控计时实验） | **done** | 14 轮×2 case×3 数据集，受控环境 |
+| T5（多轮 Pareto 矩阵） | **done** | 84 行原始数据，8 行汇总 |
+| T6（timing 提取验证） | **done** | t6-controlled-timing-summary.csv |
+| T7（Pareto 分析） | **done** | t6-controlled-analysis.txt |
+| T8（文档更新） | **done** | findings/progress/task_plan 同步更新 |
+| F1（计划合规审计） | **APPROVE** | 全部护栏遵守 |
+| F2（数据完整性） | **RESOLVED** | 初步产物 Dataset=unknown/基线非零 delta 问题已在受控数据中消除 |
+| F3（可复现性） | **RESOLVED** | 最终矩阵有意仅用 2 个定义 case；中间 case 为探索性，不纳入最终结论 |
+| F4（范围忠实度） | **RESOLVED** | preliminary_pareto.md 标记为历史；最终报告仅依赖 t6-controlled-* |
+
+### 受控计时最终结论
+
+- **数据集**: 01/03/04（02 排除），14 轮/case/数据集
+- **Dense vs Baseline 汇总**:
+  - 01: +0.798ms, +5.178% successRate
+  - 03: +0.970ms, +3.972% successRate
+  - 04: +0.929ms, +4.621% successRate
+  - **总体: +0.899ms/帧, +4.59% successRate, gain=5.106 %/ms**
+- **权威产物**: `t6-controlled-timing-summary.csv`（8 行，datasets 01/03/04/ALL）
+- **初步/历史产物**: `existing_timing_data.csv`、`preliminary_pareto.csv`、`preliminary_pareto.md` 保留为参考，不作为最终结论依据
+
+## 2026-05-12：后续测试计划补充
+
+- 已制定下一轮 particle 参数测试计划：先复验当前默认 `particle-dense` vs 旧默认 `particle-baseline`，再按需探索 `particle-dense-1500`、`particle-dense-7cube-2000`、`particle-mid`。
+- 已明确 ReLOC 不能沿用 ICP successRate 结论；下一轮需单独统计 `ReLOC attempt / success / failure / successRate / triggered frame ids`。
+- 新候选判定规则：若 successRate 距 dense `<= 1%` 且 `AvgTrackMs` 比 dense 降低 `>= 0.3ms/帧`，可作为低耗时折衷方案。
+- 继续排除异常 `02` 数据集，主矩阵仍使用 `01 / 03 / 04`。
+- 已补充执行清单版：先跑 baseline/dense，再分别输出 tracking summary 与 ReLOC summary；dense 不退化后再加入 `particle-dense-1500`、`particle-dense-7cube-2000`，最后才考虑 `particle-mid`。
+
+## 2026-05-12 — particle 分组实验计划执行
+
+### Smoke 测试验证（20帧快速验证）
+
+- 已修复 summarize_slam_logs.ps1 的两个问题：
+  1. **Config 提取 bug**：原 Get-ConfigLabel 只能从日志行解析配置，无法识别 case 名称。已改为优先从父目录名（如  1_particle-baseline）提取 case 名。
+  2. **文件选择 bug**：原脚本在 experiment 根目录执行时会错误包含 console.log，并漏掉实际的 log_YYYY-MM-DD_HH-MM-SS.log 文件。已改为只选择文件名符合 log_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.log$ 模式的文件。
+- Smoke 测试结果（20帧快速验证）：
+
+| Config | ICP SuccessRate | RelocTriggered | RelocSuccess | RelocFailure |
+|---|---|---|---|---|
+| particle-baseline | 71.43% | 0 | 0 | 0 |
+| particle-dense | 85.71% | 0 | 0 | 0 |
+| particle-dense-1500 | 85.71% | 0 | 0 | 0 |
+| particle-dense-7cube-2000 | 85.71% | 0 | 0 | 0 |
+| particle-mid | 85.71% | 0 | 0 | 0 |
+
+- **结论**：所有 case smoke 通过，下一步可进入完整 500 帧实验。

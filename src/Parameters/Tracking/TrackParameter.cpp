@@ -14,8 +14,12 @@ TrackParameter::TrackParameter()
     icpRataRayFeature = Eigen::Vector2f(0.3, 0.4);
     icpParticleSize = 0.7f;
     disUniform = 0.3f;
-    particleCubeDistribution = Eigen::Vector3i(13, 13, 1);
+    particleTrackPtAfterSample = 2000;
+    particleCubeDistribution = Eigen::Vector3i(9, 9, 3);
+    particleDis = Eigen::Vector3f(1.0f, 1.0f, 0.05f);
     particleEllipsoid = false;
+    particleTrackCorrDelRate = 0.5f;
+    particleTrackDiagnostics = false;
     icpPoorDisRate = 0.0f;
     use_cuda = false;
     raycast_sample = false;
@@ -34,6 +38,11 @@ void TrackParameter::set_default_parameter()
     icpRataRayFeature = Eigen::Vector2f(0.5, 0.5);
     icpParticleSize = 10;
     disUniform = 0.3f;
+    particleTrackPtAfterSample = 2000;
+    particleCubeDistribution = Eigen::Vector3i(9, 9, 3);
+    particleDis = Eigen::Vector3f(1.0f, 1.0f, 0.05f);
+    particleTrackCorrDelRate = 0.5f;
+    particleTrackDiagnostics = false;
 }
 
 std::ostream& TrackParameter::Print(std::ostream& o) const {
@@ -52,7 +61,12 @@ std::ostream& TrackParameter::Print(std::ostream& o) const {
     o << "icpRataRayFeature = " << traPar.icpRataRayFeature(0) << "\t" << traPar.icpRataRayFeature(1) << std::endl;
     o << "icpParticleSize = " << traPar.icpParticleSize << std::endl;
     o << "icpPoorDisRate = " << traPar.icpPoorDisRate << std::endl;
+    o << "particleTrackPtAfterSample = " << traPar.particleTrackPtAfterSample << std::endl;
+    o << "particleCubeDistribution = " << traPar.particleCubeDistribution(0) << "\t" << traPar.particleCubeDistribution(1) << "\t" << traPar.particleCubeDistribution(2) << std::endl;
+    o << "particleDis = " << traPar.particleDis(0) << "\t" << traPar.particleDis(1) << "\t" << traPar.particleDis(2) << std::endl;
     o << "particleEllipsoid = " << traPar.particleEllipsoid << std::endl;
+    o << "particleTrackCorrDelRate = " << traPar.particleTrackCorrDelRate << std::endl;
+    o << "particleTrackDiagnostics = " << traPar.particleTrackDiagnostics << std::endl;
     o << "disUniform = " << traPar.disUniform << std::endl;
     o << "use_cuda = " << traPar.use_cuda << std::endl;
     o << "raycast_sample = " << traPar.raycast_sample << std::endl;

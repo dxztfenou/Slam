@@ -128,9 +128,10 @@ TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& track
 	ini(fusionPar.treeDepth, fusionPar.pointDis, commPar.get_camPar_sample(), fusionPar.fusionDataSize,
 		trackPar.icpIterNum, trackPar.icpInterNumFixed, trackPar.icpDis, trackPar.icpDisFeature, trackPar.icpDisAvgThread, trackPar.icpDisAvgThreadMax,
 		trackPar.icpRataRay, trackPar.icpRataRayMax, fusionPar.fusionLimitNum, fusionPar.currPointOffsetShow, fusionPar.viewBox, commPar.sampleRata,
-		commPar.rawPointDis, commPar.outputPath, 0.1, trackPar.icpParticleSize, 1500, 3.5, fusionPar.codeNumSet, trackPar.disUniform,
+		commPar.rawPointDis, commPar.outputPath, 0.1, trackPar.icpParticleSize, trackPar.particleTrackPtAfterSample, 3.5, fusionPar.codeNumSet, trackPar.disUniform,
 		trackPar.icpDisAvgFeatureThread, trackPar.icpRataRayFeature, fusionPar.fusionLimitNumFeature, fusionPar.frequencyOfDeleteIsland,
-		trackPar.minTrackPointCount);
+		trackPar.minTrackPointCount, trackPar.particleCubeDistribution, trackPar.particleDis,
+		trackPar.particleTrackCorrDelRate, trackPar.particleEllipsoid, trackPar.particleTrackDiagnostics);
 	set_texParams(commPar.get_texcamPar(), commPar.cam2texRT, commPar.colorImageSize, commPar.texSampleRata, fusionPar.colorFusionPar.moulageColor);
 }
 
@@ -166,7 +167,7 @@ TeethSLAM::~TeethSLAM()
 }
 
 void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInParam& cameraInParam, const Eigen::Vector2i& fusionImageSize, const int iterNum, const int iterNumFixed, const Eigen::Vector2f& icpDis, const Eigen::Vector2f& icpDisFeature, const float disAvgThread, const float disAvgThreadMax, const Eigen::Vector2f& IcpRataRay, const float rataRayMax, const int limitNum, const float currPointOffsetShow, const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread, const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform, const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland,
-	int minTrackPointCount)
+	int minTrackPointCount, const Eigen::Vector3i& particleCubeDistribution, const Eigen::Vector3f& particleDis, float particleTrackCorrDelRate, bool particleEllipsoid, bool particleTrackDiagnostics)
 {
 	_isIniSuccess = false;
 	if (treeDepth <= 0 || pointDis <= 0)
@@ -196,11 +197,10 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	//	return;
 	//}
 
-	Eigen::Vector3i particleCube = Eigen::Vector3i(/*19, 19*//*13,13*/7, 7, 3);
-	Eigen::Vector3f particleDis = Eigen::Vector3f(/*particleSize,particleSize*//*1.0,1.0*/2, 2, 0.1);
 	//Vector3i particleCube = Vector3i(/*19, 19*//*13,13*/0.7, 0.7, 0.1);
 	_particleTrackRough = new ParticleTrack(icpDis(1), 4, outputPath, particleSample,
-		particleCube, particleDis, IcpRataRay(0), corrDeleteRataRough(0), _codeNumSet, 0);
+		particleCubeDistribution, particleDis, IcpRataRay(0), particleTrackCorrDelRate, _codeNumSet, particleEllipsoid);
+	_particleTrackRough->set_diagnostics_enabled(particleTrackDiagnostics);
 
 	_icpDisFeature = icpDisFeature;
 	_outputPath = outputPath;
