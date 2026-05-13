@@ -288,8 +288,7 @@ node_modules/
 # Local agent artifacts
 .opencode/
 
-# Project documentation (auto-generated)
-AGENTS.md
+# Project documentation bridge files (auto-generated)
 CLAUDE.md
 
 # Visual Studio 6 build log

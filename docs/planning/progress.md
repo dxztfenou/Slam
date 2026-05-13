@@ -153,3 +153,51 @@
 - 定位 `planning-with-files-zh` skill：其 `SKILL.md` 将 `task_plan.md / findings.md / progress.md` 和 hooks 硬编码在项目根目录，未发现 per-repo 输出目录配置。
 - 按仓库约定将规划文件迁移到 `docs/planning/`，并新增 `docs/planning/README.md` 说明不要再创建根目录规划文件。
 - 调整 `.gitignore`，移除 `docs/` 与 `/docs` 忽略规则，使 `docs` 下文档可被 Git 跟踪。
+
+## 2026-05-12
+
+- 按用户要求确认并加载 `superpowers:using-superpowers`、`superpowers:writing-plans` 和 `planning-with-files-zht`。
+- 恢复 `docs/planning/task_plan.md`、`docs/planning/findings.md`、`docs/planning/progress.md` 上下文，并运行 session catchup；未发现未同步输出。
+- 检查工作树状态，开始时无未提交变更。
+- 确认仓库根目录没有本地 `AGENTS.md` 文件，本轮使用用户消息中提供的 AGENTS 指令。
+- 阅读 tracking 激进重构核心文档：`docs/plans/2026-04-15-standalone-tracking-refactor-plan.md`、`docs/2026-05-06-tracking-overview.md`、`docs/2026-05-06-tracking-refactor-thoughts.md`、`docs/plans/2026-05-07-tracking-reloc-failure-diagnostics.md`。
+- 补充阅读 `docs/REQUIREMENTS.md`、`docs/2026-05-06-history-cache-design.md`、`docs/host-validation/host-validation-plan-summary.md`，并检查当前 `src/`、`tools/`、`CMakeLists.txt` 文件结构。
+- 在 `docs/planning/task_plan.md` 追加“激进 tracking 重构可行性评估”新阶段。
+- 在 `docs/planning/findings.md` 追加本轮可行性评估的事实、判断、风险、建议方案和待确认问题。
+- 核对代码关键落点：`TeethSLAM::track_and_fusion_thread_function()` 仍承载 raycast、particle、fine ICP、ReLOC 主编排；`FusionAlgoManagerTeeth::HistoricalFrameRecord` 已部分实现历史帧单记录缓存；`CMakeLists.txt` 当前已有 `Slam` shared library 与 `SlamSample`，尚无 standalone tracking runner。
+- 新增 `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md`，沉淀可行性结论、两个月计划、风险、第一阶段任务与协作方式。
+- 收尾核查：`git status --short` 显示仅 `docs/planning/findings.md`、`docs/planning/progress.md`、`docs/planning/task_plan.md` 修改，另新增 `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md`；本轮没有改 C++ 实现代码。
+- 用户进一步调整计划约束：raycast 实现可替换、外部 API 不变、worker/manager 需评估 pipeline 替代、第一阶段预留持续全局优化接口、LK 替代粒子滤波、尽量使用开源库、ReLOC 内部冻结、参数读取沿用主线并加入 nlohmann include path、先概要设计画图再开发。
+- 已重写 `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md`，将上述约束纳入主计划，并嵌入 Mermaid API / tracking flow / optimization trigger 图。
+- 已同步更新 `docs/planning/task_plan.md` 与 `docs/planning/findings.md`，记录约束调整和下一步概要设计阶段。
+- 按用户要求查看原项目主链路：重点阅读 `TeethSLAM::track_and_fusion_thread_function()`、`rayCast()`、`fine_regist()`、`feature_align_updata_dataForTrack()`、`FusionTrackWorker`、`PoseFusionWorker`、`RealtimeRegistWorker` 与 `global_optimization()` 相关调用。
+- 新增 `docs/planning/2026-05-12-tracking-v3-overview-design.md`，绘制原链路简图、原 worker/manager 协作图、新 tracking pipeline 数据流、ReferenceProvider 类图、MotionPrior 数据流、ReLOC adapter、OptimizationScheduler 流程图。
+- 已在 `task_plan.md` 将概要设计阶段标记为 complete，并新增下一步：细化 `tracking_v3` 目录结构、接口文件清单和 runner 骨架任务。
+
+## 2026-05-13
+
+- 继续使用 `superpowers:writing-plans`、`planning-with-files-zht` 和 `mermaid-diagrams`，恢复 `docs/planning/task_plan.md`、`findings.md`、`progress.md` 上下文，并运行 session catchup。
+- 重新核对工作树状态，确认当前仍只有规划文档变更和两份新增规划文档，未改 C++ 实现代码。
+- 继续阅读现有概要设计和激进重构计划，确认下一阶段是细化 `tracking_v3` 目录结构、接口文件清单和 runner 骨架任务。
+- 通过源码搜索和片段阅读再次核对关键源点：`SlamInterface::Start/Pause/Finish/Stop`、`FusionAlgoManagerTeeth::ini/fusion_start/fusion_pause/record_track_result/global_optimization`、`TeethSLAM::track_and_fusion_thread_function/rayCast/fine_regist/feature_align_updata_dataForTrack`、`PoseFusionWorker::add_frames_from_buffer/fusion_scan_backField_waitSwitch/force_global_optimization`、`RealtimeRegistWorker::need_update/apply_optimization_update`。
+- 扩展 `docs/planning/2026-05-12-tracking-v3-overview-design.md`：新增建议目录结构、模块依赖图、单帧 sequence diagram、API lifecycle 状态机、关键接口草案、OptimizationScheduler 事件流、旧逻辑迁移表、runner/CMake 草图和第一批实现任务草案。
+- 修正模块依赖 Mermaid 图中的 `TrackingPipeline` 节点/子图命名冲突，避免后续渲染歧义。
+- 更新 `docs/planning/findings.md`，记录本轮源码核对事实和进一步判断。
+- 更新 `docs/planning/task_plan.md`，将阶段 44 标记为 complete；随后将 VSCode 预览反馈记录为阶段 45，并把等待概要设计评审调整为阶段 46。
+- 处理用户反馈的 VSCode 预览问题：检查 Mermaid 围栏语法正确；确认 VSCode 截图处于 Restricted Mode，且本机无可用 `mmdc`，两次 `npx @mermaid-js/mermaid-cli` 均超时。
+- 在 `docs/planning/2026-05-12-tracking-v3-overview-design.md` 顶部增加 VSCode Mermaid 预览说明，提示 Trust workspace 或安装 `Markdown Preview Mermaid Support`。
+- 继续处理用户新增约束：CUDA 必须纳入架构、LK 优先级高于 KLT、接口返回值统一为负数状态码、旧日志方法照搬且默认 info。
+- 核对源码事实：`TrackParameter.use_cuda` 和 JSON 读取已存在；当前 CMake 未发现 CUDA/CUDAToolkit/.cu；旧 `RetVal` 是 `uint32_t` 正向枚举；旧模块中有 raw `return -1/-2/-3/-4`；日志当前依赖 `LogInfo` / `LogWarn` / `LogError`。
+- 更新 `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md`：新增 CUDA/GPU 架构约束、`TrackingStatusCode` 负数返回码表、旧日志复用策略、两个月节奏和第一阶段任务调整。
+- 更新 `docs/planning/2026-05-12-tracking-v3-overview-design.md`：新增 CUDA/GPU 复审图、`FrameBundle` CPU/GPU view、`TrackingStatusCode` / `TrackingResult<T>`、`ComputeBackend` 接口草案、日志策略、旧逻辑迁移表和 runner/CMake CUDA 占位说明。
+- 更新 `docs/planning/findings.md`，记录 CUDA、返回码、日志复审事实和判断。
+- 更新 `docs/planning/task_plan.md`，将阶段 46/47 标记完成，并新增阶段 48 等待概要设计评审。
+- 收到并阅读外部架构评审报告 `docs/planning/2026-05-13-tracking-v3-architecture-review.md`。
+- 按 `superpowers:receiving-code-review` 方式评估评审意见，采纳与当前仓库事实一致的项：CUDA 边界第一阶段落地、LK 命名优先、返回码 adapter、日志 schema、OptimizationScheduler 边界、ReLOC 冻结风险说明。
+- 更新 `docs/planning/2026-05-12-tracking-v3-overview-design.md`：补充 ReLOC 冻结的已知风险、`OptimizationScheduler` 的 `FrameCountThreshold / FinishRequested / StopRequested` 第一阶段触发语义、`TrackingLogSchema.md` 交付物和第一批实现任务顺序。
+- 更新 `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md`：同步 ReLOC 风险、OptimizationScheduler 边界、`FrameResidency / ComputeContext`、`TrackingLogSchema.md` 与关键风险清单。
+- 更新 `docs/planning/findings.md` 和 `docs/planning/task_plan.md`，记录评审吸收结果和当时待用户确认问题。
+- 用户澄清三项需求：`stop()` 行为由 `00/01/10/11` 优化模式决定；第一阶段完全不触发 `FrameCountThreshold` 或任何优化，只保留接口 TODO；第二阶段允许 ReLOC 做只读式 top-k 候选导出。
+- 修正 `docs/planning/2026-05-12-tracking-v3-overview-design.md`：把 OptimizationScheduler 从“第一阶段最小触发实现”改为“接口占位 + 模式语义 + 事件日志”，明确不调用 batch / continuous backend。
+- 修正 `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md`：新增 `00/01/10/11` 模式表，删除第一阶段 frame-count/finish/stop 触发实现要求。
+- 更新 `docs/planning/findings.md` 与 `docs/planning/task_plan.md`：待确认问题改为已确认决策，下一步仍是 tracking_v3 实现计划和代码骨架，优化算法设计延后。

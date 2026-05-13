@@ -299,3 +299,152 @@
 - 进一步按 tracking-only 口径过滤后，`initSource=particle && reloc=false` 有 `473` 个 frame，其中成功 `434`、失败 `39`；失败原因是 `ret7_no_correspondence:23`、`ret7_low_overlap:11`、`ret7_other:5`。
 - 这支持“particle 粗跟踪初值质量是 tracking ICP 首要嫌疑点”，但不能简化为唯一根因；直接失败形态仍然是低重叠 / 无对应点 / 大跳变。
 - ReLOC 仍然是第二阶段独立瓶颈：baseline `11` 次触发只成功 `1` 次，且 `candidateCount=1` 是 `11/11`。
+
+## 2026-05-12 激进 tracking 重构可行性评估
+
+### 现状事实
+
+- `docs/plans/2026-04-15-standalone-tracking-refactor-plan.md` 已明确：当前 tracking 核心不应作为长期骨架，首个交付应是 standalone tracking runner 和独立的 `tracking_v3` 模块树。
+- `docs/2026-05-06-tracking-overview.md` 已确认现有主链路是 `raycast referFrame -> 粗配准 -> point-to-plane ICP -> ReLOC`，本质是 `map-to-frame tracking`，不是纯 frame-to-frame。
+- `docs/2026-05-06-tracking-refactor-thoughts.md` 已明确：LK/KLT 可以作为 motion prior，但不应替代 raycast/map reference，也不应承担 ReLOC/resume。
+- `docs/plans/2026-05-07-tracking-reloc-failure-diagnostics.md` 已确认：当前更大的问题在 tracking 初值与 ReLOC 候选质量，而不是 grouping/pair 或 downweight 阈值。
+- `docs/2026-05-06-history-cache-design.md` 说明历史帧缓存不能简单删掉，否则会把代价转移到 pause/re-fusion；正确方向是把历史帧记录改成单 owner 结构并减少深拷贝压力。
+- `src/` 目录已经有清晰的 tracking / ReLOC / worker / registration / data structure 分区，可作为新边界的落点，不必从零建仓库。
+- 当前代码中 `FusionAlgoManagerTeeth::HistoricalFrameRecord` 已存在，包含 `RangeImage`、`pointForRefusion`、`finderExtra`；`record_track_result()` 已优先尝试从 `ptrScanData` alias 出 `PointImage`，失败时才 deep copy，说明历史帧缓存重构已部分落地，后续应复核语义并纳入 tracking_v3 边界。
+
+### 核心判断
+
+- 激进重构是可行的，而且从现有文档看，这条路线已经被前序评估主动选择，不是临时幻想。
+- 但“激进”应理解为架构替换，而不是把旧系统整体推翻后立即重写全部算法。
+- 最稳妥的重构顺序是：先把 tracking 的状态、输入、参考帧、回退、度量拆开，再逐步替换算法实现。
+- 旧架构里应保留的是 map reference、ICP 几何精配准、ReLOC 能力、历史帧缓存这类概念；应废弃的是 `TeethSlam` 内部把 orchestration、状态机、回调、缓存、恢复混在一起的巨型主链路。
+- 由于当前失败主要在初值与候选质量，重构优先级应放在 `ReferenceProvider` / `MotionPrior` / `PoseValidator` / `RecoveryManager` 的边界上，而不是继续在 `pair/grouping` 上做微调。
+
+### 风险
+
+- 第一大风险是范围失控：一旦同时重写 runner、tracking core、map port、recovery、metrics 和算法本体，两个月会被拉爆。
+- 第二大风险是错误地把“更干净”当作“更强”，导致代码结构变好但 benchmark 未必改善。
+- 第三大风险是把 LK / 新粗配准误当作核心解法，结果把系统从 map-to-frame 拉回 frame-to-frame。
+- 第四大风险是 historical frame / pause / re-fusion 语义不稳，导致重构后性能或暂停体验回退。
+- 第五大风险是没有统一的 per-frame 诊断口径，后续算法替换无法证明收益。
+
+### 建议方案
+
+- 以 standalone runner 为入口，保留旧系统作为对照 harness 和数据/日志兼容层。
+- 第一阶段只做“骨架替换 + 诊断统一 + 最小可跑闭环”，不追求算法超越。
+- 第二阶段把现有 particle / raycast / ICP / ReLOC 包进新边界，确保可替换但不强求新算法落地。
+- 第三阶段再做真正的算法替换和稳定性提升，避免把架构替换和算法竞赛同时开战。
+
+### 待确认问题
+
+- 两个月内是否允许新增一个独立 runner target 和一套新目录树，而不是继续塞进 `TeethSLAM`。
+- 产出物是否要求与现有 benchmark 兼容到同一日志/汇总口径，还是允许先有一套新口径。
+- 重构优先目标是“可维护性优先”还是“可观察性优先”，两者都要但排序会影响第一阶段切分。
+- 是否接受第一阶段只做到“能跑、能记、能对比”，而不追求比旧版更快。
+
+## 2026-05-12 激进重构约束调整
+
+- `raycast` 实现不再视为不可动；真正必须保留的是 map-to-frame / map reference 约束。后续应把 raycast 放到 `ReferenceProvider` 下，允许替换为 local surfel、mesh patch、projective map association 或 cached reference。
+- 对外 API 保持不变，`start()` / `stop()` / `pause()` / `resume()` 等接口应由 facade 映射到内部 pipeline 和 lifecycle state machine。
+- 当前 worker/manager 形态应作为重构对象评估；更合适的方向是 pipeline + bounded queue + explicit state machine。可评估 TBB flow graph，但第一阶段不应被复杂并发框架拖住。
+- 第一阶段虽然只做逐帧 tracking，但必须预留 `OptimizationScheduler`，同时覆盖扫描结束后一次性优化和扫描过程中持续触发两种模式。
+- 粒子滤波的替代方向优先是 OpenCV LK motion prior；KLT 只作为稀疏特征跟踪范式或历史称呼，ParticleTrack 作为 fallback 和对照，不再作为唯一初值源。
+- 尽量使用开源库替换主线自研模块：OpenCV 负责 LK / PnP，Eigen 负责线性代数，TBB 负责并行，PCL/Open3D/libpointmatcher/g2o/GTSAM/Ceres 等需先确认本机可用性再纳入实现计划。
+- ReLOC 内部默认冻结；只允许改触发入口、adapter、日志和结果接入，避免进入离职同事留下的不可维护内部算法。
+- 参数读取仍走主线现有方法；计划中明确需要在 CMake include path 中加入 `D:\code\ThirdPartyLibraries\json-3.12.0\single_include\nlohmann`。
+- 后续进入实现前，必须先做概要设计，并用 Mermaid 画出 API、pipeline、tracking flow、optimization trigger 的模块流转关系。
+
+## 2026-05-12 Tracking V3 概要设计草图
+
+- 已新增 `docs/planning/2026-05-12-tracking-v3-overview-design.md`。
+- 原主链路问题被拆成两类：
+  - `TeethSLAM::track_and_fusion_thread_function()` 内部直接承载 reference、prior、fine align、validator、ReLOC、state commit 和 callback。
+  - worker/manager 之间通过 success/fail callback、`record_track_result()`、`PoseFusionWorker`、`RealtimeRegistWorker` 和 `force_global_optimization()` 形成隐式触发链。
+- 新设计把数据流拆为：
+  - `FrameIngressStage`
+  - `PreprocessStage`
+  - `ReferenceProvider`
+  - `MotionPriorEstimator`
+  - `FineAligner`
+  - `PoseValidator`
+  - `ReLOCAdapter`
+  - `StateCommitStage`
+  - `OptimizationScheduler`
+- `OptimizationScheduler` 已作为第一阶段必留接口写入草图；它接收 frame accepted、tracking risk、loop cue、path error、frame threshold、stop/finish 等事件，后续分发到 `ContinuousOptimizationBackend` 或 `BatchEndOptimizationBackend`。
+- ReLOC 设计边界进一步明确：只改 adapter、触发策略、输入输出和日志，不改 LRF / Hough / RANSAC / 候选生成内部。
+- 第一阶段建议让 LK prior 先输出诊断和候选，ParticleTrack fallback 保证可跑，避免 LK 首版质量不稳拖垮闭环。
+
+## 2026-05-13 Tracking V3 模块接口细化
+
+- 已继续扩展 `docs/planning/2026-05-12-tracking-v3-overview-design.md`，补充 `TrackingV3/` 建议目录结构、模块依赖图、单帧 sequence diagram、API lifecycle state machine、接口草案、OptimizationScheduler 事件流、旧逻辑迁移表和 runner/CMake 草图。
+- 源码核对后的事实：
+  - `SlamInterface::Start/Pause/Finish/Stop` 已是宿主可见生命周期入口，重构时应保持入口不变，只把内部派发改到 `TrackingFacade` / `ScanLifecycleStateMachine`。
+  - `FusionAlgoManagerTeeth::ini()` 当前负责创建 `FusionTrackWorker`、`AddFrameWorker`、`PoseFusionWorker`，并绑定 success/fail callback 与 force optimization callback，说明它是现有 callback hub。
+  - `TeethSLAM::track_and_fusion_thread_function()` 同时处理 frame 消费、队列清理、类型转换、raycast、ReLOC gate、ParticleTrack、fine ICP、pose gate、history/map state 和 callback，是必须拆解的主链路。
+  - `PoseFusionWorker::add_frames_from_buffer()` 一边喂 `RealtimeRegistWorker::add_frame()`，一边调用 `record_track_result()`；这块应拆为 `FrameHistory` commit 和 `OptimizationScheduler` 事件。
+  - `RealtimeRegistWorker` 当前通过 `need_update()` / pending delta / `apply_optimization_update()` 支撑扫描过程中的持续优化，适合作为未来 `ContinuousOptimizationBackend` 的旧实现参考。
+  - `TeethSLAM::global_optimization()` 是 batch/direct 优化和 re-fusion 的重路径，适合作为未来 `BatchEndOptimizationBackend` 的参考入口，而不是第一阶段深改对象。
+- CMake 现状已具备 OpenCV、Eigen、TBB 依赖基础；用户要求的 `D:\code\ThirdPartyLibraries\json-3.12.0\single_include\nlohmann` 应在后续 CMake 实现阶段补入 include path。
+- 当前进一步判断：第一阶段设计重点不是马上替换算法，而是先统一 `TrackingTypes`、reason code、metrics schema、stage 接口和 scheduler 事件。否则 LK/raycast 替换会继续落回旧式隐式状态链。
+
+## 2026-05-13 VSCode Mermaid 预览问题
+
+- 用户在 VSCode Markdown Preview 中看到 Mermaid 图显示为代码块。检查 `docs/planning/2026-05-12-tracking-v3-overview-design.md` 后确认 Mermaid 围栏语法是标准 `mermaid`，不是文档围栏写错。
+- 截图顶部显示 VSCode 当前处于 Restricted Mode；同时本机没有可直接使用的 `mmdc`，两次尝试 `npx @mermaid-js/mermaid-cli` 均超时，不能在本轮可靠生成静态 SVG。
+- 根因判断：这是 VSCode 预览环境未渲染 Mermaid，而不是 Markdown 文件结构错误。已在概要设计文档顶部增加 VSCode 预览说明：先 Trust workspace；若仍不渲染，安装 `Markdown Preview Mermaid Support`。
+
+## 2026-05-13 CUDA / 返回码 / 日志复审
+
+### 现状事实
+
+- `src/Parameters/Tracking/TrackParameter.h` 已有 `use_cuda = false`，注释为“跟踪融合是否使用GPU”。
+- `src/Parameters/ParamsJson.cpp` 已读取 `use_cuda`，说明配置入口存在。
+- 当前 `CMakeLists.txt` 已 `find_package(OpenCV 4.5.3 REQUIRED)`、`Eigen3`、`TBB`、`OpenMesh`、`VTK`，但未发现 `find_package(CUDAToolkit)`、`enable_language(CUDA)` 或 `.cu` 源文件。
+- `src/Utils/RetVal.h` 当前是 `enum RetVal : uint32_t`，`RetVal_OK=0`，异常值是正向枚举；同时 registration / ReLOC 等旧模块里存在不少 raw `return -1/-2/-3/-4`。
+- 当前日志方法大量使用 `LogInfo` / `LogWarn` / `LogError`，`SlamSample` 初始化日志时默认可设置到 `spdlog::level::info`。
+
+### 核心判断
+
+- 概要设计仍然合理，pipeline + lifecycle state machine 比当前 worker/manager 更适合 CUDA 化；但前提是 GPU 数据驻留、stream/context 和显存错误成为显式接口。
+- CUDA 不应成为第一阶段闭环 blocker。第一阶段可以只实现 CPU backend，但必须预留 `ComputeBackend`、`CudaBackend`、`GpuResourceManager`、`DeviceFrameCache` 和 CPU fallback。
+- LK 优先级应高于 KLT。后续文档若保留 KLT 字样，只作为稀疏特征跟踪范式或历史称呼；实现任务应命名为 `LkMotionPrior`。
+- 新负数返回码不应直接改旧 `RetVal`。正确做法是在 Tracking V3 内新增 `TrackingStatusCode : int32_t` 和 `TrackingResult<T>`，通过 adapter 映射旧 `RetVal` 与旧 raw negative int。
+- 日志不需要重构。继续沿用旧日志方法，但默认 info 只输出 session、frame summary、OptimizationScheduler、ReLOC adapter 和 backend fallback 级别的信息；细粒度候选/迭代日志进入 debug/trace。
+
+### 设计更新
+
+- `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md` 已新增 CUDA/GPU 架构约束、统一返回码表、旧日志复用策略和第一阶段任务更新。
+- `docs/planning/2026-05-12-tracking-v3-overview-design.md` 已新增 CUDA/GPU 复审图、`FrameBundle` CPU/GPU view、`TrackingStatusCode`、`TrackingResult<T>`、`ComputeBackend` 接口草案、日志策略、旧逻辑迁移表补充和第一批实现任务重排。
+
+### 风险补充
+
+- 如果 CUDA 边界后补，每个 stage 可能重复 host/device 拷贝，性能收益会被抵消。
+- 如果旧 `RetVal` 与新负数状态码直接混用，错误分支可能被反转或吞掉。
+- 如果默认 info 日志继续逐点/逐候选/逐迭代输出，benchmark 日志会被污染，实时性能也会受影响。
+
+## 2026-05-13 架构评审吸收结果
+
+### 评审结论
+
+- 外部评审报告 `docs/planning/2026-05-13-tracking-v3-architecture-review.md` 的总体结论是“基本通过，但有强制前提”。
+- 可直接采纳的前提包括：CUDA 数据驻留边界第一阶段落地、LK 优先于 KLT、统一返回码与旧日志复用策略第一阶段落地。
+- 评审没有推翻“激进重构 + pipeline + lifecycle state machine”的主方向，也没有要求回到保守修补旧 tracking。
+
+### 已同步到设计的内容
+
+- `OptimizationScheduler` 第一阶段只保留接口、参数模式和事件日志，不设计也不实现优化算法，不触发 `ContinuousOptimization` 或 `BatchEndOptimization` backend。
+- 优化模式明确为 `00/01/10/11`：
+  - `00`：扫描中增量优化关闭，stop/end 收尾优化关闭，`stop()` 立刻停止。
+  - `01`：扫描中增量优化关闭，`stop()` 触发一次全量全局优化，用户等待。
+  - `10`：扫描中后台增量优化开启，`stop()` 只允许当前优化计算结束，不调用所有帧优化，剩余未优化帧快速对齐到已优化帧。
+  - `11`：扫描中后台增量优化开启，`stop()` 对未处理帧做尾部优化，用户等待，但等待时间应明显少于 `01`。
+- `FrameCountThreshold` 第一阶段完全不触发，只作为后续增量优化的 TODO 触发来源之一；路径误差过大、疑似回环、连续低 overlap、stop/finish 也只保留事件字段和接口语义。
+- `ReLOCAdapter` 增加已知风险说明：冻结内部能降低维护风险，但不会解决 `candidateCount=1` 和候选质量差的问题；第二阶段需要评估 top-k 候选导出、候选质量评分或替代 ReLOC 方案。
+- 第一阶段交付物中明确加入 `docs/planning/TrackingLogSchema.md`，用于约束 info/warn/error/debug/trace 边界和禁止默认刷屏。
+- 第一批实现任务中明确加入 `FrameResidency`、`ComputeContext`、`ComputeBackend`、`CpuBackend`、`CudaBackend` 占位，以及 `RetVal` / raw negative int 到 `TrackingStatusCode` 的 adapter。
+
+### 已确认决策
+
+- `stop()` 行为由优化模式参数决定，不再固定成“立刻停止”或“必须 batch 优化”。
+- 当前阶段只做 tracking，不纠结优化触发策略；优化算法设计延后。
+- 第二阶段允许为 ReLOC 增加“只读式 top-k 候选导出”，不改 LRF / Hough / RANSAC 主算法，只扩展输出和日志。

@@ -64,3 +64,37 @@
 | 33 | complete | 验证并撤销 TrackInitGuard fail-fast；结论为能识别坏初值但未改善 tracking，且增加 ReLOC 压力，不默认化也不继续调阈值 |
 | 34 | complete | 分阶段推进 tracking ICP 与 ReLOC；先聚焦 `initSource=particle && reloc=false` 的 tracking ICP，验证 particle 初值质量是否为首要卡点 |
 | 35 | complete | 迁移规划文件到 `docs/planning/`，解除 `.gitignore` 对 `docs/` 的忽略，并补充仓库内约定说明 |
+
+## 2026-05-12 新阶段：激进 tracking 重构可行性评估
+
+### 目标
+
+在不直接写实现代码的前提下，基于 `D:\code\slam-refactor` 当前仓库和 `docs/` 既有文档，评估 standalone tracking / tracking_v3 激进重构的可行性，输出两个月长周期项目计划、风险清单、验证策略和第一阶段任务列表。
+
+### 边界
+
+- 默认接受“允许激进重构，领导已默许”的前提。
+- 不回到保守修补旧 tracking 主链路，除非文档或仓库事实给出强反证。
+- 本轮只做评估和规划，不改 C++ 实现代码。
+- 规划文件只维护在 `docs/planning/` 下。
+
+### 阶段
+
+| 阶段 | 状态 | 内容 |
+|---|---|---|
+| 36 | complete | 加载并使用 `superpowers` 与 `planning-with-files-zht`，恢复现有规划上下文 |
+| 37 | complete | 阅读 standalone tracking refactor、tracking overview、tracking refactor thoughts、tracking/ReLOC 诊断等核心文档 |
+| 38 | complete | 形成激进重构可行性判断、保留/废弃边界与两个月分阶段计划 |
+| 39 | complete | 写入本轮关键发现、风险清单、第一阶段任务清单 |
+| 40 | complete | 向用户输出结论，并明确待确认问题 |
+| 41 | complete | 收到并落实新约束：API 不变、raycast 可替换、worker/manager 可被 pipeline 替代、KLT 替代粒子、预留持续全局优化、ReLOC 冻结、nlohmann include、先概要设计画图 |
+| 42 | complete | 重写主计划文档并嵌入 Mermaid 概要设计图、两种全局优化模式和模块边界 |
+| 43 | complete | 进入概要设计阶段，输出更细的模块流转图与接口草案，然后再开始实现 |
+| 44 | complete | 细化 `tracking_v3` 目录结构、接口文件清单、单帧时序图、OptimizationScheduler 事件流和第一批 runner 骨架任务 |
+| 45 | complete | 处理 VSCode Markdown Preview 未渲染 Mermaid 的反馈：确认围栏语法正确，并在概要设计文档顶部补充 VSCode 预览说明 |
+| 46 | complete | 按用户新增约束复审概要设计：CUDA 运行、LK 优先、统一负数返回码、旧日志复用 |
+| 47 | complete | 更新激进重构主计划和 Tracking V3 概要设计，补齐 `ComputeBackend`、`TrackingStatusCode`、日志策略和第一批任务顺序 |
+| 48 | complete | 接收并阅读 `docs/planning/2026-05-13-tracking-v3-architecture-review.md` 架构评审报告 |
+| 49 | complete | 将评审意见初步同步进主计划和概要设计：第一阶段 CUDA 接口、LK 命名、返回码 adapter、日志 schema、OptimizationScheduler 边界、ReLOC 冻结风险 |
+| 50 | complete | 根据用户澄清修正 OptimizationScheduler 边界：第一阶段只保留接口和 `00/01/10/11` 模式语义，不触发优化；允许第二阶段只读式 ReLOC top-k 导出 |
+| 51 | pending | 下一步进入 `tracking_v3` 实现计划和代码骨架阶段；优化算法设计仍延后 |
