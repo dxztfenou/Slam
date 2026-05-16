@@ -10,6 +10,11 @@
 
 #include <algorithm>
 #include <numeric>
+#include <chrono>
+#include <tbb/parallel_for.h>
+#include <tbb/combinable.h>
+#include <tbb/blocked_range.h>
+#include <tbb/partitioner.h>
 
 #define Fusion_Track_Parallel 1
 
@@ -91,6 +96,40 @@ static double safe_ratio(double num, double den)
 	return den > 0.0 ? num / den : 0.0;
 }
 
+namespace
+{
+using RelocClock = std::chrono::steady_clock;
+
+static double reloc_elapsed_ms(RelocClock::time_point start, RelocClock::time_point end)
+{
+	return std::chrono::duration<double, std::milli>(end - start).count();
+}
+} // close anonymous namespace for RelocClock
+
+namespace
+{
+struct RelocTrialSpec
+{
+	const char* source;
+	double yawDeg;
+	Eigen::Vector3d transDelta;
+};
+
+RigidMatrix make_reloc_trial_pose(const RigidMatrix& base, const RelocTrialSpec& spec)
+{
+	RigidMatrix trial = base;
+	if (std::abs(spec.yawDeg) > 1e-9)
+	{
+		const double angleRad = spec.yawDeg * M_PI / 180.0;
+		Eigen::AngleAxisd yaw(angleRad, Eigen::Vector3d::UnitZ());
+		trial.set_rotation(base.get_rotation() * yaw.toRotationMatrix());
+	}
+	trial.set_translation(base.get_translation() + spec.transDelta);
+	regularizationRT(trial);
+	return trial;
+}
+}
+
 static double elapsed_ms(const std::chrono::steady_clock::time_point& start)
 {
 	return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
@@ -131,7 +170,11 @@ TeethSLAM::TeethSLAM(const CommonParameter& commPar, const TrackParameter& track
 		commPar.rawPointDis, commPar.outputPath, 0.1, trackPar.icpParticleSize, trackPar.particleTrackPtAfterSample, 3.5, fusionPar.codeNumSet, trackPar.disUniform,
 		trackPar.icpDisAvgFeatureThread, trackPar.icpRataRayFeature, fusionPar.fusionLimitNumFeature, fusionPar.frequencyOfDeleteIsland,
 		trackPar.minTrackPointCount, trackPar.particleCubeDistribution, trackPar.particleDis,
-		trackPar.particleTrackCorrDelRate, trackPar.particleEllipsoid, trackPar.particleTrackDiagnostics);
+		trackPar.particleTrackCorrDelRate, trackPar.particleEllipsoid, trackPar.particleTrackDiagnostics,
+		trackPar.relocPrecheckMode, trackPar.relocSelectedDeltaMax, trackPar.relocReferValidExtraMin, trackPar.relocTriggerFailOffset,
+		trackPar.relocExternalTrialMode, trackPar.relocMultiCandidateEnable, trackPar.relocMaxCandidates,
+		trackPar.relocCandidateSparseScoreEnable, trackPar.relocCandidateSparseScoreStride, trackPar.relocCandidateSparseScoreMinValid, trackPar.relocCandidateSparseScoreFallbackFull,
+		trackPar.relocRaycastParallelEnable);
 	set_texParams(commPar.get_texcamPar(), commPar.cam2texRT, commPar.colorImageSize, commPar.texSampleRata, fusionPar.colorFusionPar.moulageColor);
 }
 
@@ -167,7 +210,10 @@ TeethSLAM::~TeethSLAM()
 }
 
 void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInParam& cameraInParam, const Eigen::Vector2i& fusionImageSize, const int iterNum, const int iterNumFixed, const Eigen::Vector2f& icpDis, const Eigen::Vector2f& icpDisFeature, const float disAvgThread, const float disAvgThreadMax, const Eigen::Vector2f& IcpRataRay, const float rataRayMax, const int limitNum, const float currPointOffsetShow, const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread, const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform, const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland,
-	int minTrackPointCount, const Eigen::Vector3i& particleCubeDistribution, const Eigen::Vector3f& particleDis, float particleTrackCorrDelRate, bool particleEllipsoid, bool particleTrackDiagnostics)
+	int minTrackPointCount, const Eigen::Vector3i& particleCubeDistribution, const Eigen::Vector3f& particleDis, float particleTrackCorrDelRate, bool particleEllipsoid, bool particleTrackDiagnostics,
+int relocPrecheckMode, float relocSelectedDeltaMax, int relocReferValidExtraMin, int relocTriggerFailOffset, int relocExternalTrialMode, bool relocMultiCandidateEnable, int relocMaxCandidates,
+	bool relocCandidateSparseScoreEnable, int relocCandidateSparseScoreStride, int relocCandidateSparseScoreMinValid, bool relocCandidateSparseScoreFallbackFull,
+	bool relocRaycastParallelEnable)
 {
 	_isIniSuccess = false;
 	if (treeDepth <= 0 || pointDis <= 0)
@@ -179,6 +225,18 @@ void TeethSLAM::ini(const int treeDepth, const float pointDis, const CameraInPar
 	Eigen::Vector2f corrDeleteRataFind = Eigen::Vector2f(0.85, 0.85);///<精拼接时对应点删除比例
 	bool isResidualCountAllCorr = false;///<只用对应点计算拼接残差
 	_codeNumSet = codeNumSet;
+	_relocPrecheckMode = std::max(0, std::min(2, relocPrecheckMode));
+	_relocSelectedDeltaMax = relocSelectedDeltaMax;
+	_relocReferValidExtraMin = std::max(0, relocReferValidExtraMin);
+	_relocTriggerFailOffset = relocTriggerFailOffset;
+	_relocExternalTrialMode = std::max(0, relocExternalTrialMode);
+_relocMultiCandidateEnable = relocMultiCandidateEnable;
+	_relocMaxCandidates = std::max(1, relocMaxCandidates);
+	_relocCandidateSparseScoreEnable = relocCandidateSparseScoreEnable;
+	_relocCandidateSparseScoreStride = std::max(1, relocCandidateSparseScoreStride);
+	_relocCandidateSparseScoreMinValid = std::max(1, relocCandidateSparseScoreMinValid);
+	_relocCandidateSparseScoreFallbackFull = relocCandidateSparseScoreFallbackFull;
+	_relocRaycastParallelEnable = relocRaycastParallelEnable;
 	if (_codeNumSet <= 0)
 	{
 		_codeNumSet = 1;
@@ -2180,15 +2238,52 @@ void TeethSLAM::deletePointsOfOutDepth(PointImage& currentFrame)
 
 bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, MiddleDataForTrack& dataForTrack)
 {
+	const auto relocTimingStart = RelocClock::now();
+	auto relocTimingFeatureDone = RelocClock::time_point{};
+	auto relocTimingCandidateDone = RelocClock::time_point{};
+	auto relocTimingRaycastDone = RelocClock::time_point{};
+	auto relocTimingPrecheckDone = RelocClock::time_point{};
+	auto relocTimingRoughDone = RelocClock::time_point{};
+	auto relocTimingFineDone = RelocClock::time_point{};
+	const auto relocTimingMs = [&](RelocClock::time_point t) -> double {
+		return t == RelocClock::time_point{} ? -1.0 : reloc_elapsed_ms(relocTimingStart, t);
+	};
+	const auto relocDeltaMs = [&](RelocClock::time_point start, RelocClock::time_point end) -> double {
+		if (start == RelocClock::time_point{} || end == RelocClock::time_point{})
+		{
+			return -1.0;
+		}
+		return reloc_elapsed_ms(start, end);
+	};
+	const auto logRelocTiming = [&](int attemptId, int frameId, const char* outcome, const char* reason,
+		int candidateCount, int selectedCandidate, float selectedDelta) {
+		const auto end = RelocClock::now();
+		LogInfo("RELOC_TIMING attemptId={} frameId={} outcome={} reason={} totalMs={:.3f} featureMs={:.3f} multiCandidateMs={:.3f} candidateRaycastMs={:.3f} raycastMs={:.3f} precheckMs={:.3f} roughMs={:.3f} fineMs={:.3f} featureDeltaMs={:.3f} multiCandidateDeltaMs={:.3f} candidateRaycastDeltaMs={:.3f} raycastDeltaMs={:.3f} precheckDeltaMs={:.3f} roughDeltaMs={:.3f} fineDeltaMs={:.3f} candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			attemptId, frameId, outcome, reason, reloc_elapsed_ms(relocTimingStart, end),
+			relocTimingMs(relocTimingFeatureDone), relocTimingMs(relocTimingCandidateDone), relocTimingMs(relocTimingCandidateDone), relocTimingMs(relocTimingRaycastDone),
+			relocTimingMs(relocTimingPrecheckDone), relocTimingMs(relocTimingRoughDone), relocTimingMs(relocTimingFineDone),
+			relocTimingMs(relocTimingFeatureDone), relocDeltaMs(relocTimingFeatureDone, relocTimingCandidateDone), relocDeltaMs(relocTimingFeatureDone, relocTimingCandidateDone),
+			relocDeltaMs(relocTimingCandidateDone, relocTimingRaycastDone), relocDeltaMs(relocTimingRaycastDone, relocTimingPrecheckDone),
+			relocDeltaMs(relocTimingPrecheckDone, relocTimingRoughDone), relocDeltaMs(relocTimingRoughDone, relocTimingFineDone),
+			candidateCount, selectedCandidate, selectedDelta);
+	};
 	_icpBenchmarkStats.relocTriggered++;
 	//LogInfo("Begin Feature align ");
 	RigidMatrix featureAlignResult; featureAlignResult.set_identity();
+	std::vector<RigidMatrix> relocFeatureCandidates;
 	const Cloud* cloudPtr = nullptr;
 	int relocCandidateCount = 0;
 	int relocSelectedCandidate = -1;
 	float relocSelectedDelta = -1.0f;
+	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data());
+	const int relocFrameId = fusionData ? fusionData->get_frameId() : -1;
+	const int relocAttemptId = _icpBenchmarkStats.relocTriggered;
+	const auto& globalBeforeT = dataForTrack._globalPos.get_translation();
 
 	int validNum(0);
+	LogInfo("RELOC_ATTEMPT attemptId={} frameId={} referValid={} framePreValid={} lastFrameValid={} projectGuidValid={} picId={} globalBeforeT=({:.3f},{:.3f},{:.3f})",
+		relocAttemptId, relocFrameId, dataForTrack._referFrame.count_vaildNum(), _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(),
+		_projectGuid.count_vaildNum(), dataForTrack._picId, globalBeforeT[0], globalBeforeT[1], globalBeforeT[2]);
 
 	if (_isUpdateWholeCloud)
 	{
@@ -2201,20 +2296,47 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 		&relocCandidateCount, &relocSelectedCandidate, &relocSelectedDelta))
 	{
 		_icpBenchmarkStats.relocFailure++;
+		LogInfo("RELOC_FEATURE_RESULT attemptId={} frameId={} success=false candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			relocAttemptId, relocFrameId, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+		logRelocTiming(relocAttemptId, relocFrameId, "failure", "feature_align_and_check", relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=feature_align_and_check candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
-			dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data())->get_frameId(),
+			relocFrameId,
 			relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogWarn("TeethSLAM: ReLOC failed at feature_align_and_check. frameId={}, referValid={}, framePreValid={}, lastFrameValid={}, projectGuidValid={}, picId={}, globalT=({:.3f},{:.3f},{:.3f})",
-			dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data())->get_frameId(),
+			relocFrameId,
 			dataForTrack._referFrame.count_vaildNum(), _framePre.count_vaildNum(), _theLastFrame.count_vaildNum(), _projectGuid.count_vaildNum(), dataForTrack._picId,
 			dataForTrack._globalPos.get_translation()[0], dataForTrack._globalPos.get_translation()[1], dataForTrack._globalPos.get_translation()[2]);
 		return false;
 	}
+	relocTimingFeatureDone = RelocClock::now();
+	LogInfo("RELOC_FEATURE_RESULT attemptId={} frameId={} success=true candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+		relocAttemptId, relocFrameId, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+	if (_relocMultiCandidateEnable)
+	{
+		const Cloud* multiCloudPtr = _isUpdateWholeCloud ? &(dataForTrack._referFrame) : cloudPtr;
+		if (feature_align_multi_candidate(currentFrameData, multiCloudPtr, relocFeatureCandidates) && !relocFeatureCandidates.empty())
+		{
+			relocCandidateCount = static_cast<int>(relocFeatureCandidates.size());
+		}
+		else
+		{
+			relocFeatureCandidates.clear();
+			relocFeatureCandidates.push_back(featureAlignResult);
+		}
+	}
+	else
+#endif
+	{
+		relocFeatureCandidates.clear();
+		relocFeatureCandidates.push_back(featureAlignResult);
+	}
+	relocTimingCandidateDone = RelocClock::now();
 
 	const PointImage& currentFrameCloudRaw = *dynamic_cast<ReturnDataRebuildTeeth*>(currentFrameData->get_rebuild_return_data())->get_PointImage_ptr();
 	PointImage currentFrameCloud = currentFrameCloudRaw;
 	deletePointsOfOutDepth(currentFrameCloud);
-	FusionDataTeeth* fusionData = dynamic_cast<FusionDataTeeth*>(currentFrameData->get_fusion_data());
 	PointImage temp_refer = dataForTrack._referFrame;
 
 	if (dataForTrack._referFrame.get_vn() != currentFrameCloud.get_vn())
@@ -2224,10 +2346,164 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	dataForTrack._referFrame.setZero();
 	_lockForRayCast.lock();
 
-	RetVal relocRaycastResult = raycast(currentFrameCloud, featureAlignResult, dataForTrack._referFrame, /*true*/false);
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+	if (_relocMultiCandidateEnable && relocFeatureCandidates.size() > 1)
+	{
+		PointImage selectedCandidateRefer;
+		RigidMatrix selectedCandidatePose = featureAlignResult;
+		RetVal selectedCandidateRaycastRet = RetVal_RUNNING_ERROR;
+		int raycastSelectedCandidate = -1;
+		int raycastSelectedReferValid = -1;
+		if (select_reloc_candidate_by_raycast(relocFeatureCandidates, currentFrameCloud, selectedCandidatePose, selectedCandidateRefer,
+			selectedCandidateRaycastRet, raycastSelectedCandidate, raycastSelectedReferValid, relocAttemptId, relocFrameId))
+		{
+			featureAlignResult = selectedCandidatePose;
+			relocSelectedCandidate = raycastSelectedCandidate;
+			const auto& selectedCandidateT = featureAlignResult.get_translation();
+			relocSelectedDelta = static_cast<float>((selectedCandidateT - globalBeforeT).norm());
+			LogInfo("RELOC_MULTI_CANDIDATE_SELECTED attemptId={} frameId={} selectedCandidate={} selectedReferValid={} selectedDelta={:.3f} raycastRet={}",
+				relocAttemptId, relocFrameId, relocSelectedCandidate, raycastSelectedReferValid, relocSelectedDelta, static_cast<int>(selectedCandidateRaycastRet));
+		}
+	}
+#endif
+
+	RigidMatrix selectedFeatureAlignResult = featureAlignResult;
+	RetVal relocRaycastResult = RetVal_OK;
+	int relocSelectedTrial = 0;
+	int relocSelectedTrialReferValid = -1;
+	std::vector<RelocTrialSpec> relocTrialSpecs{ {"original", 0.0, Eigen::Vector3d(0.0, 0.0, 0.0)} };
+	if (_relocExternalTrialMode == 1)
+	{
+		relocTrialSpecs = {
+			{"original", 0.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", -4.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", 4.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", -8.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", 8.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"translate", 0.0, Eigen::Vector3d(-2.0, 0.0, 0.0)},
+			{"translate", 0.0, Eigen::Vector3d(2.0, 0.0, 0.0)},
+			{"translate", 0.0, Eigen::Vector3d(0.0, -2.0, 0.0)},
+			{"translate", 0.0, Eigen::Vector3d(0.0, 2.0, 0.0)} };
+	}
+	else if (_relocExternalTrialMode == 2)
+	{
+		relocTrialSpecs = {
+			{"original", 0.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", -4.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", 4.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", -8.0, Eigen::Vector3d(0.0, 0.0, 0.0)},
+			{"yaw", 8.0, Eigen::Vector3d(0.0, 0.0, 0.0)} };
+	}
+
+	PointImage bestTrialRefer;
+	if (bestTrialRefer.get_vn() != currentFrameCloud.get_vn())
+	{
+		bestTrialRefer = currentFrameCloud;
+	}
+	bestTrialRefer.setZero();
+	int bestTrialScore = -1;
+	RetVal bestTrialRet = RetVal_OK;
+
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+	if (_relocRaycastParallelEnable && relocTrialSpecs.size() > 1)
+	{
+		// Parallel trial raycast: each trial is independent with its own output PointImage.
+		// raycast() internally uses tbb::parallel_for (pixel-level), so outer parallelism
+		// leverages TBB work-stealing to share the thread pool efficiently.
+		// Thread safety: raycast only reads _volumeFront (const octree) and writes to its own resultFrame.
+		struct TrialResult {
+			int score = -1;
+			RetVal ret = RetVal_OK;
+			int index = -1;
+			RigidMatrix pose;
+			PointImage refer;
+		};
+		std::vector<TrialResult> trialResults(relocTrialSpecs.size());
+		for (size_t i = 0; i < relocTrialSpecs.size(); ++i)
+		{
+			trialResults[i].refer = currentFrameCloud;
+			trialResults[i].refer.setZero();
+			trialResults[i].index = static_cast<int>(i);
+			trialResults[i].pose = make_reloc_trial_pose(featureAlignResult, relocTrialSpecs[i]);
+		}
+		tbb::parallel_for(tbb::blocked_range<size_t>(0, relocTrialSpecs.size()),
+			[&](const tbb::blocked_range<size_t>& r)
+			{
+				for (size_t idx = r.begin(); idx < r.end(); ++idx)
+				{
+					trialResults[idx].ret = raycast(currentFrameCloud, trialResults[idx].pose, trialResults[idx].refer, /*ifGuide=*/false);
+					trialResults[idx].score = trialResults[idx].ret == RetVal_OK ? trialResults[idx].refer.count_vaildNum() : -1;
+				}
+			}, tbb::auto_partitioner());
+		// Select best trial from results
+		for (size_t idx = 0; idx < relocTrialSpecs.size(); ++idx)
+		{
+			const auto& tr = trialResults[idx];
+			const bool trialPass = tr.ret == RetVal_OK && tr.score >= _icpLimitNum;
+			const RelocTrialSpec& trialSpec = relocTrialSpecs[idx];
+			LogInfo("RELOC_TRIAL attemptId={} frameId={} trialIndex={} source={} yawDeg={:.3f} transDelta=({:.3f},{:.3f},{:.3f}) raycastRet={} referValid={} currValid={} pass={} externalMode={} parallel=true",
+				relocAttemptId, relocFrameId, (int)idx, trialSpec.source, trialSpec.yawDeg,
+				trialSpec.transDelta[0], trialSpec.transDelta[1], trialSpec.transDelta[2], (int)tr.ret,
+				tr.score, currentFrameCloud.count_vaildNum(), trialPass, _relocExternalTrialMode);
+			if (tr.ret == RetVal_OK && tr.score > bestTrialScore)
+			{
+				bestTrialScore = tr.score;
+				bestTrialRet = tr.ret;
+				relocSelectedTrial = (int)idx;
+				relocSelectedTrialReferValid = tr.score;
+				selectedFeatureAlignResult = tr.pose;
+				bestTrialRefer = tr.refer;
+			}
+		}
+	}
+	else
+#endif
+	{
+		for (size_t trialIndex = 0; trialIndex < relocTrialSpecs.size(); ++trialIndex)
+		{
+			const RelocTrialSpec& trialSpec = relocTrialSpecs[trialIndex];
+			RigidMatrix trialPose = make_reloc_trial_pose(featureAlignResult, trialSpec);
+			PointImage trialRefer = currentFrameCloud;
+			trialRefer.setZero();
+			RetVal trialRet = raycast(currentFrameCloud, trialPose, trialRefer, /*true*/false);
+			const int trialReferValid = trialRefer.count_vaildNum();
+			const bool trialPass = trialRet == RetVal_OK && trialReferValid >= _icpLimitNum;
+			LogInfo("RELOC_TRIAL attemptId={} frameId={} trialIndex={} source={} yawDeg={:.3f} transDelta=({:.3f},{:.3f},{:.3f}) raycastRet={} referValid={} currValid={} pass={} externalMode={}",
+				relocAttemptId, relocFrameId, (int)trialIndex, trialSpec.source, trialSpec.yawDeg,
+				trialSpec.transDelta[0], trialSpec.transDelta[1], trialSpec.transDelta[2], (int)trialRet,
+				trialReferValid, currentFrameCloud.count_vaildNum(), trialPass, _relocExternalTrialMode);
+			if (trialRet == RetVal_OK && trialReferValid > bestTrialScore)
+			{
+				bestTrialScore = trialReferValid;
+				bestTrialRet = trialRet;
+				relocSelectedTrial = (int)trialIndex;
+				relocSelectedTrialReferValid = trialReferValid;
+				selectedFeatureAlignResult = trialPose;
+				bestTrialRefer = trialRefer;
+			}
+		}
+	}
+	if (bestTrialScore >= 0)
+	{
+		dataForTrack._referFrame = bestTrialRefer;
+		relocRaycastResult = bestTrialRet;
+		featureAlignResult = selectedFeatureAlignResult;
+	}
+	else
+	{
+		relocRaycastResult = RetVal_RUNNING_ERROR;
+	}
+	LogInfo("RELOC_TRIAL_BEST attemptId={} frameId={} externalMode={} trialCount={} selectedTrial={} selectedReferValid={} selectedRaycastRet={} originalCandidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+		relocAttemptId, relocFrameId, _relocExternalTrialMode, (int)relocTrialSpecs.size(), relocSelectedTrial,
+		relocSelectedTrialReferValid, (int)relocRaycastResult, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+	LogInfo("RELOC_RAYCAST_RESULT attemptId={} frameId={} raycastRet={} referValidNew={} referValidOld={} currValid={} candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+		relocAttemptId, relocFrameId, (int)relocRaycastResult, dataForTrack._referFrame.count_vaildNum(), temp_refer.count_vaildNum(),
+		currentFrameCloud.count_vaildNum(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+	relocTimingRaycastDone = RelocClock::now();
 	if (relocRaycastResult != RetVal_OK)
 	{
 		_icpBenchmarkStats.relocFailure++;
+		logRelocTiming(relocAttemptId, relocFrameId, "failure", "raycast", relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=raycast candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
 			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogWarn("TeethSLAM: ReLOC failed at raycast. frameId={}, raycastRet={}, featureAlignT=({:.3f},{:.3f},{:.3f}), currValid={}, oldReferValid={}, picId={}",
@@ -2242,6 +2518,14 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	if (dataForTrack._referFrame.count_vaildNum() < _icpLimitNum)
 	{
 		_icpBenchmarkStats.relocFailure++;
+		relocTimingPrecheckDone = RelocClock::now();
+		logRelocTiming(relocAttemptId, relocFrameId, "failure", "refer_too_small", relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+		LogInfo("RELOC_PRECHECK attemptId={} frameId={} mode={} action=skip reason=refer_too_small candidateCount={} selectedCandidate={} selectedDelta={:.3f} selectedDeltaMax={:.3f} referValid={} currValid={} referValidRequired={} passDeltaGate={} passReferGate=false",
+			relocAttemptId, fusionData->get_frameId(), _relocPrecheckMode, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta,
+			_relocSelectedDeltaMax, dataForTrack._referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), _icpLimitNum, true);
+		LogInfo("RELOC_FINE_INPUT attemptId={} frameId={} skipped=true reason=refer_too_small candidateCount={} selectedCandidate={} selectedDelta={:.3f} referValid={} currValid={} icpLimitNum={}",
+			relocAttemptId, fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta,
+			dataForTrack._referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), _icpLimitNum);
 		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=refer_too_small candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
 			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogWarn("TeethSLAM: ReLOC failed because refer frame too small. frameId={}, referValid={}, icpLimitNum={}, featureAlignT=({:.3f},{:.3f},{:.3f}), currValid={}, tempReferValid={}",
@@ -2256,6 +2540,32 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 
 	_lockForRayCast.unlock();
 	dataForTrack._referFrame.to_ori_coor();
+	const int relocReferValid = dataForTrack._referFrame.count_vaildNum();
+	const int relocCurrValid = currentFrameCloud.count_vaildNum();
+	const int relocReferValidRequired = _icpLimitNum + _relocReferValidExtraMin;
+	const bool passRelocDeltaGate = (_relocSelectedDeltaMax <= 0.0f || relocSelectedDelta < 0.0f || relocSelectedDelta <= _relocSelectedDeltaMax);
+	const bool passRelocReferGate = relocReferValid >= relocReferValidRequired;
+	const bool relocGateEnabled = _relocPrecheckMode >= 2;
+	const bool passRelocPrecheck = passRelocDeltaGate && passRelocReferGate;
+	const char* relocPrecheckAction = (!relocGateEnabled || passRelocPrecheck) ? "continue" : "skip";
+	const char* relocPrecheckReason = passRelocPrecheck ? "pass" : (!passRelocDeltaGate ? "selected_delta" : "refer_weak");
+	LogInfo("RELOC_PRECHECK attemptId={} frameId={} mode={} action={} reason={} candidateCount={} selectedCandidate={} selectedDelta={:.3f} selectedDeltaMax={:.3f} referValid={} currValid={} referValidRequired={} passDeltaGate={} passReferGate={}",
+		relocAttemptId, fusionData->get_frameId(), _relocPrecheckMode, relocPrecheckAction, relocPrecheckReason,
+		relocCandidateCount, relocSelectedCandidate, relocSelectedDelta, _relocSelectedDeltaMax,
+		relocReferValid, relocCurrValid, relocReferValidRequired, passRelocDeltaGate, passRelocReferGate);
+	relocTimingPrecheckDone = RelocClock::now();
+	if (relocGateEnabled && !passRelocPrecheck)
+	{
+		_icpBenchmarkStats.relocFailure++;
+		logRelocTiming(relocAttemptId, relocFrameId, "failure", relocPrecheckReason, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=precheck_{} candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			fusionData->get_frameId(), relocPrecheckReason, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+		LogInfo("RELOC_FINE_INPUT attemptId={} frameId={} skipped=true reason=precheck_{} candidateCount={} selectedCandidate={} selectedDelta={:.3f} referValid={} currValid={} icpLimitNum={}",
+			relocAttemptId, fusionData->get_frameId(), relocPrecheckReason, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta,
+			relocReferValid, relocCurrValid, _icpLimitNum);
+		dataForTrack._referFrame = temp_refer;
+		return false;
+	}
 
 	//---------------------------------------------------------------//
 	//以featureAlignSet为初始位置再进行依次粗配和精配
@@ -2267,6 +2577,7 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 		auto roughStart = std::chrono::steady_clock::now();
 		_particleTrackRough->/*partical_track*/partical_track_teeth(dataForTrack._referFrame, currentFrameCloud, _icpIniPosition, fusionData->get_frameId());
 		roughCostMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - roughStart).count();
+		relocTimingRoughDone = RelocClock::now();
 		roughResidual = _particleTrackRough->get_the_min_residual();
 
 		//LogInfo("Frame ID:{} check ReLOC\nPF:\n{} ", fusionData->get_frameId(), eigen_to_string(_icpIniPosition.matrixf()));
@@ -2276,6 +2587,10 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 		deletedFrameNum = currentFrameCloud.count_vaildNum();
 		_groudIcpResult = _icpIniPosition;
 	}
+		LogInfo("RELOC_FINE_INPUT attemptId={} frameId={} skipped=false candidateCount={} selectedCandidate={} selectedDelta={:.3f} roughResidual={:.6f} referValid={} currValid={} deletedFrameNum={} icpLimitNum={} precheckMode={} selectedDeltaMax={:.3f} referValidExtraMin={} triggerFailOffset={}",
+			relocAttemptId, fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta, roughResidual,
+			dataForTrack._referFrame.count_vaildNum(), currentFrameCloud.count_vaildNum(), deletedFrameNum, _icpLimitNum,
+			_relocPrecheckMode, _relocSelectedDeltaMax, _relocReferValidExtraMin, _relocTriggerFailOffset);
 
 	//"Fine track"
 	float residual;
@@ -2284,6 +2599,18 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	const PointImage& thisFrame = currentFrameCloud;
 	icpFineResult = fine_regist(dataForTrack._referFrame, thisFrame, deletedFrameNum, residual, fusionData->get_frameId(), isTrackWithPreFrame,
 		"reloc_particle", true, roughCostMs, roughResidual);
+	relocTimingFineDone = RelocClock::now();
+	const Eigen::Vector3f relocFineCorrPar = _pIcpFine->get_corr_par();
+	const bool relocFineStable = _pIcpFine->get_isStable_icp();
+	const char* relocFineReason = icpFineResult ? "refined" : "fine_regist";
+	const double relocFineOverlapFix = safe_ratio(static_cast<double>(relocFineCorrPar[0]), std::max(1, dataForTrack._referFrame.count_vaildNum()));
+	const double relocFineOverlapMove = safe_ratio(static_cast<double>(relocFineCorrPar[0]), std::max(1, thisFrame.count_vaildNum()));
+	{
+		LogInfo("RELOC_FINE_ICP_RESULT attemptId={} frameId={} success={} isStable={} fineResidual={:.6f} corrCount={:.0f} overlapFix={:.6f} overlapMove={:.6f} referValid={} currValid={} candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+			relocAttemptId, fusionData->get_frameId(), icpFineResult, relocFineStable, residual,
+			relocFineCorrPar[0], relocFineOverlapFix, relocFineOverlapMove, dataForTrack._referFrame.count_vaildNum(), thisFrame.count_vaildNum(),
+			relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
+	}
 	//---------------------------------------------------------------//
 	//---------------------------------------------------------------//
 	//---------------------------------------------------------------//
@@ -2296,6 +2623,7 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 		{
 			LogWarn("TeethSLAM: ReLOC refinement rejected by v11 Residual Gate. residual={:.6f}, limit={:.3f}", residual, residualLimit);
 			icpFineResult = false;
+			relocFineReason = "residual_gate";
 		}
 
 		// v11: Diagnostic Anchor - Allow huge jump to see where it lands
@@ -2310,13 +2638,19 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 				LogWarn("TeethSLAM: ReLOC Anchor Guard REJECTED pose. frameId={}, distToAnchor={:.3f}, limit={:.3f}", 
 					fusionData->get_frameId(), distToAnchor, anchorLimit);
 				icpFineResult = false;
+				relocFineReason = "anchor_guard";
 			}
 		}
 	}
+	LogInfo("RELOC_FINE_RESULT attemptId={} frameId={} success={} reason={} isStable={} fineResidual={:.6f} corrCount={:.0f} overlapFix={:.6f} overlapMove={:.6f} referValid={} currValid={} candidateCount={} selectedCandidate={} selectedDelta={:.3f}",
+		relocAttemptId, fusionData->get_frameId(), icpFineResult, relocFineReason, relocFineStable, residual,
+		relocFineCorrPar[0], relocFineOverlapFix, relocFineOverlapMove, dataForTrack._referFrame.count_vaildNum(), thisFrame.count_vaildNum(),
+		relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 
 	if (icpFineResult)
 	{
 		_icpBenchmarkStats.relocSuccess++;
+		logRelocTiming(relocAttemptId, relocFrameId, "success", "refined", relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogInfo("RELOC_METRIC frameId={} triggered=true success=true reason=refined candidateCount={} selectedCandidate={} selectedDelta={:.3f} roughResidual={:.6f} fineResidual={:.6f}",
 			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta, roughResidual, residual);
 		// v7 correct: Use the refined pose (ReLOC + ICP)
@@ -2339,6 +2673,7 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 	else
 	{
 		_icpBenchmarkStats.relocFailure++;
+		logRelocTiming(relocAttemptId, relocFrameId, "failure", relocFineReason, relocCandidateCount, relocSelectedCandidate, relocSelectedDelta);
 		LogInfo("RELOC_METRIC frameId={} triggered=true success=false reason=fine_regist candidateCount={} selectedCandidate={} selectedDelta={:.3f} roughResidual={:.6f} fineResidual={:.6f}",
 			fusionData->get_frameId(), relocCandidateCount, relocSelectedCandidate, relocSelectedDelta, roughResidual, residual);
 		LogWarn("TeethSLAM: ReLOC failed at fine_regist. frameId={}, residual={:.6f}, referValid={}, currValid={}, featureAlignT=({:.3f},{:.3f},{:.3f}), globalBeforeT=({:.3f},{:.3f},{:.3f})",
@@ -2371,7 +2706,17 @@ bool TeethSLAM::feature_align_and_check(const ptrScanData thisFrameData, const C
 
 	//这里设置成一个位姿数组，为了后续对前面全局点云重定位找到多个候选位姿用，目前和前一个referframe拼的情况，数组里就一个结果
 	std::vector<RigidMatrix> featureAlignSet;
-	bool isReLOC = feature_align(thisFrameData, cloud, featureAlignSet);
+	bool isReLOC = false;
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+	if (_relocMultiCandidateEnable)
+	{
+		isReLOC = feature_align_multi_candidate(thisFrameData, cloud, featureAlignSet);
+	}
+	else
+#endif
+	{
+		isReLOC = feature_align(thisFrameData, cloud, featureAlignSet);
+	}
 	if (candidateCount) {
 		*candidateCount = static_cast<int>(featureAlignSet.size());
 	}
@@ -2443,6 +2788,344 @@ bool TeethSLAM::feature_align_and_check(const ptrScanData thisFrameData, const C
 	//"is_feature_aline_right_thread failed !!!!";
 
 	return isReLOC;
+}
+
+bool TeethSLAM::select_reloc_candidate_by_raycast(const std::vector<RigidMatrix>& candidates, const PointImage& currentFrameCloud,
+	RigidMatrix& selectedFeatureAlignResult, PointImage& selectedReferFrame, RetVal& selectedRaycastResult,
+	int& selectedCandidateIndex, int& selectedReferValid, int relocAttemptId, int relocFrameId)
+{
+	selectedCandidateIndex = -1;
+	selectedReferValid = -1;
+	selectedRaycastResult = RetVal_RUNNING_ERROR;
+	if (candidates.empty())
+	{
+		return false;
+	}
+
+	PointImage bestRefer;
+	if (bestRefer.get_vn() != currentFrameCloud.get_vn())
+	{
+		bestRefer = currentFrameCloud;
+	}
+	bestRefer.setZero();
+
+	// Conservative sparse candidate scoring: fast pre-filter before full raycast
+	if (_relocCandidateSparseScoreEnable && candidates.size() > 1)
+	{
+		const int stride = _relocCandidateSparseScoreStride;
+		const int minValid = _relocCandidateSparseScoreMinValid;
+		const bool fallbackFull = _relocCandidateSparseScoreFallbackFull;
+
+		// Build sparse guide: retain only every stride-th pixel from currentFrameCloud
+		PointImage sparseGuide;
+		if (sparseGuide.get_vn() != currentFrameCloud.get_vn())
+		{
+			sparseGuide = currentFrameCloud;
+		}
+		sparseGuide.setZero();
+		// Copy every stride-th valid point from currentFrameCloud to sparseGuide
+		// We only copy coords; raycast will fill normals via ifGuide=false path
+		int sparsePointCount = 0;
+		const size_t totalPoints = currentFrameCloud.get_vn();
+		for (size_t pid = 0; pid < totalPoints; pid += static_cast<size_t>(stride))
+		{
+			const Eigen::Vector3f& coord = currentFrameCloud.get_vCoord(pid);
+			if (fabs(coord(2)) < 1e-6)
+				continue;
+			sparseGuide.set_vCoord(sparsePointCount, coord);
+			// Also copy normal if available
+			const Eigen::Vector3f& nrv = currentFrameCloud.get_vNrv(pid);
+			sparseGuide.set_vNrv(sparsePointCount, nrv);
+			++sparsePointCount;
+		}
+		// Truncate sparseGuide to actual used size
+		sparseGuide.resize_vn(sparsePointCount);
+
+		// Score each candidate with sparse raycast (ifGuide=false to get full result)
+		int bestSparseValid = -1;
+		int bestSparseCandidateIndex = -1;
+		PointImage sparseBestRefer;
+		if (sparseBestRefer.get_vn() != static_cast<int>(sparsePointCount))
+		{
+			sparseBestRefer = sparseGuide;
+		}
+		sparseBestRefer.setZero();
+
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+		if (_relocRaycastParallelEnable && candidates.size() > 1)
+		{
+			// Parallel sparse raycast: each candidate gets its own output PointImage
+			struct SparseResult { int valid = -1; RetVal ret = RetVal_RUNNING_ERROR; int index = -1; PointImage refer; };
+			std::vector<SparseResult> sparseResults(candidates.size());
+			for (size_t i = 0; i < candidates.size(); ++i)
+			{
+				sparseResults[i].refer = sparseGuide;
+				sparseResults[i].refer.setZero();
+				sparseResults[i].index = static_cast<int>(i);
+			}
+			tbb::parallel_for(tbb::blocked_range<size_t>(0, candidates.size()),
+				[&](const tbb::blocked_range<size_t>& r)
+				{
+					for (size_t idx = r.begin(); idx < r.end(); ++idx)
+					{
+						sparseResults[idx].ret = raycast(sparseGuide, candidates[idx], sparseResults[idx].refer, /*ifGuide=*/false);
+						sparseResults[idx].valid = sparseResults[idx].ret == RetVal_OK ? sparseResults[idx].refer.count_vaildNum() : -1;
+					}
+				}, tbb::auto_partitioner());
+			for (size_t idx = 0; idx < candidates.size(); ++idx)
+			{
+				const auto& sr = sparseResults[idx];
+				LogInfo("RELOC_CANDIDATE_SPARSE_SCORE attemptId={} frameId={} candidateIndex={} sparseValid={} sparseRet={}",
+					relocAttemptId, relocFrameId, static_cast<int>(idx), sr.valid, static_cast<int>(sr.ret));
+				if (sr.valid > bestSparseValid)
+				{
+					bestSparseValid = sr.valid;
+					bestSparseCandidateIndex = static_cast<int>(idx);
+					sparseBestRefer = sr.refer;
+				}
+			}
+		}
+		else
+#endif
+		{
+			for (size_t candidateIndex = 0; candidateIndex < candidates.size(); ++candidateIndex)
+			{
+				PointImage sparseResult = sparseGuide;
+				sparseResult.setZero();
+				RetVal sparseRet = raycast(sparseGuide, candidates[candidateIndex], sparseResult, /*ifGuide=*/false);
+				const int sparseValid = sparseResult.count_vaildNum();
+				LogInfo("RELOC_CANDIDATE_SPARSE_SCORE attemptId={} frameId={} candidateIndex={} sparseValid={} sparseRet={}",
+					relocAttemptId, relocFrameId, static_cast<int>(candidateIndex), sparseValid, static_cast<int>(sparseRet));
+				if (sparseValid > bestSparseValid)
+				{
+					bestSparseValid = sparseValid;
+					bestSparseCandidateIndex = static_cast<int>(candidateIndex);
+					sparseBestRefer = sparseResult;
+				}
+			}
+		}
+
+		// Decide: run full raycast on winner or fallback to full per-candidate loop
+		if (bestSparseValid < minValid && fallbackFull)
+		{
+			LogInfo("RELOC_CANDIDATE_SPARSE_FALLBACK attemptId={} frameId={} bestSparseValid={} minValid={} -> full per-candidate raycast",
+				relocAttemptId, relocFrameId, bestSparseValid, minValid);
+			// Fall back to existing full per-candidate loop (original behavior)
+			// Parallel full raycast for all candidates
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+			if (_relocRaycastParallelEnable && candidates.size() > 1)
+			{
+				struct CandResult { int valid = -1; RetVal ret = RetVal_RUNNING_ERROR; int index = -1; PointImage refer; };
+				std::vector<CandResult> candResults(candidates.size());
+				for (size_t i = 0; i < candidates.size(); ++i)
+				{
+					candResults[i].refer = currentFrameCloud;
+					candResults[i].refer.setZero();
+					candResults[i].index = static_cast<int>(i);
+				}
+				tbb::parallel_for(tbb::blocked_range<size_t>(0, candidates.size()),
+					[&](const tbb::blocked_range<size_t>& r)
+					{
+						for (size_t idx = r.begin(); idx < r.end(); ++idx)
+						{
+							candResults[idx].ret = raycast(currentFrameCloud, candidates[idx], candResults[idx].refer, /*ifGuide=*/false);
+							candResults[idx].valid = candResults[idx].ret == RetVal_OK ? candResults[idx].refer.count_vaildNum() : -1;
+						}
+					}, tbb::auto_partitioner());
+				for (size_t idx = 0; idx < candidates.size(); ++idx)
+				{
+					const auto& cr = candResults[idx];
+					LogInfo("RELOC_CANDIDATE_RAYCAST attemptId={} frameId={} candidateIndex={} raycastRet={} referValid={} currValid={} pass={}",
+						relocAttemptId, relocFrameId, static_cast<int>(idx), static_cast<int>(cr.ret),
+						cr.valid, currentFrameCloud.count_vaildNum(), (cr.ret == RetVal_OK && cr.valid >= _icpLimitNum));
+					if (cr.ret == RetVal_OK && cr.valid > selectedReferValid)
+					{
+						selectedCandidateIndex = static_cast<int>(idx);
+						selectedReferValid = cr.valid;
+						selectedRaycastResult = cr.ret;
+						selectedFeatureAlignResult = candidates[idx];
+						bestRefer = cr.refer;
+					}
+				}
+			}
+			else
+#endif
+			{
+				for (size_t candidateIndex = 0; candidateIndex < candidates.size(); ++candidateIndex)
+				{
+					PointImage candidateRefer = currentFrameCloud;
+					candidateRefer.setZero();
+					RetVal candidateRet = raycast(currentFrameCloud, candidates[candidateIndex], candidateRefer, /*true*/false);
+					const int candidateReferValid = candidateRefer.count_vaildNum();
+					const bool candidatePass = candidateRet == RetVal_OK && candidateReferValid >= _icpLimitNum;
+					LogInfo("RELOC_CANDIDATE_RAYCAST attemptId={} frameId={} candidateIndex={} raycastRet={} referValid={} currValid={} pass={}",
+						relocAttemptId, relocFrameId, static_cast<int>(candidateIndex), static_cast<int>(candidateRet),
+						candidateReferValid, currentFrameCloud.count_vaildNum(), candidatePass);
+					if (candidateRet == RetVal_OK && candidateReferValid > selectedReferValid)
+					{
+						selectedCandidateIndex = static_cast<int>(candidateIndex);
+						selectedReferValid = candidateReferValid;
+						selectedRaycastResult = candidateRet;
+						selectedFeatureAlignResult = candidates[candidateIndex];
+						bestRefer = candidateRefer;
+					}
+				}
+			}
+		}
+		else
+		{
+			// Run full raycast only for the sparse winner
+			LogInfo("RELOC_CANDIDATE_SPARSE_WINNER attemptId={} frameId={} winnerCandidate={} sparseValid={} -> full raycast",
+				relocAttemptId, relocFrameId, bestSparseCandidateIndex, bestSparseValid);
+			PointImage fullResult = currentFrameCloud;
+			fullResult.setZero();
+			RetVal fullRet = raycast(currentFrameCloud, candidates[bestSparseCandidateIndex], fullResult, /*ifGuide=*/false);
+			const int fullValid = fullResult.count_vaildNum();
+			selectedCandidateIndex = bestSparseCandidateIndex;
+			selectedReferValid = fullValid;
+			selectedRaycastResult = fullRet;
+			selectedFeatureAlignResult = candidates[bestSparseCandidateIndex];
+			bestRefer = fullResult;
+			// Run full raycast on remaining candidates to update selectedReferValid if better
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+			if (_relocRaycastParallelEnable && candidates.size() > 2)
+			{
+				struct RemResult { int valid = -1; RetVal ret = RetVal_RUNNING_ERROR; int index = -1; PointImage refer; };
+				std::vector<RemResult> remResults(candidates.size());
+				for (size_t i = 0; i < candidates.size(); ++i)
+				{
+					remResults[i].refer = currentFrameCloud;
+					remResults[i].refer.setZero();
+					remResults[i].index = static_cast<int>(i);
+				}
+				tbb::parallel_for(tbb::blocked_range<size_t>(0, candidates.size()),
+					[&](const tbb::blocked_range<size_t>& r)
+					{
+						for (size_t idx = r.begin(); idx < r.end(); ++idx)
+						{
+							if (static_cast<int>(idx) == bestSparseCandidateIndex) continue;
+							remResults[idx].ret = raycast(currentFrameCloud, candidates[idx], remResults[idx].refer, /*ifGuide=*/false);
+							remResults[idx].valid = remResults[idx].ret == RetVal_OK ? remResults[idx].refer.count_vaildNum() : -1;
+						}
+					}, tbb::auto_partitioner());
+				for (size_t idx = 0; idx < candidates.size(); ++idx)
+				{
+					if (static_cast<int>(idx) == bestSparseCandidateIndex) continue;
+					const auto& rr = remResults[idx];
+					LogInfo("RELOC_CANDIDATE_RAYCAST attemptId={} frameId={} candidateIndex={} raycastRet={} referValid={} currValid={} pass={}",
+						relocAttemptId, relocFrameId, static_cast<int>(idx), static_cast<int>(rr.ret),
+						rr.valid, currentFrameCloud.count_vaildNum(),
+						(rr.ret == RetVal_OK && rr.valid >= _icpLimitNum));
+					if (rr.ret == RetVal_OK && rr.valid > selectedReferValid)
+					{
+						selectedCandidateIndex = static_cast<int>(idx);
+						selectedReferValid = rr.valid;
+						selectedRaycastResult = rr.ret;
+						selectedFeatureAlignResult = candidates[idx];
+						bestRefer = rr.refer;
+					}
+				}
+			}
+			else
+#endif
+			{
+				for (size_t candidateIndex = 0; candidateIndex < candidates.size(); ++candidateIndex)
+				{
+					if (static_cast<int>(candidateIndex) == bestSparseCandidateIndex)
+						continue;
+					PointImage candidateRefer = currentFrameCloud;
+					candidateRefer.setZero();
+					RetVal candidateRet = raycast(currentFrameCloud, candidates[candidateIndex], candidateRefer, /*true*/false);
+					const int candidateReferValid = candidateRefer.count_vaildNum();
+					LogInfo("RELOC_CANDIDATE_RAYCAST attemptId={} frameId={} candidateIndex={} raycastRet={} referValid={} currValid={} pass={}",
+						relocAttemptId, relocFrameId, static_cast<int>(candidateIndex), static_cast<int>(candidateRet),
+						candidateReferValid, currentFrameCloud.count_vaildNum(),
+						(candidateRet == RetVal_OK && candidateReferValid >= _icpLimitNum));
+					if (candidateRet == RetVal_OK && candidateReferValid > selectedReferValid)
+					{
+						selectedCandidateIndex = static_cast<int>(candidateIndex);
+						selectedReferValid = candidateReferValid;
+						selectedRaycastResult = candidateRet;
+						selectedFeatureAlignResult = candidates[candidateIndex];
+						bestRefer = candidateRefer;
+					}
+				}
+			}
+		}
+	}
+	else
+	{
+		// Original behavior when sparse scoring is disabled
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+		if (_relocRaycastParallelEnable && candidates.size() > 1)
+		{
+			struct CandResult { int valid = -1; RetVal ret = RetVal_RUNNING_ERROR; int index = -1; PointImage refer; };
+			std::vector<CandResult> candResults(candidates.size());
+			for (size_t i = 0; i < candidates.size(); ++i)
+			{
+				candResults[i].refer = currentFrameCloud;
+				candResults[i].refer.setZero();
+				candResults[i].index = static_cast<int>(i);
+			}
+			tbb::parallel_for(tbb::blocked_range<size_t>(0, candidates.size()),
+				[&](const tbb::blocked_range<size_t>& r)
+				{
+					for (size_t idx = r.begin(); idx < r.end(); ++idx)
+					{
+						candResults[idx].ret = raycast(currentFrameCloud, candidates[idx], candResults[idx].refer, /*ifGuide=*/false);
+						candResults[idx].valid = candResults[idx].ret == RetVal_OK ? candResults[idx].refer.count_vaildNum() : -1;
+					}
+				}, tbb::auto_partitioner());
+			for (size_t idx = 0; idx < candidates.size(); ++idx)
+			{
+				const auto& cr = candResults[idx];
+				const bool candidatePass = cr.ret == RetVal_OK && cr.valid >= _icpLimitNum;
+				LogInfo("RELOC_CANDIDATE_RAYCAST attemptId={} frameId={} candidateIndex={} raycastRet={} referValid={} currValid={} pass={}",
+					relocAttemptId, relocFrameId, static_cast<int>(idx), static_cast<int>(cr.ret),
+					cr.valid, currentFrameCloud.count_vaildNum(), candidatePass);
+				if (cr.ret == RetVal_OK && cr.valid > selectedReferValid)
+				{
+					selectedCandidateIndex = static_cast<int>(idx);
+					selectedReferValid = cr.valid;
+					selectedRaycastResult = cr.ret;
+					selectedFeatureAlignResult = candidates[idx];
+					bestRefer = cr.refer;
+				}
+			}
+		}
+		else
+#endif
+		{
+			for (size_t candidateIndex = 0; candidateIndex < candidates.size(); ++candidateIndex)
+			{
+				PointImage candidateRefer = currentFrameCloud;
+				candidateRefer.setZero();
+				RetVal candidateRet = raycast(currentFrameCloud, candidates[candidateIndex], candidateRefer, /*true*/false);
+				const int candidateReferValid = candidateRefer.count_vaildNum();
+				const bool candidatePass = candidateRet == RetVal_OK && candidateReferValid >= _icpLimitNum;
+				LogInfo("RELOC_CANDIDATE_RAYCAST attemptId={} frameId={} candidateIndex={} raycastRet={} referValid={} currValid={} pass={}",
+					relocAttemptId, relocFrameId, static_cast<int>(candidateIndex), static_cast<int>(candidateRet),
+					candidateReferValid, currentFrameCloud.count_vaildNum(), candidatePass);
+				if (candidateRet == RetVal_OK && candidateReferValid > selectedReferValid)
+				{
+					selectedCandidateIndex = static_cast<int>(candidateIndex);
+					selectedReferValid = candidateReferValid;
+					selectedRaycastResult = candidateRet;
+					selectedFeatureAlignResult = candidates[candidateIndex];
+					bestRefer = candidateRefer;
+				}
+			}
+		}
+	}
+
+	if (selectedCandidateIndex < 0)
+	{
+		return false;
+	}
+	selectedReferFrame = bestRefer;
+	LogInfo("RELOC_CANDIDATE_RAYCAST_BEST attemptId={} frameId={} candidateCount={} selectedCandidate={} selectedReferValid={} selectedRaycastRet={}",
+		relocAttemptId, relocFrameId, static_cast<int>(candidates.size()), selectedCandidateIndex, selectedReferValid, static_cast<int>(selectedRaycastResult));
+	return true;
 }
 
 bool TeethSLAM::feature_align(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult)
@@ -2548,7 +3231,19 @@ bool TeethSLAM::feature_align(const ptrScanData thisFrameData, const Cloud* clou
 	reLOC.Verbose(true);
 	reLOC.GetFLAREParams().radiusInmeshRes_tangent = Rx;
 	reLOC.GetFLAREParams().selector = "FLARE";
-	std::vector<vtkTransform*> vPairwiseRigidMotions = reLOC.Align(cMeshes);
+	std::vector<vtkTransform*> vPairwiseRigidMotions;
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+	if (_relocMultiCandidateEnable)
+	{
+		vPairwiseRigidMotions = reLOC.AlignCandidates(cMeshes, -1.0, std::vector< std::pair<int,int> >(), _relocMaxCandidates);
+		LogInfo("RELOC_MULTI_CANDIDATE rawTransformCount={} maxCandidates={}",
+			static_cast<int>(vPairwiseRigidMotions.size()), _relocMaxCandidates);
+	}
+	else
+#endif
+	{
+		vPairwiseRigidMotions = reLOC.Align(cMeshes);
+	}
 
 		if (vPairwiseRigidMotions.size() > 0)
 		{
@@ -2566,6 +3261,29 @@ bool TeethSLAM::feature_align(const ptrScanData thisFrameData, const Cloud* clou
 		return false;
 		}
 }
+
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+bool TeethSLAM::feature_align_multi_candidate(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult)
+{
+	featureAlignResult.clear();
+	if (!feature_align(thisFrameData, cloud, featureAlignResult))
+	{
+		return false;
+	}
+	if (featureAlignResult.empty())
+	{
+		return false;
+	}
+	const int maxCandidates = std::max(1, _relocMaxCandidates);
+	if (static_cast<int>(featureAlignResult.size()) > maxCandidates)
+	{
+		featureAlignResult.resize(maxCandidates);
+	}
+	LogInfo("RELOC_MULTI_CANDIDATE_PATH enabled=true candidateCount={} maxCandidates={}",
+		static_cast<int>(featureAlignResult.size()), maxCandidates);
+	return true;
+}
+#endif
 
 namespace
 {
@@ -2910,10 +3628,11 @@ void TeethSLAM::track_and_fusion_thread_function()
 					// Trigger ReLOC only after sustained failure (icpFailTime > ReLOC_threshold) and only on high-quality frames (>10000).
 					// This prevents wasting time on weak frames and allows Queue Clearing to skip bad patches efficiently.
 					// if ((isMust || icpFailTime > ReLOC_threshold) && (frameCloudCoords > 10000))
-					const bool passFailGate = isMust || forceResumeReLoc || currentIcpFailTime > ReLOC_threshold;
+					const int relocEffectiveThreshold = std::max(0, ReLOC_threshold + _relocTriggerFailOffset);
+					const bool passFailGate = isMust || forceResumeReLoc || currentIcpFailTime > relocEffectiveThreshold;
 					const bool passPointGate = frameCloudCoords > featureAlignThreshold;
-					LogInfo("RELOC_DIAG frameId={} isMust={} forceResumeReLoc={} icpFailTime={} relocThreshold={} meshBlockCount={} framePoints={} pointThreshold={} passFailGate={} passPointGate={}",
-						fusionData->get_frameId(), isMust, forceResumeReLoc, currentIcpFailTime, ReLOC_threshold, meshBlockCount,
+					LogInfo("RELOC_DIAG frameId={} isMust={} forceResumeReLoc={} icpFailTime={} relocThreshold={} relocEffectiveThreshold={} relocTriggerFailOffset={} meshBlockCount={} framePoints={} pointThreshold={} passFailGate={} passPointGate={}",
+						fusionData->get_frameId(), isMust, forceResumeReLoc, currentIcpFailTime, ReLOC_threshold, relocEffectiveThreshold, _relocTriggerFailOffset, meshBlockCount,
 						frameCloudCoords, featureAlignThreshold, passFailGate, passPointGate);
 					if (passFailGate && passPointGate)
 					{
@@ -2927,7 +3646,7 @@ void TeethSLAM::track_and_fusion_thread_function()
 						}
 						else
 						{
-							LogInfo("RELOC_DIAG frameId={} entering feature_align because icpFailTime={} > relocThreshold={}", fusionData->get_frameId(), currentIcpFailTime, ReLOC_threshold);
+							LogInfo("RELOC_DIAG frameId={} entering feature_align because icpFailTime={} > relocEffectiveThreshold={}", fusionData->get_frameId(), currentIcpFailTime, relocEffectiveThreshold);
 						}
 						isFeatureAlignSuccess = feature_align_updata_dataForTrack(currFrame, _dataForTrack);
 						isAlignProcess = true;

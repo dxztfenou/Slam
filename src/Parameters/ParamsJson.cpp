@@ -233,6 +233,18 @@ static void apply_to(TrackParameter& p, const json& j) {
     read_param(j, "particleEllipsoid", p.particleEllipsoid);
     read_param(j, "particleTrackCorrDelRate", p.particleTrackCorrDelRate);
     read_param(j, "particleTrackDiagnostics", p.particleTrackDiagnostics);
+    read_param(j, "relocPrecheckMode", p.relocPrecheckMode);
+    read_param(j, "relocSelectedDeltaMax", p.relocSelectedDeltaMax);
+    read_param(j, "relocReferValidExtraMin", p.relocReferValidExtraMin);
+    read_param(j, "relocTriggerFailOffset", p.relocTriggerFailOffset);
+    read_param(j, "relocExternalTrialMode", p.relocExternalTrialMode);
+read_param(j, "relocMultiCandidateEnable", p.relocMultiCandidateEnable);
+    read_param(j, "relocMaxCandidates", p.relocMaxCandidates);
+    read_param(j, "relocCandidateSparseScoreEnable", p.relocCandidateSparseScoreEnable);
+    read_param(j, "relocCandidateSparseScoreStride", p.relocCandidateSparseScoreStride);
+    read_param(j, "relocCandidateSparseScoreMinValid", p.relocCandidateSparseScoreMinValid);
+    read_param(j, "relocCandidateSparseScoreFallbackFull", p.relocCandidateSparseScoreFallbackFull);
+    read_param(j, "relocRaycastParallelEnable", p.relocRaycastParallelEnable);
     read_param(j, "planeRateForTrack", p.planeRateForTrack);
     read_param(j, "planerateforfeaturealign", p.planeRateForFeatureAlign);
     read_param(j, "use_cuda", p.use_cuda);

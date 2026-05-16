@@ -5,6 +5,9 @@
 
 #include <opencv2/opencv.hpp>
 #include <vector>
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+#include <algorithm>
+#endif
 
 
 namespace ReLOC
@@ -203,6 +206,30 @@ namespace ReLOC
 		void findMaximum(MaximumContainer<CodomainType>  &maximum){
 			m_findMaximaStrategy.findMaximum(this, maximum);
 		};
+
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+		void findMaximaBins(CodomainType Th, std::vector< std::vector < int > > &MaximaCoord, std::vector<int> &MaximaBin) {
+			findMaxima(Th, MaximaCoord, MaximaBin);
+		};
+
+		void getMaximumFromBin(int bin, MaximumContainer<CodomainType>& maximum) {
+			maximum.vote = 0;
+			maximum.coordinate.clear();
+			maximum.coordinate.resize(m_nDim, 0.0);
+			maximum.continuousVote.clear();
+			if (bin < 0 || bin >= m_partialBinProducts[m_nDim]) {
+				return;
+			}
+			maximum.vote = m_HoughSpace[bin];
+			int moduledIndex = bin;
+			for (int k = m_nDim - 1; k >= 0; --k) {
+				moduledIndex = moduledIndex % m_partialBinProducts[k + 1];
+				const int index = moduledIndex / m_partialBinProducts[k];
+				maximum.coordinate[k] = m_Mins[k] + index * m_Steps[k];
+			}
+			maximum.continuousVote.insert(maximum.continuousVote.end(), m_ContinuousVoteSpace[bin].begin(), m_ContinuousVoteSpace[bin].end());
+		};
+#endif
 
 		int Vote(double *singleVote, CodomainType weight, int id){
 
@@ -1074,6 +1101,44 @@ namespace ReLOC
 		vMaxima.resize(1);
 		houghSpace->findMaximum(vMaxima[0]);
 	}
+
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+	template<typename CodomainType, class VoteStrategy, class MaximaStrategy> static void PopulateHoughSpaceAndFindMaximaTopK(pstHough<CodomainType, bool, VoteStrategy, MaximaStrategy >* houghSpace, const std::vector<float> &vVotes, const std::vector<CodomainType> &vWeights, std::vector< MaximumContainer<CodomainType> > &vMaxima, const int maxCandidates)
+	{
+		PopulateHoughSpaceAndFindMaxima(houghSpace, vVotes, vWeights, vMaxima);
+		if (maxCandidates <= 1 || vMaxima.empty())
+		{
+			return;
+		}
+
+		std::vector<std::vector<int>> maximaCoord;
+		std::vector<int> maximaBin;
+		houghSpace->findMaximaBins(static_cast<CodomainType>(1), maximaCoord, maximaBin);
+		std::vector<MaximumContainer<CodomainType>> extraMaxima;
+		extraMaxima.reserve(maximaBin.size());
+		for (size_t maximaIndex = 0; maximaIndex < maximaBin.size(); ++maximaIndex)
+		{
+			MaximumContainer<CodomainType> maximum;
+			houghSpace->getMaximumFromBin(maximaBin[maximaIndex], maximum);
+			if (maximum.continuousVote.empty())
+			{
+				continue;
+			}
+			extraMaxima.push_back(maximum);
+		}
+		std::sort(extraMaxima.begin(), extraMaxima.end(), [](const MaximumContainer<CodomainType>& left, const MaximumContainer<CodomainType>& right) {
+			return left.vote > right.vote;
+		});
+		for (const auto& maximum : extraMaxima)
+		{
+			if (static_cast<int>(vMaxima.size()) >= maxCandidates)
+			{
+				break;
+			}
+			vMaxima.push_back(maximum);
+		}
+	}
+#endif
 
 	template<typename T> static void ObtainHoughMatches(std::vector< MaximumContainer<T> > & vMaxima, const FeatureMatch* matches, std::vector<FeatureMatch> &houghMatches, const int iMaxima = 0)
 	{

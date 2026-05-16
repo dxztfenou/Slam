@@ -164,6 +164,12 @@ slam.Stop();
 
 Tests live inside `SlamSample/SlamSample.cpp` under `#ifdef _GTEST`. Compile with the `_GTEST` preprocessor define to enable them. Named test cases: `Stop_001` (immediate stop), `Stop_002` (short timeout), `Stop_003` (full processing), `Stop_Death004` (pause/resume — known instability).
 
+### Performance Test Rules
+
+- ReLOC and tracking performance comparisons on the `output260327_ yiguanshi/Upper` dataset must use the full 1445-frame run (`0..1444`). Do not substitute shorter smoke/probe runs for final performance conclusions if the full run does not crash.
+- `SlamSample.cpp` must not trigger pause-driven global optimization during performance comparisons. Keep the sample pause path disabled (for example `pauseIdx = 0`, or a value larger than the tested frame range) unless the task explicitly tests pause/resume optimization behavior.
+- For ReLOC speed conclusions, report the primary answer as whether the new scheme improves computation efficiency, using `RELOC_TIMING` fields from full-run logs rather than coarse wall-clock differences between unrelated log events.
+
 ## Commit Preparation Rules
 
 When preparing a commit message, do not commit automatically unless the user explicitly asks to commit.

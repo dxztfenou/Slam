@@ -452,10 +452,10 @@ int main(int argc, char *argv[]) {
   std::string logTag;
   int finishTimeoutMs = 60000;
   int startIdx = 0;       // 起始ID
-  int step = 2;           // 步长
+  int step = 1;           // 步长
   int endIdx = 1110;      // 结束ID
   int nFPS = 22;          // 模拟输入帧率
-  int pauseIdx = 1060;       // 暂停帧ID（如果为0则不暂停）
+  int pauseIdx = 0;          // 暂停帧ID（如果为0则不暂停）
   int pauseDuration = 8; // 暂停持续时间（秒）
 
   if (argc >= 4) {

@@ -31,6 +31,55 @@ function Get-RunClass {
     return 'valid'
 }
 
+function Get-Percentile {
+    param(
+        [double[]]$Values,
+        [double]$Percentile
+    )
+
+    if ($null -eq $Values -or $Values.Count -eq 0) {
+        return $null
+    }
+
+    $sorted = @($Values | Sort-Object)
+    if ($sorted.Count -eq 1) {
+        return $sorted[0]
+    }
+
+    $rank = ($Percentile / 100.0) * ($sorted.Count - 1)
+    $lowerIndex = [Math]::Floor($rank)
+    $upperIndex = [Math]::Ceiling($rank)
+    if ($lowerIndex -eq $upperIndex) {
+        return $sorted[$lowerIndex]
+    }
+
+    $weight = $rank - $lowerIndex
+    return $sorted[$lowerIndex] * (1.0 - $weight) + $sorted[$upperIndex] * $weight
+}
+
+function Get-RangeSummary {
+    param([double[]]$Values)
+
+    if ($null -eq $Values -or $Values.Count -eq 0) {
+        return ''
+    }
+
+    $min = ($Values | Measure-Object -Minimum).Minimum
+    $max = ($Values | Measure-Object -Maximum).Maximum
+    $avg = ($Values | Measure-Object -Average).Average
+    return ('avg:{0:F3},min:{1:F3},max:{2:F3}' -f $avg, $min, $max)
+}
+
+function Get-IntegerDistributionSummary {
+    param([int[]]$Values)
+
+    if ($null -eq $Values -or $Values.Count -eq 0) {
+        return ''
+    }
+
+    return (($Values | Group-Object | Sort-Object { [int]$_.Name } | ForEach-Object { "{0}:{1}" -f $_.Name, $_.Count }) -join ',')
+}
+
 function Get-ConfigLabel {
     param(
         [string[]]$Lines,
@@ -189,6 +238,12 @@ function Summarize-Log {
     $icpLine = $lines | Where-Object { $_ -match 'ICP_SUMMARY' } | Select-Object -Last 1
     $icpMetricLines = $lines | Where-Object { $_ -match 'ICP_METRIC' }
     $relocMetricLines = $lines | Where-Object { $_ -match 'RELOC_METRIC' }
+    $relocAttemptLines = $lines | Where-Object { $_ -match 'RELOC_ATTEMPT' }
+    $relocFeatureResultLines = $lines | Where-Object { $_ -match 'RELOC_FEATURE_RESULT' }
+    $relocRaycastResultLines = $lines | Where-Object { $_ -match 'RELOC_RAYCAST_RESULT' }
+    $relocPrecheckLines = $lines | Where-Object { $_ -match 'RELOC_PRECHECK' }
+    $relocFineInputLines = $lines | Where-Object { $_ -match 'RELOC_FINE_INPUT' }
+    $relocFineResultLines = $lines | Where-Object { $_ -match 'RELOC_FINE_RESULT' }
     $capLine = $lines | Where-Object { $_ -match 'distance-cap applied:' } | Select-Object -Last 1
     $bandLine = $lines | Where-Object { $_ -match 'band-topk applied:' } | Select-Object -Last 1
     $qualityLine = $lines | Where-Object { $_ -match 'quality-policy applied:' } | Select-Object -Last 1
@@ -306,6 +361,27 @@ function Summarize-Log {
         RelocMetricMaxConsecutiveFailures = 0
         RelocMetricTriggeredFrames = ''
         RelocFailureReasonSummary = ''
+        RelocCandidateCountSummary = ''
+        RelocSelectedDeltaP50 = $null
+        RelocSelectedDeltaP95 = $null
+        RelocSelectedDeltaMax = $null
+        RelocFineInputReferValidAvg = $null
+        RelocFineInputCurrValidAvg = $null
+        RelocFineFailureCorrCountAvg = $null
+        RelocFineFailureOverlapFixAvg = $null
+        RelocFineFailureOverlapMoveAvg = $null
+        RelocAttemptCount = 0
+        RelocAttemptFramePointsSummary = ''
+        RelocFeatureResultCount = 0
+        RelocRaycastResultCount = 0
+        RelocPrecheckCount = 0
+        RelocPrecheckModeSummary = ''
+        RelocPrecheckActionSummary = ''
+        RelocPrecheckReasonSummary = ''
+        RelocPrecheckPassDeltaGate = 0
+        RelocPrecheckPassReferGate = 0
+        RelocFineInputCount = 0
+        RelocFineResultCount = 0
     }
 
     if ($firstSummary -match 'groupPairs=(\d+).+rawSelectedPairs=(\d+), selectedPairs=(\d+)') {
@@ -548,6 +624,8 @@ function Summarize-Log {
     $relocFailureFrames = @()
     $relocTriggeredFrames = @()
     $relocFailureReasonCounts = @{}
+    $relocCandidateCounts = @()
+    $relocSelectedDeltas = @()
     foreach ($line in $relocMetricLines) {
         if ($line -match 'frameId=(\d+) triggered=(true|false) success=(true|false) reason=([^ ]+)') {
             $frameId = [int]$Matches[1]
@@ -567,6 +645,15 @@ function Summarize-Log {
                     $relocFailureReasonCounts[$reason] = 0
                 }
                 $relocFailureReasonCounts[$reason]++
+            }
+        }
+        if ($line -match 'candidateCount=(-?\d+)') {
+            $relocCandidateCounts += [int]$Matches[1]
+        }
+        if ($line -match 'selectedDelta=([0-9.eE+-]+)') {
+            $delta = [double]$Matches[1]
+            if ($delta -ge 0) {
+                $relocSelectedDeltas += $delta
             }
         }
     }
@@ -592,6 +679,106 @@ function Summarize-Log {
     }
     if ($relocFailureReasonCounts.Count -gt 0) {
         $result.RelocFailureReasonSummary = (($relocFailureReasonCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+    if ($relocCandidateCounts.Count -gt 0) {
+        $result.RelocCandidateCountSummary = Get-IntegerDistributionSummary -Values $relocCandidateCounts
+    }
+    if ($relocSelectedDeltas.Count -gt 0) {
+        $result.RelocSelectedDeltaP50 = [Math]::Round((Get-Percentile -Values $relocSelectedDeltas -Percentile 50), 3)
+        $result.RelocSelectedDeltaP95 = [Math]::Round((Get-Percentile -Values $relocSelectedDeltas -Percentile 95), 3)
+        $result.RelocSelectedDeltaMax = [Math]::Round((($relocSelectedDeltas | Measure-Object -Maximum).Maximum), 3)
+    }
+
+    $relocAttemptFramePoints = @()
+    foreach ($line in $relocAttemptLines) {
+        if ($line -match 'framePoints=(\d+)') {
+            $relocAttemptFramePoints += [double]$Matches[1]
+        }
+    }
+    $result.RelocAttemptCount = $relocAttemptLines.Count
+    $result.RelocAttemptFramePointsSummary = Get-RangeSummary -Values $relocAttemptFramePoints
+    $result.RelocFeatureResultCount = $relocFeatureResultLines.Count
+    $result.RelocRaycastResultCount = $relocRaycastResultLines.Count
+    $result.RelocPrecheckCount = $relocPrecheckLines.Count
+    $result.RelocFineInputCount = $relocFineInputLines.Count
+    $result.RelocFineResultCount = $relocFineResultLines.Count
+
+    $relocPrecheckModes = @()
+    $relocPrecheckActions = @{}
+    $relocPrecheckReasons = @{}
+    foreach ($line in $relocPrecheckLines) {
+        if ($line -match 'mode=(-?\d+)') {
+            $relocPrecheckModes += [int]$Matches[1]
+        }
+        if ($line -match 'action=([^ ]+)') {
+            $action = $Matches[1]
+            if (-not $relocPrecheckActions.ContainsKey($action)) { $relocPrecheckActions[$action] = 0 }
+            $relocPrecheckActions[$action]++
+        }
+        if ($line -match 'reason=([^ ]+)') {
+            $reason = $Matches[1]
+            if (-not $relocPrecheckReasons.ContainsKey($reason)) { $relocPrecheckReasons[$reason] = 0 }
+            $relocPrecheckReasons[$reason]++
+        }
+        if ($line -match 'passDeltaGate=true') {
+            $result.RelocPrecheckPassDeltaGate++
+        }
+        if ($line -match 'passReferGate=true') {
+            $result.RelocPrecheckPassReferGate++
+        }
+    }
+    if ($relocPrecheckModes.Count -gt 0) {
+        $result.RelocPrecheckModeSummary = Get-IntegerDistributionSummary -Values $relocPrecheckModes
+    }
+    if ($relocPrecheckActions.Count -gt 0) {
+        $result.RelocPrecheckActionSummary = (($relocPrecheckActions.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+    if ($relocPrecheckReasons.Count -gt 0) {
+        $result.RelocPrecheckReasonSummary = (($relocPrecheckReasons.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+
+    $relocFineInputReferValid = @()
+    $relocFineInputCurrValid = @()
+    foreach ($line in $relocFineInputLines) {
+        if ($line -match 'referValid=(\d+)') {
+            $relocFineInputReferValid += [double]$Matches[1]
+        }
+        if ($line -match 'currValid=(\d+)') {
+            $relocFineInputCurrValid += [double]$Matches[1]
+        }
+    }
+    if ($relocFineInputReferValid.Count -gt 0) {
+        $result.RelocFineInputReferValidAvg = [Math]::Round((($relocFineInputReferValid | Measure-Object -Average).Average), 3)
+    }
+    if ($relocFineInputCurrValid.Count -gt 0) {
+        $result.RelocFineInputCurrValidAvg = [Math]::Round((($relocFineInputCurrValid | Measure-Object -Average).Average), 3)
+    }
+
+    $relocFineFailureCorrCounts = @()
+    $relocFineFailureOverlapFix = @()
+    $relocFineFailureOverlapMove = @()
+    foreach ($line in $relocFineResultLines) {
+        if ($line -notmatch 'success=false') {
+            continue
+        }
+        if ($line -match 'corrCount=([0-9.eE+-]+)') {
+            $relocFineFailureCorrCounts += [double]$Matches[1]
+        }
+        if ($line -match 'overlapFix=([0-9.eE+-]+)') {
+            $relocFineFailureOverlapFix += [double]$Matches[1]
+        }
+        if ($line -match 'overlapMove=([0-9.eE+-]+)') {
+            $relocFineFailureOverlapMove += [double]$Matches[1]
+        }
+    }
+    if ($relocFineFailureCorrCounts.Count -gt 0) {
+        $result.RelocFineFailureCorrCountAvg = [Math]::Round((($relocFineFailureCorrCounts | Measure-Object -Average).Average), 3)
+    }
+    if ($relocFineFailureOverlapFix.Count -gt 0) {
+        $result.RelocFineFailureOverlapFixAvg = [Math]::Round((($relocFineFailureOverlapFix | Measure-Object -Average).Average), 6)
+    }
+    if ($relocFineFailureOverlapMove.Count -gt 0) {
+        $result.RelocFineFailureOverlapMoveAvg = [Math]::Round((($relocFineFailureOverlapMove | Measure-Object -Average).Average), 6)
     }
 
     $result.Class = Get-RunClass -FinalError $result.FinalError -IcpSuccessRate $result.IcpSuccessRate -RelocFailure $result.RelocFailure
@@ -751,6 +938,22 @@ function Get-SummaryByConfig {
             AvgRelocMetricFailure = Get-Average -Rows $items -Property RelocMetricFailure
             AvgRelocMetricSuccessRate = Get-Average -Rows $items -Property RelocMetricSuccessRate
             AvgRelocMetricMaxConsecutiveFailures = Get-Average -Rows $items -Property RelocMetricMaxConsecutiveFailures
+            AvgRelocSelectedDeltaP50 = Get-Average -Rows $items -Property RelocSelectedDeltaP50
+            AvgRelocSelectedDeltaP95 = Get-Average -Rows $items -Property RelocSelectedDeltaP95
+            AvgRelocSelectedDeltaMax = Get-Average -Rows $items -Property RelocSelectedDeltaMax
+            AvgRelocFineInputReferValid = Get-Average -Rows $items -Property RelocFineInputReferValidAvg
+            AvgRelocFineInputCurrValid = Get-Average -Rows $items -Property RelocFineInputCurrValidAvg
+            AvgRelocFineFailureCorrCount = Get-Average -Rows $items -Property RelocFineFailureCorrCountAvg
+            AvgRelocFineFailureOverlapFix = Get-Average -Rows $items -Property RelocFineFailureOverlapFixAvg
+            AvgRelocFineFailureOverlapMove = Get-Average -Rows $items -Property RelocFineFailureOverlapMoveAvg
+            AvgRelocAttemptCount = Get-Average -Rows $items -Property RelocAttemptCount
+            AvgRelocFeatureResultCount = Get-Average -Rows $items -Property RelocFeatureResultCount
+            AvgRelocRaycastResultCount = Get-Average -Rows $items -Property RelocRaycastResultCount
+            AvgRelocPrecheckCount = Get-Average -Rows $items -Property RelocPrecheckCount
+            AvgRelocPrecheckPassDeltaGate = Get-Average -Rows $items -Property RelocPrecheckPassDeltaGate
+            AvgRelocPrecheckPassReferGate = Get-Average -Rows $items -Property RelocPrecheckPassReferGate
+            AvgRelocFineInputCount = Get-Average -Rows $items -Property RelocFineInputCount
+            AvgRelocFineResultCount = Get-Average -Rows $items -Property RelocFineResultCount
         }
     }
 }

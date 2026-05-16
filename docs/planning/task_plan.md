@@ -1,5 +1,224 @@
 # 粒子粗配准（ParticleTrack）调参与优化计划
 
+## 2026-05-16 计划更新：停止外层完整 raycast 并行，转向稀疏预筛
+
+### 已验证失败的方向
+
+本轮已经完成 1445 帧全量验证：
+
+| 方案 | 平均 ReLOC 耗时 | 结论 |
+|---|---:|---|
+| SMALL9 串行 | 273.545 ms | 基准 |
+| SMALL9 外层 trial 并行 | 288.315 ms | 更慢，不采用 |
+| multi-candidate 串行 | 230.157 ms | 基准 |
+| multi-candidate 外层 raycast 并行 | 241.845 ms | 更慢，不采用 |
+
+失败原因：`raycast()` 内部已使用 TBB 像素级并行。外层再并行候选或 trial，会造成嵌套并行、TBB 调度竞争、内存带宽/缓存竞争和 TSDF octree 读竞争。问题不在于 TBB 本身，而在于并行层级叠加不合理。
+
+### 新计划
+
+| 阶段 | 状态 | 内容 | 成功标准 |
+|---|---|---|---|
+| N1 | planned | SMALL9 稀疏预筛 | 9 个 trial 先做轻量评分，仅 Top1/Top2 做完整 raycast；全量 1445 帧 `RELOC_TIMING totalMs` 低于 SMALL9 串行且 `RELOC_METRIC` 不劣化 |
+| N2 | planned | multi-candidate 稀疏候选评分复测 | 开启/改进 `relocCandidateSparseScoreEnable`，减少完整候选 raycast；全量 1445 帧比较耗时和成功率 |
+| N3 | optional | `raycast()` 受限并行模式 | 若仍需候选级并行，先让内层 raycast 支持串行/限核模式，再做外层并行，避免嵌套全核并行 |
+
+### 后续实验要求
+
+- 所有正式性能结论必须跑 `output260327_ yiguanshi/Upper` 的 `0..1444` 全量 1445 帧。
+- `SlamSample.cpp` 必须关闭 pause 触发的全局优化，保持 `pauseIdx = 0` 或大于测试帧范围。
+- 主要结论使用 `RELOC_TIMING` 字段，辅助报告 `RELOC_METRIC triggered/success/failure/successRate`。
+- 不再把 `RELOC_ATTEMPT -> RELOC_METRIC` 或 wall-clock 粗差值作为最终 ReLOC 耗时口径。
+
+## 2026-05-14 追加计划：ReLOC multi-candidate 并行耗时优化
+
+当前主线从 ReLOC 指标验证切换到 **ReLOC 过程级耗时优化**。本计划只描述可执行优化步骤，暂不实施代码改动。
+
+### 背景结论
+
+在 yiguanshi 全量 `0..1445, step=1`、三方案各重复 3 次测试中，按 `RELOC_ATTEMPT -> RELOC_METRIC` 统计单次 ReLOC 过程耗时：
+
+| 方案 | 平均 ReLOC 耗时 | 相对 baseline |
+|---|---:|---:|
+| baseline `particle-dense` | 92.85 ms | 1.00x |
+| `reloc-multicandidate-dense` | 222.16 ms | 2.39x |
+| `reloc-expand-raycast-small9-dense` | 255.30 ms | 2.75x |
+
+`multi-candidate-3` 的过程级拆分：
+
+| 阶段 | 事件区间 | 平均耗时 | 占总耗时 |
+|---|---|---:|---:|
+| S1 feature align | `RELOC_ATTEMPT -> RELOC_FEATURE_RESULT` | 55.2 ms | 24.8% |
+| S2 Hough/RANSAC candidate setup | `RELOC_FEATURE_RESULT -> first RELOC_CANDIDATE_RAYCAST` | 80.1 ms | 36.0% |
+| S3 candidate raycast | `first RELOC_CANDIDATE_RAYCAST -> RELOC_CANDIDATE_RAYCAST_BEST` | 44.0 ms | 19.8% |
+| S4 post-select/trial/final raycast | `RELOC_CANDIDATE_RAYCAST_BEST -> RELOC_RAYCAST_RESULT` | 25.5 ms | 11.5% |
+| S5 precheck/fine/metric | `RELOC_RAYCAST_RESULT -> RELOC_METRIC` | 17.7 ms | 8.0% |
+
+### 优化目标
+
+1. 保持当前 ReLOC 指标统计口径不变：只用 `RELOC_METRIC triggered/success/failure/successRate` 评估效果。
+2. 保持默认行为可回退：所有优化必须受 `SLAM_RELOC_MULTI_CANDIDATE` 宏与运行时配置保护。
+3. 将 `multi-candidate-3` 单次 ReLOC 平均耗时从约 `222 ms` 降低到目标区间 `150~170 ms`。
+4. 不引入新的结果不确定性：候选输出顺序、选择规则、日志字段需要保持可解释。
+
+### 实施阶段
+
+| 阶段 | 状态 | 内容 | 成功标准 |
+|---|---|---|---|
+| P0 | planned | 增加更精确的阶段计时日志 | 每次 ReLOC 输出 S1/S2/S3/S4/S5 明确 ms，不再依赖日志时间戳反推 |
+| P1 | planned | 并行化 S2：top-k 候选的 per-candidate RANSAC | S2 平均从约 80 ms 降到 30~45 ms，ReLOC 指标不劣化 |
+| P2 | planned | 并行化 S3：3 个 candidate raycast 评分 | S3 平均从约 44 ms 降到 15~25 ms，候选选择结果与串行版本一致或可解释 |
+| P3 | planned | 复测 0..1445 step=1 repeat=3 | 输出过程级耗时、全局耗时、ReLOC 指标三类报告 |
+| P4 | planned | 风险复核与回退整理 | 宏关闭后回到老路径；配置关闭后回到单候选/串行路径 |
+
+### P0：阶段计时日志
+
+需要增加的日志建议：
+
+```text
+RELOC_TIMING attemptId=<id> frameId=<frame> totalMs=<...> featureMs=<...> houghRansacMs=<...> candidateRaycastMs=<...> postSelectMs=<...> rayToMetricMs=<...> fineMs=<...> candidateCount=<n>
+```
+
+要求：
+
+- 日志只在 ReLOC 触发时输出。
+- 不改变算法行为。
+- 汇总脚本 `tools/summarize_slam_logs.ps1` 增加解析字段。
+- 后续所有耗时结论以 `RELOC_TIMING` 为准，日志时间戳反推只作为临时分析方法。
+
+### P1：S2 per-candidate RANSAC 并行化
+
+候选来源：Hough top-k 峰值。`top-1` 是投票空间的最高峰；`top-k` 是前 k 个局部峰值，本实验 k=3。
+
+当前问题：
+
+- S2 平均 `80.1 ms`，是最大耗时来源。
+- 推测由 3 个候选各自 RANSAC 串行造成，约 `26~27 ms/candidate`。
+
+计划：
+
+1. 定位 `src/ReLoc/ReLOC.cpp` 中 macro-gated `AlignCandidates(...)` 的 per-candidate RANSAC 循环。
+2. 使用项目已有 TBB 机制或 `Utils/Parallel.h` 风格并行执行每个候选的 RANSAC。
+3. 每个候选结果写入独立 slot，避免共享容器并发写。
+4. 并行完成后按原始 Hough rank 顺序合并结果，保持日志与选择规则稳定。
+5. 若 RANSAC 内部使用共享随机源或共享可变状态，先复制上下文或保持该阶段串行，不冒险并行。
+
+验收：
+
+- 编译通过。
+- smoke：`180..260` 能输出 `candidateCount=3` 和 `RELOC_TIMING`。
+- `0..1445 step=1 repeat=3` 中 S2 平均显著低于 80 ms。
+- `RELOC_METRIC triggered/success/failure/successRate` 不明显劣化。
+
+### P2：S3 candidate raycast 并行化
+
+当前问题：
+
+- S3 平均 `44.0 ms`，3 个 candidate raycast 串行。
+- 每个候选 raycast 约 `14~15 ms`。
+
+计划：
+
+1. 定位 `src/Core/TeethSlam.cpp` 的 `select_reloc_candidate_by_raycast(...)`。
+2. 将 3 个候选的 raycast 评分改为并行计算。
+3. 每个候选的输出包括：`raycastRet`、`referValid`、`currValid`、`pass`、候选 index。
+4. 不在并行体内写共享 `_referModel` / `_rangeImgRefer` 等成员状态；如当前 raycast 依赖共享成员，先抽出局部副本或增加临时对象。
+5. 并行结束后在主线程按原选择规则选出 best candidate，并只提交最终 selected candidate 的状态到后续链路。
+
+验收：
+
+- S3 平均从约 44 ms 降到 15~25 ms。
+- `RELOC_CANDIDATE_RAYCAST_BEST` 选择逻辑保持一致。
+- 无 data race、无崩溃、无 shared state 污染。
+
+### P3：复测矩阵
+
+每次优化后必须按以下顺序验证：
+
+1. Build：`cmake --build dist/build --config Release --target SlamSample` 或对应 isolated macro-on build。
+2. Smoke：`start=180, end=260, step=1`，确认日志完整。
+3. Mid：`start=180, end=500, step=1`，确认无耗时异常。
+4. Full repeat：`start=0, end=1445, step=1, repeat=3`。
+
+对比 case：
+
+| case | 目的 |
+|---|---|
+| `particle-dense` | baseline 单候选旧方案 |
+| `reloc-multicandidate-dense` | 优化对象 |
+| `reloc-expand-raycast-small9-dense` | 当前 ReLOC 指标最优但耗时最高的参照 |
+
+报告必须包含：
+
+- `RELOC_TIMING` 阶段均值、P50/P90/P99。
+- `RELOC_METRIC triggered/success/failure/successRate`。
+- 全局 wall-clock 耗时，仅作辅助，不作为 ReLOC 过程耗时结论。
+
+### 风险与回退
+
+| 风险 | 影响 | 缓解 |
+|---|---|---|
+| RANSAC 内部共享状态导致 data race | 崩溃或结果漂移 | 先审查共享成员；必要时每候选复制上下文；保留串行 fallback |
+| raycast 依赖共享 `_rangeImgRefer` 等成员 | 并行污染状态 | 只并行纯评分；最终状态更新留在主线程 |
+| 并行调度开销抵消收益 | 小 k=3 下收益不明显 | 先测 P1/P2 单独收益；不足时不保留复杂实现 |
+| 日志时间戳不够精确 | 统计偏差 | P0 加内部 timer，汇总脚本解析 `RELOC_TIMING` |
+
+### 不做事项
+
+- 不把 ICP successRate 当作 ReLOC successRate。
+- 不删除或降低现有失败日志。
+- 不默认启用实验性并行路径，除非复测通过。
+- 不为了耗时牺牲可回退性。
+
+## 2026-05-13 追加计划：ReLOC 成功率改进
+
+当前主线从 ParticleTrack 参数调优切换到 ReLOC attempt 成功率改进。详细方案已落盘：
+
+- `docs/plans/2026-05-13-reloc-success-rate-improvement-plan.md`
+
+硬约束：
+
+- 禁止修改 `src/ReLoc/**` 内部实现。
+- 只能修改该模块外部接口、调用逻辑、日志、参数入口与离线分析工具。
+- 评估 ReLOC 时只能使用 `RELOC_METRIC triggered/success/failure/successRate`，不得用总体 ICP successRate 替代。
+
+阶段计划：
+
+| 阶段 | 状态 | 内容 |
+|---|---|---|
+| A | planned | 增强 ReLOC 外部诊断日志，不改变算法行为 |
+| B | in_progress | 增加 precheck observe，记录候选 raycast 后 refer/curr/overlap 可恢复性 |
+| C | in_progress | 增加默认关闭的外部 gate，过滤明显无效 ReLOC attempt |
+| D | in_progress | 外部 trial pose 扩展：不改 `src/ReLoc/**`，对唯一候选做 small9 raycast 选择 |
+
+阶段 A 实施状态：
+
+- 状态：`in_progress`
+- 已加外部日志：`RELOC_ATTEMPT`、`RELOC_FEATURE_RESULT`、`RELOC_RAYCAST_RESULT`、`RELOC_FINE_INPUT`、`RELOC_FINE_ICP_RESULT`、`RELOC_FINE_RESULT`。
+- 已扩展汇总脚本解析阶段 A 指标。
+- 未修改 `src/ReLoc/**`。
+- yiguanshi 正式评估建议：数据集共 1445 帧，优先逐帧输入 `0..1444` 全量帧运行 SlamSample。
+
+阶段 B/C 实施状态：
+
+- 状态：`in_progress`
+- 新增配置项：`relocPrecheckMode`、`relocSelectedDeltaMax`、`relocReferValidExtraMin`、`relocTriggerFailOffset`。
+- 默认值保持历史行为：`0/-1/0/0`。
+- 新增外部日志：`RELOC_PRECHECK`。
+- 已扩展汇总脚本解析 precheck mode/action/reason 与 gate 通过数。
+- 已扩展实验脚本 case，用于 1445 帧 yiguanshi 对比 observe、delta gate、refer gate、早/晚触发。
+
+纠正后的阶段 D 实施状态：
+
+- 状态：`in_progress`
+- 新增配置：`relocExternalTrialMode`，默认 0。
+- 新增模式：`1=small9`，包含原始候选、yaw ±4/±8、x/y ±2mm。
+- 新增日志：`RELOC_TRIAL`、`RELOC_TRIAL_BEST`。
+- 新增实验 case：`reloc-expand-raycast-small9-dense`。
+- 验证目标：与 `particle-dense` 在 1445 帧上比较 ReLOC 次数、成功数、失败数、successRate 和失败原因变化。
+
+---
+
 日期：2026-05-09
 
 ## 背景

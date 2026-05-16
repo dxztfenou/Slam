@@ -356,6 +356,122 @@ vtkTransform* ReLOC::ReLOC::Align(const int idx_trg, const int idx_ref, vtkPolyD
 
 }
 
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+std::vector<vtkTransform*> ReLOC::ReLOC::AlignCandidates(vtkPolyDataCollection* cMeshes, const double meanMeshRes, const std::vector< std::pair<int,int> > &vViewPairs, int maxCandidates)
+{
+	std::vector<vtkTransform*> candidates;
+	if (maxCandidates <= 0)
+	{
+		return candidates;
+	}
+
+	bool isPrepareSuccess = PrepareRegistration(cMeshes, meanMeshRes, vViewPairs);
+	if (!isPrepareSuccess)
+	{
+		DestroyHoughSpace(m_houghSpace);
+		return candidates;
+	}
+
+	for (size_t pa = 0; pa < m_vViewPairs.size() && static_cast<int>(candidates.size()) < maxCandidates; pa++)
+	{
+		int idx_trg = m_vViewPairs[pa].first;
+		int idx_ref = m_vViewPairs[pa].second;
+
+		if (m_verbose)
+			cout << "AlignCandidates pair: " << pa << " / " << m_vViewPairs.size() << "\ttrg: " << idx_trg << "\tref: " << idx_ref << " ... ";
+
+		std::vector<vtkTransform*> pairCandidates = AlignCandidates(idx_trg, idx_ref, cMeshes, maxCandidates - static_cast<int>(candidates.size()));
+		candidates.insert(candidates.end(), pairCandidates.begin(), pairCandidates.end());
+	}
+
+	DestroyHoughSpace(m_houghSpace);
+	return candidates;
+}
+
+std::vector<vtkTransform*> ReLOC::ReLOC::AlignCandidates(const int idx_trg, const int idx_ref, vtkPolyDataCollection* cMeshes, int maxCandidates)
+{
+	std::vector<vtkTransform*> candidates;
+	if (maxCandidates <= 0)
+	{
+		return candidates;
+	}
+
+	if(m_vDescs[idx_ref].getNumDesc() == 0)
+	{
+		if(m_verbose)
+			cout << "No ref Desc" << endl;
+		return candidates;
+	}
+
+	if(m_vDescs[idx_trg].getNumDesc() == 0)
+	{
+		if(m_verbose)
+			cout << "No trg Desc" << endl;
+		return candidates;
+	}
+
+	FeatureMatch* matches = NULL;
+	int nMatches = 0;
+	m_ptrMatcher->setReference(m_vDescs[idx_ref]);
+	nMatches = m_ptrMatcher->match(m_vDescs[idx_trg], matches);
+	if(m_verbose)
+		cout << "Matches: " << nMatches << endl;
+	if(nMatches == 0)
+	{
+		if(m_verbose)
+			cout << "No matches" << endl;
+		return candidates;
+	}
+
+	const Feature3D* feat3D_trg = m_ptrDetector->getFeaturesVect()[idx_trg];
+	const int nFeat3D_trg = m_ptrDetector->getNumFeaturesVect()[idx_trg];
+	const Feature3D* feat3D_ref = m_ptrDetector->getFeaturesVect()[idx_ref];
+	const int nFeat3D_ref = m_ptrDetector->getNumFeaturesVect()[idx_ref];
+
+	if(m_idx_trg_prev != idx_trg)
+	{
+		DestroyHoughSpace(m_houghSpace);
+		CreateHoughSpace(m_houghSpace, &m_vMeshBBoxes[idx_trg*6], m_houghBinSizeInMeshRes * m_meanMeshRes, m_houghBBoxSizeFactor);
+	}
+	m_idx_trg_prev = idx_trg;
+
+	vector<float> transformedCentroidSpace;
+	vector<unsigned short int> vWeights;
+	CreateTransformedCentroidSpace(matches, nMatches, feat3D_trg, m_vvCentroidsWrtLRF[idx_ref], transformedCentroidSpace, vWeights, false);
+
+	vector< MaximumContainer<unsigned short int> > vMaxima;
+	PopulateHoughSpaceAndFindMaximaTopK(m_houghSpace, transformedCentroidSpace, vWeights, vMaxima, maxCandidates);
+
+	if(m_verbose)
+		cout << "Hough maxima count: " << vMaxima.size() << endl;
+
+	for (size_t maximaIndex = 0; maximaIndex < vMaxima.size() && static_cast<int>(candidates.size()) < maxCandidates; ++maximaIndex)
+	{
+		vector<FeatureMatch> houghMatches;
+		ObtainHoughMatches(vMaxima, matches, houghMatches, static_cast<int>(maximaIndex));
+		if(m_verbose)
+			cout << "Hough set size[" << maximaIndex << "]: " << houghMatches.size() << endl;
+		if(!houghMatches.size())
+		{
+			continue;
+		}
+
+		vtkTransform* ransacTransform = m_RANSAC.Apply(houghMatches, feat3D_trg, nFeat3D_trg, feat3D_ref, nFeat3D_ref);
+		if((!m_RANSAC.outTransform) || (m_RANSAC.consensusSetSize < 3))
+		{
+			if(m_verbose)
+				cout << "RANSAC failed for maxima " << maximaIndex << ": No consensus set" << endl;
+			continue;
+		}
+
+		if(m_verbose)
+			cout << "Consensus set size[" << maximaIndex << "]: " << m_RANSAC.consensusSetSize << endl;
+		candidates.push_back(Duplicate(m_RANSAC.outTransform));
+	}
+	return candidates;
+}
+#endif
+
 vtkTransform* ReLOC::ReLOC::Align(vtkPolyData* mesh_trg, vtkPolyData* mesh_ref)
 {
 	vtkPolyDataCollection* cMeshes = vtkPolyDataCollection::New();

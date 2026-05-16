@@ -1,5 +1,111 @@
 # 粒子粗配准调参 — 发现记录
 
+## 2026-05-16 ReLOC 外层并行提速实验结论
+
+### 测试规则更新
+
+- `output260327_ yiguanshi/Upper` 上的 ReLOC/Tracking 性能结论必须跑完整 `0..1444` 共 1445 帧；只要全量不崩溃，不能用 650 帧、500 帧或其他 smoke/probe 代替最终结论。
+- `SlamSample.cpp` 的 pause 路径会触发一次全局优化，性能比较时必须关闭；当前要求保持 `pauseIdx = 0`，除非任务明确测试 pause/resume。
+- ReLOC 耗时结论以 `RELOC_TIMING` 分段字段为准，不再使用 `RELOC_ATTEMPT -> RELOC_METRIC` 或 `RELOC_ATTEMPT -> RELOC_TRIAL_BEST` 的日志时间戳粗估作为最终口径。
+
+### 1445 帧全量复测结果
+
+数据集：`D:\Data\output260327_ yiguanshi\Upper`  
+范围：`0..1444`  
+pause：关闭，`PauseTest/global_optimization` 日志计数均为 0  
+构建：`SLAM_RELOC_MULTI_CANDIDATE=ON` Release
+
+| 方案 | ReLOC 平均总耗时 | feature | multiCandidate | raycast/trial | rough | fine | ReLOC successRate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| baseline | 89.482 ms | 45.371 ms | 0.003 ms | 28.563 ms | 5.341 ms | 9.805 ms | 2.28% |
+| SMALL9 串行 | 273.545 ms | 69.253 ms | 0.003 ms | 186.858 ms | 5.438 ms | 12.000 ms | 6.54% |
+| multi-candidate 串行 | 230.157 ms | 61.267 ms | 59.868 ms | 92.400 ms | 5.689 ms | 9.334 ms | 5.49% |
+| multi-candidate 外层 raycast 并行 | 241.845 ms | 64.220 ms | 63.341 ms | 96.804 ms | 6.006 ms | 10.294 ms | 5.81% |
+| SMALL9 外层 trial 并行 | 288.315 ms | 76.674 ms | 0.003 ms | 192.804 ms | 6.298 ms | 12.715 ms | 未纳入最终 full exit 表，但日志到达末帧 |
+
+### 关键结论
+
+1. baseline 全量精确计时约 `89.5 ms`，与此前“baseline 约 90ms”的印象一致。
+2. multi-candidate 串行约 `230.2 ms`，比 baseline 慢，但成功率高于 baseline。
+3. SMALL9 串行约 `273.5 ms`，比 multi-candidate 更慢，主要因为 9 个 trial raycast 的 `raycast/trial` 阶段达到 `186.9 ms`。
+4. multi-candidate 外层 raycast 并行没有提速，反而从 `230.157 ms` 变为 `241.845 ms`，慢约 `5.08%`。
+5. SMALL9 外层 trial 并行也没有提速，反而从 `273.545 ms` 变为 `288.315 ms`，慢约 `5.40%`。
+6. 根因不是 TBB 本身“垃圾”，而是 `raycast()` 内部已经使用 TBB 像素级并行；外层再并行候选/trial 会形成嵌套并行，带来线程调度、内存带宽、缓存和 TSDF octree 读竞争开销。
+7. 因此，不建议默认开启 `relocRaycastParallelEnable`。当前外层并行方案可作为实验开关保留，但不能作为提速方案结论。
+
+### 后续可行方向
+
+1. 优先做“减少完整 raycast 次数”，而不是继续把完整 raycast 外层并行。
+2. SMALL9 推荐改为稀疏预筛：9 个 trial 先做轻量/低分辨率/稀疏评分，选 Top1 或 Top2 后再做完整 raycast。
+3. multi-candidate 可测试 `relocCandidateSparseScoreEnable=true` 路径，验证候选稀疏评分是否能减少完整 candidate raycast，同时不降低 `RELOC_METRIC` 成功率。
+4. 若将来仍要做候选级并行，必须让内层 `raycast()` 支持串行或受限并行模式，避免“外层并行 × 内层全核并行”的嵌套竞争。
+
+## 2026-05-14 ReLOC multi-candidate 耗时拆解发现
+
+### 测试上下文
+
+- 数据集：`D:\Data\output260327_ yiguanshi\Upper\`
+- 范围：`0..1445`
+- 输入步长：`step=1`
+- 重复次数：3
+- 结果目录：`dist/experiments-reloc-runtime-0-1445-step1-repeat3/20260514_145248`
+- 三组 case：
+  - `particle-dense`
+  - `reloc-multicandidate-dense`
+  - `reloc-expand-raycast-small9-dense`
+
+### ReLOC 过程级耗时
+
+使用 `RELOC_ATTEMPT -> RELOC_METRIC` 的日志时间戳估算单次 ReLOC 过程耗时。
+
+| 方案 | 触发样本数 | 平均总耗时 | 相对 baseline |
+|---|---:|---:|---:|
+| baseline `particle-dense` | 1171 | 92.85 ms | 1.00x |
+| `reloc-multicandidate-dense` | 603 | 222.16 ms | 2.39x |
+| `reloc-expand-raycast-small9-dense` | 777 | 255.30 ms | 2.75x |
+
+### success/failure 拆分
+
+| 方案 | 结果 | 次数 | 平均总耗时 |
+|---|---|---:|---:|
+| baseline | success | 28 | 121.5 ms |
+| baseline | failure | 1143 | 92.2 ms |
+| multi-candidate-3 | success | 28 | 265.7 ms |
+| multi-candidate-3 | failure | 575 | 220.0 ms |
+| small9 | success | 22 | 272.6 ms |
+| small9 | failure | 755 | 254.8 ms |
+
+### multi-candidate-3 阶段拆分
+
+| 阶段 | 事件区间 | 平均耗时 | 占总耗时 |
+|---|---|---:|---:|
+| S1 feature align | `RELOC_ATTEMPT -> RELOC_FEATURE_RESULT` | 55.2 ms | 24.8% |
+| S2 Hough/RANSAC setup | `RELOC_FEATURE_RESULT -> first RELOC_CANDIDATE_RAYCAST` | 80.1 ms | 36.0% |
+| S3 candidate raycast | `first RELOC_CANDIDATE_RAYCAST -> RELOC_CANDIDATE_RAYCAST_BEST` | 44.0 ms | 19.8% |
+| S4 post-select/trial/final raycast | `RELOC_CANDIDATE_RAYCAST_BEST -> RELOC_RAYCAST_RESULT` | 25.5 ms | 11.5% |
+| S5 raycast result to metric | `RELOC_RAYCAST_RESULT -> RELOC_METRIC` | 17.7 ms | 8.0% |
+| Fine ICP only | `RELOC_FINE_INPUT -> RELOC_FINE_RESULT` | 10.7 ms | 4.8% |
+
+### 关键发现
+
+1. `multi-candidate-3` 的最大瓶颈是 S2，平均 `80.1 ms`，占总耗时 `36%`。
+2. S3 candidate raycast 平均 `44.0 ms`，占总耗时 `19.8%`，且三轮高度稳定：`43.4/44.0/44.4 ms`。
+3. fine ICP 本身不是瓶颈：baseline 约 `10.2 ms`，multi-candidate 约 `10.7 ms`。
+4. `small9` 更慢，主要因为 9 次外部 trial/raycast 串行，平均 ReLOC 过程 `255.3 ms`。
+5. `Hough top-1` 可理解为 Hough 投票空间最高峰；`Hough top-k` 是前 k 个局部峰值，本实验 k=3。top-k 后每个峰值会进入 per-candidate RANSAC 和后续评分。
+
+### 优先优化点
+
+1. P1：并行化 top-k 候选的 per-candidate RANSAC，目标降低 S2。
+2. P2：并行化 3 个 candidate raycast，目标降低 S3。
+3. P0：增加 `RELOC_TIMING` 内部计时日志，避免继续依赖日志时间戳反推。
+
+### 当前不能确定的点
+
+- S2 中 `80.1 ms` 是否全部来自 per-candidate RANSAC，还是包含额外候选准备/状态复制。需要 P0 进一步拆分。
+- raycast 是否可安全并行取决于 `select_reloc_candidate_by_raycast(...)` 使用的共享成员状态；实施前需审查。
+- RANSAC 内部是否有共享随机源/缓存尚未确认；实施前需审查。
+
 ## 当前参数状态
 
 ### 原先硬编码在 TeethSLAM::ini() 中的关键参数

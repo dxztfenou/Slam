@@ -20,6 +20,18 @@ TrackParameter::TrackParameter()
     particleEllipsoid = false;
     particleTrackCorrDelRate = 0.5f;
     particleTrackDiagnostics = false;
+    relocPrecheckMode = 0;
+    relocSelectedDeltaMax = -1.0f;
+relocReferValidExtraMin = 0;
+    relocTriggerFailOffset = 0;
+    relocExternalTrialMode = 0;
+    relocMultiCandidateEnable = false;
+    relocMaxCandidates = 3;
+    relocCandidateSparseScoreEnable = false;
+    relocCandidateSparseScoreStride = 4;
+    relocCandidateSparseScoreMinValid = 10;
+    relocCandidateSparseScoreFallbackFull = true;
+    relocRaycastParallelEnable = false;
     icpPoorDisRate = 0.0f;
     use_cuda = false;
     raycast_sample = false;
@@ -43,6 +55,18 @@ void TrackParameter::set_default_parameter()
     particleDis = Eigen::Vector3f(1.0f, 1.0f, 0.05f);
     particleTrackCorrDelRate = 0.5f;
     particleTrackDiagnostics = false;
+    relocPrecheckMode = 0;
+    relocSelectedDeltaMax = -1.0f;
+    relocReferValidExtraMin = 0;
+    relocTriggerFailOffset = 0;
+    relocExternalTrialMode = 0;
+relocMultiCandidateEnable = false;
+    relocMaxCandidates = 3;
+    relocCandidateSparseScoreEnable = false;
+    relocCandidateSparseScoreStride = 4;
+    relocCandidateSparseScoreMinValid = 10;
+    relocCandidateSparseScoreFallbackFull = true;
+    relocRaycastParallelEnable = false;
 }
 
 std::ostream& TrackParameter::Print(std::ostream& o) const {
@@ -67,6 +91,13 @@ std::ostream& TrackParameter::Print(std::ostream& o) const {
     o << "particleEllipsoid = " << traPar.particleEllipsoid << std::endl;
     o << "particleTrackCorrDelRate = " << traPar.particleTrackCorrDelRate << std::endl;
     o << "particleTrackDiagnostics = " << traPar.particleTrackDiagnostics << std::endl;
+    o << "relocPrecheckMode = " << traPar.relocPrecheckMode << std::endl;
+    o << "relocSelectedDeltaMax = " << traPar.relocSelectedDeltaMax << std::endl;
+    o << "relocReferValidExtraMin = " << traPar.relocReferValidExtraMin << std::endl;
+    o << "relocTriggerFailOffset = " << traPar.relocTriggerFailOffset << std::endl;
+    o << "relocExternalTrialMode = " << traPar.relocExternalTrialMode << std::endl;
+    o << "relocMultiCandidateEnable = " << traPar.relocMultiCandidateEnable << std::endl;
+    o << "relocMaxCandidates = " << traPar.relocMaxCandidates << std::endl;
     o << "disUniform = " << traPar.disUniform << std::endl;
     o << "use_cuda = " << traPar.use_cuda << std::endl;
     o << "raycast_sample = " << traPar.raycast_sample << std::endl;

@@ -182,7 +182,12 @@ function Set-CaseEnvironment {
             $env:SLAM_PAIR_LONG_RANGE_THRESHOLD = '80'
             $env:SLAM_PAIR_LONG_RANGE_PER_GROUP = '1'
         }
-        default { throw "Unknown case '$Case'. Supported cases: no-cap, cap80, bandTopK-d70, cap80-longrange, quality-v1, quality-v1-runtime-filter, quality-v1-runtime-downweight, quality-v1-runtime-downweight8, quality-v1-runtime-downweight-stable8, quality-v1-runtime-downweight-stable8-lrprotect, quality-v1-runtime-downweight-roleaware8, quality-v1-runtime-downweight-recovery8, quality-v1-guard, quality-v1-bridge, quality-v2, weight-floor-v1, particle-baseline, particle-wide, particle-dense, particle-dense-1500, particle-dense-7cube, particle-dense-7cube-2000, particle-mid" }
+        default {
+            if ($Case -like 'reloc-*') {
+                return
+            }
+            throw "Unknown case '$Case'. Supported cases: no-cap, cap80, bandTopK-d70, cap80-longrange, quality-v1, quality-v1-runtime-filter, quality-v1-runtime-downweight, quality-v1-runtime-downweight8, quality-v1-runtime-downweight-stable8, quality-v1-runtime-downweight-stable8-lrprotect, quality-v1-runtime-downweight-roleaware8, quality-v1-runtime-downweight-recovery8, quality-v1-guard, quality-v1-bridge, quality-v2, weight-floor-v1, particle-baseline, particle-wide, particle-dense, particle-dense-1500, particle-dense-7cube, particle-dense-7cube-2000, particle-mid, reloc-precheck-observe-dense, reloc-gate-delta150-dense, reloc-gate-refer-extra500-dense, reloc-trigger-earlier-dense, reloc-trigger-later-dense"
+        }
     }
 }
 
@@ -209,7 +214,7 @@ if ($ReferencePlyDir -ne '') {
     )
 }
 $ReferencePly = @($ReferencePly | Select-Object -Unique)
-$supportedCases = @('no-cap', 'cap80', 'bandTopK-d70', 'cap80-longrange', 'quality-v1', 'quality-v1-runtime-filter', 'quality-v1-runtime-downweight', 'quality-v1-runtime-downweight8', 'quality-v1-runtime-downweight-stable8', 'quality-v1-runtime-downweight-stable8-lrprotect', 'quality-v1-runtime-downweight-roleaware8', 'quality-v1-runtime-downweight-recovery8', 'quality-v1-guard', 'quality-v1-bridge', 'quality-v2', 'weight-floor-v1', 'particle-baseline', 'particle-wide', 'particle-dense', 'particle-dense-1500', 'particle-dense-7cube', 'particle-dense-7cube-2000', 'particle-mid')
+$supportedCases = @('no-cap', 'cap80', 'bandTopK-d70', 'cap80-longrange', 'quality-v1', 'quality-v1-runtime-filter', 'quality-v1-runtime-downweight', 'quality-v1-runtime-downweight8', 'quality-v1-runtime-downweight-stable8', 'quality-v1-runtime-downweight-stable8-lrprotect', 'quality-v1-runtime-downweight-roleaware8', 'quality-v1-runtime-downweight-recovery8', 'quality-v1-guard', 'quality-v1-bridge', 'quality-v2', 'weight-floor-v1', 'particle-baseline', 'particle-wide', 'particle-dense', 'particle-dense-1500', 'particle-dense-7cube', 'particle-dense-7cube-2000', 'particle-mid', 'reloc-precheck-observe-dense', 'reloc-gate-delta150-dense', 'reloc-gate-refer-extra500-dense', 'reloc-trigger-earlier-dense', 'reloc-trigger-later-dense', 'reloc-expand-raycast-small9-dense', 'reloc-expand-raycast-yaw5-dense', 'reloc-multicandidate-dense', 'reloc-multicandidate-sparse4-dense', 'reloc-multicandidate-prefilter2-sparse4-dense')
 foreach ($case in $Cases) {
     if ($supportedCases -notcontains $case) {
         throw "Unknown case '$case'. Supported cases: $($supportedCases -join ', ')"
@@ -238,7 +243,7 @@ function Remove-StaleArtifacts {
 function Get-CasePairStrategy {
     param([string]$Case)
 
-    if ($Case -like 'particle-*') {
+    if ($Case -like 'particle-*' -or $Case -like 'reloc-*') {
         return @{ preset = 'cap80' }
     }
 
@@ -384,6 +389,167 @@ function Get-CaseParticleTrackConfig {
                 particleEllipsoid = $false
                 particleTrackCorrDelRate = 0.5
                 particleTrackDiagnostics = $true
+            }
+        }
+        'reloc-precheck-observe-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 1
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 0
+            }
+        }
+        'reloc-gate-delta150-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 2
+                relocSelectedDeltaMax = 150.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 0
+            }
+        }
+        'reloc-gate-refer-extra500-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 2
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 500
+                relocTriggerFailOffset = 0
+            }
+        }
+        'reloc-trigger-earlier-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 1
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = -1
+            }
+        }
+        'reloc-trigger-later-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 1
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 2
+            }
+        }
+        'reloc-expand-raycast-small9-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 1
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 0
+                relocExternalTrialMode = 1
+            }
+        }
+        'reloc-expand-raycast-yaw5-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 1
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 0
+                relocExternalTrialMode = 2
+                relocMultiCandidateEnable = $false
+                relocMaxCandidates = 3
+            }
+        }
+'reloc-multicandidate-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 1
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 0
+                relocExternalTrialMode = 0
+                relocMultiCandidateEnable = $true
+                relocMaxCandidates = 3
+            }
+        }
+        'reloc-multicandidate-sparse4-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 1
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 0
+                relocExternalTrialMode = 0
+                relocMultiCandidateEnable = $true
+                relocMaxCandidates = 3
+                relocCandidateSparseScoreEnable = $true
+                relocCandidateSparseScoreStride = 4
+                relocCandidateSparseScoreMinValid = 10
+                relocCandidateSparseScoreFallbackFull = $true
+            }
+        }
+        'reloc-multicandidate-prefilter2-sparse4-dense' {
+            return @{
+                particleTrackPtAfterSample = 2000
+                particleCubeDistribution = @(9, 9, 3)
+                particleDis = @(1.0, 1.0, 0.05)
+                particleEllipsoid = $false
+                particleTrackCorrDelRate = 0.5
+                particleTrackDiagnostics = $true
+                relocPrecheckMode = 2
+                relocSelectedDeltaMax = -1.0
+                relocReferValidExtraMin = 0
+                relocTriggerFailOffset = 0
+                relocExternalTrialMode = 0
+                relocMultiCandidateEnable = $true
+                relocMaxCandidates = 3
+                relocCandidateSparseScoreEnable = $true
+                relocCandidateSparseScoreStride = 4
+                relocCandidateSparseScoreMinValid = 10
+                relocCandidateSparseScoreFallbackFull = $true
             }
         }
         'particle-dense-1500' {

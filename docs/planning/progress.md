@@ -1,5 +1,46 @@
 # 粒子粗配准调参 — 进度日志
 
+## 2026-05-16
+
+- 已将性能测试规则同步到 `AGENTS.md`：`output260327_ yiguanshi/Upper` 的 ReLOC/Tracking 性能结论必须跑完整 `0..1444` 共 1445 帧；只要全量不崩溃，不能用短帧 smoke/probe 替代最终结论。
+- 已明确 `SlamSample.cpp` 性能比较时不得通过 pause 触发全局优化；当前 `pauseIdx = 0`，四组全量日志中 `PauseTest/global_optimization` 计数均为 0。
+- 已补回并使用 `RELOC_TIMING` 精确分段计时，避免继续用日志时间戳粗估 ReLOC 耗时。
+- 已完成 1445 帧全量复测：baseline、SMALL9 串行、multi-candidate 串行、multi-candidate 外层 raycast 并行，全部 full run 正常结束。
+- 全量 `RELOC_TIMING` 结果：baseline `89.482ms`，SMALL9 串行 `273.545ms`，multi-candidate 串行 `230.157ms`，multi-candidate 外层并行 `241.845ms`。
+- 已追加 SMALL9 外层 trial 并行测试，日志到达末帧并确认 `parallel=true`；`RELOC_TIMING` 平均 `288.315ms`。
+- 结论：外层并行没有提升计算效率。multi-candidate 外层并行比串行慢约 `5.08%`，SMALL9 外层并行比串行慢约 `5.40%`。
+- 根因判断：`raycast()` 内部已使用 TBB 像素级并行，外层再并行候选/trial 会形成嵌套并行，增加调度、缓存、内存带宽与 octree 读竞争开销。
+- 决策：`relocRaycastParallelEnable` 不建议默认开启；后续提速方向转为“减少完整 raycast 次数”，例如 SMALL9 稀疏预筛 Top1/Top2 或 multi-candidate 稀疏候选评分。
+
+## 2026-05-14
+
+- 已完成 yiguanshi 全量 `0..1445, step=1` 三方案各重复 3 次耗时测试，结果目录：`dist/experiments-reloc-runtime-0-1445-step1-repeat3/20260514_145248`。
+- 已确认整体 wall-clock 平均耗时差异不大：baseline `140.67s`、multi-candidate-3 `144.00s`、small9 `144.67s`，但这会掩盖 ReLOC 过程自身变慢的问题。
+- 已按 `RELOC_ATTEMPT -> RELOC_METRIC` 统计 ReLOC 过程级耗时：baseline `92.85ms`、multi-candidate-3 `222.16ms`、small9 `255.30ms`。
+- 已按 success/failure 拆分：multi-candidate-3 success `265.7ms`、failure `220.0ms`；small9 success `272.6ms`、failure `254.8ms`。
+- 已拆出 multi-candidate-3 五个阶段：S1 `55.2ms`、S2 `80.1ms`、S3 `44.0ms`、S4 `25.5ms`、S5 `17.7ms`。
+- 已和用户确认：Hough top-1 是投票空间最高峰；Hough top-k 是前 k 个局部峰值，本实验 k=3。
+- 已将并行耗时优化方案落盘到 `docs/planning/task_plan.md`，当前状态为 planned，尚未实施代码改动。
+- 下一步若用户批准实施：先做 P0 `RELOC_TIMING` 精确计时日志，再分别做 P1 per-candidate RANSAC 并行化和 P2 candidate raycast 并行化。
+
+## 2026-05-13
+
+- 本轮目标已从 ParticleTrack 粒子参数转向 ReLOC attempt 成功率；明确不再继续从粒子参数方向调 ReLOC。
+- 已基于 yiguanshi 高频 ReLOC 实验确认：ReLOC successRate 约 `3%~6%`，失败主因是 `fine_regist`，其次是 `refer_too_small`。
+- 已明确代码边界：禁止修改 `src/ReLoc/**` 内部实现，只允许改 ReLOC 外部接口、调用逻辑、日志、参数入口和离线分析工具。
+- 已新增方案文档：`docs/plans/2026-05-13-reloc-success-rate-improvement-plan.md`。
+- 方案推荐顺序：先加外部诊断日志与 precheck observe，再做可配置 gate，最后才考虑外部多初始化/扰动候选；所有实验必须按 `RELOC_METRIC attempt/success/failure/successRate` 评估。
+- 阶段 A 已开始实施：在 `src/Core/TeethSlam.cpp` 的 ReLOC 外部调用链新增 `RELOC_ATTEMPT / RELOC_FEATURE_RESULT / RELOC_RAYCAST_RESULT / RELOC_FINE_INPUT / RELOC_FINE_ICP_RESULT / RELOC_FINE_RESULT` 诊断日志；未修改 `src/ReLoc/**`。
+- 已扩展 `tools/summarize_slam_logs.ps1` 解析 ReLOC candidateCount、selectedDelta 分位数、fine 输入 refer/curr 有效点、fine 失败 corr/overlap 等阶段 A 指标。
+- 已记录 yiguanshi 数据集全量帧数：`D:\Data\output260327_ yiguanshi\Upper\` 共 1445 帧；阶段 A 后正式评估应优先逐帧输入 `0..1444` 全量帧，而不是只跑 500 帧。
+- 阶段 B/C 已实现外部 precheck 与默认关闭 gate：新增 `relocPrecheckMode / relocSelectedDeltaMax / relocReferValidExtraMin / relocTriggerFailOffset`，默认 `0/-1/0/0` 保持历史行为。
+- 已新增 `RELOC_PRECHECK` 日志与汇总字段，可统计 precheck action/reason、delta gate 与 refer gate 通过数。
+- 已扩展实验脚本 case：`reloc-precheck-observe-dense`、`reloc-gate-delta150-dense`、`reloc-gate-refer-extra500-dense`、`reloc-trigger-earlier-dense`、`reloc-trigger-later-dense`。
+- 阶段 D 暂缓：需先用 yiguanshi 1445 帧比较 B/C 的 success count、successRate 与失败簇影响，再决定是否做外部多初始化/扰动候选。
+- 根据用户反馈已纠正方向：简单 gate 不能制造成功，主线改为外部 trial pose 扩展以提高 ReLOC 恢复能力。
+- 已新增 `relocExternalTrialMode`，默认 0 不改变历史行为；mode=1 为 small9 外部候选扩展（原始候选 + yaw ±4/±8 + x/y ±2mm），逐个 raycast 后选择 referValid 最大者进入现有 ParticleTrack + fine_regist。
+- 已新增 `RELOC_TRIAL` 与 `RELOC_TRIAL_BEST` 日志，并新增实验 case `reloc-expand-raycast-small9-dense`。
+
 ## 2026-05-09
 
 - 阅读两篇诊断/思考文档，提取 ICP 失败与粗配准初值的因果链。

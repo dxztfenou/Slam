@@ -34,6 +34,18 @@ public:
     bool                particleEllipsoid;                      // 粒子播撒范围是否为椭球形。false为立方体
     float               particleTrackCorrDelRate = 0.8f;
     bool                particleTrackDiagnostics = false;       // 是否输出粒子粗配准诊断日志
+    int                 relocPrecheckMode = 0;                  // ReLOC 外部预检模式：0=off(历史行为), 1=observe, 2=gate
+    float               relocSelectedDeltaMax = -1.0f;          // ReLOC 候选与当前位姿距离上限(mm)，<=0 表示不启用
+    int                 relocReferValidExtraMin = 0;            // ReLOC referValid 最小额外门槛，0 表示沿用 _icpLimitNum
+    int                 relocTriggerFailOffset = 0;             // ReLOC 触发失败计数偏移，0 表示历史行为
+int                 relocExternalTrialMode = 0;             // ReLOC 外部候选扩展：0=off, 1=small9 raycast best, 2=yaw-only
+    bool                relocMultiCandidateEnable = false;      // ReLOC 多候选路径运行时开关；仅在 SLAM_RELOC_MULTI_CANDIDATE 编译宏开启时有效
+    int                 relocMaxCandidates = 3;                 // ReLOC 多候选路径最多输出的候选数
+    bool                relocCandidateSparseScoreEnable = false; // ReLOC 保守稀疏评分开关：对候选做稀疏快速初筛后再对胜者做完整raycast
+    int                 relocCandidateSparseScoreStride = 4;      // 稀疏采样步长，>=1，1表示不稀疏
+    int                 relocCandidateSparseScoreMinValid = 10;   // 稀疏评分有效点数下限，>=1，低于此值且fallbackFull=true时退化为完整遍历
+    bool                relocCandidateSparseScoreFallbackFull = true; // 稀疏分不足时是否退化为完整逐候选raycast
+    bool                relocRaycastParallelEnable = false;        // ReLOC raycast 并行开关：候选raycast和trial raycast并行执行
     float               planeRateForTrack = 0.3f;
     float               planeRateForFeatureAlign = 0.6f;
     bool                use_cuda = false;                       // 跟踪融合是否使用GPU
