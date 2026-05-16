@@ -1,0 +1,35 @@
+#pragma once
+
+#include "TrackingV3/Surface/SurfaceFrame.h"
+#include "TrackingV3/TrackingResult.h"
+#include "TrackingV3/TrackingTypes.h"
+
+namespace aidite::slam::tracking_v3 {
+
+struct SurfacePoseRequest {
+    const SurfaceFrame* frame = nullptr;
+};
+
+struct SurfacePoseResult {
+    int frameId = -1;
+    Eigen::Matrix4f frameToMapPose = Eigen::Matrix4f::Identity();
+    bool poseValid = false;
+    MotionPriorSource priorSource = MotionPriorSource::None;
+    ReferenceSource referenceSource = ReferenceSource::Cached;
+    double confidence = 0.0;
+    double residual = 0.0;
+    double overlap = 0.0;
+    int correspondenceCount = 0;
+    int lkTrackedCount = 0;
+    int lkInlierCount = 0;
+};
+
+class SurfacePoseProvider {
+public:
+    virtual ~SurfacePoseProvider() = default;
+
+    virtual TrackingResult<SurfacePoseResult> estimate(const SurfacePoseRequest& request) = 0;
+    virtual const char* modeName() const noexcept = 0;
+};
+
+} // namespace aidite::slam::tracking_v3

@@ -67,6 +67,8 @@ For tracking / ReLOC failure diagnosis, use no-`Pause()` full-length runs when t
 
 Avoid enabling VTK display or PLY export in benchmark-style runs unless the user asks for visual artifacts; those outputs can distort timing.
 
+For Tracking V3 real-data smoke checks, do not judge V3 output in isolation. Unless the current task is a narrower crash/build check, run the same source segment through the legacy chain and compare at least vertices/faces and PCA bounding-box dimensions from the PLY summaries. For the current aggressive refactor, a meaningful default local segment is 40 input frames at `SlamSample`'s fixed `step=2`, for example `startIdx=0, endIdx=78`; if V3 and legacy PCA bbox are clearly different on the same segment, treat that as a V3 bug until proven otherwise. PCA bbox alone is not sufficient evidence of correct tracking/fusion: if the V3 PLY visually remains a stacked raw-frame "layer cake" while the legacy chain produces a fused tooth surface, treat V3 as wrong even when bbox dimensions look close. Interpret vertex counts carefully because V3 `PointCloudSurfaceMap` is currently a raw point-map while legacy `FinalFusionFront.ply` is a TSDF mesh.
+
 ## Output Files
 
 Do not track generated logs, PLY files, meshes, `dist/`, `build/`, `.vs/`, or other generated artifacts unless the user explicitly asks to preserve a specific file.
@@ -88,6 +90,11 @@ Important current modules:
 Current Tracking V3 direction:
 
 - Public API semantics such as `Start()`, `Stop()`, `Pause()`, `Finish()`, and `GlobalOptimization()` must remain compatible.
+- The legacy tracking path is now mainly a comparison baseline and regression reference. During the approved aggressive Tracking V3 refactor, do not keep steering implementation back to the old chain except when measuring behavior, preserving public API semantics, or validating output parity.
+- When V3 repeatedly fails on the same class of tracking/fusion issue, inspect the legacy chain's underlying algorithmic principle and borrow selectively. Keep the borrowed idea behind V3 adapters/interfaces; do not reintroduce legacy worker/manager ownership or `PointImage` / `RangeImage` as V3 core data types.
+- Prefer bold architectural replacement over small defensive patches when an internal design is unreasonable. Do not spend the refactor phase papering over flawed worker/manager/state ownership patterns; replace them with the planned pipeline, explicit lifecycle, adapter boundaries, and clear data ownership.
+- "Minimal change" is not the default goal for Tracking V3 internals. Keep external behavior stable, but be willing to make large internal cuts when that is the clean path to the approved architecture.
+- For this aggressive refactor, TDD is not a hard style requirement. Use it when it helps, but do not let a strict red/green ritual block straightforward implementation or small doc/code alignment work; prefer the smallest useful verification that keeps momentum.
 - Internals may be aggressively refactored from worker/manager sprawl toward pipeline plus lifecycle state machine.
 - `raycast` is replaceable as an implementation detail, but the map-to-frame reference concept must remain.
 - LK is the preferred replacement direction for particle-filter motion prior; KLT is only a historical or umbrella term.

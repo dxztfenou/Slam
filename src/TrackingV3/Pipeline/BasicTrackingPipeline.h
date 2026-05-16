@@ -1,0 +1,63 @@
+#pragma once
+
+#include "TrackingV3/Align/FineAligner.h"
+#include "TrackingV3/Commit/StateCommitStage.h"
+#include "TrackingV3/Init/PoseInitializer.h"
+#include "TrackingV3/Map/SurfaceMap.h"
+#include "TrackingV3/Metrics/TrackingMetricsSink.h"
+#include "TrackingV3/Optimization/OptimizationScheduler.h"
+#include "TrackingV3/Pipeline/TrackingPipeline.h"
+#include "TrackingV3/Preprocess/PreprocessStage.h"
+#include "TrackingV3/Prior/MotionPriorEstimator.h"
+#include "TrackingV3/Publish/ResultPublisher.h"
+#include "TrackingV3/Quality/FrameQualityEvaluator.h"
+#include "TrackingV3/Recovery/ReLOCAdapter.h"
+#include "TrackingV3/Reference/ReferenceProvider.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
+#include "TrackingV3/Validate/PoseValidator.h"
+
+#include <Eigen/Core>
+
+#include <optional>
+
+namespace aidite::slam::tracking_v3 {
+
+class BasicTrackingPipeline final : public TrackingPipeline {
+public:
+    BasicTrackingPipeline(PreprocessStage& preprocess,
+                          FrameQualityEvaluator& qualityEvaluator,
+                          ReferenceProvider& referenceProvider,
+                          MotionPriorEstimator& motionPrior,
+                          PoseInitializer& poseInitializer,
+                          FineAligner& fineAligner,
+                          PoseValidator& poseValidator,
+                          ReLOCAdapter& relocAdapter,
+                          StateCommitStage& stateCommit,
+                          TrackingMetricsSink& metricsSink,
+                          ResultPublisher& resultPublisher,
+                          OptimizationScheduler& optimizationScheduler,
+                          SurfaceMap* surfaceMap = nullptr);
+
+    TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override;
+
+private:
+    PreprocessStage& preprocess_;
+    FrameQualityEvaluator& qualityEvaluator_;
+    ReferenceProvider& referenceProvider_;
+    MotionPriorEstimator& motionPrior_;
+    PoseInitializer& poseInitializer_;
+    FineAligner& fineAligner_;
+    PoseValidator& poseValidator_;
+    ReLOCAdapter& relocAdapter_;
+    StateCommitStage& stateCommit_;
+    TrackingMetricsSink& metricsSink_;
+    ResultPublisher& resultPublisher_;
+    OptimizationScheduler& optimizationScheduler_;
+    SurfaceMap* surfaceMap_ = nullptr;
+    Eigen::Matrix4f lastAcceptedPose_ = Eigen::Matrix4f::Identity();
+    bool lastAcceptedPoseValid_ = false;
+    int lastAcceptedFrameId_ = -1;
+    std::optional<SurfaceFrame> lastAcceptedFrame_{};
+};
+
+} // namespace aidite::slam::tracking_v3

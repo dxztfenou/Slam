@@ -1,0 +1,58 @@
+#include "TrackingV3/Surface/SurfaceFrame.h"
+
+namespace aidite::slam::tracking_v3 {
+
+SurfaceFrame::SurfaceFrame(SurfaceFrameDescriptor descriptor)
+    : descriptor_(descriptor)
+{
+}
+
+int SurfaceFrame::frameId() const noexcept
+{
+    return descriptor_.frameId;
+}
+
+int64_t SurfaceFrame::timestampNs() const noexcept
+{
+    return descriptor_.timestampNs;
+}
+
+const SurfaceExtent& SurfaceFrame::extent() const noexcept
+{
+    return descriptor_.extent;
+}
+
+const SurfaceCameraModel& SurfaceFrame::camera() const noexcept
+{
+    return descriptor_.camera;
+}
+
+const SurfaceSource& SurfaceFrame::source() const noexcept
+{
+    return descriptor_.source;
+}
+
+FrameResidency SurfaceFrame::residency() const noexcept
+{
+    if (!storage_.empty()) {
+        return storage_.residency();
+    }
+    return descriptor_.residency;
+}
+
+SurfaceStorage& SurfaceFrame::storage() noexcept
+{
+    return storage_;
+}
+
+const SurfaceStorage& SurfaceFrame::storage() const noexcept
+{
+    return storage_;
+}
+
+SurfaceView SurfaceFrame::view(FrameResidency requestedResidency) const noexcept
+{
+    return SurfaceView(frameId(), &storage_, requestedResidency);
+}
+
+} // namespace aidite::slam::tracking_v3

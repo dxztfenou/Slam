@@ -97,4 +97,78 @@
 | 48 | complete | 接收并阅读 `docs/planning/2026-05-13-tracking-v3-architecture-review.md` 架构评审报告 |
 | 49 | complete | 将评审意见初步同步进主计划和概要设计：第一阶段 CUDA 接口、LK 命名、返回码 adapter、日志 schema、OptimizationScheduler 边界、ReLOC 冻结风险 |
 | 50 | complete | 根据用户澄清修正 OptimizationScheduler 边界：第一阶段只保留接口和 `00/01/10/11` 模式语义，不触发优化；允许第二阶段只读式 ReLOC top-k 导出 |
-| 51 | pending | 下一步进入 `tracking_v3` 实现计划和代码骨架阶段；优化算法设计仍延后 |
+| 51 | complete | 完成第一阶段第一个可提交小任务：`TrackingStatusCode`、`TrackingResult<T>`、`RetVal` adapter、`TrackingTypes` 草案与 `TrackingLogSchema.md` |
+| 52 | complete | 实现 `FrameResidency` / `ComputeContext` 之外的 `ComputeBackend`、`CpuBackend`、`CudaBackend` 占位与 CPU fallback 日志边界 |
+| 53 | complete | 实现 `OptimizationScheduler` 空实现：保存 `00/01/10/11` 模式，记录 accepted/risk/finish/stop 事件，不生成优化请求 |
+| 54 | complete | 实现 `ScanLifecycleStateMachine` 最小状态转换契约：保持 public API 语义映射，不触碰 `SlamInterface` 对外接口 |
+| 55 | complete | 实现 `TrackingFacade` 内部薄壳：封装生命周期状态机和 OptimizationScheduler，不挂接现有 public API |
+| 56 | complete | 实现 `FrameBundle` 最小数据外壳：声明 CPU/GPU view 与 residency 字段，不接入旧 `ptrScanData` |
+| 57 | complete | 实现 `FrameIngressStage` 最小入口：从 CPU view 构建 `FrameBundle`，暂不依赖旧扫描数据类型 |
+| 58 | complete | 实现 `TrackingSession` 最小骨架：串接 `FrameIngressStage`，暂不接 reference / prior / ICP |
+| 59 | complete | 实现 `ReferenceProvider` 抽象和空 provider：定义 request/result/quality，不包装旧 raycast |
+| 60 | complete | 实现 `MotionPriorEstimator` 抽象和空 estimator：定义 LK / Particle fallback 候选接口，不接具体算法 |
+| 61 | complete | 实现 `FineAligner` 抽象和空 aligner：定义 alignment request/result，不包装旧 ICP |
+| 62 | complete | 实现 `PoseValidator` 抽象和空 validator：定义 decision input/result，暂不迁移旧 residual/jump/resume/anchor gate |
+| 63 | complete | 实现 `ReLOCAdapter` 抽象和空 adapter：只定义触发入口、结果类型和日志边界，不触碰 ReLOC 内部 |
+| 64 | complete | 实现 `StateCommitStage` 抽象和空 commit：定义 accepted decision 到 frame record/history 事件的边界，不改旧 map/history |
+| 65 | complete | 实现 `TrackingMetricsSink` 抽象和空 sink：定义 frame summary / stage log 边界，遵守 `TrackingLogSchema.md`，不新增刷屏日志 |
+| 66 | complete | 实现 `FrameQualityEvaluator` 抽象和空 evaluator：定义 frame quality request/result，不接旧 mask/depth/normal 预处理 |
+| 67 | complete | 实现 `PreprocessStage` 抽象和空 stage：定义 FrameBundle 到 preprocess result / frame quality request 的边界，不接旧预处理逻辑 |
+| 68 | complete | 实现 `PoseInitializer` 抽象和空 initializer：定义 reference / prior / frame quality 到 selected init pose 的边界，不接旧 Particle 或 ICP |
+| 69 | complete | 实现 `TrackingPipeline` 抽象和空 pipeline：定义单帧 pipeline 输入/输出和 stage 状态边界，不接具体算法 |
+| 70 | complete | 为 `TrackingSession` 增加 pipeline 调用入口：串接 ingress 到 pipeline 边界，默认仍不接真实算法 |
+| 71 | complete | 为 `TrackingFacade` 增加内部 frame processing 入口：只在 Running 状态转发到 session/pipeline，不改变 public API |
+| 72 | complete | 实现 `GpuResourceManager` / `DeviceFrameCache` 空边界：只定义资源请求和缓存记录，不启用 CUDA 编译或 GPU 算法 |
+| 73 | complete | 实现 `FrameHistory` 抽象和空 history：定义 V3 frame record append/query 边界，不改旧 history/map |
+| 74 | complete | 实现 `InMemoryFrameHistory` 最小实现：仅保存 V3 frame record 供骨架闭环测试，不复用旧 history/map |
+| 75 | complete | 实现 history-backed `StateCommitStage`：accepted decision 写入 V3 `FrameHistory`，不触碰旧 map/history |
+| 76 | complete | 实现 `ResultPublisher` 抽象和空 publisher：定义 tracking result 发布边界，不接旧 success/fail callback |
+| 77 | complete | 补齐 `OptimizationScheduler` started/finished 事件记录：仍只记录事件，不生成或执行优化请求 |
+| 78 | complete | 检查当前 `SlamSample` 是否已可用带数据验收；补运行时 DLL 复制规则，运行一次生成点云并核对文件大小与包围盒 |
+| 79 | complete | 修正 `SlamSample` PLY 产物命名：最终融合前台改为 `FinalFusionFront.ply`，后台场仅非空时导出，并同步实验 runner |
+| 80 | complete | 为 `SlamSample` PLY 导出补充 `LogInfo` 点数、面数和 PCA 包围盒尺寸 |
+| 81 | complete | 更新根部 `AGENTS.md`，明确 Tracking V3 激进重构姿态：旧链路仅作对比，不合理内部结构应大刀阔斧替换而非修补 |
+| 82 | complete | 实现 Tracking V3 最小 `BasicTrackingPipeline` 组合骨架：只串接现有空 stage 和边界结果，不接旧算法 |
+| 83 | complete | 实现 Tracking V3 默认组件装配容器：集中拥有空 stage、`BasicTrackingPipeline`、V3 history / scheduler / metrics / publisher，仍不挂接旧算法 |
+| 84 | complete | 为 `TrackingFacade` 增加默认组件装配入口：Running 状态可直接执行默认空 pipeline，仍不挂接 `SlamInterface` 或旧算法 |
+| 85 | complete | 实现 Tracking V3 runner 级最小内部入口草案：只驱动 `TrackingFacade` 默认空 pipeline 和 contract 数据，不读取真实扫描数据、不接旧算法 |
+| 86 | complete | 实现 Tracking V3 contract runner 可执行入口：用独立 target 调用 `TrackingV3ContractRunner`，仍只跑合成 contract 帧，不读取真实扫描数据、不接旧算法 |
+| 87 | complete | 暂停 runner sequence 扩展，补充 `SurfaceFrame` / `SurfaceMap` 数据模型与旧 `Octree` 替代策略设计：明确 `PointImage` / `RangeImage` 只在 adapter 边界出现，`Octree` 先作为 `LegacyOctreeTsdfBackend` |
+| 88 | complete | 实现 Tracking V3 最小 `SurfaceFrame` / `SurfaceStorage` / `SurfaceMap` 契约：让逐帧 surface 数据和持久地图边界先落地，旧 `PointImage` / `RangeImage` / `Octree` 仍只在 adapter/backend 边界出现 |
+| 89 | complete | 扩展 Tracking V3 contract runner 支持多合成帧 sequence：默认 smoke 改为 20 帧并取消公开单帧 runner 路径；验证 session counters、scheduler events、metrics / publisher 计数累计，仍不读取真实扫描数据、不接旧算法 |
+| 90 | complete | 将 `FrameIngressStage` 从临时 `FrameBundle` 输入逐步迁移到 `SurfaceFrame` 契约：session / pipeline / preprocess / device-cache 边界改为消费 `SurfaceFrame*`，仍只做合成/adapter 边界，不接真实扫描数据、不接旧算法 |
+| 91 | complete | 清理 `FrameBundle` 残留临时外壳：确认无生产链路依赖后删除旧 contract 测试和临时头文件，避免后续入口重新退回旧命名数据壳 |
+| 92 | complete | 实现 Tracking V3 真实输入 adapter 边界草案：只在 adapter 边界接收旧扫描帧/owner token 并生成 `SurfaceFrame`，不挂接 `SlamInterface` 或旧 tracking 算法 |
+| 93 | complete | 抽出 Tracking V3 帧源接口草案：统一 synthetic sequence 与 scanner adapter 输入，让 runner 不再手写 `FrameIngressInput`，仍默认 20 帧 smoke |
+| 94 | complete | 丰富 Tracking V3 contract runner 的 frame source 诊断摘要：记录 source kind / exhausted / failure frame 等结构化计数，不增加默认 info 刷屏 |
+| 95 | complete | 将 frame source 诊断字段同步到 `TrackingLogSchema.md` 和概要设计，明确 source summary 属于结构化摘要而非逐帧 info 日志 |
+| 96 | complete | 将 contract runner 的 frame source 诊断从零散计数字段收敛为 typed `FrameSourceDiagnostics` 契约，保持 CLI 输出字段兼容 |
+| 97 | complete | 把 `FrameSourceDiagnostics` 继续外提为可复用的 source metric/value 对象，便于后续 source、runner 和日志层共用同一 typed 诊断口径 |
+| 98 | complete | 让 `SurfaceFrameSource` / runner / log schema 共享同一个 source diagnostics 取值 helper，减少后续各层对 `FrameSourceDiagnostics` 字段名的重复依赖 |
+| 99 | complete | 将 source diagnostics helper 接入 runner summary 输出以外的结构化记录入口，为后续 `TrackingMetricsSink` 记录 `FrameSourceSummary` 做准备 |
+| 100 | complete | 将 Tracking V3 run/session 级 summary 继续靠近真实入口：梳理 contract runner、facade、SlamSample 之间的最小接入点，不再扩展诊断小工具 |
+| 101 | complete | 把 source-driven run loop 从 contract runner 抽到可复用 Tracking V3 runtime entry，供 contract runner 和未来 SlamSample 接入共用，仍不挂接旧算法 |
+| 102 | complete | 将 `SourceDrivenTrackingRuntime` 接入 `SlamSample` 的真实数据 smoke 入口：`v3-smoke20` 读取 20 帧真实 EXR/PNG，构造 `SurfaceFrame`，通过 smoke accept pipeline 写入 V3 history/scheduler，并导出 source-frame identity 点云 PLY |
+| 103 | complete | 从 smoke accept 进入 V3 pose/map 边界：实现 `PointCloudSurfaceMap` backend、pose 字段契约和 `surface-centroid-translation` 诊断 pose provider；`SlamSample v3-smoke20` 不再绕过 map 手工拼 source-frame identity 点云 |
+| 104 | complete | 将诊断 centroid pose 替换为真实 tracking pose 链：新增 `SequentialSurfacePoseProvider`，真实入口按 LK 3D 刚体估计 / ordered 3D fallback / centroid last-resort 递推 pose，并用 20 帧 smoke 验证 V3 map 输出 |
+| 105 | complete | 将 sequential pose provider 接入真实 pipeline 组合：新增最小 concrete stages，并把 `SlamSample v3-smoke20` 主路径切到 `BasicTrackingPipeline` 的 prior / initializer / fine aligner / validator / commit / map update 链 |
+| 106 | complete | 将 `PriorPoseFineAligner` 从 pass-through 边界升级为 CPU 点云 ICP 精配准：首帧 bootstrap，后续 19 帧真实 smoke 进入 ICP 并输出 residual / overlap / corr / iteration |
+| 107 | complete | 将旧输入帧 `PointImage::delete_island(frameIslandRange, frameIslandDist, frameIslandThre)` 迁入 V3 输入边界：新增 `SurfaceFrameIslandFilter`，在 `SlamSample v3-smoke20` 构造 `SurfaceFrame` 前更新 validity mask，并记录 raw/filtered/removed 清洗统计 |
+| 108 | complete | 将 `SurfacePoseValidator` 从宽松接受升级为几何质量裁决：基于 residual / overlap / correspondence / frame quality / ICP pose update 设置最小拒绝与 summary 口径，仍不触发优化算法 |
+| 109 | complete | 为 `PointCloudSurfaceMap` 增加有界采样 voxel nearest index，并将 `PriorPoseFineAligner` 的 ICP 最近邻查询改走 map index；真实 `v3-smoke20` 保持 20 帧 accepted 并输出 index summary |
+| 110 | complete | 建立 V3 与旧链路同段 40 帧 smoke 对照口径，修正 `v3-smoke` 非 20 帧路径崩溃，并用 vertices / PCA bbox 判断当前 ICP 是否压扁扫描运动 |
+| 111 | complete | 诊断当前 V3 “千层饼”错误：导出 identity / initial / refined 三种点云和逐帧 pose CSV，确认问题不是单纯 ICP 拉塌，而是当前 raw point-map 没有真实融合 |
+| 112 | complete | 完成真实融合修正前的 pose sanity 收口，并把 V3 map update 从 raw point accumulation 推进到 `LegacyOctreeTsdfBackend` 旧 Octree TSDF 融合 adapter；40 帧 smoke 已同时输出 raw point-map 和 TSDF mesh，并保留旧链路同段对照 |
+| 113 | complete | 收敛 V3 TSDF mesh 验收：确认 V3 不是单纯分辨率更高，而是仍有重复/层状 surface；主要差异来自 40/40 无差别融合、缺少 fusion eligibility、pose path 仍偏长和缺少旧链路帧间 inconsistent-depth 清理 |
+| 114 | complete | 实现 Tracking V3 fusion eligibility gate：tracking accepted 帧继续进入 point-map/reference，但 TSDF backend 只融合低风险帧；40 帧 smoke 从 40/40 TSDF 融合降到 31/40，并输出 fusion eligibility summary |
+| 115 | complete | 迁移旧链路 `deletePointsOfOutDepth` / `find_points_of_inconsistent_depth` 到 `LegacyOctreeTsdfBackend` adapter；40 帧 V3 TSDF area 从 `1166.276` 降到 `871.071`，但仍约为 legacy `453.587` 的 `1.92x`，连续融合验收未通过 |
+| 116 | complete | 定位 V3 TSDF 仍偏厚的剩余差异：补 fusion frameset / space contribution 诊断，确认当前段不是 `isRayCastDelete` 或融合帧更多导致；主因转向 V3 pose path 仍偏长且 reference 仍是 raw point-map |
+| 117 | complete | 建立可替换 map-to-frame reference 候选：`SurfaceCorrespondenceMap` 解耦 fine aligner，point-to-plane 作为候选但保守回落，TSDF mesh patch reference 先作为诊断候选；旧 `PointImage` 仍只在 adapter/backend 内，raycast 不作为默认方案 |
+| 118 | deferred | PCL/GICP 与 mesh patch reference 已形成诊断反证；继续新增 registration 候选前先暂停，等待 reference request / predicted pose / map-to-frame reference 语义回正 |
+| 119 | complete | 架构回正检查点：补齐 `ReferenceRequest` / `SurfaceMapReferenceRequest` 的 predicted pose、last accepted pose、prior/context 字段，`BasicTrackingPipeline` 改为先 motion prior 后 reference，并把 last accepted pose 传给后续帧 reference |
+| 120 | complete | 实现 pose-aware reference provider 第二步：point-map reference 和 TSDF/mesh reference candidate 均消费 `frame + predictedPose` 计算质量；mesh adoption 默认关闭并记录 `meshAdoptionDisabled / meshReject*`，避免已验证回归进入主链路；暂不新增 registration 候选 |
+| 121 | complete | 从 mesh nearest 候选转向 guide-frame projective reference：`ReferenceRequest` 携带 `lastAcceptedFrame`，`TrackingFusionSurfaceMap` 可用 `lastAcceptedFrame + lastAcceptedPose + predictedPose` 建立局部 projective reference；真实 40 帧 smoke 默认采用 21 次，未解决连续融合但有弱正向信号 |
+| 122 | complete | 为 guide-frame/projective reference 增加风险控制：结合 pose step、fusion eligibility、legacy 对照指标收紧 adoption gate，避免上一帧局部 reference 带来漂移；40 帧 smoke 确认 guide adoption `21 -> 9`、max step `11.841mm -> 7.542mm`，但连续融合仍未通过 |
+| 123 | complete | 从局部 guide-frame 继续推进到带地图一致性的 projective reference：已实现多帧 fusion-eligible map-projective reference cache 和诊断摘要；真实 smoke 反证直接默认采用会回归，因此默认保持诊断候选、不改变主链路 |
+| 124 | complete | 有选择性回看旧链路 reference / raycast / fusion admission 原理，提取可迁移的 map-to-frame 语义和采用门槛，不把旧 `PointImage` / `RangeImage` 或 worker/manager 结构搬回 V3 core |
+| 125 | pending | 在 V3 adapter 边界实现非默认 TSDF raycast reference 候选：从 `LegacyOctreeTsdfBackend` 暴露 view-pose raycast reference 诊断，先记录 valid/overlap/guide-window 指标，不默认替代当前 guide-frame 主链路 |

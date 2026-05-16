@@ -448,3 +448,314 @@
 - `stop()` 行为由优化模式参数决定，不再固定成“立刻停止”或“必须 batch 优化”。
 - 当前阶段只做 tracking，不纠结优化触发策略；优化算法设计延后。
 - 第二阶段允许为 ReLOC 增加“只读式 top-k 候选导出”，不改 LRF / Hough / RANSAC 主算法，只扩展输出和日志。
+
+## 2026-05-13 Tracking V3 实施方向复核
+
+- 回看 `docs/planning/2026-05-12-tracking-v3-overview-design.md` 后，当前实现没有发现实质偏离：
+  - `src/TrackingV3` 仍是独立骨架，未挂接 `SlamInterface` 或旧 `TeethSLAM` 主链路。
+  - `ReferenceProvider`、`MotionPriorEstimator`、`FineAligner`、`PoseValidator` 当前均为空实现或空 provider，不包装旧 raycast / ParticleTrack / ICP。
+  - `OptimizationScheduler` 只保存 `00/01/10/11` 模式并记录 accepted/risk/finish/stop 事件，`pollRequest()` 仍返回空请求，不触发任何 batch / continuous optimization。
+  - CUDA 边界已以 `FrameResidency`、`ComputeContext`、`ComputeBackend`、`CpuBackend`、`CudaBackend` 和 CPU fallback 形式进入接口，不写 GPU 算法。
+  - 新增 `ReLOCAdapter` 阶段只定义 request/result/log 边界和空 adapter，不包含或调用 `src/ReLoc/*`，符合 ReLOC 内部冻结约束。
+- 当前实现比概要设计第 10 节更保守：先定义空接口和契约，再在后续阶段包装旧 raycast / ICP / ReLOC。这与第一阶段“骨架替换 + 诊断统一 + 最小闭环前置”的边界一致。
+
+## 2026-05-14 SlamSample 带数据验收
+
+- 数据路径：`D:\Data\output260128_CastModel_bareEquip_01\Upper\`，运行范围 `0..1110`，步长沿用 `SlamSample` 内部 `2`。
+- 首次直接运行 `dist\bin\Release\SlamSample.exe` 失败，退出码 `-1073741515`；根因为运行时 DLL 搜索路径不足，直接依赖包括 `opencv_world453.dll`、`tbb12.dll`、`OpenMeshCore.dll`、`Log.dll` 和 VTK DLL。
+- 参考原始项目做法，当前 `CMakeLists.txt` 仍保留 `VS_DEBUGGER_ENVIRONMENT`，并新增 post-build runtime DLL copy；优先从 `AIDITE_SLAM_THIRDPARTY` 复制 OpenCV / TBB / OpenMesh / Log / VTK DLL，若存在 `D:\code\slam\dist\bin\Release`，也作为 legacy fallback。
+- 修复后无需手动扩展 `PATH`，短数据 smoke 可直接启动并退出码为 `0`。
+- 完整数据运行目录：`D:\code\slam-refactor\dist\tracking-v3-data-check\20260514_000000`。
+- 完整数据运行退出码为 `0`，当时旧导出命名生成 `AftOptFront.ply`、`Paused.ply`、`PausedBfOpt.ply` 和日志；后续导出命名已改为 `FinalFusionFront.ply`、`PauseAfterOptimizationFront.ply`、`PauseBeforeOptimizationFront.ply`。
+- 旧名 `AftOptFront.ply` 对应当前融合前台结果：`8,316,018` bytes，`160,257` vertices，`306,828` faces，超过用户要求的 `5 MB` 文件大小门槛。
+- 当前输出的原始轴对齐包围盒为 `69.800 x 57.000 x 44.000 mm`，PCA 包围盒为 `69.293 x 55.872 x 36.132 mm`；按用户澄清的“至少达到一整个牙弓尺度”口径，`40 x 40 x 5 mm` 是下限，因此包围盒尺寸项通过。
+- 对比 `D:\code\slam\dist\bin\Release\AftOptFront.ply`，原始项目输出的同口径包围盒为 `69.800 x 55.200 x 43.448 mm`，PCA 包围盒为 `70.001 x 54.529 x 36.874 mm`。当前 `slam-refactor` 输出与原始项目基本一致，说明本轮 Tracking V3 骨架没有引入明显几何尺度回退。
+- 完整运行日志 `ICP_SUMMARY`：`attempted=554`、`success=501`、`failure=53`、`successRate=90.43%`、`relocTriggered=5`、`relocSuccess=1`、`relocFailure=4`。
+- `AftOptFront.ply` 命名不准确，因为当前 `Finish()` 在 DirectImpl 模式下记录 `skip auto optimization`，并未执行二次/全局优化；更准确的验收产物命名是 `FinalFusionFront.ply`。
+- 前台/后台场在内部仍需保留：后台场用于 pause/global optimization/refusion 的双缓冲和结果切换；但 `SlamSample` 默认验收不应把空后台场作为必有产物，后续只在后台场非空时导出 `FinalFusionBack.ply`。
+
+## 2026-05-14 Tracking V3 数据模型与 Octree 替代复核
+
+### 设计缺口
+
+- 现有概要设计把逐帧输入写成 `FrameBundle`，并在字段中直接写了 `current PointImage`。这会把旧 `PointImage -> RangeImage` 转换噩梦带进 V3 核心，属于需要立即修正的设计缺口。
+- 当前代码里的 `src/TrackingV3/FrameBundle.h` 仍只是 contract runner 占位：`CpuFrameView` 内保存 `const void* pointImage`，没有表达 positions / normals / colors / weights / labels / validity 等 attribute，也没有真正解决后续 CPU / CUDA 数据驻留。
+- 旧 `PointImage` 是有序输入帧和重建/融合历史缓存类型；旧 `RangeImage` 是 registration / optimization 友好的类型，`src/Registration/Abstraction/RegistrationPipeline.h` 明确只支持 `RangeImage`。旧转换函数 `PointImage_convert_to_RangeImage` / `RangeImage_convert_to_PointImage` 只能保留在 legacy adapter 边界。
+
+### 修正方向
+
+- Tracking V3 canonical per-frame 数据模型改为 `SurfaceFrame` / `SurfaceView` / `SurfaceTensor` / `SurfaceStorage`。
+- `SurfaceFrame` 负责 frame id、timestamp、camera metadata、pose slot 和 attribute storage；`SurfaceView` 是 stage 用的非拥有视图；`SurfaceTensor` 描述 shape / stride / dtype / residency；`SurfaceStorage` 负责 CPU / CUDA 内存所有权。
+- 旧 `PointImage` 输入通过 `LegacyPointImageSurfaceAdapter` 转成 `SurfaceFrame`；旧 `RangeImage` 只通过 `LegacyRangeImageSurfaceAdapter` 出现在优化 adapter 边界，不再成为 tracking pipeline 的必经中间类型。
+- Open3D 的 tensor / attribute-map 模型可作为设计参考和后续 adapter/backend，但不应成为 V3 核心 ownership 类型，避免把核心数据生命周期绑死在第三方库 ABI 和 Windows/CUDA 包形态上。
+
+### Open3D 依赖状态
+
+- 本机 `D:\code\ThirdPartyLibraries` 下当前没有 `Open3D` 目录；已有 `PCL 1.14.1`、`VTK-9.3.0`、`opencv453`、`Eigen3`、`oneapi-tbb-2022.0.0` 等。
+- 当前 `CMakeLists.txt` 只配置了 OpenCV、Eigen3、TBB、OpenMesh、VTK，未配置 PCL 或 Open3D。
+- 如果后续实现 `Open3DVoxelBlockGridBackend`，依赖应作为独立小任务添加：在 `D:\code\ThirdPartyLibraries\Open3D` 放置 C++ SDK / build install，设置 `Open3D_DIR`，再 `find_package(Open3D REQUIRED)` 并按 target 粒度链接。不要在 `SurfaceFrame` / `SurfaceMap` 数据模型未落稳时提前把 CMake 接死。
+
+### `src/Octree` 事实角色
+
+- `src/Octree` 不是单帧点云容器。它是当前 TSDF / 稀疏体素地图基础设施，和 `src/Fusion/FusionTsdf.hpp`、`src/Fusion/FusionAttach.hpp`、`src/Utils/RealtimeMarchingCubes.h` 共同承担融合、raycast、TSDF 插值、噪声删除和 mesh 导出。
+- `LeafTSDFTeeth` 持有 `_TSDF`、`_weight`、`_color`、`_colorWeight`、`_AIFlag`、`_scanTime`，以及 lock / update / valid / teeth / nonRigid 等 leaf flags，并保存 marching-cubes runtime id / triangular id。
+- `FusionTsdf<LeafTSDFTeeth>` 内部拥有 `Octree<T>`，用 `PointImage` 与 pose 融合单帧或批量重融合；`FusionAttach` 直接消费 `Octree` 做 raycast 和 TSDF 查询；`RealtimeMarchingCubes` 直接消费 `Octree` 生成分块 mesh。
+
+### Octree 替代决策
+
+- 旧 `Octree<LeafTSDFTeeth>` 的替代对象不是 `SurfaceFrame`，而是 `SurfaceMap` / `VolumetricSurfaceMap`。
+- 第一阶段应新增 `SurfaceMapBackend` 边界，并先用 `LegacyOctreeTsdfBackend` 包住旧 `FusionTsdf` / `Octree`，保证旧融合和 raycast 可被 V3 调用但不泄漏旧类型。
+- 后续替代方向是 `Open3DVoxelBlockGridBackend` 或自研 `CudaTsdfBackend`；Open3D 的 `VoxelBlockGrid` 比 `PointCloud` 更接近旧 Octree 的职责，因为它对应持久 TSDF / voxel block map。
+- 因此需要暂停原阶段 87 的 runner sequence 扩展，先补 `SurfaceFrame` / `SurfaceMap` 数据模型与 `Octree` adapter 策略，再继续真实数据 ingress 和多帧 runner。
+
+## 2026-05-14 source summary 结构化入口
+
+- `TrackingMetricsSink` 已补 `publishFrameSourceSummary()`，`NullTrackingMetricsSink` 记录最后一次 source summary，并保持默认 info 仍不刷屏。
+- `TrackingV3ContractRunner` 在 run 结束、失败退出和空序列失败时都会发布一次 `FrameSourceSummary`，因此 source 摘要不再只停留在 runner CLI 输出里。
+- 规划技能文档里旧 `.claude` 的 `session-catchup.py` 路径在这台机器不存在；实际可用路径在 `C:\Users\lenovo\.agents\skills\planning-with-files\skills\planning-with-files-zht\scripts\session-catchup.py`。
+
+## 2026-05-14 facade summary 接入点
+
+- `TrackingFacade::snapshotSummary()` 现在是 run/session 级 summary 的共享读取入口；contract runner 不再自己从 session、scheduler、metrics sink、publisher 逐项拼 summary。
+- `TrackingFacade::publishFrameSourceSummary()` 现在是 source summary 的共享发布入口；contract runner 不再直接触碰内部 `NullTrackingMetricsSink`。
+- 未来 `SlamSample` 或 public API 内部接 Tracking V3 时，应优先消费 `TrackingFacade::snapshotSummary()`，而不是依赖 `TrackingV3ContractRunner`。
+- 同一 CMake build tree 下不要并行构建多个 MSBuild target；本轮出现过 `ZERO_CHECK.lastbuildstate` 文件锁，串行重跑后正常。
+
+## 2026-05-15 source-driven runtime entry
+
+- `SourceDrivenTrackingRuntime` 已成为 Tracking V3 source-driven run loop 的可复用入口：它接收 `TrackingFacade`、`SurfaceFrameSource` 和 `ComputeContext`，内部负责 lifecycle init/start/stop、逐帧 `facade.processFrame()`、source diagnostics 和 `FrameSourceSummary` 发布。
+- `TrackingV3ContractRunner` 现在只是 contract adapter：构造 `SyntheticSurfaceFrameSource`，调用 runtime，再把 `SourceDrivenTrackingRuntimeSummary` 转成既有 `TrackingV3ContractRunSummary` / CLI 字段。
+- 未来 `SlamSample` 或 scanner replay 接入 Tracking V3 时，不应依赖 `TrackingV3ContractRunner`；应直接构造 scanner-oriented `SurfaceFrameSource` 并调用 `SourceDrivenTrackingRuntime`。
+- 空 source 的统一口径是先进入 runtime、记录一次 exhausted，再返回 `InvalidInput`；这让 source 诊断符合真实 source 驱动行为。默认 20 帧和显式 3 帧 CLI smoke 字段保持不变。
+
+## 2026-05-15 SlamSample V3 20 帧真实数据 smoke
+
+- `SlamSample` 已增加 `v3-smoke` / `v3-smoke20` end mode，并在旧 `SlamInterface` 主链路初始化前进入 Tracking V3 smoke 入口；这避免把旧链路伪装成 V3，同时仍复用 SlamSample 的真实数据目录和日志环境。
+- `v3-smoke20` 会读取 20 帧真实 `0.exr / 1.exr / 2.png / 3.png`，构造成 `SurfaceFrame`，并挂载 `positions / normals / colors / validity / labels` tensor；旧 `PointImage` / `RangeImage` 没有进入 V3 核心。
+- 为了让真实入口 smoke 不再停在 `NotImplemented` 空 pipeline，`SourceDrivenTrackingRuntime` 增加了接受自定义 `TrackingPipeline&` 的 overload；默认 contract runner 行为不变，SlamSample 使用 smoke accept pipeline 写入 V3 history / scheduler / metrics / publisher。
+- 当前 smoke 产物 `TrackingV3SmokePointCloud.ply` 是 source-frame identity 点云，作用是证明真实帧 ingress、V3 runtime、history/scheduler 和 PLY 输出打通；它不是最终 LK/ICP pose 融合，也不应被包装成“已完成 tracking 算法”。
+- 真实运行结果：`D:\code\slam-refactor\dist\tracking-v3-smoke20\20260515_000001\TrackingV3SmokePointCloud.ply`，`43,071,548` bytes，`1,595,233` vertices，`0` faces，PCA bbox `114.052 x 23.412 x 23.406 mm`；runtime summary 为 `processedFrames=20`、`historySize=20`、`schedulerEvents=21`、`frameStatus=0`。
+- 同样 `0..38` 的 20 个起始连续帧，用旧链路探针得到 `FinalFusionFront.ply` 只有 `550,108` bytes、PCA bbox `18.576 x 16.589 x 8.578 mm`。因此此前完整数据验收用的 `>5 MB / 40 x 40 x 5 mm` 下限不适合直接套到“起始连续 20 帧”上；要测完整牙弓尺度，需要全程或跨全程采样策略。
+- 阶段 103 的硬问题已经明确：把 smoke accept pipeline 替换为真正的 V3 pose provider / map backend。下一步不应继续扩展 source 诊断，而应接入最小 pose 链和 `SurfaceMapBackend`，否则点云只能保持 source-frame identity。
+
+## 2026-05-15 Stage 103 V3 pose/map 边界
+
+- `PointCloudSurfaceMap` 现在是第一版 V3 自有 map backend：它消费 `SurfaceFrame` tensor 和显式 `frameToMapPose`，输出可导出的 point-map snapshot。它不是 `Octree` / TSDF 替代终局，只是让 map 更新边界先进入真实入口；旧 `LegacyOctreeTsdfBackend` 仍保持冻结 adapter 占位。
+- V3 核心契约已经开始携带 pose：`TrackingDecision`、prior candidate、initializer result、alignment request/result 和 `TrackingFrameRecord` 都有 `Eigen::Matrix4f` pose 与 `poseValid`。这修正了此前 pipeline 只能记录 accepted/risk、却没有位姿数据可交给 map/history 的缺口。
+- `SlamSample v3-smoke20` 的输出已从 `TrackingV3SmokePointCloud.ply` 改为 `TrackingV3PointCloudSurfaceMap.ply`，来源也从手工遍历 source frames 改为 `PointCloudSurfaceMap::integrate()`。日志字段改为 `TRACKING_V3_SURFACE_MAP_*`，明确 `poseMode=surface-centroid-translation`。
+- 当前 `surface-centroid-translation` 只是诊断 pose provider：它把每帧有效点 centroid 平移到首帧 centroid，目的是证明 V3 pose/map/history/scheduler/publisher 闭环，不代表 LK、Particle 或 ICP 已接入。不能把该结果包装成最终连续 tracking/fusion。
+- 验收输出路径：`D:\code\slam-refactor\dist\tracking-v3-smoke20\20260515_000002\TrackingV3PointCloudSurfaceMap.ply`。点云统计为 `43,071,548` bytes、`1,595,233` vertices、`0` faces、PCA bbox `92.431 x 81.330 x 17.086 mm`，run summary 为 `processedFrames=20`、`historySize=20`、`schedulerEvents=21`、`mapFrames=20`。
+- 下一主线应直接接真实 pose 链：LK 先做诊断候选，Particle/ICP adapter 保证能跑；不要继续扩展 source 诊断或 point-map 小工具。
+
+## 2026-05-15 Stage 104 sequential surface pose
+
+- `surface-centroid-translation` 已从 `SlamSample v3-smoke20` 主路径移除；新的 `SequentialSurfacePoseProvider` 位于 `src/TrackingV3/Pose/`，是可复用 V3 边界，不再是 sample 内部局部 helper。
+- 当前 pose 链顺序：首帧 identity；相邻帧先用 OpenCV LK 追踪 2D 特征，再从 tracked pixel 读取前后帧 3D 点并用 SVD 估计 `current -> previous` 刚体；LK 不足时用 ordered 3D rigid fallback；最后才用 centroid fallback。
+- 合成 contract test 已证明 LK + 3D 刚体估计能恢复已知平移。真实 20 帧 smoke 中 19 个非首帧没有再退回 centroid：`poseLk=9`、`poseOrdered=10`、`poseCentroid=0`、`poseFailed=0`。
+- 这一步比 Stage 103 更接近连续 tracking：V3 history、scheduler、point map 和 PLY 输出都使用逐帧递推 pose，而不是把每帧 centroid 对齐到第一帧。
+- 仍然不是最终连续 tracking/fusion：当前还没有 `ReferenceProvider` 生成 map-to-frame reference，也没有 `FineAligner`/ICP 对 initial pose 做几何精修；`PointCloudSurfaceMap` 仍是点云聚合 backend，不是 TSDF/mesh 融合 backend。
+- 下一主线应接 `SurfacePoseProvider -> PoseInitializer/FineAligner/PoseValidator` 的真实 pipeline 组合，优先实现最小 point-to-plane/projective ICP fine aligner 或 legacy ICP adapter 边界，再把 `PointCloudSurfaceMap` 升级为 `SurfaceMapBackend` 接口调用点。
+
+## 2026-05-15 Stage 105 BasicTrackingPipeline 真实组合
+
+- `SlamSample v3-smoke20` 已不再使用 sample-local `TrackingV3SurfaceMapPipeline`；主路径改为正式 `BasicTrackingPipeline` 组合。
+- 本阶段新增最小 concrete stages：`PassThroughPreprocessStage`、`StaticFrameQualityEvaluator`、`SurfaceMapReferenceProvider`、`SequentialMotionPriorEstimator`、`HighestConfidencePoseInitializer`、`PriorPoseFineAligner`、`SurfacePoseValidator`。
+- 数据流现在是 `SurfaceFrame -> Preprocess -> Quality -> Reference -> MotionPrior -> PoseInitializer -> FineAligner -> PoseValidator -> HistoryStateCommitStage -> PointCloudSurfaceMap::integrate -> Metrics/Publisher/Scheduler`。
+- `SequentialSurfacePoseProvider` 已通过 `SequentialMotionPriorEstimator` 进入 `MotionPriorEstimator` 边界；initializer 选择最高 confidence 候选，fine aligner 当前只作为 pass-through 边界把初值传到 alignment result，validator 做最小接受裁决。
+- `BasicTrackingPipeline` 现在可选持有 `SurfaceMap*`，accepted commit 后追加 `MapUpdate` 阶段；默认空 pipeline 组件不传 map，contract runner 原兼容口径保持。
+- 真实 20 帧 smoke 结果与 Stage 104 保持一致：`processedFrames=20`、`historySize=20`、`schedulerEvents=21`、`mapFrames=20`、`mapVertices=1,595,233`、PCA bbox `101.716 x 73.651 x 33.953 mm`、`poseLk=9`、`poseOrdered=10`、`poseCentroid=0`、`poseFailed=0`。
+- 这一步打通的是“真实输入 + V3 runtime + 正式 pipeline stage 组合 + sequential pose + point-map 输出”，仍不是最终连续 tracking/fusion：`PriorPoseFineAligner` 还没有执行 ICP/GICP，`PointCloudSurfaceMap` 仍是点聚合，不是 TSDF/mesh fusion。
+- 下一主线应直接实现真正 `FineAligner`：先选 point-to-plane/projective ICP 或旧 ICP adapter，输出 residual、overlap、correspondenceCount、iterationCount 和 stable flag，再让 `SurfacePoseValidator` 的门槛从占位接受变成几何质量裁决。
+
+## 2026-05-15 Stage 106 PriorPoseFineAligner ICP 精修
+
+- `PriorPoseFineAligner` 已不再是 pass-through：首帧或空 `PointCloudSurfaceMap` reference 时走 bootstrap 透传；map 有参考点后执行 V3-native CPU 点云 ICP 精修。
+- 这版实现不回退到旧 `PointImage -> RangeImage -> registration` 链路，也不触碰 ReLOC 内部；输入只使用 `SurfaceFrame.positions/validity`、`ReferenceResult.surfaceMap` 和 `PointCloudSurfaceMap` 的只读 map 点。
+- 当前 ICP 是 point-to-point 最近邻 + 残差分位裁剪 + SVD 刚体 delta，输出 `residual / overlap / correspondenceCount / iterationCount / confidence / stable`。它是 Stage 106 的最小几何闭环，不是最终 point-to-plane / projective TSDF ICP。
+- `ReferenceResult` 增加 typed `SurfaceMap*` 是必要边界修正：继续只靠 `void* referenceView` 会让 fine aligner 对 reference 类型做不安全猜测，后续接 `LegacyOctreeTsdfBackend` / `Open3DVoxelBlockGridBackend` 也不利于分派。
+- 真实 20 帧 `v3-smoke20` 中，`alignFrames=20`、`alignBootstrap=1`、`alignIcp=19`、`alignFailed=0`，说明当前起始 20 帧除了第一帧外都进入了 fine aligner 几何精修。
+- Stage 106 输出点云：`D:\code\slam-refactor\dist\tracking-v3-smoke20\stage106_icp\TrackingV3PointCloudSurfaceMap.ply`，`43,071,548` bytes，`1,595,233` vertices，PCA bbox `98.216 x 73.247 x 31.872 mm`。
+- 需要继续警惕：当前 map backend 仍是点云聚合，nearest-neighbor ICP 没有空间索引，20 帧 smoke 足够快，但全程或更大 map 会需要 voxel/hash/kd-tree 或替换为 TSDF/projective association；`SurfacePoseValidator` 门槛也仍偏宽，下一阶段应把几何质量裁决从“可跑”升级为“可拒绝坏位姿”。
+
+## 2026-05-15 Stage 107 V3 输入帧单帧清洗
+
+- Stage 106 的 ICP 是 V3-native CPU point-to-point ICP：最近邻对应、分位裁剪、SVD 刚体 delta，不是 PCL/Open3D/libpointmatcher 成熟库搬运，也不是旧 `IcpBaseOnCam` adapter。
+- 用户指出 Stage 106 点云每帧有大量脏数据后，复核旧输入路径发现：旧 `SlamInterface::InputFrameMat()` 在读入 `PointImage` 后立即调用 `ptImg->delete_island(_commonParam->frameIslandRange, _commonParam->frameIslandDist, _commonParam->frameIslandThre)`；默认配置来自 `SlamSample/algPara.json` 的 `frameIslandRange=3`、`frameIslandDist=0.3`、`frameIslandThre=2000`。
+- 另一个看似相关的旧接口 `delete_single_frame_point_teeth()` 当前只是转到 `TeethSLAM::delete_single_frame_through_distoIso()`，而该函数主体基本为空，只 `enable_vFlag()` 后返回 `RetVal_OK`。因此本次不能接这个接口，否则不会清掉任何点。
+- 本阶段新增 `SurfaceFrameIslandFilter`，把 `PointImage::delete_island` 的有序帧邻域连通分量清洗规则迁到 V3 的 `positions + validity` 上：不引入 `PointImage` / `RangeImage` 到 V3 核心，只在 `SurfaceFrame` 构造前更新 validity mask。
+- 真实 `v3-smoke20` 输出目录：`D:\code\slam-refactor\dist\tracking-v3-smoke20\stage107_input_clean`。清洗统计为 `rawValid=1,595,233`、`filteredValid=1,560,994`、`removedPoints=34,239`、`components=474`、`removedComponents=447`。
+- Stage 107 输出点云：`D:\code\slam-refactor\dist\tracking-v3-smoke20\stage107_input_clean\TrackingV3PointCloudSurfaceMap.ply`，`42,147,095` bytes，`1,560,994` vertices，PCA bbox `20.825 x 16.410 x 15.061 mm`。该 20 帧是起始连续局部段，不能用完整牙弓 `40 x 40 x 5 mm` 下限判断；bbox 缩小反而说明此前 Stage 106 的大 bbox 主要由脏点拉大。
+
+## 2026-05-15 Stage 108/109 validator 与 map nearest index
+
+- `SurfacePoseValidator` 已从宽松接受升级为几何质量裁决：默认检查 `frameQuality.validRatio`、`alignment.stable`、`confidence`、`overlap`、`correspondenceCount`、`residual` 和 ICP 相对初值的 pose update；第一帧 bootstrap 在 map 为空时允许通过。
+- 真实 20 帧验证显示：如果把 ICP 相对初值修正量硬阈值设为 `12mm`，会拒绝 1 帧并造成 `historySize=19 / mapFrames=19`。该拒绝不代表 ICP 几何质量差，因为 residual/overlap/corr 仍然健康；当前默认阈值放宽为 `30mm / 0.75rad`，保留极端发散裁决但不阻断正常 20 帧 smoke。
+- `PointCloudSurfaceMap` 已增加 voxel nearest index，但不能直接把全量 map 点全部塞进索引。全量索引会导致 20 帧 smoke 中 `nearestCandidates=11,603,699,263`，虽然功能正确但查询成本过高。
+- 当前 Stage 109 采用“全量点云导出 + 有界采样索引”的折中：导出和 map vertices 仍保留 `1,560,994` 点，nearest index 默认最多约 `60k` 个采样 map 点；最终 smoke 为 `indexedVertices=57,815`、`voxels=738`、`nearestCandidates=941,234,350`、`avgCandidatesPerQuery=18,761.648`。
+- Stage 109 后真实 `v3-smoke20` 输出目录：`D:\code\slam-refactor\dist\tracking-v3-smoke20\stage109_validator_index_sampled`。运行退出码 0，`processedFrames=20`、`historySize=20`、`mapFrames=20`、`accepted=20`、`rejected=0`、`alignIcp=19`。
+- Stage 109 输出点云：`D:\code\slam-refactor\dist\tracking-v3-smoke20\stage109_validator_index_sampled\TrackingV3PointCloudSurfaceMap.ply`，`42,147,095` bytes，`1,560,994` vertices，PCA bbox `20.919 x 16.280 x 15.021 mm`。
+- 这一步仍不是成熟 ICP：ICP 仍是 V3-native 最小 CPU point-to-point。Stage 110 应进入 point-to-plane / GICP 或成熟库 adapter 评估与替换，避免继续在自写 point-to-point ICP 上堆过多策略。
+
+## 2026-05-15 Stage 110 40 帧 V3/旧链路对照
+
+- `v3-smoke` 非 20 帧路径曾在 `0..78 step=2` 和 `0..38 step=2` 上崩溃，退出码 `-1073741819`。同段 `v3-smoke20` 成功，根因不是 40 帧 ICP 规模，而是 `LoadTrackingV3SmokeFrames()` 在 `maxFrames=0` 时未预留有限 replay 范围容量，导致已挂载非拥有 tensor 的 `TrackingV3SmokeFrame` 在 vector 扩容后可能留下悬空指针。
+- 修正后 `v3-smoke 0..78 step=2` 成功：输出目录 `D:\code\slam-refactor\dist\tracking-v3-smoke40\stage110_compare_v3_0_78_after_reserve_fix`，`processedFrames=40`、`accepted=40`、`alignIcp=39`、`vertices=3,673,987`、PCA bbox `25.487 x 20.203 x 18.837 mm`。
+- 同段旧链路 `finish 0..78 step=2` 输出目录 `D:\code\slam-refactor\dist\tracking-v3-smoke40\stage110_compare_legacy_0_78`，`FinalFusionFront.ply` 为 `17,144` vertices、`32,044` faces、PCA bbox `28.232 x 23.520 x 13.216 mm`；旧链路前 3 帧因初始点数不足被拒绝，`ICP_SUMMARY attempted=36 success=29 failure=7 successRate=80.56%`。
+- 修正结论：PCA bbox 只能证明尺度没有数量级崩溃，不能证明 tracking/fusion 正确。若 V3 PLY 肉眼仍是多帧堆叠的 raw point layer，而旧链路能形成融合牙面，即使 bbox 接近也应判 V3 当前结果不合格。后续真实数据 smoke 默认必须附带旧链路同段 PLY PCA bbox / vertices / 视觉层状程度对照。
+
+## 2026-05-15 Stage 111 当前“千层饼”错误诊断
+
+- 新增诊断输出，不改变 tracking 裁决算法：`TrackingV3IdentityPointCloud.ply`、`TrackingV3InitialPosePointCloud.ply`、`TrackingV3RefinedPosePointCloud.ply`、`TrackingV3PoseDiagnostics.csv`。
+- 40 帧诊断目录：`D:\code\slam-refactor\dist\tracking-v3-smoke40\stage111_pose_diagnostics_identity_0_78`。
+- 诊断结果：identity 点云 `3,673,987` vertices，PCA bbox `31.430 x 17.060 x 16.248 mm`；initial/prior pose 点云 `25.540 x 20.186 x 18.156 mm`；refined/final 点云 `25.487 x 20.203 x 18.837 mm`。
+- pose path 诊断显示位姿本身有较大移动：initial path PCA bbox `72.501 x 36.541 x 17.186 mm`、累计平移 `267.224 mm`；refined path PCA bbox `73.693 x 40.104 x 19.160 mm`、累计平移 `251.292 mm`。
+- ICP 相对 prior 的修正不小但不是唯一根因：`avgUpdateTranslation=6.354 mm`、`maxUpdateTranslation=14.091 mm`、`avgUpdateRotation=0.066 rad`、`maxUpdateRotation=0.162 rad`。CSV 中最大修正出现在 frame 33、5、34 等。
+- 当前错误判断：V3 的“千层饼”不是单纯由 point-to-point ICP 把已展开扫描拉塌造成；identity、initial、refined 都是 raw point-map 层状输出。根本缺口是 `PointCloudSurfaceMap` 只做逐帧点累积，没有旧链路 TSDF/voxel 融合、去重、权重融合和 surface extraction，因此无法生成旧链路那种连续单层牙面。
+- 下一步不应只替换 ICP；应先把 V3 `MapUpdate` 从 raw point accumulation 推到真正 fusion backend。可选路径：先接 `LegacyOctreeTsdfBackend` adapter 保持旧融合能力可比，或实现最小 voxel/TSDF 融合 backend 后再评估 point-to-plane/GICP。
+
+## 2026-05-15 当前错误补记
+
+- 40 帧 smoke 的异常不是“ICP 把几何压扁”这一类问题，证据是 identity、initial、refined、final 四个点云的 vertices 完全一致，且 refined 相对 initial 只做了有限位姿修正。
+- `TrackingV3PoseDiagnostics.csv` 说明 pose 链本身确实有移动和修正：`initialStepAvg=6.681mm`、`refinedStepAvg=6.282mm`、`initToRefinedAvg=6.354mm`、`residualAvg=0.184`、`overlapAvg=0.848`。
+- `PointCloudSurfaceMap::integrate()` 当前只是在 pose 变换后把点追加进 `vertices_`，并没有任何“融合后只保留表面”的地图行为，所以输出像 raw layer cake 是当前实现自然结果，不是 V3 已经完成连续融合后的正常外观。
+- `LegacyOctreeTsdfBackend` 还只是 `NotImplemented` 边界，说明 Stage 112 的正确方向不是继续围着现有 point-map 解释现象，而是把 map backend 真正接到 TSDF/voxel 融合能力上。
+
+## 2026-05-15 Stage 112 pose path 尺度修正
+
+- 用户纠正成立：同段旧链路 40 帧只重建约两颗牙，两颗牙尺度不到 20mm，因此 `refined path PCA 73.693 x 40.104 x 19.160mm` 和累计平移 `251.292mm` 不是“有移动所以正确”的证据，反而说明 V3 pose path 明显过漂。
+- 复查 `TrackingV3PoseDiagnostics.csv` 后确认：`priorSource=1`（LK）25 帧的 `avgRefinedStep=2.30mm`、`maxRefinedStep=5.58mm`；`priorSource=3`（SurfaceCorrespondence / ordered fallback）14 帧的 `avgRefinedStep=13.84mm`、`maxRefinedStep=40.52mm`，且这些最大跳变集中在 frame 3/4/5/29/33/34。
+- 根因不是“pose 完全没动”，而是 ordered fallback 把相同 `(x,y)` 像素当作相邻帧同一物理点。在手持扫描有视角/遮挡变化时，这个假设不成立；它会给 ICP 一个大跳初值，而 raw point-map nearest ICP 又可能用看似健康的 residual/overlap 接受错误位置。
+- Stage 112 不能直接只接 TSDF backend。若先把错误 pose 喂进 TSDF，会把错误路径固化进融合体；因此 Stage 112 的先手应是让 ordered fallback 默认退出主 prior 路径，并给相邻帧 motion prior 加尺度上限，再继续推进真实 fusion backend。
+- 第一轮修正后 `poseOrdered=0`，initial path 降为 `36.398 x 24.447 x 4.834mm`、累计平移 `95.555mm`、最大步长 `7.864mm`，证明 ordered fallback 是初值大漂移来源；但 refined path 被 raw point-map ICP 拉爆到 `119.522 x 76.136 x 19.060mm`、累计平移 `503.815mm`，且 validator 拒绝 22 帧，说明第二个问题是 ICP 大修正覆盖了更合理的 prior。
+- 第二轮修正给 `PriorPoseFineAligner` 增加 initial-pose 几何支持评估和 ICP 大修正回退：若 ICP 相对 initial pose 的修正超过 `8mm / 0.35rad`，且 initial pose 本身有足够几何对应点，则接受 initial pose 而不是接受 raw point-map ICP 的大跳。
+- 修正后 40 帧 smoke：`poseOrdered=0`、`poseConstantVelocity=14`、`alignInitialFallback=7`、`alignLargeUpdateReject=7`、`accepted=40`、`largeJump=0`；refined path 为 `37.761 x 24.094 x 6.614mm`、累计平移 `100.251mm`、最大步长 `7.642mm`，不再出现 40mm/80mm 级跳变。
+- 当前尺度判断：V3 raw point-map bbox `29.335 x 23.543 x 17.105mm` 与旧链路同段 `FinalFusionFront.ply` 的 `28.232 x 23.520 x 13.216mm` 已处于相近物体尺度；但 V3 仍是 `3,673,987` vertices / `0` faces 的 raw 点云，不是旧链路 `17,144` vertices / `32,044` faces 的 TSDF mesh，视觉层状问题仍需要 Stage 112 后半段的 fusion backend 修正。
+
+## 2026-05-15 Stage 112 Legacy Octree TSDF adapter
+
+- 接入旧 `Octree` 的正确边界是 `LegacyOctreeTsdfBackend`，不是把 `PointImage` / `Octree` 提升为 V3 canonical 数据类型。V3 pipeline 仍消费 `SurfaceFrame`；旧类型只在 adapter 内部出现。
+- `LegacyOctreeTsdfBackend` 可以从 `SurfaceFrame` 转成旧 `PointImage` 并调用 `FusionTsdf<LeafTSDFTeeth>::fusion_one_frame_speckle_parallel_teeth()`，再用 `RealtimeMarchingCubes<LeafTSDFTeeth>::GetShowDataFullOctreeMesh()` 输出 mesh。这说明旧 Octree 可作为第一版真实融合 backend，而不是只停留在设计占位。
+- contract target 暴露了旧融合头文件的隐式依赖：`FusionTsdf.hpp` 需要 `PointImage` / `Cloud` / `RigidMatrix` 先可见，`RealtimeMarchingCubes.h` 需要 OpenMesh imported target、`_USE_MATH_DEFINES` 和 spdlog include。主库之前靠大 include/link 环境掩盖了这些边界。
+- 40 帧同段下，V3 TSDF mesh 为 `62,017` vertices / `114,260` faces / PCA `29.167 x 22.320 x 16.091mm`；旧链路 `FinalFusionFront.ply` 为 `17,703` vertices / `33,237` faces / PCA `28.847 x 23.009 x 13.212mm`。PCA 尺度接近，但 V3 mesh 面数显著更高。
+- V3 当前融合了 40/40 帧，而旧链路同段前 3 帧因初始点数不足被拒绝、ICP attempted=36。这会造成 mesh 密度和局部体素更新差异；后续不能只比较 vertices/faces 数量，需要结合视觉层状程度、accepted frame set、fusion 参数和 pose path 判断。
+- Stage 112 的结论是：真实 TSDF mesh 输出已经接上，但这还不是最终连续 tracking/fusion 验收完成。下一步应围绕 V3 TSDF mesh 的视觉质量、旧链路差异来源和更成熟 ICP/reference provider 继续收敛。
+
+## 2026-05-15 Stage 113/114 TSDF 验收与融合准入
+
+- Stage 113 诊断确认：V3 TSDF mesh 不是单纯“分辨率更高”。Stage 112 V3 的 triangle edge 分布与旧链路几乎一致，但 vertices/faces/area 明显更高，且局部厚度更大，说明重复/层状 surface 仍在。
+- 旧链路同段会先拒绝初始低点数帧，并通过 `_isNeed` / `get_space_contribution` / `find_points_of_inconsistent_depth()` 等路径决定是否进入 TSDF；V3 Stage 112 则把 40/40 个 accepted tracking 帧全部送入 TSDF，这是明确差异。
+- Stage 114 新增 `FusionEligibilityPolicy`，把 tracking accepted 与 TSDF fusion eligible 拆开：point-map/reference 继续接收所有 accepted 帧，legacy Octree TSDF 只接收满足低点数、initial-only、alignment 几何质量等门槛的帧。
+- 第一版曾默认使用“到上一个已融合 pose 的最大步长 5mm”作为硬门控，真实 40 帧只融合 6/40，PCA 被压到 `14.717 x 13.352 x 6.946mm`。这是错误门控：连续跳过会让到 last fused pose 的距离累计，掩盖 tracking 问题。默认已关闭该门控，只保留可诊断选项。
+- 修正后 V3 40 帧 smoke：`fusion eligible=31 / skipped=9 / insufficientPoints=4 / initialOnly=5`；TSDF mesh 为 `48,384` vertices / `89,364` faces / PCA `29.117 x 22.594 x 12.164mm`。
+- Fresh legacy 同段：`FinalFusionFront.ply` 为 `17,400` vertices / `32,671` faces / PCA `28.762 x 23.141 x 13.188mm`，`ICP_SUMMARY attempted=37 success=32 failure=5 successRate=86.49%`。
+- 面片统计显示 V3 仍偏厚/重复：V3 area `1166.276`，legacy area `443.988`，edge P50/P90/P99 基本一致（V3 `0.206/0.285/0.316mm`，legacy `0.205/0.286/0.314mm`）。因此 Stage 114 有改善但未达连续融合验收。
+- 下一步不应靠继续调 fusion gate 掩盖问题；应把旧链路帧间 inconsistent-depth 清理迁入 `LegacyOctreeTsdfBackend` adapter，或替换为成熟 map-to-frame reference / ICP 之前先把进入 TSDF 的单帧清理语义补齐。
+
+## 2026-05-16 Stage 115 Legacy cleanup 迁移结论
+
+- 旧链路进入 TSDF 前不只是 `find_points_of_inconsistent_depth()`：实际顺序是先用 `fusion.viewBox` 做 `deletePointsOfOutDepth()`，再进入 `_rawDataQueue` 的 9 帧 inconsistent-depth 投票清理。V3 adapter 必须迁移这两层语义，否则进入旧 Octree 的单帧数据和旧链路不可比。
+- Stage 115 已把上述清理放进 `LegacyOctreeTsdfBackend` adapter。旧 `RawDataQueue` / `PointImage` 没有泄漏到 V3 核心数据模型，仍符合概要设计中“旧类型只在 adapter/backend 边界出现”的约束。
+- 同段 40 帧真实 smoke 中，本轮真正起作用的是 `viewBox` 深度过滤：`depthRangeRejected=1,135,657`。帧间 consistency 队列已启动且 `consistencyReady=23`，但该段 `consistencyVotes=0 / consistencyRemoved=0`，说明当前剩余厚面问题不能归因于这段数据里被旧投票规则能抓到的 inconsistent-depth 点。
+- V3 TSDF mesh 从 Stage 114 的 `48,384 / 89,364 faces / area 1166.276` 改善到 Stage 115 的 `36,392 / 66,614 faces / area 871.071`，但同段 legacy 为 `17,795 / 33,369 faces / area 453.587`。edge 分布几乎一致，V3 仍是重复/厚 surface，而不是单纯分辨率差。
+- 下一步不应继续盲调 `FusionEligibilityPolicy`。优先比较旧链路剩余融合语义：`currFusionData->get_isNeed()`、`get_space_contribution()`、`isRayCastDelete/reduce_weight_of_volume_through_raycast()`、以及旧 reference/raycast 对 ICP 的影响；并行评估成熟 point-to-plane/GICP 或 TSDF/projective reference provider 替换当前 V3-native point-to-point ICP。
+
+## 2026-05-16 Stage 116 fusion admission / reference 診斷
+
+- 已在 V3 adapter 內補充 `spaceContribution` 診斷，並在 `SlamSample v3-smoke` 輸出 `TRACKING_V3_FUSION_FRAMESET_SUMMARY`，這只是 adapter / summary 邊界，不把 `PointImage`、`RangeImage` 推進 V3 core。
+- 舊鏈路同段 40 幀 fresh compare 實際融合幀為 `4-10,12-35,37-40`，共 36 幀；V3 Stage 116 實際 TSDF eligible frames 為 `4,6-10,12-16,18-31,35-40`，共 31 幀。因此 V3 mesh 面積約為 legacy 1.92 倍，不是因為 V3 融合幀更多。
+- 目前同段沒有證據支持 `isRayCastDelete` 是差異主因：`SlamInterface::InputFrameMat()` 預設 `set_fusion_param(false, true, 300, 30)`，現有路徑未看到本段把 `isRayCastDelete` 置為 true；所以不能把 raycast delete 當作默認修復。
+- V3 Stage 116 `spaceContributionChecks=31`、`spaceContributionTotal=325843`、`spaceContributionAvg=10511`、`spaceContributionBelowThreshold=11/31`。這說明很多 V3 eligible frame 在融合前仍在創建新 TSDF 空間，而不是穩定更新同一薄表面。
+- 舊鏈路成功 ICP 的累計 `globalStepT` 約 `52.515mm`、最大成功步長 `3.817mm`；V3 refined path 40 幀累計 `100.251mm`、最大步長 `7.642mm`，eligible frame 序列累計約 `88.634mm`、最大跨 eligible 步長 `12.573mm`。Stage 112 雖然已消除 40mm/80mm 大跳，但 V3 pose path 仍約為 legacy 的 1.7-1.9 倍。
+- 當前主因判斷：剩餘厚面更像是 V3 pose/reference/fine-aligner 問題，而不是 TSDF adapter 少了某個清洗步驟。尤其是 `TrackingFusionSurfaceMap::buildReference()` 仍返回 `PointCloudSurfaceMap` reference，fine aligner 仍在 raw point-map 上做最小 point-to-point ICP；這偏離了概要設計中「可替換 map-to-frame reference」的方向。
+- 下一步應直接把 reference / aligner 推向 TSDF/projective 或 point-to-plane/GICP 候選。raycast 可以作為候選 reference provider，但不能被預設成唯一正解；核心數據仍保持 `SurfaceFrame` / `SurfaceMap`，舊類型只能留在 adapter/backend 內。
+
+## 2026-05-16 Stage 117/118 map-to-frame reference 候选结论
+
+- `SurfaceCorrespondenceMap` 已把 `PriorPoseFineAligner` 从具体 `PointCloudSurfaceMap` 解耦出来；fine aligner 只依赖 map-to-frame correspondence 接口，不再 `dynamic_cast` 到 raw point-map 类型。
+- point-to-plane ICP 已作为候选进入 `PriorPoseFineAligner`，但真实 40 帧段上强制使用 point-to-plane 会回归；当前只能在 residual 明显优于 point-to-point 时采用，否则回落 point-to-point。Stage 117b 中 `alignPointToPlaneCandidate=39`、`alignPointToPlane=0`、`alignPointToPointFallback=39`。
+- `TrackingFusionSurfaceMap` 已能从 TSDF backend 提取 mesh reference cache，并以 `ReferenceSource::MeshPatch` 暴露候选 reference。这不是 raycast，也不把 `PointImage` / `RangeImage` 推进 V3 core；旧类型仍只在 `LegacyOctreeTsdfBackend` adapter 内。
+- 真实 40 帧 smoke 证明 mesh patch reference 不能直接默认启用：过早启用时只融合 1 帧或 7-10 帧，TSDF bbox 被压到约 `12-16mm` 主尺度，明显低于旧链路两颗牙段。根因是 mesh reference 覆盖不足或滞后时会导致大量 `alignInitialFallback`，继而触发 fusion eligibility 的 initial-only 跳过。
+- 当前默认策略修正为：mesh patch reference cache 可构建和记录，但 `meshPatchReferenceEnabled=false`，主链路继续使用非 raycast 的 projective point-map reference。Stage 118d 中 `meshPatch=0`、`pointMapFallback=40`、`meshRefresh=27`、`lastMeshFrames=30`、`lastMeshVertices=36130`，V3 保持 `40/40 accepted`、`31/40 TSDF eligible`，没有比 Stage 116 回退。
+- 结论：reference 插拔边界已经建立，但“能改善连续融合”的实际 registration/reference 算法仍未完成。下一步不应把不稳定 mesh patch 强行默认化，应接入 PCL/GICP 或更稳健的 projective / mesh patch ICP adapter，并以同段 legacy 对照作为非回归门槛。
+
+## 2026-05-16 Stage 118 PCL/GICP 候选反证
+
+- 已接入 `D:\code\ThirdPartyLibraries\PCL 1.14.1`，并在 V3 aligner 内新增 PCL `GeneralizedIterativeClosestPoint` 候选；新边界通过 `SurfacePointSetMap` 暴露点集 snapshot，不把 `PointImage` / `RangeImage` 推入 V3 core。
+- 第一轮允许 PCL/GICP 按 residual 自动采用时，40 帧 smoke 中 `alignPclGicp=36/39`，但 V3 refined path 从 Stage 118d 的 `100.251mm` 累计平移增到 `117.706mm`，fusion eligible 从 `31/40` 降到 `29/40`，TSDF mesh 变为 `39,100` vertices / `71,628` faces / PCA `29.798 x 17.317 x 14.842mm`，比诊断前更差。
+- 关键反证：成熟库 GICP 的局部 residual 更低，不等于牙弓连续融合更好；本段会把 pose path 拉长并压窄 PCA Y 方向，因此不能默认采用。
+- 当前策略修正为：`PriorPoseFineAlignerOptions::enablePclGicp` 默认关闭；`SlamSample v3-smoke` 仅把 PCL/GICP 作为诊断候选评估，`adoptPclGicp=false`，日志记录 `alignPclGicpCandidate / alignPclGicp / alignPclGicpFallback / alignPclGicpFailed`。
+- 修正后 40 帧 V3 smoke `stage118f_pcl_gicp_diagnostic_0_78`：`alignPclGicpCandidate=39`、`alignPclGicp=0`、`alignPclGicpFallback=39`、`accepted=40`、`fusion eligible=31`、TSDF `36,384` vertices / `66,614` faces / PCA `28.413 x 19.090 x 12.454mm`，回到 Stage 118d 非回归结果。
+- 同段 legacy compare `stage118f_compare_legacy_0_78`：`FinalFusionFront.ply` 为 `16,803` vertices / `31,551` faces / PCA `28.792 x 22.018 x 13.205mm`，`ICP_SUMMARY successRate=83.78%`。V3 仍明显 faces 约 2x、Y 向偏窄，连续融合验收未通过。
+- Stage 118g 将 PCL/GICP 候选从 residual-only 选择升级为“先诊断、再按风险门槛采用”：候选需要同时满足 residual 改善、相对 initial 的 pose update 不越界、相对内部 ICP 的 update 增长不越界、overlap/corr 不回归。默认 `SlamSample v3-smoke` 仍 `adoptPclGicp=false`，所以 40 帧 smoke 中 `alignPclGicpRejectDisabled=39`，没有改变主链路位姿。
+- 新的 `TrackingV3PoseDiagnostics.csv` 已能逐帧对比 internal ICP 与 PCL/GICP 的 residual / overlap / corr / pose update。示例第 2 帧中 PCL/GICP residual ratio 为 `0.676`，但 update translation 比内部 ICP 多 `0.685mm`；这类证据解释了为什么“residual 更低”不能直接等同于连续融合更好。
+- Stage 118g V3 40 帧 smoke：TSDF `36,392` vertices / `66,614` faces / PCA `28.413 x 19.090 x 12.453mm`；同段 fresh legacy：`17,418` vertices / `32,725` faces / PCA `28.813 x 23.087 x 13.213mm`，`ICP_SUMMARY successRate=86.11%`。结论不变：PCL/GICP 目前只可作为诊断候选，Stage 118 仍未找到可默认启用的 registration/reference 改善。
+
+## 2026-05-16 架构回看：方向未完全偏离，但实施顺序已偏
+
+- 概要设计的大方向仍然成立：当前代码已经落地 `SurfaceFrame` / `SurfaceStorage`、`SurfaceMap` / `LegacyOctreeTsdfBackend`、pipeline/stage 边界、`TrackingStatusCode`、CUDA backend 占位、ReLOC adapter、OptimizationScheduler 事件记录等第一阶段核心骨架；旧 `PointImage` / `RangeImage` 仍主要被限制在 adapter/backend 内。
+- 当前实施的偏移不在“是否应该激进重构”，而在 Stage 117/118 之后过早围绕 point-to-plane、mesh patch、PCL/GICP 做候选实验，却没有先把 reference request 语义补齐。概要设计要求 `ReferenceRequest` 描述 current predicted pose、last accepted pose、prior candidates、guide context；当前 `src/TrackingV3/Reference/ReferenceTypes.h` 只有 `frameId`、`predictedPoseValid` 和 `source`，没有实际 pose/context 字段。
+- `BasicTrackingPipeline` 目前在 motion prior 之前构造 reference，并硬编码 `predictedPoseValid=false`、`ReferenceSource::ProjectiveMapAssociation`。这使 reference provider 实际无法按 prior pose 或 last accepted pose 生成 map-to-frame reference，和概要设计中“reference / prior / initializer 共同驱动 alignment”的闭环不一致。
+- `SurfaceMapReferenceProvider` 只是把 frameId/source 转发到 `SurfaceMap::buildReference()`；`TrackingFusionSurfaceMap` 默认在 mesh patch 未启用或不可用时回落 `referenceMap_`，而当前 reference map 仍是 raw point-map。这解释了为什么连续融合问题继续表现为 pose path 偏长、V3 TSDF faces 约 2x、PCA Y 偏窄：主链路 reference 仍不够接近稳定 TSDF/projective surface reference。
+- `SequentialMotionPriorEstimator` 目前主要把 `SequentialSurfacePoseProvider` 的结果包装成一个 prior candidate，职责上混合了 pose provider 与 motion prior。它可以作为 smoke 临时桥，但不是概要设计里明确的 `LkMotionPrior + Particle fallback + ConstantVelocity` 候选集合。
+- 结论：V3 不是空中楼阁，已落地的边界有价值；但 Stage 118 的继续方向应暂停“再接一个 registration 候选”，先进入 Stage 119 的 reference-grounding 回正：让 reference request 携带 predicted pose / last accepted pose / prior/context，让 BasicTrackingPipeline 至少能用 prior 或历史 pose 驱动 reference，再决定 TSDF/projective/mesh patch/GICP 哪个候选可以进入默认链路。
+
+## 2026-05-16 Stage 119 reference request 回正
+
+- 已补齐 `ReferenceRequest` / `SurfaceMapReferenceRequest` 的 pose/context 字段：`frame`、`predictedPose`、`predictedPoseValid`、`predictedPoseSource`、`predictedPoseConfidence`、`lastAcceptedPose`、`lastAcceptedPoseValid`、`lastAcceptedFrameId`、`guideFrameAvailable`。
+- `BasicTrackingPipeline` 已从“先 reference、后 motion prior”改为“先 motion prior、用最佳 usable prior 构造 predicted pose，再 build reference”。accepted commit 后会保存 `lastAcceptedPose`，下一帧 reference request 可以拿到历史 accepted pose。
+- `SurfaceMapReferenceProvider` 已把这些字段转发到 `SurfaceMapReferenceRequest`；这一步是接口和数据流回正，还不是 TSDF/projective reference 算法完成。当前 `PointCloudSurfaceMap` / `TrackingFusionSurfaceMap` 仍未真正使用 predicted pose 做投影域对应。
+- contract test 已覆盖两层：一是 `SurfaceMapReferenceProvider` 会完整转发 pose/context；二是 `BasicTrackingPipeline` 首帧 reference request 带 predicted pose、无 last accepted pose，第二次 process 时带上一帧 accepted pose。
+- 下一步不应继续新增 GICP/ICP 变体，应进入 Stage 120：让 reference provider 真正消费 `predictedPose` / `lastAcceptedPose` 建立 map-to-frame 对应或 TSDF/projective reference，并保留 raw point-map 仅作 bootstrap/fallback。
+
+## 2026-05-16 Stage 120 pose-aware point-map reference quality
+
+- `PointCloudSurfaceMap::buildReference()` 已在 request 携带 `frame + predictedPose` 时对当前帧采样，将点按 predicted pose 变换到 map 坐标，再用 point-map nearest index 统计 pose-aware `validCount / overlap`。没有 pose 或 frame 时仍保留旧的全图 fallback 口径。
+- 这一步让 raw point-map reference 至少开始消费 predicted pose/context，避免 reference quality 永远等于“map 里有多少点”。但它仍然不是最终 reference provider：对应关系仍来自 raw point-map nearest index，不是 TSDF raycast、projective map association 或 mesh/TSDF surface patch。
+- 40 帧真实 V3 smoke `stage120_pose_aware_pointmap_reference_0_78` 退出码 0，关键结果与 Stage 118g 基本一致：`accepted=40`、`fusion eligible=31`、refined path 累计 `100.251mm`、TSDF `36,394` vertices / `66,614` faces / PCA `28.413 x 19.090 x 12.453mm`。
+- 结论：Stage 120 第一小步没有造成回退，也没有解决连续融合验收。下一步必须继续把 reference 从 raw point-map fallback 推到真正 pose-aware projective / TSDF / mesh surface reference，而不是继续堆 registration 候选。
+
+## 2026-05-16 Stage 120 TSDF/mesh reference candidate gate
+
+- `TrackingFusionSurfaceMap` 已把 TSDF mesh reference 从“开关式启用”改成 pose-aware candidate：只有 request 携带 `frame + predictedPose` 时才允许评估 mesh reference，并记录 `meshCandidate / meshRejectMissingPose / meshRejectQuality / meshRejectPointMapBetter / meshAdoptionDisabled`。
+- 真实 40 帧反证明确：即使 mesh reference 使用 predicted pose 计算质量，只要默认参与 alignment，仍会造成回归。第一版宽松门槛 `meshMinOverlap=0.20 / maxDrop=0.35` 时 `meshPatch=24`、`fusion eligible=20`、TSDF `30,035 / 55,118 faces`、PCA `28.333 x 18.408 x 12.842mm`；收紧到 `0.80 / 0.10` 后仍 `meshPatch=22`、`fusion eligible=29`；进一步 `0.90 / 0.0` 后仍 `meshPatch=18`、refined path 累计 `108.967mm`。
+- 因此默认策略改为 `adoptMeshPatchReference=false`：mesh/TSDF reference 继续按 predicted pose 评估和记录质量，但通过门槛的候选也只记 `meshAdoptionDisabled` 并回落 point-map，不再直接影响主位姿。
+- 最终非回归 smoke `stage120_mesh_candidate_diagnostic_0_78`：`meshCandidate=32`、`meshPatch=0`、`pointMapFallback=40`、`meshAdoptionDisabled=19`、`meshRejectQuality=9`、`meshRejectPointMapBetter=4`；V3 回到基线附近，`accepted=40`、`fusion eligible=31`、refined path 累计 `100.251mm`、TSDF `36,391 / 66,614 faces`、PCA `28.413 x 19.090 x 12.454mm`。
+- 同段 legacy fresh compare `stage120_mesh_candidate_compare_legacy_0_78`：`FinalFusionFront.ply` 为 `17,740 / 33,326 faces`、PCA `28.902 x 23.239 x 13.230mm`，`ICP_SUMMARY successRate=91.67%`。V3 仍 faces 约 2x、Y 向偏窄，连续融合仍未通过。
+- 结论：TSDF/mesh reference 的接口方向没错，但 mesh nearest patch 不是可直接默认的 reference。下一步 Stage 121 应转向真正 projective/map association reference，让 reference 的空间支持与当前帧视角、predicted pose 和有序帧结构对齐，而不是继续把 mesh patch 最近邻或 GICP 当作主解。
+
+## 2026-05-16 Stage 121 guide-frame projective reference
+
+- Stage 121 补齐了此前 `guideFrameAvailable` 只有 bool、没有实际 frame 数据的设计缺口：`ReferenceRequest` / `SurfaceMapReferenceRequest` 现在携带 `lastAcceptedFrame`，`BasicTrackingPipeline` 在 accepted commit 后保存上一帧 `SurfaceFrame` 轻量拷贝，并在下一帧 reference request 中传出。
+- `TrackingFusionSurfaceMap` 新增 guide-frame projective reference candidate：用 `lastAcceptedFrame + lastAcceptedPose` 构建局部 reference map，再用当前 `frame + predictedPose` 做 pose-aware quality 评估。这个候选仍基于 `SurfaceFrame`，旧 `PointImage` / `RangeImage` 没有进入 V3 core。
+- 默认启用 guide-frame adoption 后，真实 40 帧 smoke `stage121_guide_frame_reference_adopt_0_78` 退出码 0：`guideCandidate=22`、`guideFrameReference=21`、`meshPatch=0`、`pointMapFallback=19`；说明主链路已经不再 100% 依赖 raw point-map reference。
+- 这一步有弱正向信号但远未通过连续融合验收：相比 Stage 120 point-map fallback，TSDF faces `66,614 -> 65,496`、refined path cumulative `100.251mm -> 98.994mm`，但 `maxStepTranslationMm` 升到 `11.841mm`，`fusion eligible` 从 `31` 降到 `30`，TSDF PCA 仍为 `28.523 x 19.137 x 12.605mm`，与同段 legacy `28.902 x 23.239 x 13.230mm` 仍有明显 Y 向差距和 faces 约 2x 问题。
+- 结论：guide-frame projective reference 比 mesh patch 更可控，可以作为 Stage 122 的主线继续推进；但必须加 adoption 风险控制，尤其是限制大 step、跟踪 `initialFallback` 和 fusion eligibility 回退，不能把“上一帧局部 reference”误认为最终 map/projective reference。
+
+## 2026-05-16 Stage 122 guide-frame adoption 风险控制
+
+- `TrackingFusionSurfaceMap` 已把 guide-frame adoption 从“质量通过即可采用”升级为“质量 + 风险”双门槛：predicted pose 相对上一 accepted pose 的平移/旋转步长必须在阈值内；上一帧 fusion eligibility 必须为 eligible；连续 guide-frame reference 采用次数不能超过上限。这个 gate 只约束 reference adoption，不新增 ICP/GICP 候选。
+- Contract 覆盖三类风险拒绝：大 pose step、上一帧 fusion skipped、连续采用超上限。第一次测试失败的原因是 fallback point-map 为空，修正测试后保留了“拒绝后必须能回退 point-map”的语义。
+- 真实 40 帧 V3 smoke `D:\code\slam-refactor\dist\tracking-v3-smoke40\stage122_guide_risk_gate_0_78` 退出码 0：`guideCandidate=21`、`guideFrameReference=9`、`guideRejectPoseStep=5`、`guideRejectFusionRisk=6`、`guideRejectConsecutive=0`、`pointMapFallback=31`。
+- Stage 122 相比 Stage 121 adoption 有明确风险收敛：guide adoption `21 -> 9`，refined path cumulative `98.994mm -> 94.431mm`，max step `11.841mm -> 7.542mm`，TSDF `35,799 / 65,545 faces`，PCA `28.529 x 19.140 x 12.596mm`。
+- 同段 legacy fresh compare `D:\code\slam-refactor\dist\tracking-v3-smoke40\stage122_guide_risk_gate_legacy_0_78` 退出码 0：`FinalFusionFront.ply` 为 `16,835 vertices / 31,600 faces`，PCA `28.850 x 21.928 x 13.203mm`，`ICP_SUMMARY successRate=81.08%`。
+- 结论：Stage 122 没有让连续融合通过，但它把 guide-frame 局部 reference 的漂移风险压住了，属于可保留的 adoption gate。V3 仍然 faces 约 2x、PCA Y 向低于 legacy，下一步不能再调 guide 阈值，应推进真正的 map/projective reference 语义：让 reference 不只是上一帧局部 surface，而是带地图一致性的 projective association。
+
+## 2026-05-16 Stage 123 map-projective reference 反证
+
+- 已在 `TrackingFusionSurfaceMap` 内新增多帧 map-projective reference cache：每次 map update 后从当前 `SurfaceFrame + pose` 抽取 map-space point snapshot，history 中优先使用通过 TSDF fusion eligibility 的帧构建 reference。这个数据流仍然基于 `SurfaceFrame` / `SurfaceMap`，没有把旧 `PointImage` / `RangeImage` 推回 V3 core，也没有新增 ICP/GICP registration 候选。
+- 第一版把 map-projective reference 放在 guide-frame 之前默认采用，40 帧 smoke `stage123_map_projective_reference_0_78` 退出码 0，但出现明确回归：`mapProjectiveReference=19`，refined path cumulative `100.611mm`，fusion eligible `23/40`，TSDF `28,876 / 52,841 faces`，PCA `27.701 x 17.107 x 12.293mm`。Y 向比 Stage 122 更窄。
+- 第二版改为先保留 Stage 122 guide-frame 风险门槛，guide 不采用时再尝试 map-projective；`stage123_map_projective_after_guide_0_78` 仍回归：`mapProjectiveReference=11`，fusion eligible `23/40`，TSDF `28,783 / 52,655 faces`，PCA `27.654 x 17.115 x 12.325mm`。
+- 最终安全策略改为 `adoptMapProjectiveReference=false`：map-projective 保留候选构建、quality 评估和摘要字段，但默认只诊断不进入 alignment。非回归 smoke `stage123_map_projective_diagnostic_0_78` 退出码 0：`mapProjectiveCandidate=12`、`mapProjectiveReference=0`、`mapProjectiveAdoptionDisabled=5`、`guideFrameReference=9`、`pointMapFallback=31`，refined path cumulative `94.431mm`、TSDF `35,802 / 65,545 faces`、PCA `28.530 x 19.140 x 12.596mm`，回到 Stage 122 水平。
+- 同段 legacy fresh compare `stage123_map_projective_diagnostic_legacy_0_78` 退出码 0：`FinalFusionFront.ply` 为 `17,708 / 33,214 faces`，PCA `28.911 x 23.193 x 13.195mm`，`ICP_SUMMARY successRate=86.11%`。V3 仍未通过连续融合：faces 约 2x，PCA Y 明显低于 legacy。
+- 结论：多帧 map-projective reference 的接口和诊断有价值，但“局部 pose-aware overlap 高”仍不足以作为默认采用条件；它会把后续 fusion eligibility 压窄并造成 Y 向回归。下一步应该有选择性回看旧链路 `rayCast/reference/fusion admission` 的原理，提取 map-to-frame reference 的稳定性语义和采用门槛，而不是继续盲目启用新的 reference candidate。
+
+## 2026-05-16 Stage 124 旧链路 reference / raycast / fusion admission 原理回看
+
+- 用户补充原则已固化：当 V3 在同类问题上频繁失败时，可以回看旧链路原理并有选择性借鉴；借鉴的是算法语义和门槛，不是把旧 worker/manager、`PointImage` 或 `RangeImage` 重新变成 V3 core。
+- 旧链路的 reference 本质不是 raw point-map 最近邻，也不是多帧点云快照。`TeethSLAM::rayCast()` 会基于当前 view pose 从 TSDF 体中沿每个像素射线找正负零交叉，输出当前视角下的 `referFrame`。这更接近“view-pose TSDF raycast reference”，而不是 V3 当前 `PointCloudSurfaceMap::buildReference()` 的 map-space nearest 查询。
+- `_projectGuid` 的作用不是替代地图 reference，而是给 raycast 限定每个像素附近的深度搜索窗口：有 guide 时 `raycast_teeth()` 在该像素 guide 深度前后 `guildDis * timestep` 内搜索；无 guide 才退到 `viewBox` 全深度。V3 的 guide-frame / map-projective 候选目前把 guide 当成 reference 点集本身，缺少“guide 只约束 ray marching search window”的语义。
+- 旧链路有硬 reference validity gate：`referFrame.count_vaildNum() < _icpLimitNum` 时直接进入特征拼接 / ReLOC 路径，不让少量 reference 点继续误导 ICP。V3 现在主要依赖 overlap / validCount 的局部门槛，但没有把 TSDF raycast valid count 作为主 reference 是否可用的硬 gate。
+- 融合 admission 与 tracking accept 是两套语义。旧链路在 tracking success 后更新 `_rtRecord`、`_projectGuid`、`_framePre`、`_theLastFrame`；但是否真正融合进 TSDF 由 `FusionDataTeeth::_isNeed` 决定，并且 `_isNeed=false` 的帧可能只在非 resume 模式下通过 `get_space_contribution()` 复活。
+- 旧链路记录全局优化 / RangeImage 历史时只记录 `_isNeed=true` 且实际进 TSDF 的帧。V3 Stage 114 之后已有 fusion eligibility gate，但 reference/history 仍混用了 point-map accepted history 和 TSDF fusion history；下一步 reference 要明确区分“tracking history”和“fusion/raycast history”。
+- 旧链路 fusion 前的清洗顺序是：先 `deletePointsOfOutDepth()`，可选 range/volume/scan-range 过滤，再做帧间 inconsistent-depth 删除和 raycast weight reduce，最后才 `fusion_one_frame_speckle_parallel_teeth()`。V3 已把深度范围和一致性过滤迁进 `LegacyOctreeTsdfBackend` adapter，但 reference 侧尚未使用 TSDF raycast 输出。
+- 当前 Stage 124 结论：V3 接下来不应继续堆 ICP/GICP 或点云 reference 候选，而应先把旧链路的“当前视角 TSDF raycast reference + guide search window + reference valid hard gate + fusion-history gating”抽成 adapter 诊断候选。该候选可以借用旧 `PointImage` / `FusionAttach::raycast_teeth()`，但只能藏在 `LegacyOctreeTsdfBackend` 或独立 `TsdfRaycastReferenceProvider` adapter 内，V3 pipeline 对外仍只看 `SurfaceMapReferenceResult` / `ReferenceQuality`。

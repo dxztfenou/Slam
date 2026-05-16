@@ -23,6 +23,8 @@
 7. 必须考虑 CUDA 运行：`TrackParameter.use_cuda` 已存在，但当前 CMake 没有 CUDA target；新架构要先设计 `ComputeBackend`、`GpuResourceManager`、`DeviceFrameCache` 和 CPU fallback。
 8. Tracking V3 内部模块返回值统一为负数状态码：`0` 正常，`-1` 计算失败，`-2` 参数或输入异常，`-3` CPU 内存，`-4` 显存，并保留继续扩展的错误域。
 9. 日志方法不重构，继续使用旧项目 `LogInfo` / `LogWarn` / `LogError` / `LogDebug` / `LogTrace`；默认 info 等级，禁止 per-point / per-iteration 刷屏。
+10. 逐帧数据模型改为 `SurfaceFrame` / `SurfaceView` / `SurfaceTensor` / `SurfaceStorage`。旧 `PointImage`、`RangeImage` 只能通过 adapter 出现在边界，不再作为 V3 canonical 类型。
+11. 持久地图单独建 `SurfaceMap` / `VolumetricSurfaceMap` 边界。旧 `Octree<LeafTSDFTeeth>` 是 TSDF 稀疏体素地图基础设施，第一阶段只包装为 `LegacyOctreeTsdfBackend`，后续再评估 Open3D `VoxelBlockGrid` 或自研 CUDA TSDF backend。
 
 结论：**允许激进重构，主线应从“修旧 tracking”转为“重建内部 tracking pipeline”。**
 
@@ -76,7 +78,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Frame["FrameBundle from scanner software"] --> Preprocess["Preprocess and quality masks"]
+    Frame["SurfaceFrame from scanner software adapter"] --> Preprocess["Preprocess and quality masks"]
     Preprocess --> Prior["MotionPriorEstimator: LK first, Particle fallback"]
     Preprocess --> Reference["ReferenceProvider: TSDF raycast, surfel, mesh patch, cached map"]
     Prior --> InitPose["Initial pose candidates"]
@@ -219,7 +221,7 @@ OptimizationScheduler
 - `ComputeBackend`：运行时选择 `CpuBackend` 或 `CudaBackend`，高层 pipeline 不直接依赖 CUDA 类型。
 - `GpuResourceManager`：集中管理 device buffer、stream、显存分配失败和 CPU fallback。
 - `DeviceFrameCache`：避免每个 stage 反复 host/device 拷贝。
-- `FrameBundle`：作为逻辑数据 owner，同时可暴露 `CpuFrameView` 和可选 `GpuFrameView`。
+- `SurfaceFrame` / `SurfaceStorage`：作为规范逐帧 surface 数据 owner，同时可暴露 CPU `SurfaceView` 和可选 CUDA `SurfaceView`。
 - stage contract：每个 stage 声明输入输出数据驻留位置和是否允许异步执行。
 
 架构判断：pipeline + state machine 仍然合理，甚至比旧 worker/manager 更适合 CUDA；前提是 GPU 资源和数据驻留成为显式接口。如果只在旧 `TeethSLAM` 主链路里加 CUDA 分支，会继续扩大锁、状态和生命周期风险。
@@ -284,7 +286,7 @@ Tracking V3 内部统一使用 `TrackingStatusCode : int32_t`，外部 `SlamInte
 交付：
 - `tracking_v3` module skeleton。
 - `standalone_tracking_runner`。
-- `FrameBundle` / `FrameResidency` / `ComputeContext` / `TrackingSession` / `TrackingDecision` / `TrackingMetrics`。
+- `SurfaceFrame` / `SurfaceStorage` / `FrameResidency` / `ComputeContext` / `TrackingSession` / `TrackingDecision` / `TrackingMetrics`。
 - `OptimizationScheduler` 接口占位：保存 `00/01/10/11` 优化模式，记录 frame/risk/finish/stop 事件，但不触发优化。
 - `TrackingStatusCode` 和旧 `RetVal` adapter。
 - `docs/planning/TrackingLogSchema.md`。

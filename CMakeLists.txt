@@ -94,8 +94,9 @@ message(STATUS "  Debug optimization: DISABLED (/Od)")
 
 # --- Dependency Management ---
 if(DEFINED ENV{AIDITE_SLAM_THIRDPARTY})
-    set(THIRDPARTY "$ENV{AIDITE_SLAM_THIRDPARTY}")
-    message(STATUS "Using third-party libraries from AIDITE_SLAM_THIRDPARTY: ${THIRDPARTY}")
+    set(THIRDPARTY_RAW "$ENV{AIDITE_SLAM_THIRDPARTY}")
+    file(TO_CMAKE_PATH "${THIRDPARTY_RAW}" THIRDPARTY)
+    message(STATUS "Using third-party libraries from AIDITE_SLAM_THIRDPARTY: ${THIRDPARTY_RAW}")
 else()
     message(FATAL_ERROR "Error: Environment variable 'AIDITE_SLAM_THIRDPARTY' is not set.")
 endif()
@@ -106,6 +107,7 @@ set(Eigen3_DIR "${THIRDPARTY}/Eigen3/share/eigen3/cmake")
 set(TBB_DIR "${THIRDPARTY}/oneapi-tbb-2022.0.0/lib/cmake/tbb")
 set(OpenMesh_DIR "${THIRDPARTY}/OpenMesh/share/OpenMesh/cmake")
 set(VTK_DIR "${THIRDPARTY}/VTK-9.3.0/lib/cmake/vtk-9.3")
+set(PCL_DIR "${THIRDPARTY}/PCL 1.14.1/cmake")
 
 # Find the packages (except VTK)
 find_package(OpenCV 4.5.3 REQUIRED)
@@ -131,6 +133,8 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
     IOLegacy
     IOPLY
 )
+find_package(PCL 1.14.1 REQUIRED COMPONENTS registration)
+add_definitions(${PCL_DEFINITIONS})
 
 # --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
@@ -360,6 +364,153 @@ set(SOURCE_FILES
     src/Tracking/ParticleTrack.h
     src/Tracking/getIcpMat.cpp
     src/Tracking/getIcpMat.h
+    src/TrackingV3/Align/AlignmentTypes.h
+    src/TrackingV3/Align/FineAligner.h
+    src/TrackingV3/Align/NullFineAligner.cpp
+    src/TrackingV3/Align/NullFineAligner.h
+    src/TrackingV3/Align/PriorPoseFineAligner.cpp
+    src/TrackingV3/Align/PriorPoseFineAligner.h
+    src/TrackingV3/Backend/ComputeBackend.cpp
+    src/TrackingV3/Backend/ComputeBackend.h
+    src/TrackingV3/Backend/CpuBackend.cpp
+    src/TrackingV3/Backend/CpuBackend.h
+    src/TrackingV3/Backend/CudaBackend.cpp
+    src/TrackingV3/Backend/CudaBackend.h
+    src/TrackingV3/Backend/DeviceFrameCache.h
+    src/TrackingV3/Backend/GpuResourceManager.h
+    src/TrackingV3/Backend/GpuResourceTypes.h
+    src/TrackingV3/Backend/NullDeviceFrameCache.cpp
+    src/TrackingV3/Backend/NullDeviceFrameCache.h
+    src/TrackingV3/Backend/NullGpuResourceManager.cpp
+    src/TrackingV3/Backend/NullGpuResourceManager.h
+    src/TrackingV3/Commit/HistoryStateCommitStage.cpp
+    src/TrackingV3/Commit/HistoryStateCommitStage.h
+    src/TrackingV3/Commit/NullStateCommitStage.cpp
+    src/TrackingV3/Commit/NullStateCommitStage.h
+    src/TrackingV3/Commit/StateCommitStage.h
+    src/TrackingV3/Commit/StateCommitTypes.h
+    src/TrackingV3/FrameIngressStage.cpp
+    src/TrackingV3/FrameIngressStage.h
+    src/TrackingV3/History/FrameHistory.h
+    src/TrackingV3/History/FrameHistoryTypes.h
+    src/TrackingV3/History/InMemoryFrameHistory.cpp
+    src/TrackingV3/History/InMemoryFrameHistory.h
+    src/TrackingV3/History/NullFrameHistory.cpp
+    src/TrackingV3/History/NullFrameHistory.h
+    src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp
+    src/TrackingV3/Init/HighestConfidencePoseInitializer.h
+    src/TrackingV3/Init/NullPoseInitializer.cpp
+    src/TrackingV3/Init/NullPoseInitializer.h
+    src/TrackingV3/Init/PoseInitializer.h
+    src/TrackingV3/Init/PoseInitializerTypes.h
+    src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.cpp
+    src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.h
+    src/TrackingV3/Map/FusionEligibilityPolicy.cpp
+    src/TrackingV3/Map/FusionEligibilityPolicy.h
+    src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp
+    src/TrackingV3/Map/LegacyOctreeTsdfBackend.h
+    src/TrackingV3/Map/NullSurfaceMap.cpp
+    src/TrackingV3/Map/NullSurfaceMap.h
+    src/TrackingV3/Map/PointCloudSurfaceMap.cpp
+    src/TrackingV3/Map/PointCloudSurfaceMap.h
+    src/TrackingV3/Map/SurfaceCorrespondenceMap.h
+    src/TrackingV3/Map/SurfaceMap.h
+    src/TrackingV3/Map/SurfaceMapTypes.h
+    src/TrackingV3/Map/SurfacePointSetMap.h
+    src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
+    src/TrackingV3/Map/TrackingFusionSurfaceMap.h
+    src/TrackingV3/Metrics/NullTrackingMetricsSink.cpp
+    src/TrackingV3/Metrics/NullTrackingMetricsSink.h
+    src/TrackingV3/Metrics/TrackingMetricsSink.h
+    src/TrackingV3/Metrics/TrackingMetricsTypes.h
+    src/TrackingV3/Optimization/OptimizationScheduler.cpp
+    src/TrackingV3/Optimization/OptimizationScheduler.h
+    src/TrackingV3/Optimization/OptimizationTypes.h
+    src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
+    src/TrackingV3/Pipeline/BasicTrackingPipeline.h
+    src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
+    src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.h
+    src/TrackingV3/Pipeline/NullTrackingPipeline.cpp
+    src/TrackingV3/Pipeline/NullTrackingPipeline.h
+    src/TrackingV3/Pipeline/TrackingPipeline.h
+    src/TrackingV3/Pipeline/TrackingPipelineTypes.h
+    src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
+    src/TrackingV3/Pose/SequentialSurfacePoseProvider.h
+    src/TrackingV3/Pose/SurfacePoseProvider.h
+    src/TrackingV3/Preprocess/NullPreprocessStage.cpp
+    src/TrackingV3/Preprocess/NullPreprocessStage.h
+    src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
+    src/TrackingV3/Preprocess/PassThroughPreprocessStage.h
+    src/TrackingV3/Preprocess/PreprocessStage.h
+    src/TrackingV3/Preprocess/PreprocessTypes.h
+    src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
+    src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.h
+    src/TrackingV3/Publish/NullResultPublisher.cpp
+    src/TrackingV3/Publish/NullResultPublisher.h
+    src/TrackingV3/Publish/ResultPublisher.h
+    src/TrackingV3/Publish/ResultPublisherTypes.h
+    src/TrackingV3/Prior/MotionPriorEstimator.h
+    src/TrackingV3/Prior/MotionPriorTypes.h
+    src/TrackingV3/Prior/NullMotionPriorEstimator.cpp
+    src/TrackingV3/Prior/NullMotionPriorEstimator.h
+    src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
+    src/TrackingV3/Prior/SequentialMotionPriorEstimator.h
+    src/TrackingV3/Quality/FrameQualityEvaluator.h
+    src/TrackingV3/Quality/FrameQualityTypes.h
+    src/TrackingV3/Quality/NullFrameQualityEvaluator.cpp
+    src/TrackingV3/Quality/NullFrameQualityEvaluator.h
+    src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
+    src/TrackingV3/Quality/StaticFrameQualityEvaluator.h
+    src/TrackingV3/Recovery/NullReLOCAdapter.cpp
+    src/TrackingV3/Recovery/NullReLOCAdapter.h
+    src/TrackingV3/Recovery/ReLOCAdapter.h
+    src/TrackingV3/Recovery/ReLOCTypes.h
+    src/TrackingV3/Reference/NullReferenceProvider.cpp
+    src/TrackingV3/Reference/NullReferenceProvider.h
+    src/TrackingV3/Reference/ReferenceProvider.h
+    src/TrackingV3/Reference/ReferenceTypes.h
+    src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
+    src/TrackingV3/Reference/SurfaceMapReferenceProvider.h
+    src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
+    src/TrackingV3/Runner/TrackingV3ContractRunner.h
+    src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
+    src/TrackingV3/Runner/TrackingV3ContractRunnerCli.h
+    src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
+    src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.h
+    src/TrackingV3/Source/FrameSourceDiagnostics.h
+    src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
+    src/TrackingV3/Source/ScannerSurfaceFrameSource.h
+    src/TrackingV3/Source/SurfaceFrameSource.h
+    src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
+    src/TrackingV3/Source/SyntheticSurfaceFrameSource.h
+    src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
+    src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.h
+    src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
+    src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.h
+    src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
+    src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.h
+    src/TrackingV3/Surface/SurfaceFrame.cpp
+    src/TrackingV3/Surface/SurfaceFrame.h
+    src/TrackingV3/Surface/SurfaceStorage.cpp
+    src/TrackingV3/Surface/SurfaceStorage.h
+    src/TrackingV3/Surface/SurfaceTensor.cpp
+    src/TrackingV3/Surface/SurfaceTensor.h
+    src/TrackingV3/Surface/SurfaceTypes.h
+    src/TrackingV3/Surface/SurfaceView.h
+    src/TrackingV3/RetValAdapter.h
+    src/TrackingV3/TrackingFacade.cpp
+    src/TrackingV3/TrackingFacade.h
+    src/TrackingV3/TrackingResult.h
+    src/TrackingV3/TrackingSession.cpp
+    src/TrackingV3/TrackingSession.h
+    src/TrackingV3/TrackingStatusCode.h
+    src/TrackingV3/TrackingTypes.h
+    src/TrackingV3/Validate/NullPoseValidator.cpp
+    src/TrackingV3/Validate/NullPoseValidator.h
+    src/TrackingV3/Validate/PoseValidator.h
+    src/TrackingV3/Validate/SurfacePoseValidator.cpp
+    src/TrackingV3/Validate/SurfacePoseValidator.h
+    src/TrackingV3/Validate/ValidationTypes.h
 
     # Utils
     src/Utils/GetSet.h
@@ -431,6 +582,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
     ${TBB_INCLUDE_DIRS}
     ${OpenMesh_INCLUDE_DIRS}
     ${VTK_INCLUDE_DIRS}
+    ${PCL_INCLUDE_DIRS}
     ${THIRDPARTY}/spdlog/include
     ${THIRDPARTY}/Log/include
     ${THIRDPARTY}/FLANN
@@ -439,6 +591,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_link_directories(${PROJECT_NAME} PUBLIC
     ${THIRDPARTY}/spdlog/lib
     ${THIRDPARTY}/Log/lib
+    ${PCL_LIBRARY_DIRS}
 )
 
 target_link_libraries(${PROJECT_NAME} PUBLIC
@@ -448,6 +601,7 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     OpenMeshCore
     OpenMeshTools
     ${VTK_LIBRARIES}
+    ${PCL_LIBRARIES}
     $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
     $<IF:$<CONFIG:Debug>,Log_d,Log>
 )
@@ -458,7 +612,61 @@ string(CONCAT COMMON_PATH
   "${THIRDPARTY}/OpenMesh;"
   "${THIRDPARTY}/Log/lib;"
   "${THIRDPARTY}/VTK-9.3.0/bin;"
+  "${THIRDPARTY}/PCL 1.14.1/bin;"
+  "${THIRDPARTY}/PCL 1.14.1/3rdParty/FLANN/bin;"
+  "${THIRDPARTY}/PCL 1.14.1/3rdParty/Qhull/bin;"
 )
+
+set(SLAM_LEGACY_RUNTIME_DIR "D:/code/slam/dist/bin/Release" CACHE PATH
+    "Optional legacy Slam runtime directory used as a DLL fallback on local Windows builds")
+
+set(SLAM_RUNTIME_DLLS)
+foreach(_runtime_glob IN ITEMS
+    "${THIRDPARTY}/opencv453/x64/vc15/bin/opencv_world*.dll"
+    "${THIRDPARTY}/oneapi-tbb-2022.0.0/redist/intel64/vc14/tbb*.dll"
+    "${THIRDPARTY}/OpenMesh/OpenMesh*.dll"
+    "${THIRDPARTY}/Log/lib/Log*.dll"
+    "${THIRDPARTY}/VTK-9.3.0/bin/vtk*.dll"
+    "${THIRDPARTY}/VTK-9.3.0/bin/VTK*.dll"
+    "${THIRDPARTY}/PCL 1.14.1/bin/pcl_*.dll"
+    "${THIRDPARTY}/PCL 1.14.1/3rdParty/FLANN/bin/flann*.dll"
+    "${THIRDPARTY}/PCL 1.14.1/3rdParty/Qhull/bin/qhull*.dll"
+)
+    file(GLOB _runtime_dlls CONFIGURE_DEPENDS "${_runtime_glob}")
+    list(APPEND SLAM_RUNTIME_DLLS ${_runtime_dlls})
+endforeach()
+
+if(EXISTS "${SLAM_LEGACY_RUNTIME_DIR}")
+    foreach(_runtime_glob IN ITEMS
+        "${SLAM_LEGACY_RUNTIME_DIR}/opencv_world*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/tbb*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/OpenMesh*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/Log*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/vtk*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/VTK*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/pcl_*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/flann*.dll"
+        "${SLAM_LEGACY_RUNTIME_DIR}/qhull*.dll"
+    )
+        file(GLOB _runtime_dlls CONFIGURE_DEPENDS "${_runtime_glob}")
+        list(APPEND SLAM_RUNTIME_DLLS ${_runtime_dlls})
+    endforeach()
+endif()
+
+if(SLAM_RUNTIME_DLLS)
+    list(REMOVE_DUPLICATES SLAM_RUNTIME_DLLS)
+endif()
+
+function(copy_slam_runtime_dlls target_name)
+    if(SLAM_RUNTIME_DLLS)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                ${SLAM_RUNTIME_DLLS}
+                "$<TARGET_FILE_DIR:${target_name}>"
+            COMMENT "Copying Slam runtime DLL dependencies"
+        )
+    endif()
+endfunction()
 
 set_target_properties(${PROJECT_NAME} PROPERTIES
     VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"
@@ -468,6 +676,7 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     SLAMDLL_EXPORTS
     _USE_MATH_DEFINES
+    AIDITE_SLAM_TRACKING_V3_HAS_PCL=1
 )
 
 # --- Create dist directories and copy public header ---
@@ -484,6 +693,156 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         ${DIST_INCLUDE_DIR}/SlamInterface.h
     COMMENT "Copying SlamInterface.h to dist/include"
 )
+copy_slam_runtime_dlls(${PROJECT_NAME})
+
+option(SLAM_BUILD_CONTRACT_TESTS "Build lightweight Slam contract tests" ON)
+
+if(SLAM_BUILD_CONTRACT_TESTS)
+    set(TRACKING_V3_CONTRACT_SOURCES
+        src/DataStructures/BaseData.cpp
+        src/DataStructures/Cloud.cpp
+        src/DataStructures/CloudForParallel.cpp
+        src/DataStructures/PointImage.cpp
+        src/DataStructures/RigidMatrix.cpp
+        src/IO/RawDataQueue.cpp
+        src/Octree/LeafTSDFTeeth.cpp
+        src/Octree/MiddelTree.cpp
+        src/Octree/TopTree.cpp
+        src/Parameters/Camera/CameraInParam.cpp
+        src/TrackingV3/Align/NullFineAligner.cpp
+        src/TrackingV3/Align/PriorPoseFineAligner.cpp
+        src/TrackingV3/Backend/ComputeBackend.cpp
+        src/TrackingV3/Backend/CpuBackend.cpp
+        src/TrackingV3/Backend/CudaBackend.cpp
+        src/TrackingV3/Backend/NullDeviceFrameCache.cpp
+        src/TrackingV3/Backend/NullGpuResourceManager.cpp
+        src/TrackingV3/Commit/HistoryStateCommitStage.cpp
+        src/TrackingV3/Commit/NullStateCommitStage.cpp
+        src/TrackingV3/FrameIngressStage.cpp
+        src/TrackingV3/History/InMemoryFrameHistory.cpp
+        src/TrackingV3/History/NullFrameHistory.cpp
+        src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp
+        src/TrackingV3/Init/NullPoseInitializer.cpp
+        src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.cpp
+        src/TrackingV3/Map/FusionEligibilityPolicy.cpp
+        src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp
+        src/TrackingV3/Map/NullSurfaceMap.cpp
+        src/TrackingV3/Map/PointCloudSurfaceMap.cpp
+        src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
+        src/TrackingV3/Metrics/NullTrackingMetricsSink.cpp
+        src/TrackingV3/Optimization/OptimizationScheduler.cpp
+        src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
+        src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
+        src/TrackingV3/Pipeline/NullTrackingPipeline.cpp
+        src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
+        src/TrackingV3/Preprocess/NullPreprocessStage.cpp
+        src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
+        src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
+        src/TrackingV3/Publish/NullResultPublisher.cpp
+        src/TrackingV3/Prior/NullMotionPriorEstimator.cpp
+        src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
+        src/TrackingV3/Quality/NullFrameQualityEvaluator.cpp
+        src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
+        src/TrackingV3/Recovery/NullReLOCAdapter.cpp
+        src/TrackingV3/Reference/NullReferenceProvider.cpp
+        src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
+        src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
+        src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
+        src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
+        src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
+        src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
+        src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
+        src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
+        src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
+        src/TrackingV3/Surface/SurfaceFrame.cpp
+        src/TrackingV3/Surface/SurfaceStorage.cpp
+        src/TrackingV3/Surface/SurfaceTensor.cpp
+        src/TrackingV3/Validate/NullPoseValidator.cpp
+        src/TrackingV3/TrackingFacade.cpp
+        src/TrackingV3/TrackingSession.cpp
+        src/TrackingV3/Validate/SurfacePoseValidator.cpp
+    )
+
+    add_executable(TrackingV3ContractTest
+        ${TRACKING_V3_CONTRACT_SOURCES}
+        tests/TrackingV3ContractTest.cpp
+    )
+
+    target_include_directories(TrackingV3ContractTest PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/DataStructures
+        ${CMAKE_SOURCE_DIR}/src/Fusion
+        ${CMAKE_SOURCE_DIR}/src/Interface
+        ${CMAKE_SOURCE_DIR}/src/IO
+        ${CMAKE_SOURCE_DIR}/src/Octree
+        ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
+        ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+        ${CMAKE_SOURCE_DIR}/src/Utils
+        ${OpenCV_INCLUDE_DIRS}
+        ${TBB_INCLUDE_DIRS}
+        ${OpenMesh_INCLUDE_DIRS}
+        ${PCL_INCLUDE_DIRS}
+        ${THIRDPARTY}/spdlog/include
+        ${THIRDPARTY}/Log/include
+    )
+    target_compile_definitions(TrackingV3ContractTest PRIVATE
+        _USE_MATH_DEFINES
+        AIDITE_SLAM_TRACKING_V3_HAS_PCL=1
+    )
+    target_link_libraries(TrackingV3ContractTest PRIVATE
+        ${OpenCV_LIBS}
+        TBB::tbb
+        OpenMeshCore
+        OpenMeshTools
+        ${PCL_LIBRARIES}
+    )
+
+    set_target_properties(TrackingV3ContractTest PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
+        DEBUG_POSTFIX "d"
+    )
+    copy_slam_runtime_dlls(TrackingV3ContractTest)
+
+    add_executable(TrackingV3ContractRunner
+        ${TRACKING_V3_CONTRACT_SOURCES}
+        tools/tracking_v3_contract_runner/TrackingV3ContractRunnerMain.cpp
+    )
+
+    target_include_directories(TrackingV3ContractRunner PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/DataStructures
+        ${CMAKE_SOURCE_DIR}/src/Fusion
+        ${CMAKE_SOURCE_DIR}/src/Interface
+        ${CMAKE_SOURCE_DIR}/src/IO
+        ${CMAKE_SOURCE_DIR}/src/Octree
+        ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
+        ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+        ${CMAKE_SOURCE_DIR}/src/Utils
+        ${OpenCV_INCLUDE_DIRS}
+        ${TBB_INCLUDE_DIRS}
+        ${OpenMesh_INCLUDE_DIRS}
+        ${PCL_INCLUDE_DIRS}
+        ${THIRDPARTY}/spdlog/include
+        ${THIRDPARTY}/Log/include
+    )
+    target_compile_definitions(TrackingV3ContractRunner PRIVATE
+        _USE_MATH_DEFINES
+        AIDITE_SLAM_TRACKING_V3_HAS_PCL=1
+    )
+    target_link_libraries(TrackingV3ContractRunner PRIVATE
+        ${OpenCV_LIBS}
+        TBB::tbb
+        OpenMeshCore
+        OpenMeshTools
+        ${PCL_LIBRARIES}
+    )
+
+    set_target_properties(TrackingV3ContractRunner PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
+        DEBUG_POSTFIX "d"
+    )
+    copy_slam_runtime_dlls(TrackingV3ContractRunner)
+endif()
 
 # --- Installation Rules ---
 install(
@@ -533,9 +892,20 @@ if(SLAMSAMPLE_SOURCES)
     # ONLY include the public API header from dist/include
     # DO NOT include any internal Slam headers
     target_include_directories(SlamSample PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/DataStructures
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Fusion
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Interface
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Octree
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Parameters/Camera
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Parameters/Fusion
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Utils
         ${DIST_INCLUDE_DIR}
         ${OpenCV_INCLUDE_DIRS}
+        ${TBB_INCLUDE_DIRS}
+        ${OpenMesh_INCLUDE_DIRS}
         ${VTK_INCLUDE_DIRS}
+        ${PCL_INCLUDE_DIRS}
         ${THIRDPARTY}/spdlog/include
         ${THIRDPARTY}/Log/include
         ${GTEST_INCLUDE_DIRS}
@@ -546,13 +916,16 @@ if(SLAMSAMPLE_SOURCES)
         ${DIST_LIB_DIR}
         ${THIRDPARTY}/spdlog/lib
         ${THIRDPARTY}/Log/lib
+        ${PCL_LIBRARY_DIRS}
     )
 
     # --- SlamSample Link Libraries ---
     target_link_libraries(SlamSample PRIVATE
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
+        TBB::tbb
         ${VTK_LIBRARIES}   # Link to VTK libraries for visualization
+        ${PCL_LIBRARIES}
         GTest::gtest
         GTest::gtest_main
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
@@ -572,8 +945,13 @@ if(SLAMSAMPLE_SOURCES)
     # --- SlamSample Compile Definitions ---
     target_compile_definitions(SlamSample PRIVATE
         _USE_MATH_DEFINES
+        AIDITE_SLAM_TRACKING_V3_HAS_PCL=1
         _CONSOLE
     )
+
+    if(DEFINED TRACKING_V3_CONTRACT_SOURCES)
+        target_sources(SlamSample PRIVATE ${TRACKING_V3_CONTRACT_SOURCES})
+    endif()
 
     # --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})
@@ -584,6 +962,7 @@ if(SLAMSAMPLE_SOURCES)
             "$<TARGET_FILE_DIR:SlamSample>/algPara.json"
         COMMENT "Copying SlamSample algPara.json to output directory"
     )
+    copy_slam_runtime_dlls(SlamSample)
 
     # --- Visual Studio Folder Organization ---
     source_group("" FILES ${SLAMSAMPLE_SOURCES})
@@ -592,5 +971,5 @@ if(SLAMSAMPLE_SOURCES)
     message(STATUS " - Include dirs: ${DIST_INCLUDE_DIR}")
     message(STATUS " - Link dirs: ${DIST_LIB_DIR}")
     message(STATUS " - Output: ${DIST_BIN_DIR}")
-    message(STATUS " - Accessible headers: SlamInterface.h ONLY")
+    message(STATUS " - Accessible headers: SlamInterface.h plus internal TrackingV3 smoke headers")
 endif()

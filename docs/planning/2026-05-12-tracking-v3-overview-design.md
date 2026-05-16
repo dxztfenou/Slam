@@ -6,6 +6,8 @@
 
 > 2026-05-13 复审结论：概要设计方向仍然合理，但必须把 CUDA 数据驻留、LK 优先级、统一返回码和旧日志复用提升为第一阶段接口约束。否则后续 GPU 化、算法替换和 benchmark 诊断都会重新污染主链路。
 
+> 2026-05-14 数据模型修正：原文把逐帧输入写成 `FrameBundle` / `PointImage`，这是设计缺口。Tracking V3 的规范数据模型改为 `SurfaceFrame` / `SurfaceView` / `SurfaceTensor` / `SurfaceStorage`；旧 `PointImage`、`RangeImage` 只能在 adapter 边界出现。持久地图单独定义为 `SurfaceMap` / `VolumetricSurfaceMap`，旧 `Octree<LeafTSDFTeeth>` 先作为 `LegacyOctreeTsdfBackend` 被包住，不能继续作为 V3 核心类型。
+
 ## 1. 原项目主链路问题
 
 当前主 tracking 逻辑集中在 `src/Core/TeethSlam.cpp` 的 `track_and_fusion_thread_function()`，并且直接调用 `rayCast()`、`ParticleTrack`、`fine_regist()`、`feature_align_updata_dataForTrack()`、历史状态更新和 callback。
@@ -72,7 +74,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    Ingress["FrameIngressStage: ptrScanData to FrameBundle"] --> Preprocess["PreprocessStage: masks, depth, normals, weights"]
+    Ingress["FrameIngressStage: ptrScanData to SurfaceFrame"] --> Preprocess["PreprocessStage: masks, depth, normals, weights"]
     Preprocess --> FrameQuality["FrameQualityEvaluator"]
     Preprocess --> ReferenceRequest["ReferenceRequest"]
     Preprocess --> PriorRequest["PriorRequest"]
@@ -126,8 +128,9 @@ flowchart TD
 
 ```mermaid
 flowchart LR
-    FrameBundle["FrameBundle logical owner"] --> CpuView["CpuFrameView"]
-    FrameBundle --> GpuView["optional GpuFrameView"]
+    SurfaceFrame["SurfaceFrame logical frame"] --> Storage["SurfaceStorage"]
+    Storage --> CpuView["Cpu SurfaceView"]
+    Storage --> GpuView["optional CUDA SurfaceView"]
     BackendSelect{"ComputeBackend"}
     CpuView --> BackendSelect
     GpuView --> BackendSelect
@@ -145,27 +148,82 @@ flowchart LR
 
 设计要求：
 
-- `FrameBundle` 是逻辑 owner，不直接把 CUDA 类型暴露给 public API。
-- `GpuFrameView` 只表达 device 上已有的数据视图，显存所有权由 `GpuResourceManager` 或 `DeviceFrameCache` 管。
+- `SurfaceFrame` 是单帧逻辑实体，不直接把 CUDA 类型暴露给 public API。
+- `SurfaceStorage` 管理 attribute tensor 的 CPU / CUDA 驻留；`SurfaceView` 只表达非拥有视图，显存所有权由 `GpuResourceManager` 或 `DeviceFrameCache` 管。
 - 每个 stage 明确输入输出驻留位置：host-only、device-preferred、device-required、host-output。
 - 第一阶段可以只实现 CPU backend，但接口必须能表达 CUDA backend，否则后续 GPU 化会破坏 pipeline 边界。
 - OpenCV CUDA 能否用于 LK、raycast 替代或 ICP acceleration，需要在实现前单独确认本机 OpenCV 4.5.3 是否带 CUDA 模块。
 
 ## 4. 核心数据对象
 
-### `FrameBundle`
+### `SurfaceFrame`
 
-来源于仪器软件传来的 `ptrScanData`，只包含 tracking 必要输入：
+`SurfaceFrame` 是 Tracking V3 的逐帧规范数据实体。它不是 `PointImage`，也不是 `RangeImage` 的新名字；它只表达“当前帧有哪些表面属性、这些属性在哪里、这些属性如何被后续 stage 读取”。
+
+必须包含：
 
 - frame id
 - timestamp
-- current `PointImage`
-- color / depth / normal / weight view
-- optional scanner metadata
-- source owner token
-- `CpuFrameView`：host 侧输入视图，第一阶段默认使用。
-- `GpuFrameView`：device 侧可选视图，只记录 device buffer、pitch、stream/context 等引用，不拥有显存。
-- `FrameResidency`：记录当前数据驻留状态，避免每个 stage 自行判断是否需要上传/下载。
+- camera intrinsics / sampling / image extent
+- scanner source metadata
+- current pose estimate / committed pose slot
+- `SurfaceStorage`：当前帧所有 attribute tensor 的 owner
+- `FrameResidency`：HostOnly / DeviceAvailable / DevicePreferred / DeviceRequired
+
+### `SurfaceView`
+
+`SurfaceView` 是非拥有视图，用于 stage 输入输出。它只描述 attribute 的指针、shape、stride、数据类型和驻留位置，不拥有内存。
+
+第一批 attribute key：
+
+| key | shape | 含义 |
+|---|---|---|
+| `positions` | `[height,width,3]` 或 `[N,3]` | 3D 点 |
+| `normals` | `[height,width,3]` 或 `[N,3]` | 法向 |
+| `colors` | `[height,width,3]` 或 `[N,3]` | 颜色，可选 |
+| `confidence` | `[height,width]` 或 `[N]` | 点可靠性 / 权重 |
+| `labels` | `[height,width]` 或 `[N]` | AI 标签 / mask |
+| `validity` | `[height,width]` 或 `[N]` | 有效点 mask |
+| `uv` | `[N,2]` | packed 点的原始像素位置 |
+
+### `SurfaceTensor` / `SurfaceStorage`
+
+`SurfaceTensor` 是轻量 attribute descriptor，描述 element type、shape、stride、device kind 和 data pointer。`SurfaceStorage` 负责这些 tensor 的生命周期，并通过 `ComputeBackend` / `DeviceFrameCache` 做 CPU / CUDA 驻留转换。
+
+原则：
+
+- canonical 数据模型不直接依赖 Open3D、PCL、`PointImage` 或 `RangeImage`。
+- Open3D tensor point cloud 可以作为 adapter / backend 启发，但不能成为 V3 核心 ownership 模型。
+- `PointImage` 输入经 `LegacyPointImageSurfaceAdapter` 转成 `SurfaceFrame`。
+- `RangeImage` 只在旧全局优化 adapter 边界出现，不再作为 tracking pipeline 的中间必经类型。
+
+### 已删除的 `FrameBundle` 临时外壳
+
+`FrameBundle` 已在阶段 91 删除。当前 V3 逐帧契约只允许使用 `SurfaceFrame` / `SurfaceStorage` / `SurfaceView`，不再保留临时 `FrameBundle` 入口。后续若真实 scanner ingress 需要兼容旧数据，只能通过 `ScannerSurfaceFrameAdapter` / `SurfaceFrameSource` 转成 `SurfaceFrame`，不能重新引入 `PointImage` 指针式 frame 壳。
+
+### `SurfaceMap` / `VolumetricSurfaceMap`
+
+`SurfaceFrame` 只解决逐帧输入；旧 `src/Octree` 的替代对象是持久地图层，不是逐帧数据类型。
+
+`SurfaceMap` 是 tracking 侧看到的地图接口：
+
+- `integrate(const SurfaceFrame&, const Pose&)`
+- `buildReference(const ReferenceRequest&)`
+- `querySurface(...)` / `queryTsdf(...)`
+- `extractMesh(...)`
+- `snapshot()` / `rollback()`，用于 pause / optimization / refusion 边界
+
+`VolumetricSurfaceMap` 是第一版持久地图实现方向，后端通过 `SurfaceMapBackend` 插拔。
+
+后端策略：
+
+| 后端 | 角色 | 第一阶段动作 |
+|---|---|---|
+| `LegacyOctreeTsdfBackend` | 包装 `FusionTsdf<LeafTSDFTeeth>` / `Octree<LeafTSDFTeeth>` | 作为 adapter 保留，不把 Octree 暴露给 V3 pipeline |
+| `Open3DVoxelBlockGridBackend` | 基于 Open3D Tensor / `VoxelBlockGrid` 的候选替代 | 先列入依赖预研，不在数据模型未定时硬接 CMake |
+| `CudaTsdfBackend` | 后续自研 CUDA TSDF / surfel map | 只保留接口可能性 |
+
+旧 `Octree` 的事实职责包括稀疏体素索引、TSDF 值和权重、颜色、AI flag、scanTime、lock/update/valid flags、middle-node 邻接加速、raycast 查询、marching-cubes runtime id/cache。因此它不能被 `PointCloud` 或单帧 tensor 直接替代；必须被放进地图 backend 边界内逐步替换。
 
 ### `TrackingStatusCode` 与 `TrackingResult<T>`
 
@@ -446,7 +504,7 @@ Public API facade
 ## 10. 第一阶段落地顺序
 
 1. 先写 `tracking_v3` 概要接口和 runner，不接算法。
-2. 接 `FrameIngressStage`，把 `ptrScanData` 转成 `FrameBundle`。
+2. 接 `FrameIngressStage`，把 `ptrScanData` 通过 legacy adapter 转成 `SurfaceFrame`。
 3. 接 `TsdfRaycastReferenceProvider`，只是包原 raycast。
 4. 接 `MotionPriorEstimator`，LK 输出可先只做诊断，Particle fallback 保证可跑。
 5. 接 `FineAligner`，包装原 ICP。
@@ -473,7 +531,18 @@ src/
     TrackingFacade.h/.cpp
     TrackingSession.h/.cpp
     ScanLifecycleStateMachine.h/.cpp
-    FrameBundle.h
+    Surface/
+      SurfaceFrame.h
+      SurfaceView.h
+      SurfaceTensor.h
+      SurfaceStorage.h
+      LegacyPointImageSurfaceAdapter.h/.cpp
+      LegacyRangeImageSurfaceAdapter.h/.cpp
+    Map/
+      SurfaceMap.h
+      SurfaceMapTypes.h
+      LegacyOctreeTsdfBackend.h/.cpp
+      Open3DVoxelBlockGridBackend.h/.cpp
     TrackingTypes.h
     TrackingStatusCode.h
     FrameIngressStage.h/.cpp
@@ -511,6 +580,11 @@ src/
       ContinuousOptimizationBackend.h
     History/
       FrameHistory.h/.cpp
+    Source/
+      FrameSourceDiagnostics.h
+      SurfaceFrameSource.h
+      SyntheticSurfaceFrameSource.h/.cpp
+      ScannerSurfaceFrameSource.h/.cpp
     Metrics/
       TrackingMetricsSink.h/.cpp
       TrackingLogSchema.md
@@ -590,7 +664,7 @@ sequenceDiagram
     Host->>API: InputFrameMat / buffer frame
     API->>Facade: enqueue frame
     Facade->>Session: processNextFrame()
-    Session->>Session: FrameIngressStage builds FrameBundle
+    Session->>Session: FrameIngressStage builds SurfaceFrame
     Session->>Ref: buildReference(request)
     Session->>Prior: estimate(frame, history, reference quality)
     Ref-->>Session: ReferenceResult
@@ -717,9 +791,9 @@ struct ComputeContext {
 class ComputeBackend {
 public:
     virtual ~ComputeBackend() = default;
-    virtual TrackingStatusCode prepareFrame(FrameBundle& frame,
+    virtual TrackingStatusCode prepareFrame(SurfaceFrame& frame,
                                             const ComputeContext& context) = 0;
-    virtual TrackingStatusCode releaseFrame(FrameBundle& frame) = 0;
+    virtual TrackingStatusCode releaseFrame(SurfaceFrame& frame) = 0;
     virtual bool isDeviceBackend() const = 0;
 };
 ```
@@ -794,6 +868,7 @@ public:
 info 级只建议输出：
 
 - session 生命周期：init/start/pause/finish/stop。
+- frame source 摘要：sourceFrames、sourceExhausted、sourceFailures、sourceSynthetic、sourceLegacyPoint、sourceLegacyRange、sourceUnknown；这是每次 run 的结构化摘要，不是逐帧 info，由 `FrameSourceDiagnostics` 这类 typed value object 汇总后再通过 `frameSourceDiagnosticValues()` helper 输出。
 - 每帧 summary：frameId、statusCode、priorSource、referenceSource、residual、overlap、decisionReason。
 - OptimizationScheduler 触发：mode、reason、frameId、threshold、requestId。
 - ReLOC adapter 尝试结果：triggerReason、candidateCount、selectedDelta、result。
@@ -851,7 +926,8 @@ flowchart TD
 | `ParticleTrack::partical_track_teeth()` | 粗跟踪初值 | `ParticleMotionPriorAdapter` | fallback，不再唯一主路径 |
 | `IcpBaseOnCam::realTime_icp_and_check_teeth()` | 精配准与部分稳定性判断 | `IcpFineAlignerAdapter` | 包装并标准化结果 |
 | `feature_align_updata_dataForTrack()` | ReLOC 触发、raycast、Particle、fine ICP | `ReLOCAdapter` + `PoseValidator` | 只保留入口调用，内部冻结 |
-| `FusionAlgoManagerTeeth::record_track_result()` | 历史帧记录与 PointImage cache | `FrameHistory` | 保留单记录思想，避免双池漂移 |
+| `FusionAlgoManagerTeeth::record_track_result()` | 历史帧记录与 PointImage cache | `SurfaceFrameStore` / `FrameHistory` | 保留单记录思想，但通过 legacy adapter 写入规范帧记录，避免双池漂移 |
+| `FusionTsdf<LeafTSDFTeeth>` / `Octree<LeafTSDFTeeth>` | TSDF 稀疏体素地图、raycast、MC 输出 | `SurfaceMapBackend` / `LegacyOctreeTsdfBackend` | 第一阶段包装为地图 backend，后续可替换为 Open3D VoxelBlockGrid 或 CUDA TSDF |
 | `PoseFusionWorker::add_frames_from_buffer()` | 喂 ContinuousRegistration 并记录历史 | `OptimizationScheduler` + backend | 拆为事件、backend、history commit |
 | `RealtimeRegistWorker::need_update/apply_optimization_update()` | 持续优化 pending update | `ContinuousOptimizationBackend` | 作为参考实现接入 |
 | `TeethSLAM::global_optimization()` | batch direct optimization 与 re-fusion | `BatchEndOptimizationBackend` | 后续接入，不在第一阶段深改 |
@@ -903,7 +979,7 @@ CUDA 不能成为第一阶段闭环 blocker。第一阶段以 CPU backend 跑通
 2. 建 `TrackingTypes` 和 `docs/planning/TrackingLogSchema.md`，先统一 reason code、metrics 字段和日志等级边界。
 3. 建 `FrameResidency` / `ComputeContext` / `ComputeBackend` / `CpuBackend` / `CudaBackend` 占位，接入 `use_cuda` 选择、`DeviceUnavailable`、`DeviceMemory` 和 CPU fallback 日志。
 4. 建 `TrackingFacade` 和 `ScanLifecycleStateMachine`，只做 API 映射和状态转换测试。
-5. 建 `FrameIngressStage`，把 `ptrScanData` 转为 `FrameBundle`，同时保留 CPU/GPU view 字段。
+5. 建 `SurfaceFrame` / `SurfaceStorage` 和 `FrameIngressStage`，把 `ptrScanData` 经 legacy adapter 转为规范逐帧 surface 数据，同时保留 CPU/GPU view 字段；`FrameBundle` 临时外壳已经删除，不再作为任何后续入口。
 6. 建 `TsdfRaycastReferenceProvider` adapter，先包装旧 raycast。
 7. 建 `IcpFineAlignerAdapter`，先包装旧 ICP 并统一 `AlignmentResult`。
 8. 建 `PoseValidator`，迁移 residual/jump/resume/anchor gate 的判断口径。

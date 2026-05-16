@@ -30,6 +30,18 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+$PrimaryFusionMeshName = 'FinalFusionFront.ply'
+$BackgroundFusionMeshName = 'FinalFusionBack.ply'
+$PauseBeforeOptimizationMeshName = 'PauseBeforeOptimizationFront.ply'
+$PauseAfterOptimizationMeshName = 'PauseAfterOptimizationFront.ply'
+$LegacyMeshArtifactNames = @('AftOptFront.ply', 'AftOptBack.ply', 'Paused.ply', 'PausedBfOpt.ply')
+$MeshArtifactNames = @(
+    $PrimaryFusionMeshName,
+    $BackgroundFusionMeshName,
+    $PauseBeforeOptimizationMeshName,
+    $PauseAfterOptimizationMeshName
+) + $LegacyMeshArtifactNames
+
 function Set-CaseEnvironment {
     param([string]$Case)
 
@@ -226,7 +238,7 @@ function Copy-IfExists {
 function Remove-StaleArtifacts {
     param([string]$Repo)
 
-    foreach ($name in @('AftOptFront.ply', 'AftOptBack.ply', 'Paused.ply', 'PausedBfOpt.ply')) {
+    foreach ($name in $MeshArtifactNames) {
         Remove-Item -LiteralPath (Join-Path $Repo $name) -ErrorAction SilentlyContinue
     }
 }
@@ -409,10 +421,10 @@ for ($round = 1; $round -le $Repeat; ++$round) {
         if ($null -ne $log) {
             Copy-Item -LiteralPath $log.FullName -Destination (Join-Path $caseDir $log.Name) -Force
         }
-        Copy-IfExists -Path (Join-Path $repo 'AftOptFront.ply') -Destination (Join-Path $caseDir 'AftOptFront.ply')
-        Copy-IfExists -Path (Join-Path $repo 'AftOptBack.ply') -Destination (Join-Path $caseDir 'AftOptBack.ply')
-        Copy-IfExists -Path (Join-Path $repo 'Paused.ply') -Destination (Join-Path $caseDir 'Paused.ply')
-        Copy-IfExists -Path (Join-Path $repo 'PausedBfOpt.ply') -Destination (Join-Path $caseDir 'PausedBfOpt.ply')
+        Copy-IfExists -Path (Join-Path $repo $PrimaryFusionMeshName) -Destination (Join-Path $caseDir $PrimaryFusionMeshName)
+        Copy-IfExists -Path (Join-Path $repo $BackgroundFusionMeshName) -Destination (Join-Path $caseDir $BackgroundFusionMeshName)
+        Copy-IfExists -Path (Join-Path $repo $PauseBeforeOptimizationMeshName) -Destination (Join-Path $caseDir $PauseBeforeOptimizationMeshName)
+        Copy-IfExists -Path (Join-Path $repo $PauseAfterOptimizationMeshName) -Destination (Join-Path $caseDir $PauseAfterOptimizationMeshName)
 
         $record = [pscustomobject]@{
             Round = $round
@@ -424,11 +436,12 @@ for ($round = 1; $round -le $Repeat; ++$round) {
         }
         $records += $record
 
-        if ($ReferencePly.Count -gt 0 -and (Test-Path -LiteralPath (Join-Path $caseDir 'AftOptFront.ply'))) {
+        $primaryFusionMeshPath = Join-Path $caseDir $PrimaryFusionMeshName
+        if ($ReferencePly.Count -gt 0 -and (Test-Path -LiteralPath $primaryFusionMeshPath)) {
             $compareCsv = Join-Path $caseDir 'ply_compare.csv'
             $compareArgs = @(
                 (Join-Path $repo 'tools\compare_ply_to_reference.py'),
-                '--source', (Join-Path $caseDir 'AftOptFront.ply'),
+                '--source', $primaryFusionMeshPath,
                 '--reference'
             )
             $compareArgs += $ReferencePly
@@ -456,7 +469,7 @@ for ($round = 1; $round -le $Repeat; ++$round) {
             }
             python @compareArgs
             if ($LASTEXITCODE -ne 0) {
-                throw "PLY comparison failed for round=$round case=$case source=AftOptFront.ply. See $compareCsv"
+                throw "PLY comparison failed for round=$round case=$case source=$PrimaryFusionMeshName. See $compareCsv"
             }
         }
 

@@ -1,0 +1,622 @@
+#include "TrackingV3/Map/PointCloudSurfaceMap.h"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace aidite::slam::tracking_v3 {
+namespace {
+
+constexpr int kReferenceQualityMaxFrameSamples = 4000;
+constexpr double kReferenceQualityMaxDistanceMm = 3.0;
+
+struct TensorPointLayout {
+    std::size_t pointCount = 0;
+    int channels = 0;
+};
+
+bool isFiniteVector(const Eigen::Vector3f& value) noexcept
+{
+    return std::isfinite(value.x()) && std::isfinite(value.y()) && std::isfinite(value.z());
+}
+
+TrackingResult<TensorPointLayout> describePointTensor(const SurfaceTensor& tensor,
+                                                      SurfaceScalarType scalarType,
+                                                      int minimumChannels,
+                                                      const char* module)
+{
+    if (tensor.scalarType() != scalarType) {
+        return TrackingResult<TensorPointLayout>::failure(TrackingStatusCode::InvalidInput,
+                                                          module,
+                                                          "surface tensor scalar type is not supported");
+    }
+
+    TensorPointLayout layout;
+    if (tensor.rank() == 3) {
+        layout.pointCount = static_cast<std::size_t>(tensor.dim(0) * tensor.dim(1));
+        layout.channels = static_cast<int>(tensor.dim(2));
+    } else if (tensor.rank() == 2) {
+        layout.pointCount = static_cast<std::size_t>(tensor.dim(0));
+        layout.channels = static_cast<int>(tensor.dim(1));
+    } else {
+        return TrackingResult<TensorPointLayout>::failure(TrackingStatusCode::InvalidInput,
+                                                          module,
+                                                          "surface tensor rank must be packed or image layout");
+    }
+
+    if (layout.pointCount == 0 || layout.channels < minimumChannels) {
+        return TrackingResult<TensorPointLayout>::failure(TrackingStatusCode::InvalidInput,
+                                                          module,
+                                                          "surface tensor has insufficient point layout");
+    }
+    return TrackingResult<TensorPointLayout>::success(layout);
+}
+
+bool validityAt(const SurfaceTensor* validity,
+                const TensorPointLayout& positionLayout,
+                std::size_t pointIndex)
+{
+    if (validity == nullptr) {
+        return true;
+    }
+    if (validity->scalarType() != SurfaceScalarType::UInt8 || validity->data() == nullptr) {
+        return true;
+    }
+
+    const auto validityLayout = describePointTensor(*validity,
+                                                    SurfaceScalarType::UInt8,
+                                                    1,
+                                                    "PointCloudSurfaceMap");
+    if (!validityLayout || validityLayout.value.pointCount <= pointIndex) {
+        return true;
+    }
+
+    const auto* values = static_cast<const unsigned char*>(validity->data());
+    return values[pointIndex * static_cast<std::size_t>(validityLayout.value.channels)] != 0U &&
+           positionLayout.pointCount > pointIndex;
+}
+
+Eigen::Vector3f readFloat3(const SurfaceTensor& tensor,
+                           const TensorPointLayout& layout,
+                           std::size_t pointIndex)
+{
+    const auto* values = static_cast<const float*>(tensor.data());
+    const std::size_t base = pointIndex * static_cast<std::size_t>(layout.channels);
+    return Eigen::Vector3f(values[base], values[base + 1U], values[base + 2U]);
+}
+
+Eigen::Vector3f transformPoint(const Eigen::Matrix4f& pose, const Eigen::Vector3f& point)
+{
+    const Eigen::Vector4f homogeneous(point.x(), point.y(), point.z(), 1.0F);
+    return (pose * homogeneous).head<3>();
+}
+
+int samplingStride(std::size_t pointCount, int maxPoints) noexcept
+{
+    if (maxPoints <= 0 || pointCount <= static_cast<std::size_t>(maxPoints)) {
+        return 1;
+    }
+    return static_cast<int>(
+        (pointCount + static_cast<std::size_t>(maxPoints) - 1U) /
+        static_cast<std::size_t>(maxPoints));
+}
+
+Eigen::Vector3f readColor(const SurfaceTensor* colorTensor,
+                          std::size_t pointIndex)
+{
+    if (colorTensor == nullptr || colorTensor->data() == nullptr) {
+        return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
+    }
+
+    if (colorTensor->scalarType() == SurfaceScalarType::UInt8) {
+        const auto colorLayout = describePointTensor(*colorTensor,
+                                                     SurfaceScalarType::UInt8,
+                                                     3,
+                                                     "PointCloudSurfaceMap");
+        if (!colorLayout || colorLayout.value.pointCount <= pointIndex) {
+            return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
+        }
+        const auto* values = static_cast<const unsigned char*>(colorTensor->data());
+        const std::size_t base = pointIndex * static_cast<std::size_t>(colorLayout.value.channels);
+        return Eigen::Vector3f(values[base] / 255.0F,
+                               values[base + 1U] / 255.0F,
+                               values[base + 2U] / 255.0F);
+    }
+
+    if (colorTensor->scalarType() == SurfaceScalarType::Float32) {
+        const auto colorLayout = describePointTensor(*colorTensor,
+                                                     SurfaceScalarType::Float32,
+                                                     3,
+                                                     "PointCloudSurfaceMap");
+        if (!colorLayout || colorLayout.value.pointCount <= pointIndex) {
+            return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
+        }
+        return readFloat3(*colorTensor, colorLayout.value, pointIndex).cwiseMax(0.0F).cwiseMin(1.0F);
+    }
+
+    return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
+}
+
+} // namespace
+
+std::size_t PointCloudSurfaceMap::VoxelKeyHash::operator()(const VoxelKey& key) const noexcept
+{
+    std::uint64_t x = static_cast<std::uint32_t>(key.x);
+    std::uint64_t y = static_cast<std::uint32_t>(key.y);
+    std::uint64_t z = static_cast<std::uint32_t>(key.z);
+    std::uint64_t hash = x * 73856093ULL;
+    hash ^= y * 19349663ULL;
+    hash ^= z * 83492791ULL;
+    return static_cast<std::size_t>(hash);
+}
+
+SurfaceMapBackendKind PointCloudSurfaceMap::backendKind() const noexcept
+{
+    return SurfaceMapBackendKind::PointCloud;
+}
+
+const char* PointCloudSurfaceMap::name() const noexcept
+{
+    return "PointCloudSurfaceMap";
+}
+
+TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
+    const SurfaceMapIntegrationRequest& request)
+{
+    SurfaceMapUpdateResult update;
+    update.backendKind = SurfaceMapBackendKind::PointCloud;
+    update.frameId = request.frame != nullptr ? request.frame->frameId() : -1;
+    update.totalPointCount = vertices_.size();
+
+    if (request.frame == nullptr) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(TrackingStatusCode::InvalidInput,
+                                                                       name(),
+                                                                       "surface map integration requires a frame");
+        failure.value = update;
+        return failure;
+    }
+    if (!request.poseValid) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(TrackingStatusCode::InvalidInput,
+                                                                       name(),
+                                                                       "surface map integration requires a valid frame-to-map pose");
+        failure.value = update;
+        return failure;
+    }
+
+    const auto positionTensor = request.frame->storage().tensor(SurfaceAttributeKey::Positions);
+    if (!positionTensor) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(positionTensor.code,
+                                                                       name(),
+                                                                       "surface positions tensor is required");
+        failure.value = update;
+        return failure;
+    }
+
+    const auto positionLayout = describePointTensor(*positionTensor.value,
+                                                    SurfaceScalarType::Float32,
+                                                    3,
+                                                    name());
+    if (!positionLayout) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(positionLayout.code,
+                                                                       name(),
+                                                                       positionLayout.error.reason);
+        failure.value = update;
+        return failure;
+    }
+
+    const SurfaceTensor* validityTensor = nullptr;
+    const auto validityResult = request.frame->storage().tensor(SurfaceAttributeKey::Validity);
+    if (validityResult) {
+        validityTensor = validityResult.value;
+    }
+
+    const SurfaceTensor* normalTensor = nullptr;
+    TensorPointLayout normalLayout;
+    const auto normalResult = request.frame->storage().tensor(SurfaceAttributeKey::Normals);
+    if (normalResult) {
+        const auto layout = describePointTensor(*normalResult.value,
+                                                SurfaceScalarType::Float32,
+                                                3,
+                                                name());
+        if (layout && layout.value.pointCount >= positionLayout.value.pointCount) {
+            normalTensor = normalResult.value;
+            normalLayout = layout.value;
+        }
+    }
+
+    const SurfaceTensor* colorTensor = nullptr;
+    const auto colorResult = request.frame->storage().tensor(SurfaceAttributeKey::Colors);
+    if (colorResult) {
+        colorTensor = colorResult.value;
+    }
+
+    const Eigen::Matrix3f rotation = request.frameToMapPose.block<3, 3>(0, 0);
+    const std::size_t oldSize = vertices_.size();
+    vertices_.reserve(oldSize + positionLayout.value.pointCount);
+    colors_.reserve(oldSize + positionLayout.value.pointCount);
+    normals_.reserve(oldSize + positionLayout.value.pointCount);
+
+    for (std::size_t pointIndex = 0; pointIndex < positionLayout.value.pointCount; ++pointIndex) {
+        if (!validityAt(validityTensor, positionLayout.value, pointIndex)) {
+            continue;
+        }
+
+        const Eigen::Vector3f sourcePoint = readFloat3(*positionTensor.value,
+                                                       positionLayout.value,
+                                                       pointIndex);
+        if (!isFiniteVector(sourcePoint)) {
+            continue;
+        }
+
+        const Eigen::Vector4f homogeneous(sourcePoint.x(), sourcePoint.y(), sourcePoint.z(), 1.0F);
+        const Eigen::Vector3f mappedPoint = (request.frameToMapPose * homogeneous).head<3>();
+        if (!isFiniteVector(mappedPoint)) {
+            continue;
+        }
+
+        vertices_.push_back(mappedPoint);
+        colors_.push_back(readColor(colorTensor, pointIndex));
+
+        if (normalTensor != nullptr) {
+            Eigen::Vector3f mappedNormal = rotation * readFloat3(*normalTensor, normalLayout, pointIndex);
+            const float norm = mappedNormal.norm();
+            if (norm > 1.0e-6F && isFiniteVector(mappedNormal)) {
+                mappedNormal /= norm;
+            } else {
+                mappedNormal = Eigen::Vector3f(0.0F, 0.0F, 1.0F);
+            }
+            normals_.push_back(mappedNormal);
+        } else {
+            normals_.emplace_back(0.0F, 0.0F, 1.0F);
+        }
+    }
+
+    const std::size_t inserted = vertices_.size() - oldSize;
+    update.status = TrackingStatusCode::Ok;
+    update.integrated = true;
+    update.integratedPointCount = inserted;
+    update.totalPointCount = vertices_.size();
+    ++integratedFrameCount_;
+    markSpatialIndexDirty();
+    return TrackingResult<SurfaceMapUpdateResult>::success(update);
+}
+
+TrackingResult<SurfaceMapReferenceResult> PointCloudSurfaceMap::buildReference(
+    const SurfaceMapReferenceRequest& request)
+{
+    SurfaceMapReferenceResult reference;
+    reference.backendKind = SurfaceMapBackendKind::PointCloud;
+    reference.reference.frameId = request.frameId;
+    reference.reference.source = request.referenceSource == ReferenceSource::None
+        ? ReferenceSource::ProjectiveMapAssociation
+        : request.referenceSource;
+    reference.reference.referenceView = this;
+    reference.reference.surfaceMap = this;
+    reference.reference.quality.validCount = static_cast<int>(
+        std::min<std::size_t>(vertices_.size(), static_cast<std::size_t>(std::numeric_limits<int>::max())));
+    reference.reference.quality.overlap = vertices_.empty() ? 0.0 : 1.0;
+    reference.status = vertices_.empty() ? TrackingStatusCode::InvalidInput : TrackingStatusCode::Ok;
+
+    if (vertices_.empty()) {
+        auto failure = TrackingResult<SurfaceMapReferenceResult>::failure(TrackingStatusCode::InvalidInput,
+                                                                          name(),
+                                                                          "surface point map has no integrated reference points");
+        failure.value = reference;
+        return failure;
+    }
+
+    if (request.predictedPoseValid && request.frame != nullptr) {
+        const auto positionTensor = request.frame->storage().tensor(SurfaceAttributeKey::Positions);
+        if (positionTensor) {
+            const auto positionLayout = describePointTensor(*positionTensor.value,
+                                                            SurfaceScalarType::Float32,
+                                                            3,
+                                                            name());
+            if (positionLayout) {
+                const SurfaceTensor* validityTensor = nullptr;
+                const auto validityResult = request.frame->storage().tensor(SurfaceAttributeKey::Validity);
+                if (validityResult) {
+                    validityTensor = validityResult.value;
+                }
+
+                const int stride = samplingStride(positionLayout.value.pointCount,
+                                                  kReferenceQualityMaxFrameSamples);
+                int sampledCount = 0;
+                int matchedCount = 0;
+                for (std::size_t pointIndex = 0;
+                     pointIndex < positionLayout.value.pointCount;
+                     pointIndex += static_cast<std::size_t>(stride)) {
+                    if (!validityAt(validityTensor, positionLayout.value, pointIndex)) {
+                        continue;
+                    }
+
+                    const Eigen::Vector3f sourcePoint =
+                        readFloat3(*positionTensor.value, positionLayout.value, pointIndex);
+                    if (!isFiniteVector(sourcePoint)) {
+                        continue;
+                    }
+
+                    const Eigen::Vector3f mapPoint = transformPoint(request.predictedPose,
+                                                                    sourcePoint);
+                    if (!isFiniteVector(mapPoint)) {
+                        continue;
+                    }
+
+                    ++sampledCount;
+                    const auto nearest = findNearest(mapPoint, kReferenceQualityMaxDistanceMm);
+                    if (nearest.found) {
+                        ++matchedCount;
+                    }
+                }
+
+                if (sampledCount > 0) {
+                    reference.reference.quality.validCount = matchedCount;
+                    reference.reference.quality.overlap =
+                        static_cast<double>(matchedCount) /
+                        static_cast<double>(sampledCount);
+                }
+            }
+        }
+    }
+    return TrackingResult<SurfaceMapReferenceResult>::success(reference);
+}
+
+TrackingResult<SurfaceCorrespondence> PointCloudSurfaceMap::queryCorrespondence(
+    const SurfaceCorrespondenceQuery& query) const
+{
+    if (!isFiniteVector(query.mapPoint) || query.maxDistanceMm <= 0.0) {
+        return TrackingResult<SurfaceCorrespondence>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "surface correspondence query requires a finite point and positive search distance");
+    }
+
+    SurfaceCorrespondence correspondence;
+    const PointCloudNearestResult nearest = findNearest(query.mapPoint, query.maxDistanceMm);
+    correspondence.found = nearest.found;
+    correspondence.point = nearest.point;
+    correspondence.squaredDistance = nearest.squaredDistance;
+    correspondence.pointIndex = nearest.pointIndex;
+    correspondence.visitedVoxelCount = nearest.visitedVoxelCount;
+    correspondence.candidateCount = nearest.candidateCount;
+
+    if (nearest.found && nearest.pointIndex < normals_.size()) {
+        Eigen::Vector3f normal = normals_[nearest.pointIndex];
+        const float norm = normal.norm();
+        if (norm > 1.0e-6F && isFiniteVector(normal)) {
+            correspondence.normal = normal / norm;
+            correspondence.normalAvailable = true;
+        }
+    }
+
+    return TrackingResult<SurfaceCorrespondence>::success(correspondence);
+}
+
+std::size_t PointCloudSurfaceMap::vertexCount() const noexcept
+{
+    return vertices_.size();
+}
+
+int PointCloudSurfaceMap::integratedFrameCount() const noexcept
+{
+    return integratedFrameCount_;
+}
+
+const std::vector<Eigen::Vector3f>& PointCloudSurfaceMap::vertices() const noexcept
+{
+    return vertices_;
+}
+
+const std::vector<Eigen::Vector3f>& PointCloudSurfaceMap::normals() const noexcept
+{
+    return normals_;
+}
+
+PointCloudSurfaceMap::VoxelKey PointCloudSurfaceMap::voxelKeyFor(
+    const Eigen::Vector3f& point) const noexcept
+{
+    const double voxelSize = std::max(spatialIndexVoxelSizeMm_, 1.0e-6);
+    VoxelKey key;
+    key.x = static_cast<int>(std::floor(static_cast<double>(point.x()) / voxelSize));
+    key.y = static_cast<int>(std::floor(static_cast<double>(point.y()) / voxelSize));
+    key.z = static_cast<int>(std::floor(static_cast<double>(point.z()) / voxelSize));
+    return key;
+}
+
+void PointCloudSurfaceMap::markSpatialIndexDirty() noexcept
+{
+    spatialIndexDirty_ = true;
+}
+
+void PointCloudSurfaceMap::ensureSpatialIndex() const
+{
+    if (!spatialIndexDirty_ && spatialIndexSourcePointCount_ == vertices_.size()) {
+        return;
+    }
+
+    spatialIndex_.clear();
+    const std::size_t maxIndexedPoints = std::max<std::size_t>(spatialIndexMaxPointCount_, 1U);
+    const std::size_t sourcePointCount = vertices_.size();
+    const std::size_t stride = sourcePointCount <= maxIndexedPoints
+        ? 1U
+        : (sourcePointCount + maxIndexedPoints - 1U) / maxIndexedPoints;
+    spatialIndex_.reserve(std::min(sourcePointCount, maxIndexedPoints) / 8U + 1U);
+    std::size_t indexedCount = 0;
+    for (std::size_t index = 0; index < vertices_.size(); index += stride) {
+        const Eigen::Vector3f& point = vertices_[index];
+        if (!isFiniteVector(point)) {
+            continue;
+        }
+        spatialIndex_[voxelKeyFor(point)].push_back(index);
+        ++indexedCount;
+    }
+    spatialIndexSourcePointCount_ = vertices_.size();
+    spatialIndexPointCount_ = indexedCount;
+    spatialIndexDirty_ = false;
+}
+
+PointCloudNearestResult PointCloudSurfaceMap::findNearest(
+    const Eigen::Vector3f& point,
+    double maxDistanceMm) const
+{
+    PointCloudNearestResult result;
+    ++nearestQueryCount_;
+
+    if (!isFiniteVector(point) || vertices_.empty() || maxDistanceMm <= 0.0) {
+        return result;
+    }
+
+    ensureSpatialIndex();
+    if (spatialIndex_.empty()) {
+        return result;
+    }
+
+    const double voxelSize = std::max(spatialIndexVoxelSizeMm_, 1.0e-6);
+    const int radius = static_cast<int>(std::ceil(maxDistanceMm / voxelSize));
+    const double maxSquaredDistance = maxDistanceMm * maxDistanceMm;
+    const VoxelKey center = voxelKeyFor(point);
+
+    for (int dz = -radius; dz <= radius; ++dz) {
+        for (int dy = -radius; dy <= radius; ++dy) {
+            for (int dx = -radius; dx <= radius; ++dx) {
+                VoxelKey key;
+                key.x = center.x + dx;
+                key.y = center.y + dy;
+                key.z = center.z + dz;
+                const auto bucket = spatialIndex_.find(key);
+                if (bucket == spatialIndex_.end()) {
+                    continue;
+                }
+
+                ++result.visitedVoxelCount;
+                for (const std::size_t index : bucket->second) {
+                    if (index >= vertices_.size()) {
+                        continue;
+                    }
+                    const Eigen::Vector3f& candidate = vertices_[index];
+                    if (!isFiniteVector(candidate)) {
+                        continue;
+                    }
+                    ++result.candidateCount;
+                    const double squaredDistance =
+                        static_cast<double>((point - candidate).squaredNorm());
+                    if (squaredDistance < result.squaredDistance) {
+                        result.squaredDistance = squaredDistance;
+                        result.point = candidate;
+                        result.pointIndex = index;
+                    }
+                }
+            }
+        }
+    }
+
+    nearestCandidateCount_ += result.candidateCount;
+    if (result.squaredDistance <= maxSquaredDistance) {
+        result.found = true;
+        ++nearestHitCount_;
+    }
+    return result;
+}
+
+PointCloudSurfaceMapIndexStats PointCloudSurfaceMap::spatialIndexStats() const
+{
+    ensureSpatialIndex();
+    PointCloudSurfaceMapIndexStats stats;
+    stats.voxelSizeMm = spatialIndexVoxelSizeMm_;
+    stats.indexedPointCount = spatialIndexPointCount_;
+    stats.voxelCount = spatialIndex_.size();
+    stats.dirty = spatialIndexDirty_;
+    stats.nearestQueryCount = nearestQueryCount_;
+    stats.nearestHitCount = nearestHitCount_;
+    stats.nearestCandidateCount = nearestCandidateCount_;
+    return stats;
+}
+
+SurfacePointSetSnapshot PointCloudSurfaceMap::pointSetSnapshot(
+    std::size_t maxPointCount) const
+{
+    SurfacePointSetSnapshot result;
+    result.integratedFrameCount = integratedFrameCount_;
+    if (vertices_.empty() || maxPointCount == 0U) {
+        return result;
+    }
+
+    const std::size_t stride = vertices_.size() <= maxPointCount
+        ? 1U
+        : (vertices_.size() + maxPointCount - 1U) / maxPointCount;
+    result.vertices.reserve(std::min(vertices_.size(), maxPointCount));
+    result.normals.reserve(std::min(normals_.size(), maxPointCount));
+    for (std::size_t index = 0; index < vertices_.size(); index += stride) {
+        if (!isFiniteVector(vertices_[index])) {
+            continue;
+        }
+        result.vertices.push_back(vertices_[index]);
+        if (index < normals_.size() && isFiniteVector(normals_[index])) {
+            result.normals.push_back(normals_[index]);
+        } else {
+            result.normals.emplace_back(0.0F, 0.0F, 1.0F);
+        }
+    }
+    return result;
+}
+
+void PointCloudSurfaceMap::setSpatialIndexVoxelSizeMm(double voxelSizeMm) noexcept
+{
+    const double sanitized = std::isfinite(voxelSizeMm) && voxelSizeMm > 0.0
+        ? voxelSizeMm
+        : 1.0;
+    if (std::abs(sanitized - spatialIndexVoxelSizeMm_) > 1.0e-6) {
+        spatialIndexVoxelSizeMm_ = sanitized;
+        markSpatialIndexDirty();
+    }
+}
+
+void PointCloudSurfaceMap::setSpatialIndexMaxPointCount(std::size_t maxPointCount) noexcept
+{
+    const std::size_t sanitized = std::max<std::size_t>(maxPointCount, 1U);
+    if (sanitized != spatialIndexMaxPointCount_) {
+        spatialIndexMaxPointCount_ = sanitized;
+        markSpatialIndexDirty();
+    }
+}
+
+PointCloudSurfaceMapSnapshot PointCloudSurfaceMap::snapshot() const
+{
+    PointCloudSurfaceMapSnapshot result;
+    result.vertices = vertices_;
+    result.colors = colors_;
+    result.normals = normals_;
+    result.integratedFrameCount = integratedFrameCount_;
+    return result;
+}
+
+void PointCloudSurfaceMap::replaceWithSnapshot(PointCloudSurfaceMapSnapshot snapshot)
+{
+    vertices_ = std::move(snapshot.vertices);
+    colors_ = std::move(snapshot.colors);
+    normals_ = std::move(snapshot.normals);
+    integratedFrameCount_ = snapshot.integratedFrameCount;
+    markSpatialIndexDirty();
+    spatialIndexSourcePointCount_ = 0;
+    spatialIndexPointCount_ = 0;
+    nearestQueryCount_ = 0;
+    nearestHitCount_ = 0;
+    nearestCandidateCount_ = 0;
+}
+
+void PointCloudSurfaceMap::clear() noexcept
+{
+    vertices_.clear();
+    colors_.clear();
+    normals_.clear();
+    integratedFrameCount_ = 0;
+    spatialIndex_.clear();
+    spatialIndexDirty_ = true;
+    spatialIndexSourcePointCount_ = 0;
+    spatialIndexPointCount_ = 0;
+    nearestQueryCount_ = 0;
+    nearestHitCount_ = 0;
+    nearestCandidateCount_ = 0;
+}
+
+} // namespace aidite::slam::tracking_v3

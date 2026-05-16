@@ -1,0 +1,82 @@
+#pragma once
+
+#include "TrackingV3/Reference/ReferenceTypes.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
+
+#include <Eigen/Core>
+
+#include <cstdint>
+#include <cstddef>
+#include <vector>
+
+namespace aidite::slam::tracking_v3 {
+
+enum class SurfaceMapBackendKind : uint8_t {
+    None,
+    PointCloud,
+    LegacyOctreeTsdf,
+    Open3DVoxelBlockGrid,
+    CudaTsdf,
+};
+
+struct SurfaceMapIntegrationRequest {
+    const SurfaceFrame* frame = nullptr;
+    Eigen::Matrix4f frameToMapPose = Eigen::Matrix4f::Identity();
+    bool poseValid = false;
+    std::size_t frameValidPointCount = 0;
+    std::size_t frameTotalPointCount = 0;
+    double frameValidRatio = 0.0;
+    MotionPriorSource priorSource = MotionPriorSource::None;
+    ReferenceSource referenceSource = ReferenceSource::None;
+    double alignmentResidual = 0.0;
+    double alignmentOverlap = 0.0;
+    int alignmentCorrespondenceCount = 0;
+    int alignmentIterationCount = 0;
+    double alignmentConfidence = 0.0;
+    double poseUpdateTranslationMm = 0.0;
+    double poseUpdateRotationRad = 0.0;
+    bool alignmentStable = false;
+    bool bootstrapFrame = false;
+};
+
+struct SurfaceMapUpdateResult {
+    int frameId = -1;
+    SurfaceMapBackendKind backendKind = SurfaceMapBackendKind::None;
+    TrackingStatusCode status = TrackingStatusCode::NotImplemented;
+    bool integrated = false;
+    std::size_t integratedPointCount = 0;
+    std::size_t totalPointCount = 0;
+};
+
+struct SurfaceMapReferenceRequest {
+    int frameId = -1;
+    const SurfaceFrame* frame = nullptr;
+    Eigen::Matrix4f predictedPose = Eigen::Matrix4f::Identity();
+    bool predictedPoseValid = false;
+    MotionPriorSource predictedPoseSource = MotionPriorSource::None;
+    double predictedPoseConfidence = 0.0;
+    Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
+    bool lastAcceptedPoseValid = false;
+    int lastAcceptedFrameId = -1;
+    const SurfaceFrame* lastAcceptedFrame = nullptr;
+    bool guideFrameAvailable = false;
+    ReferenceSource referenceSource = ReferenceSource::None;
+};
+
+struct SurfaceMapReferenceResult {
+    SurfaceMapBackendKind backendKind = SurfaceMapBackendKind::None;
+    TrackingStatusCode status = TrackingStatusCode::NotImplemented;
+    ReferenceResult reference{};
+};
+
+struct SurfaceMapMeshResult {
+    SurfaceMapBackendKind backendKind = SurfaceMapBackendKind::None;
+    TrackingStatusCode status = TrackingStatusCode::NotImplemented;
+    int integratedFrameCount = 0;
+    std::vector<Eigen::Vector3f> vertices{};
+    std::vector<Eigen::Vector3f> colors{};
+    std::vector<Eigen::Vector3f> normals{};
+    std::vector<Eigen::Vector3i> faces{};
+};
+
+} // namespace aidite::slam::tracking_v3
