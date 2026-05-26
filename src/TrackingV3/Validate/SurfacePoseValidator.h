@@ -2,6 +2,8 @@
 
 #include "TrackingV3/Validate/PoseValidator.h"
 
+#include <cstddef>
+
 namespace aidite::slam::tracking_v3 {
 
 struct SurfacePoseValidatorOptions {
@@ -11,6 +13,13 @@ struct SurfacePoseValidatorOptions {
     double maxResidualMm = 2.5;
     double maxPoseUpdateTranslationMm = 30.0;
     double maxPoseUpdateRotationRad = 0.75;
+    double maxUngroundedReferencePoseUpdateTranslationMm = 0.0;
+    double maxUngroundedReferencePoseUpdateRotationRad = 0.0;
+    double maxGroundedReferencePoseUpdateTranslationMm = 16.0;
+    double maxGroundedReferencePoseUpdateRotationRad = 0.50;
+    double maxPclGicpRecoveryPoseUpdateTranslationMm = 32.0;
+    double maxPclGicpRecoveryPoseUpdateRotationRad = 0.75;
+    std::size_t minFrameValidPointCount = 0;
     double minFrameValidRatio = 0.001;
     bool allowBootstrapWithoutGeometry = true;
     bool requireStableAlignment = true;
@@ -26,7 +35,11 @@ struct SurfacePoseValidatorSummary {
     int lowCorrespondenceCount = 0;
     int highResidualCount = 0;
     int largeJumpCount = 0;
+    int ungroundedReferenceLargeUpdateCount = 0;
+    int groundedReferenceLargeUpdateCount = 0;
+    int pclGicpRecoveryLargeUpdateCount = 0;
     int lowFrameQualityCount = 0;
+    int lowFramePointCount = 0;
     int unstableAlignmentCount = 0;
     TrackingDecisionType lastDecisionType = TrackingDecisionType::Dropped;
     TrackingRiskReason lastReason = TrackingRiskReason::None;
@@ -36,6 +49,11 @@ struct SurfacePoseValidatorSummary {
     double lastConfidence = 0.0;
     double lastPoseUpdateTranslationMm = 0.0;
     double lastPoseUpdateRotationRad = 0.0;
+    double lastGroundedReferencePoseUpdateTranslationMm = 0.0;
+    double lastGroundedReferencePoseUpdateRotationRad = 0.0;
+    double lastPclGicpRecoveryPoseUpdateTranslationMm = 0.0;
+    double lastPclGicpRecoveryPoseUpdateRotationRad = 0.0;
+    std::size_t lastFrameValidPointCount = 0;
     double lastFrameValidRatio = 0.0;
 };
 
@@ -45,6 +63,7 @@ public:
     explicit SurfacePoseValidator(SurfacePoseValidatorOptions options);
 
     TrackingResult<TrackingDecision> decide(const ValidationInput& input) override;
+    const SurfacePoseValidatorOptions& options() const noexcept;
     const SurfacePoseValidatorSummary& summary() const noexcept;
     void reset() noexcept;
 

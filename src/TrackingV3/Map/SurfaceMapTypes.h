@@ -35,7 +35,12 @@ struct SurfaceMapIntegrationRequest {
     double alignmentConfidence = 0.0;
     double poseUpdateTranslationMm = 0.0;
     double poseUpdateRotationRad = 0.0;
+    bool alignmentLargeUpdateRecovery = false;
     bool alignmentStable = false;
+    bool selectedFromGuideFrame = false;
+    const SurfaceFrame* orderedReferenceFrame = nullptr;
+    Eigen::Matrix4f orderedReferencePose = Eigen::Matrix4f::Identity();
+    bool orderedReferencePoseValid = false;
     bool bootstrapFrame = false;
 };
 

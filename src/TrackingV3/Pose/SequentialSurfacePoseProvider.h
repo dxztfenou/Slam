@@ -2,6 +2,10 @@
 
 #include "TrackingV3/Pose/SurfacePoseProvider.h"
 
+#include <memory>
+
+class ParticleTrack;
+
 namespace aidite::slam::tracking_v3 {
 
 struct SequentialSurfacePoseProviderOptions {
@@ -24,6 +28,17 @@ struct SequentialSurfacePoseProviderOptions {
     double maxAcceptedStepTranslationMm = 8.0;
     double maxAcceptedStepRotationRad = 0.35;
     double constantVelocityFallbackConfidence = 0.08;
+    bool enableLegacyParticleFallback = false;
+    int legacyParticlePointSampleCount = 1500;
+    float legacyParticleInterDistanceMm = 200.0F;
+    int legacyParticleInterNum = 4;
+    int legacyParticleCodeNum = 1;
+    float legacyParticleCorrRatio = 0.20F;
+    float legacyParticleCorrDeleteRatio = 0.50F;
+    int legacyParticleSampleX = 2;
+    int legacyParticleSampleY = 2;
+    Eigen::Vector2f legacyParticleLeftUpCoor = Eigen::Vector2f(-0.5F, -0.5F);
+    bool advanceTransientStateOnEstimate = false;
 };
 
 struct SequentialSurfacePoseProviderSummary {
@@ -31,6 +46,7 @@ struct SequentialSurfacePoseProviderSummary {
     int identityFrameCount = 0;
     int lkAcceptedFrameCount = 0;
     int orderedRigidFallbackFrameCount = 0;
+    int legacyParticleFallbackFrameCount = 0;
     int constantVelocityFallbackFrameCount = 0;
     int centroidFallbackFrameCount = 0;
     int failedFrameCount = 0;
@@ -38,6 +54,7 @@ struct SequentialSurfacePoseProviderSummary {
     int lastCorrespondenceCount = 0;
     int lastLkTrackedCount = 0;
     int lastLkInlierCount = 0;
+    double lastParticleResidual = 0.0;
     double lastResidual = 0.0;
     double lastConfidence = 0.0;
     MotionPriorSource lastPriorSource = MotionPriorSource::None;
@@ -47,8 +64,11 @@ class SequentialSurfacePoseProvider final : public SurfacePoseProvider {
 public:
     SequentialSurfacePoseProvider() = default;
     explicit SequentialSurfacePoseProvider(SequentialSurfacePoseProviderOptions options);
+    ~SequentialSurfacePoseProvider() override;
 
     TrackingResult<SurfacePoseResult> estimate(const SurfacePoseRequest& request) override;
+    TrackingStatusCode notifyFrameAccepted(const SurfaceFrame& frame,
+                                           const Eigen::Matrix4f& frameToMapPose) override;
     const char* modeName() const noexcept override;
 
     const SequentialSurfacePoseProviderSummary& summary() const noexcept;
@@ -58,12 +78,19 @@ private:
     TrackingResult<SurfacePoseResult> estimateFirstFrame(const SurfaceFrame& frame);
     TrackingResult<SurfacePoseResult> estimateFromPrevious(const SurfaceFrame& frame);
     TrackingResult<SurfacePoseResult> estimateOrderedRigidFallback(const SurfaceFrame& frame);
+    TrackingResult<SurfacePoseResult> estimateLegacyParticleFallback(const SurfaceFrame& frame,
+                                                                     const char* reason);
     TrackingResult<SurfacePoseResult> estimateConstantVelocityFallback(const SurfaceFrame& frame,
                                                                        const char* reason);
     TrackingResult<SurfacePoseResult> estimateCentroidFallback(const SurfaceFrame& frame,
                                                                const char* reason);
     bool isAcceptedRelativeMotion(const Eigen::Matrix4f& currentToPrevious) const noexcept;
-    void acceptFrame(const SurfaceFrame& frame, const SurfacePoseResult& result);
+    void recordEstimateResult(const SurfaceFrame& frame,
+                              const SurfacePoseResult& result);
+    void advanceTransientFrame(const SurfaceFrame& frame,
+                               const Eigen::Matrix4f& frameToMapPose);
+    void commitAcceptedFrame(const SurfaceFrame& frame,
+                             const Eigen::Matrix4f& frameToMapPose);
     void recordFailure() noexcept;
 
     SequentialSurfacePoseProviderOptions options_{};
@@ -72,9 +99,12 @@ private:
     bool hasPreviousCentroid_ = false;
     SurfaceFrame previousFrame_{};
     Eigen::Matrix4f previousFrameToMapPose_ = Eigen::Matrix4f::Identity();
+    Eigen::Matrix4f lastAcceptedFrameToMapPose_ = Eigen::Matrix4f::Identity();
     Eigen::Matrix4f lastAcceptedCurrentToPrevious_ = Eigen::Matrix4f::Identity();
     bool hasLastAcceptedRelativeMotion_ = false;
+    bool hasAcceptedFrame_ = false;
     Eigen::Vector3f previousCentroid_ = Eigen::Vector3f::Zero();
+    std::unique_ptr<ParticleTrack> legacyParticleTrack_;
 };
 
 } // namespace aidite::slam::tracking_v3

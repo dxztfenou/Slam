@@ -10,9 +10,12 @@ namespace aidite::slam::tracking_v3 {
 struct ValidationInput {
     int frameId = -1;
     AlignmentResult alignment{};
+    ReferenceResult reference{};
     ReferenceQuality referenceQuality{};
     MotionPriorCandidateSet priorCandidates{};
     FrameQuality frameQuality{};
+    Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
+    bool lastAcceptedPoseValid = false;
 };
 
 } // namespace aidite::slam::tracking_v3

@@ -22,6 +22,10 @@
 
 namespace aidite::slam::tracking_v3 {
 
+struct BasicTrackingPipelineOptions {
+    bool retryRecoverableWithTsdfRaycastReference = false;
+};
+
 class BasicTrackingPipeline final : public TrackingPipeline {
 public:
     BasicTrackingPipeline(PreprocessStage& preprocess,
@@ -36,7 +40,8 @@ public:
                           TrackingMetricsSink& metricsSink,
                           ResultPublisher& resultPublisher,
                           OptimizationScheduler& optimizationScheduler,
-                          SurfaceMap* surfaceMap = nullptr);
+                          SurfaceMap* surfaceMap = nullptr,
+                          BasicTrackingPipelineOptions options = {});
 
     TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override;
 
@@ -54,6 +59,7 @@ private:
     ResultPublisher& resultPublisher_;
     OptimizationScheduler& optimizationScheduler_;
     SurfaceMap* surfaceMap_ = nullptr;
+    BasicTrackingPipelineOptions options_{};
     Eigen::Matrix4f lastAcceptedPose_ = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid_ = false;
     int lastAcceptedFrameId_ = -1;

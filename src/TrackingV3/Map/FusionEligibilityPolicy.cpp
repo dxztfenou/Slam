@@ -97,13 +97,26 @@ FusionEligibilityDecision FusionEligibilityPolicy::decide(
         return {false, FusionEligibilityReason::HighResidual, stepFromLastFusionMm};
     }
 
-    if (!bootstrap &&
+    const bool largePoseUpdate =
+        !bootstrap &&
         (request.poseUpdateTranslationMm > options_.maxPoseUpdateTranslationMm ||
-         request.poseUpdateRotationRad > options_.maxPoseUpdateRotationRad)) {
+         request.poseUpdateRotationRad > options_.maxPoseUpdateRotationRad);
+    const bool largePoseUpdateRecoveryAllowed =
+        largePoseUpdate &&
+        request.alignmentLargeUpdateRecovery &&
+        options_.allowLargePoseUpdateRecovery &&
+        (!hasLastFusionPose_ ||
+         options_.maxLargePoseUpdateRecoveryStepFromLastFusionMm <= 0.0 ||
+         stepFromLastFusionMm <=
+             options_.maxLargePoseUpdateRecoveryStepFromLastFusionMm);
+    if (largePoseUpdate && !largePoseUpdateRecoveryAllowed) {
         recordSkipped(FusionEligibilityReason::LargePoseUpdate,
                       request,
                       stepFromLastFusionMm);
         return {false, FusionEligibilityReason::LargePoseUpdate, stepFromLastFusionMm};
+    }
+    if (largePoseUpdateRecoveryAllowed) {
+        ++summary_.largePoseUpdateRecoveryCount;
     }
 
     if (!bootstrap && options_.maxStepFromLastFusionMm > 0.0 &&

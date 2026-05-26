@@ -451,6 +451,10 @@ set(SOURCE_FILES
     src/TrackingV3/Publish/ResultPublisherTypes.h
     src/TrackingV3/Prior/MotionPriorEstimator.h
     src/TrackingV3/Prior/MotionPriorTypes.h
+    src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
+    src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.h
+    src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
+    src/TrackingV3/Prior/LkMotionPriorEstimator.h
     src/TrackingV3/Prior/NullMotionPriorEstimator.cpp
     src/TrackingV3/Prior/NullMotionPriorEstimator.h
     src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
@@ -709,6 +713,10 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/Octree/MiddelTree.cpp
         src/Octree/TopTree.cpp
         src/Parameters/Camera/CameraInParam.cpp
+        src/Tracking/Count_one_particle_tbb.cpp
+        src/Tracking/getIcpMat.cpp
+        src/Tracking/IcpBaseOnCam.cpp
+        src/Tracking/ParticalTrack.cpp
         src/TrackingV3/Align/NullFineAligner.cpp
         src/TrackingV3/Align/PriorPoseFineAligner.cpp
         src/TrackingV3/Backend/ComputeBackend.cpp
@@ -739,6 +747,8 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
         src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
         src/TrackingV3/Publish/NullResultPublisher.cpp
+        src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
+        src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
         src/TrackingV3/Prior/NullMotionPriorEstimator.cpp
         src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
         src/TrackingV3/Quality/NullFrameQualityEvaluator.cpp

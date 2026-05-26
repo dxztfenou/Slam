@@ -70,6 +70,7 @@ struct TrackingDecision {
     TrackingRiskReason reason = TrackingRiskReason::None;
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     bool poseValid = false;
+    bool largeUpdateRecoveryUsed = false;
 };
 
 enum class OptimizationMode : uint8_t {

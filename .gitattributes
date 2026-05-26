@@ -1,14 +1,41 @@
 ###############################################################################
-# Default to Windows-friendly CRLF for regular text files in this repository.
-# Explicit LF overrides below keep shell / build scripts portable.
+# Normalize text in the index, but do not force CRLF for source and docs.
+# Most tracked files in this repository are already stored as LF; forcing CRLF
+# in the working tree causes whole-file diff noise when agents edit on Windows.
 ###############################################################################
-* text=auto eol=crlf
+* text=auto
+
+###############################################################################
+# Source, configs, and documentation stay LF even when core.autocrlf=true.
+###############################################################################
+.gitattributes text eol=lf
+.gitignore     text eol=lf
+*.c            text eol=lf
+*.cc           text eol=lf
+*.cpp          text eol=lf
+*.cxx          text eol=lf
+*.h            text eol=lf
+*.hh           text eol=lf
+*.hpp          text eol=lf
+*.hxx          text eol=lf
+*.inl          text eol=lf
+*.ipp          text eol=lf
+*.cu           text eol=lf
+*.cuh          text eol=lf
+*.md           text eol=lf
+*.txt          text eol=lf
+*.json         text eol=lf
+*.xml          text eol=lf
+*.puml         text eol=lf
+*.drawio       text eol=lf
+*.svg          text eol=lf
 
 ###############################################################################
 # Files that must stay LF to avoid script/build issues across environments.
 ###############################################################################
 *.sh           text eol=lf
 *.bash         text eol=lf
+*.m            text eol=lf
 *.py           text eol=lf
 *.pl           text eol=lf
 *.rb           text eol=lf

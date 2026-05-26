@@ -44,4 +44,11 @@ TrackingResult<MotionPriorCandidateSet> SequentialMotionPriorEstimator::estimate
     return TrackingResult<MotionPriorCandidateSet>::success({candidate});
 }
 
+TrackingStatusCode SequentialMotionPriorEstimator::notifyFrameAccepted(
+    const SurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    return poseProvider_.notifyFrameAccepted(frame, frameToMapPose);
+}
+
 } // namespace aidite::slam::tracking_v3

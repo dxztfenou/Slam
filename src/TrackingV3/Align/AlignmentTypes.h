@@ -21,6 +21,7 @@ enum class AlignmentCandidateDecision : int {
     OverlapRegressed = 7,
     CorrespondenceRegressed = 8,
     InternalUnavailable = 9,
+    UngroundedReference = 10,
 };
 
 struct AlignmentRequest {
@@ -29,6 +30,9 @@ struct AlignmentRequest {
     ReferenceResult reference{};
     Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
     bool initialPoseValid = false;
+    Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
+    bool lastAcceptedPoseValid = false;
+    const SurfaceFrame* lastAcceptedFrame = nullptr;
     MotionPriorSource priorSource = MotionPriorSource::None;
     ReferenceSource referenceSource = ReferenceSource::None;
     double initialConfidence = 0.0;
@@ -52,11 +56,39 @@ struct AlignmentResult {
     bool stable = false;
     bool pointToPlaneUsed = false;
     bool pointToPointFallbackUsed = false;
+    bool legacyProjectiveAttempted = false;
+    bool legacyProjectiveUsed = false;
+    bool legacyProjectiveFallbackUsed = false;
+    bool legacyProjectiveFailed = false;
+    bool legacyProjectiveCandidateValid = false;
+    double legacyProjectiveCandidateResidual = 0.0;
+    double legacyProjectiveCandidateOverlap = 0.0;
+    int legacyProjectiveCandidateCorrespondenceCount = 0;
+    int legacyProjectiveFailureCode = 0;
+    bool legacyIcpAttempted = false;
+    bool legacyIcpUsed = false;
+    bool legacyIcpFailed = false;
+    bool legacyIcpCandidateValid = false;
+    double legacyIcpCandidateResidual = 0.0;
+    double legacyIcpCandidateOverlap = 0.0;
+    int legacyIcpCandidateCorrespondenceCount = 0;
+    int legacyIcpRetVal = 0;
+    bool legacyIcpStable = false;
+    double legacyIcpPoseUpdateTranslationMm = 0.0;
+    double legacyIcpPoseUpdateRotationRad = 0.0;
+    bool legacyParticleReferenceAttempted = false;
+    bool legacyParticleReferenceUsed = false;
+    bool legacyParticleReferenceFailed = false;
+    double legacyParticleReferenceResidual = 0.0;
+    double legacyParticleReferencePoseUpdateTranslationMm = 0.0;
+    double legacyParticleReferencePoseUpdateRotationRad = 0.0;
     bool pclGicpAttempted = false;
     bool pclGicpUsed = false;
+    bool pclGicpRecoveryUsed = false;
     bool pclGicpFallbackUsed = false;
     bool pclGicpFailed = false;
     AlignmentCandidateDecision pclGicpDecision = AlignmentCandidateDecision::None;
+    bool largeUpdateRecoveryUsed = false;
     bool internalIcpValid = false;
     double internalIcpResidual = 0.0;
     double internalIcpOverlap = 0.0;
@@ -72,6 +104,8 @@ struct AlignmentResult {
     double pclGicpResidualRatio = 0.0;
     double pclGicpExtraPoseUpdateTranslationMm = 0.0;
     double pclGicpExtraPoseUpdateRotationRad = 0.0;
+    double pclGicpRecoveryStepFromLastAcceptedTranslationMm = 0.0;
+    double pclGicpRecoveryStepFromLastAcceptedRotationRad = 0.0;
 };
 
 } // namespace aidite::slam::tracking_v3

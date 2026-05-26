@@ -20,10 +20,11 @@ TrackingPipelineResult makeInitialResult(const TrackingPipelineInput& input, Tra
 void appendStageStatus(TrackingPipelineResult& result,
                        TrackingPipelineStage stage,
                        TrackingStatusCode status,
-                       TrackingStatusCode& firstFailure)
+                       TrackingStatusCode& firstFailure,
+                       bool blocking = true)
 {
     result.stageStatuses.push_back({stage, status});
-    if (isOk(firstFailure) && isFailure(status)) {
+    if (blocking && isOk(firstFailure) && isFailure(status)) {
         firstFailure = status;
     }
 }
@@ -117,7 +118,8 @@ BasicTrackingPipeline::BasicTrackingPipeline(PreprocessStage& preprocess,
                                              TrackingMetricsSink& metricsSink,
                                              ResultPublisher& resultPublisher,
                                              OptimizationScheduler& optimizationScheduler,
-                                             SurfaceMap* surfaceMap)
+                                             SurfaceMap* surfaceMap,
+                                             BasicTrackingPipelineOptions options)
     : preprocess_(preprocess)
     , qualityEvaluator_(qualityEvaluator)
     , referenceProvider_(referenceProvider)
@@ -131,6 +133,7 @@ BasicTrackingPipeline::BasicTrackingPipeline(PreprocessStage& preprocess,
     , resultPublisher_(resultPublisher)
     , optimizationScheduler_(optimizationScheduler)
     , surfaceMap_(surfaceMap)
+    , options_(options)
 {
 }
 
@@ -187,44 +190,124 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         referenceRequest.predictedPoseSource = predicted->source;
         referenceRequest.predictedPoseConfidence = predicted->confidence;
     }
-    auto referenceResult = referenceProvider_.buildReference(referenceRequest);
-    appendStageStatus(result, TrackingPipelineStage::Reference, referenceResult.code, firstFailure);
+    auto buildReferenceForSource =
+        [&](ReferenceSource source,
+            bool blocking) -> TrackingResult<ReferenceResult> {
+        ReferenceRequest requestForSource = referenceRequest;
+        requestForSource.source = source;
+        auto builtReference = referenceProvider_.buildReference(requestForSource);
+        appendStageStatus(result,
+                          TrackingPipelineStage::Reference,
+                          builtReference.code,
+                          firstFailure,
+                          blocking);
+        return builtReference;
+    };
 
-    PoseInitializerInput initializerInput;
-    initializerInput.frameId = input.frame->frameId();
-    initializerInput.reference = referenceResult.value;
-    initializerInput.priorCandidates = priorResult.value;
-    initializerInput.frameQuality = qualityResult.value;
-    auto initializerResult = poseInitializer_.select(initializerInput);
-    appendStageStatus(result, TrackingPipelineStage::PoseInitializer, initializerResult.code, firstFailure);
+    struct PoseAttempt {
+        TrackingResult<ReferenceResult> referenceResult{};
+        TrackingResult<PoseInitializerResult> initializerResult{};
+        AlignmentRequest alignmentRequest{};
+        TrackingResult<AlignmentResult> alignmentResult{};
+        TrackingResult<TrackingDecision> validationResult{};
+        bool validationReachedRecoverableDecision = false;
+    };
 
-    AlignmentRequest alignmentRequest;
-    alignmentRequest.frameId = input.frame->frameId();
-    alignmentRequest.frame = input.frame;
-    alignmentRequest.reference = referenceResult.value;
-    alignmentRequest.initialPose = initializerResult.value.pose;
-    alignmentRequest.initialPoseValid = initializerResult.value.poseValid;
-    alignmentRequest.priorSource = initializerResult.value.selectedPriorSource != MotionPriorSource::None
-        ? initializerResult.value.selectedPriorSource
-        : firstPriorSource(priorResult.value);
-    alignmentRequest.referenceSource = initializerResult.value.referenceSource != ReferenceSource::None
-        ? initializerResult.value.referenceSource
-        : referenceResult.value.source;
-    alignmentRequest.initialConfidence = initializerResult.value.confidence;
-    alignmentRequest.initialResidual = initializerResult.value.residual;
-    alignmentRequest.initialOverlap = initializerResult.value.overlap;
-    alignmentRequest.initialCorrespondenceCount = initializerResult.value.correspondenceCount;
-    auto alignmentResult = fineAligner_.align(alignmentRequest);
-    appendStageStatus(result, TrackingPipelineStage::FineAlign, alignmentResult.code, firstFailure);
+    auto runPoseAttempt =
+        [&](TrackingResult<ReferenceResult> reference,
+            bool blocking) -> PoseAttempt {
+        PoseAttempt attempt;
+        attempt.referenceResult = std::move(reference);
 
-    ValidationInput validationInput;
-    validationInput.frameId = input.frame->frameId();
-    validationInput.alignment = alignmentResult.value;
-    validationInput.referenceQuality = referenceResult.value.quality;
-    validationInput.priorCandidates = priorResult.value;
-    validationInput.frameQuality = qualityResult.value;
-    auto validationResult = poseValidator_.decide(validationInput);
-    appendStageStatus(result, TrackingPipelineStage::PoseValidate, validationResult.code, firstFailure);
+        PoseInitializerInput initializerInput;
+        initializerInput.frameId = input.frame->frameId();
+        initializerInput.reference = attempt.referenceResult.value;
+        initializerInput.priorCandidates = priorResult.value;
+        initializerInput.frameQuality = qualityResult.value;
+        attempt.initializerResult = poseInitializer_.select(initializerInput);
+        appendStageStatus(result,
+                          TrackingPipelineStage::PoseInitializer,
+                          attempt.initializerResult.code,
+                          firstFailure,
+                          blocking);
+
+        attempt.alignmentRequest.frameId = input.frame->frameId();
+        attempt.alignmentRequest.frame = input.frame;
+        attempt.alignmentRequest.reference = attempt.referenceResult.value;
+        attempt.alignmentRequest.initialPose = attempt.initializerResult.value.pose;
+        attempt.alignmentRequest.initialPoseValid =
+            attempt.initializerResult.value.poseValid;
+        attempt.alignmentRequest.lastAcceptedPose = lastAcceptedPose_;
+        attempt.alignmentRequest.lastAcceptedPoseValid = lastAcceptedPoseValid_;
+        attempt.alignmentRequest.lastAcceptedFrame =
+            lastAcceptedFrame_.has_value() ? &lastAcceptedFrame_.value() : nullptr;
+        attempt.alignmentRequest.priorSource =
+            attempt.initializerResult.value.selectedPriorSource != MotionPriorSource::None
+                ? attempt.initializerResult.value.selectedPriorSource
+                : firstPriorSource(priorResult.value);
+        attempt.alignmentRequest.referenceSource =
+            attempt.initializerResult.value.referenceSource != ReferenceSource::None
+                ? attempt.initializerResult.value.referenceSource
+                : attempt.referenceResult.value.source;
+        attempt.alignmentRequest.initialConfidence =
+            attempt.initializerResult.value.confidence;
+        attempt.alignmentRequest.initialResidual =
+            attempt.initializerResult.value.residual;
+        attempt.alignmentRequest.initialOverlap =
+            attempt.initializerResult.value.overlap;
+        attempt.alignmentRequest.initialCorrespondenceCount =
+            attempt.initializerResult.value.correspondenceCount;
+        attempt.alignmentResult = fineAligner_.align(attempt.alignmentRequest);
+        appendStageStatus(result,
+                          TrackingPipelineStage::FineAlign,
+                          attempt.alignmentResult.code,
+                          firstFailure,
+                          blocking);
+
+        ValidationInput validationInput;
+        validationInput.frameId = input.frame->frameId();
+        validationInput.alignment = attempt.alignmentResult.value;
+        validationInput.reference = attempt.referenceResult.value;
+        validationInput.referenceQuality = attempt.referenceResult.value.quality;
+        validationInput.priorCandidates = priorResult.value;
+        validationInput.frameQuality = qualityResult.value;
+        validationInput.lastAcceptedPose = lastAcceptedPose_;
+        validationInput.lastAcceptedPoseValid = lastAcceptedPoseValid_;
+        attempt.validationResult = poseValidator_.decide(validationInput);
+        attempt.validationReachedRecoverableDecision =
+            attempt.validationResult.value.type == TrackingDecisionType::RejectedRecoverable ||
+            attempt.validationResult.value.type == TrackingDecisionType::NeedsReloc;
+        appendStageStatus(result,
+                          TrackingPipelineStage::PoseValidate,
+                          attempt.validationResult.code,
+                          firstFailure,
+                          blocking && !attempt.validationReachedRecoverableDecision);
+        return attempt;
+    };
+
+    auto initialReferenceResult =
+        buildReferenceForSource(ReferenceSource::ProjectiveMapAssociation, true);
+    PoseAttempt finalAttempt = runPoseAttempt(std::move(initialReferenceResult), true);
+
+    const bool tsdfRetryAllowed =
+        options_.retryRecoverableWithTsdfRaycastReference &&
+        finalAttempt.validationReachedRecoverableDecision &&
+        finalAttempt.referenceResult.value.source != ReferenceSource::TsdfRaycast;
+    if (tsdfRetryAllowed) {
+        auto tsdfReference = buildReferenceForSource(ReferenceSource::TsdfRaycast, false);
+        if (tsdfReference) {
+            PoseAttempt retryAttempt = runPoseAttempt(std::move(tsdfReference), false);
+            if (retryAttempt.validationResult.value.type == TrackingDecisionType::Accepted) {
+                finalAttempt = std::move(retryAttempt);
+            }
+        }
+    }
+
+    auto referenceResult = std::move(finalAttempt.referenceResult);
+    auto initializerResult = std::move(finalAttempt.initializerResult);
+    auto alignmentRequest = std::move(finalAttempt.alignmentRequest);
+    auto alignmentResult = std::move(finalAttempt.alignmentResult);
+    auto validationResult = std::move(finalAttempt.validationResult);
     result.decision = validationResult.value;
     result.decision.frameId = input.frame->frameId();
     if (result.decision.type == TrackingDecisionType::Accepted && !result.decision.poseValid) {
@@ -245,7 +328,11 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         relocRequest.referenceSource = alignmentRequest.referenceSource;
         relocRequest.priorSource = alignmentRequest.priorSource;
         auto relocResult = relocAdapter_.tryRecover(relocRequest);
-        appendStageStatus(result, TrackingPipelineStage::ReLOC, relocResult.code, firstFailure);
+        appendStageStatus(result,
+                          TrackingPipelineStage::ReLOC,
+                          relocResult.code,
+                          firstFailure,
+                          false);
         if (relocResult && relocResult.value.accepted) {
             result.decision.type = TrackingDecisionType::Accepted;
             result.decision.reason = TrackingRiskReason::None;
@@ -281,6 +368,13 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             lastAcceptedPoseValid_ = true;
             lastAcceptedFrameId_ = input.frame->frameId();
             lastAcceptedFrame_ = *input.frame;
+
+            const TrackingStatusCode priorCommitStatus =
+                motionPrior_.notifyFrameAccepted(*input.frame, result.decision.pose);
+            appendStageStatus(result,
+                              TrackingPipelineStage::MotionPrior,
+                              priorCommitStatus,
+                              firstFailure);
         }
 
         if (committed && surfaceMap_ != nullptr) {
@@ -300,8 +394,19 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             mapRequest.alignmentConfidence = alignmentResult.value.confidence;
             mapRequest.poseUpdateTranslationMm = alignmentResult.value.poseUpdateTranslationMm;
             mapRequest.poseUpdateRotationRad = alignmentResult.value.poseUpdateRotationRad;
+            mapRequest.alignmentLargeUpdateRecovery =
+                result.decision.largeUpdateRecoveryUsed;
             mapRequest.alignmentStable = alignmentResult.value.stable;
-            mapRequest.bootstrapFrame = alignmentResult.value.iterationCount == 0 &&
+            mapRequest.selectedFromGuideFrame =
+                referenceResult.value.selectedFromGuideFrame;
+            mapRequest.orderedReferenceFrame =
+                referenceResult.value.orderedReferenceFrame;
+            mapRequest.orderedReferencePose =
+                referenceResult.value.orderedReferencePose;
+            mapRequest.orderedReferencePoseValid =
+                referenceResult.value.orderedReferencePoseValid;
+            mapRequest.bootstrapFrame = !lastAcceptedPoseValid_ &&
+                                        alignmentResult.value.iterationCount == 0 &&
                                         referenceResult.value.quality.validCount == 0;
             auto mapUpdate = surfaceMap_->integrate(mapRequest);
             appendStageStatus(result, TrackingPipelineStage::MapUpdate, mapUpdate.code, firstFailure);
@@ -324,14 +429,15 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         appendStageStatus(result, TrackingPipelineStage::OptimizationScheduler, schedulerStatus, firstFailure);
     }
 
-    TrackingStatusCode preliminaryStatus = firstFailure;
-    if (isOk(preliminaryStatus) && result.decision.type != TrackingDecisionType::Accepted) {
-        preliminaryStatus = TrackingStatusCode::ComputeFailed;
-    }
+    const TrackingStatusCode pipelineStatus = firstFailure;
+    const TrackingStatusCode decisionStatus =
+        result.decision.type == TrackingDecisionType::Accepted
+            ? TrackingStatusCode::Ok
+            : TrackingStatusCode::ComputeFailed;
 
     TrackingFrameSummary summary;
     summary.frameId = input.frame->frameId();
-    summary.status = preliminaryStatus;
+    summary.status = isOk(pipelineStatus) ? decisionStatus : pipelineStatus;
     summary.priorSource = metrics.priorSource;
     summary.referenceSource = metrics.referenceSource;
     summary.residual = metrics.residual;
@@ -346,7 +452,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
 
     TrackingPublishRecord publishRecord;
     publishRecord.frameId = input.frame->frameId();
-    publishRecord.status = isOk(firstFailure) ? preliminaryStatus : firstFailure;
+    publishRecord.status = summary.status;
     publishRecord.decision = result.decision;
     publishRecord.committed = committed;
     const TrackingStatusCode publishStatus = resultPublisher_.publish(publishRecord);
@@ -356,11 +462,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         (void)metricsSink_.publishStageLog(makeStageLog(input.frame->frameId(), status, result.decision.reason));
     }
 
-    result.status = firstFailure;
-    if (isOk(result.status) && result.decision.type != TrackingDecisionType::Accepted) {
-        result.status = TrackingStatusCode::ComputeFailed;
-    }
-    result.completed = isOk(result.status) && committed;
+    result.status = pipelineStatus;
+    result.completed = isOk(result.status);
 
     if (isOk(result.status)) {
         return TrackingResult<TrackingPipelineResult>::success(result);

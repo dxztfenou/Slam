@@ -1,4 +1,4 @@
-﻿#include "SlamInterface.h"
+#include "SlamInterface.h"
 
 #include "Log.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
@@ -14,6 +14,8 @@
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 #include "TrackingV3/Preprocess/PassThroughPreprocessStage.h"
 #include "TrackingV3/Preprocess/SurfaceFrameIslandFilter.h"
+#include "TrackingV3/Prior/DiagnosticMotionPriorEstimator.h"
+#include "TrackingV3/Prior/LkMotionPriorEstimator.h"
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
 #include "TrackingV3/Publish/NullResultPublisher.h"
 #include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
@@ -31,6 +33,7 @@
 #include <chrono>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
@@ -40,9 +43,11 @@
 #include <limits>
 #include <Eigen/Eigenvalues>
 #include <opencv2/opencv.hpp>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 
@@ -89,7 +94,52 @@ constexpr const char *kTrackingV3OctreeTsdfFusionMeshPly =
     "TrackingV3OctreeTsdfFusionMesh.ply";
 constexpr const char *kTrackingV3PoseDiagnosticsCsv =
     "TrackingV3PoseDiagnostics.csv";
+constexpr const char *kTrackingV3MotionPriorDiagnosticsCsv =
+    "TrackingV3MotionPriorDiagnostics.csv";
+constexpr const char *kTrackingV3WorldPoseDiagnosticsCsv =
+    "TrackingV3WorldPoseDiagnostics.csv";
+constexpr const char *kTrackingV3WorldPoseTextDump =
+    "TrackingV3WorldPoses.txt";
+constexpr const char *kTrackingV3ReferenceDiagnosticsCsv =
+    "TrackingV3ReferenceDiagnostics.csv";
+constexpr const char *kLegacyWorldPoseDiagnosticsCsv =
+    "LegacyWorldPoseDiagnostics.csv";
+constexpr const char *kLegacyFramePoseDiagnosticsCsv =
+    "LegacyFramePoseDiagnostics.csv";
+constexpr const char *kLegacyWorldPoseTextDump =
+    "LegacyWorldPoses.txt";
+constexpr const char *kLegacyWorldPoseSummaryJson =
+    "LegacyWorldPoseSummary.json";
 constexpr int kTrackingV3SmokeFrameCount = 20;
+
+cv::Mat BuildLegacySlamSampleCameraMatrix() {
+  return (cv::Mat_<double>(4, 4)
+          << 1, 0, 0, 52.06142997741699,
+             0, 1, 0, -221.489465713501,
+             0, 0, 0, 3202.82728194167,
+             0, 0, -0.05515463140342577, 31.56884695474645);
+}
+
+aidite::slam::tracking_v3::SurfaceCameraModel
+TrackingV3CameraModelFromLegacyMatrix(const cv::Mat &cameraParamsQ) {
+  aidite::slam::tracking_v3::SurfaceCameraModel camera;
+  if (cameraParamsQ.rows < 3 || cameraParamsQ.cols < 4 ||
+      cameraParamsQ.depth() != CV_64F) {
+    return camera;
+  }
+
+  camera.fx = cameraParamsQ.at<double>(2, 3);
+  camera.fy = cameraParamsQ.at<double>(2, 3);
+  camera.cx = -cameraParamsQ.at<double>(0, 3);
+  camera.cy = -cameraParamsQ.at<double>(1, 3);
+  camera.valid = std::isfinite(camera.fx) && std::isfinite(camera.fy) &&
+                 std::isfinite(camera.cx) && std::isfinite(camera.cy) &&
+                 std::abs(camera.fx) > 1.0e-9 &&
+                 std::abs(camera.fy) > 1.0e-9;
+  return camera;
+}
+
+std::filesystem::path gCurrentLogFilePath;
 
 std::string FormatFrameIdsCompact(const std::vector<int> &frameIds) {
   if (frameIds.empty()) {
@@ -255,6 +305,131 @@ std::string LowerAscii(std::string value) {
   return value;
 }
 
+std::string NormalizePolicyToken(std::string value) {
+  value = LowerAscii(std::move(value));
+  value.erase(std::remove_if(value.begin(), value.end(),
+                             [](unsigned char c) {
+                               return c == '-' || c == '_' ||
+                                      std::isspace(c) != 0;
+                             }),
+              value.end());
+  return value;
+}
+
+enum class TrackingV3FallbackPolicy {
+  Default,
+  LegacyTsdfReferenceRescue,
+  LegacyGuideFrameReferenceRescue,
+  LegacyRaycastParticleReferenceRescue,
+};
+
+const char *TrackingV3FallbackPolicyName(TrackingV3FallbackPolicy policy) {
+  switch (policy) {
+  case TrackingV3FallbackPolicy::Default:
+    return "default";
+  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
+    return "legacyTsdfReferenceRescue";
+  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
+    return "legacyGuideFrameReferenceRescue";
+  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
+    return "legacyRaycastParticleReferenceRescue";
+  }
+  return "default";
+}
+
+TrackingV3FallbackPolicy ParseTrackingV3FallbackPolicy(
+    const std::string &policyName) {
+  const std::string token = NormalizePolicyToken(policyName);
+  if (token.empty() || token == "default" || token == "conservative" ||
+      token == "none") {
+    return TrackingV3FallbackPolicy::Default;
+  }
+  if (token == "legacytsdfreferencerescue" ||
+      token == "legacyreferencerescue" ||
+      token == "tsdfreferencerescue") {
+    return TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue;
+  }
+  if (token == "legacyguideframereferencerescue" ||
+      token == "guideframereferencerescue" ||
+      token == "guidereferencerescue") {
+    return TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue;
+  }
+  if (token == "legacyraycastparticlereferencerescue" ||
+      token == "raycastparticlereferencerescue" ||
+      token == "legacytsdfparticlereferencerescue" ||
+      token == "tsdfparticlereferencerescue") {
+    return TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue;
+  }
+
+  LogWarn("TrackingV3 unknown fallbackPolicy='{}'; using default.",
+          policyName);
+  return TrackingV3FallbackPolicy::Default;
+}
+
+TrackingV3FallbackPolicy LoadTrackingV3FallbackPolicy(
+    const std::string &jsonConfig) {
+  if (jsonConfig.empty()) {
+    return TrackingV3FallbackPolicy::Default;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded() || !root.contains("trackingV3") ||
+      !root["trackingV3"].is_object()) {
+    return TrackingV3FallbackPolicy::Default;
+  }
+
+  const auto &trackingV3 = root["trackingV3"];
+  if (trackingV3.contains("fallbackPolicy") &&
+      trackingV3["fallbackPolicy"].is_string()) {
+    return ParseTrackingV3FallbackPolicy(
+        trackingV3["fallbackPolicy"].get<std::string>());
+  }
+  if (trackingV3.contains("reference") &&
+      trackingV3["reference"].is_object()) {
+    const auto &reference = trackingV3["reference"];
+    if (reference.contains("fallbackPolicy") &&
+        reference["fallbackPolicy"].is_string()) {
+      return ParseTrackingV3FallbackPolicy(
+          reference["fallbackPolicy"].get<std::string>());
+    }
+  }
+  return TrackingV3FallbackPolicy::Default;
+}
+
+void ApplyTrackingV3FallbackPolicy(
+    TrackingV3FallbackPolicy policy,
+    aidite::slam::tracking_v3::TrackingFusionReferenceOptions &options) {
+  switch (policy) {
+  case TrackingV3FallbackPolicy::Default:
+    return;
+  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
+  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
+    options.tsdfRaycastReferenceEnabled = true;
+    options.adoptTsdfRaycastReference = false;
+    options.allowTsdfRaycastReferenceRescue = true;
+    return;
+  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
+    options.guideFrameReferenceEnabled = true;
+    options.adoptGuideFrameReference = true;
+    options.allowGuideFramePointMapRescue = true;
+    return;
+  }
+}
+
+void ApplyTrackingV3FallbackPolicy(
+    TrackingV3FallbackPolicy policy,
+    aidite::slam::tracking_v3::PriorPoseFineAlignerOptions &options) {
+  switch (policy) {
+  case TrackingV3FallbackPolicy::Default:
+  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
+  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
+    return;
+  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
+    options.enableLegacyParticleReferenceInitialization = true;
+    return;
+  }
+}
+
 bool IsTrackingV3SmokeMode(const std::string &endMode) {
   const std::string mode = LowerAscii(endMode);
   return mode == "v3-smoke" || mode == "v3-smoke20" ||
@@ -268,6 +443,7 @@ bool IsTrackingV3Smoke20Mode(const std::string &endMode) {
 
 struct TrackingV3SmokeFrame {
   int sourceIndex = -1;
+  std::string sourceFolder;
   int frameId = -1;
   cv::Mat depth;
   cv::Mat normal;
@@ -348,6 +524,8 @@ LoadTrackingV3LegacyOctreeOptions(const std::string &jsonConfig) {
     if (fusion.contains("treeDepth") && fusion["treeDepth"].is_number_integer()) {
       options.treeDepth = fusion["treeDepth"].get<int>();
     }
+    // fusionLimitNum is a fusion admission threshold, not a TSDF reference
+    // raycast hard gate. Keep raycast gating under trackingV3.* options.
     if (fusion.contains("pointDis") && fusion["pointDis"].is_number()) {
       options.pointDisMm = fusion["pointDis"].get<float>();
     }
@@ -407,13 +585,965 @@ LoadTrackingV3LegacyOctreeOptions(const std::string &jsonConfig) {
     }
   }
 
+  if (root.contains("trackingV3") && root["trackingV3"].is_object()) {
+    const auto &trackingV3 = root["trackingV3"];
+    if (trackingV3.contains("legacyOctreeTsdf") &&
+        trackingV3["legacyOctreeTsdf"].is_object()) {
+      const auto &legacyTsdf = trackingV3["legacyOctreeTsdf"];
+      if (legacyTsdf.contains("minRaycastReferenceValidCount") &&
+          legacyTsdf["minRaycastReferenceValidCount"].is_number_integer()) {
+        options.minRaycastReferenceValidCount =
+            std::max(legacyTsdf["minRaycastReferenceValidCount"].get<int>(), 1);
+      }
+      if (legacyTsdf.contains("raycastGuideDistanceVoxels") &&
+          legacyTsdf["raycastGuideDistanceVoxels"].is_number()) {
+        options.raycastGuideDistanceVoxels =
+            legacyTsdf["raycastGuideDistanceVoxels"].get<float>();
+      }
+    }
+  }
+
+  return options;
+}
+
+aidite::slam::tracking_v3::FusionEligibilityOptions
+LoadTrackingV3FusionEligibilityOptions(const std::string &jsonConfig) {
+  using aidite::slam::tracking_v3::FusionEligibilityOptions;
+
+  FusionEligibilityOptions options;
+  if (jsonConfig.empty()) {
+    return options;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded()) {
+    LogWarn("TrackingV3 smoke failed to parse algPara.json for fusion eligibility; using defaults.");
+    return options;
+  }
+  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
+    return options;
+  }
+  const auto &trackingV3 = root["trackingV3"];
+  if (!trackingV3.contains("fusionEligibility") ||
+      !trackingV3["fusionEligibility"].is_object()) {
+    return options;
+  }
+
+  const auto &eligibility = trackingV3["fusionEligibility"];
+  if (eligibility.contains("minValidPointCount") &&
+      eligibility["minValidPointCount"].is_number_integer()) {
+    const auto value = eligibility["minValidPointCount"].get<long long>();
+    options.minValidPointCount =
+        static_cast<std::size_t>(std::max<long long>(value, 0));
+  }
+  if (eligibility.contains("minValidRatio") &&
+      eligibility["minValidRatio"].is_number()) {
+    options.minValidRatio = eligibility["minValidRatio"].get<double>();
+  }
+  if (eligibility.contains("requireFineAlignmentAfterBootstrap") &&
+      eligibility["requireFineAlignmentAfterBootstrap"].is_boolean()) {
+    options.requireFineAlignmentAfterBootstrap =
+        eligibility["requireFineAlignmentAfterBootstrap"].get<bool>();
+  }
+  if (eligibility.contains("requireStableAlignmentAfterBootstrap") &&
+      eligibility["requireStableAlignmentAfterBootstrap"].is_boolean()) {
+    options.requireStableAlignmentAfterBootstrap =
+        eligibility["requireStableAlignmentAfterBootstrap"].get<bool>();
+  }
+  if (eligibility.contains("minOverlap") &&
+      eligibility["minOverlap"].is_number()) {
+    options.minOverlap = eligibility["minOverlap"].get<double>();
+  }
+  if (eligibility.contains("minCorrespondenceCount") &&
+      eligibility["minCorrespondenceCount"].is_number_integer()) {
+    options.minCorrespondenceCount =
+        std::max(eligibility["minCorrespondenceCount"].get<int>(), 0);
+  }
+  if (eligibility.contains("maxResidualMm") &&
+      eligibility["maxResidualMm"].is_number()) {
+    options.maxResidualMm = eligibility["maxResidualMm"].get<double>();
+  }
+  if (eligibility.contains("maxPoseUpdateTranslationMm") &&
+      eligibility["maxPoseUpdateTranslationMm"].is_number()) {
+    options.maxPoseUpdateTranslationMm =
+        eligibility["maxPoseUpdateTranslationMm"].get<double>();
+  }
+  if (eligibility.contains("maxPoseUpdateRotationRad") &&
+      eligibility["maxPoseUpdateRotationRad"].is_number()) {
+    options.maxPoseUpdateRotationRad =
+        eligibility["maxPoseUpdateRotationRad"].get<double>();
+  }
+  if (eligibility.contains("allowLargePoseUpdateRecovery") &&
+      eligibility["allowLargePoseUpdateRecovery"].is_boolean()) {
+    options.allowLargePoseUpdateRecovery =
+        eligibility["allowLargePoseUpdateRecovery"].get<bool>();
+  }
+  if (eligibility.contains("maxLargePoseUpdateRecoveryStepFromLastFusionMm") &&
+      eligibility["maxLargePoseUpdateRecoveryStepFromLastFusionMm"].is_number()) {
+    options.maxLargePoseUpdateRecoveryStepFromLastFusionMm =
+        eligibility["maxLargePoseUpdateRecoveryStepFromLastFusionMm"].get<double>();
+  }
+  if (eligibility.contains("maxStepFromLastFusionMm") &&
+      eligibility["maxStepFromLastFusionMm"].is_number()) {
+    options.maxStepFromLastFusionMm =
+        eligibility["maxStepFromLastFusionMm"].get<double>();
+  }
+
+  return options;
+}
+
+aidite::slam::tracking_v3::TrackingFusionReferenceOptions
+LoadTrackingV3ReferenceOptions(const std::string &jsonConfig) {
+  using aidite::slam::tracking_v3::TrackingFusionReferenceOptions;
+
+  TrackingFusionReferenceOptions options;
+  if (jsonConfig.empty()) {
+    return options;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded()) {
+    LogWarn("TrackingV3 smoke failed to parse algPara.json for reference options; using defaults.");
+    return options;
+  }
+  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
+    return options;
+  }
+  const auto &trackingV3 = root["trackingV3"];
+  if (!trackingV3.contains("reference") ||
+      !trackingV3["reference"].is_object()) {
+    return options;
+  }
+
+  const auto &reference = trackingV3["reference"];
+  if (reference.contains("tsdfRaycastReferenceEnabled") &&
+      reference["tsdfRaycastReferenceEnabled"].is_boolean()) {
+    options.tsdfRaycastReferenceEnabled =
+        reference["tsdfRaycastReferenceEnabled"].get<bool>();
+  }
+  if (reference.contains("adoptTsdfRaycastReference") &&
+      reference["adoptTsdfRaycastReference"].is_boolean()) {
+    options.adoptTsdfRaycastReference =
+        reference["adoptTsdfRaycastReference"].get<bool>();
+  }
+  if (reference.contains("allowTsdfRaycastReferenceRescue") &&
+      reference["allowTsdfRaycastReferenceRescue"].is_boolean()) {
+    options.allowTsdfRaycastReferenceRescue =
+        reference["allowTsdfRaycastReferenceRescue"].get<bool>();
+  }
+  if (reference.contains("minTsdfRaycastReferenceValidCount") &&
+      reference["minTsdfRaycastReferenceValidCount"].is_number_integer()) {
+    options.minTsdfRaycastReferenceValidCount =
+        std::max(reference["minTsdfRaycastReferenceValidCount"].get<int>(), 1);
+  }
+  if (reference.contains("minTsdfRaycastReferenceOverlap") &&
+      reference["minTsdfRaycastReferenceOverlap"].is_number()) {
+    options.minTsdfRaycastReferenceOverlap =
+        reference["minTsdfRaycastReferenceOverlap"].get<double>();
+  }
+  if (reference.contains("minTsdfRaycastWeakPointMapRescueOverlap") &&
+      reference["minTsdfRaycastWeakPointMapRescueOverlap"].is_number()) {
+    options.minTsdfRaycastWeakPointMapRescueOverlap =
+        reference["minTsdfRaycastWeakPointMapRescueOverlap"].get<double>();
+  }
+  if (reference.contains("maxTsdfRaycastReferenceOverlapDropFromPointMap") &&
+      reference["maxTsdfRaycastReferenceOverlapDropFromPointMap"].is_number()) {
+    options.maxTsdfRaycastReferenceOverlapDropFromPointMap =
+        reference["maxTsdfRaycastReferenceOverlapDropFromPointMap"].get<double>();
+  }
+  if (reference.contains("guideFrameReferenceEnabled") &&
+      reference["guideFrameReferenceEnabled"].is_boolean()) {
+    options.guideFrameReferenceEnabled =
+        reference["guideFrameReferenceEnabled"].get<bool>();
+  }
+  if (reference.contains("adoptGuideFrameReference") &&
+      reference["adoptGuideFrameReference"].is_boolean()) {
+    options.adoptGuideFrameReference =
+        reference["adoptGuideFrameReference"].get<bool>();
+  }
+  if (reference.contains("requireLastFusionEligibleForGuideFrameReference") &&
+      reference["requireLastFusionEligibleForGuideFrameReference"].is_boolean()) {
+    options.requireLastFusionEligibleForGuideFrameReference =
+        reference["requireLastFusionEligibleForGuideFrameReference"].get<bool>();
+  }
+  if (reference.contains("allowGuideFrameFusionRiskRescue") &&
+      reference["allowGuideFrameFusionRiskRescue"].is_boolean()) {
+    options.allowGuideFrameFusionRiskRescue =
+        reference["allowGuideFrameFusionRiskRescue"].get<bool>();
+  }
+  if (reference.contains("allowGuideFramePointMapRescue") &&
+      reference["allowGuideFramePointMapRescue"].is_boolean()) {
+    options.allowGuideFramePointMapRescue =
+        reference["allowGuideFramePointMapRescue"].get<bool>();
+  }
+  if (reference.contains("maxPointMapOverlapForGuideFrameFusionRiskRescue") &&
+      reference["maxPointMapOverlapForGuideFrameFusionRiskRescue"].is_number()) {
+    options.maxPointMapOverlapForGuideFrameFusionRiskRescue =
+        reference["maxPointMapOverlapForGuideFrameFusionRiskRescue"].get<double>();
+  }
+  if (reference.contains("minGuideFrameReferenceValidCount") &&
+      reference["minGuideFrameReferenceValidCount"].is_number_integer()) {
+    options.minGuideFrameReferenceValidCount =
+        std::max(reference["minGuideFrameReferenceValidCount"].get<int>(), 1);
+  }
+  if (reference.contains("minGuideFrameReferenceOverlap") &&
+      reference["minGuideFrameReferenceOverlap"].is_number()) {
+    options.minGuideFrameReferenceOverlap =
+        reference["minGuideFrameReferenceOverlap"].get<double>();
+  }
+  if (reference.contains("maxGuideFrameReferenceOverlapDropFromPointMap") &&
+      reference["maxGuideFrameReferenceOverlapDropFromPointMap"].is_number()) {
+    options.maxGuideFrameReferenceOverlapDropFromPointMap =
+        reference["maxGuideFrameReferenceOverlapDropFromPointMap"].get<double>();
+  }
+  if (reference.contains("maxGuideFramePredictedStepMm") &&
+      reference["maxGuideFramePredictedStepMm"].is_number()) {
+    options.maxGuideFramePredictedStepMm =
+        reference["maxGuideFramePredictedStepMm"].get<double>();
+  }
+  if (reference.contains("maxGuideFramePredictedRotationRad") &&
+      reference["maxGuideFramePredictedRotationRad"].is_number()) {
+    options.maxGuideFramePredictedRotationRad =
+        reference["maxGuideFramePredictedRotationRad"].get<double>();
+  }
+  if (reference.contains("maxConsecutiveGuideFrameReferences") &&
+      reference["maxConsecutiveGuideFrameReferences"].is_number_integer()) {
+    options.maxConsecutiveGuideFrameReferences =
+        std::max(reference["maxConsecutiveGuideFrameReferences"].get<int>(), 0);
+  }
+  if (reference.contains("mapProjectiveReferenceEnabled") &&
+      reference["mapProjectiveReferenceEnabled"].is_boolean()) {
+    options.mapProjectiveReferenceEnabled =
+        reference["mapProjectiveReferenceEnabled"].get<bool>();
+  }
+  if (reference.contains("adoptMapProjectiveReference") &&
+      reference["adoptMapProjectiveReference"].is_boolean()) {
+    options.adoptMapProjectiveReference =
+        reference["adoptMapProjectiveReference"].get<bool>();
+  }
+  if (reference.contains("allowMapProjectiveReferenceRescue") &&
+      reference["allowMapProjectiveReferenceRescue"].is_boolean()) {
+    options.allowMapProjectiveReferenceRescue =
+        reference["allowMapProjectiveReferenceRescue"].get<bool>();
+  }
+
+  return options;
+}
+
+aidite::slam::tracking_v3::BasicTrackingPipelineOptions
+LoadTrackingV3PipelineOptions(const std::string &jsonConfig) {
+  using aidite::slam::tracking_v3::BasicTrackingPipelineOptions;
+
+  BasicTrackingPipelineOptions options;
+  if (jsonConfig.empty()) {
+    return options;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded()) {
+    LogWarn("TrackingV3 smoke failed to parse algPara.json for pipeline options; using defaults.");
+    return options;
+  }
+  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
+    return options;
+  }
+  const auto &trackingV3 = root["trackingV3"];
+  if (!trackingV3.contains("pipeline") ||
+      !trackingV3["pipeline"].is_object()) {
+    return options;
+  }
+
+  const auto &pipeline = trackingV3["pipeline"];
+  if (pipeline.contains("retryRecoverableWithTsdfRaycastReference") &&
+      pipeline["retryRecoverableWithTsdfRaycastReference"].is_boolean()) {
+    options.retryRecoverableWithTsdfRaycastReference =
+        pipeline["retryRecoverableWithTsdfRaycastReference"].get<bool>();
+  }
+
+  return options;
+}
+
+struct TrackingV3DiagnosticLkMotionPriorConfig {
+  bool enabled = false;
+  aidite::slam::tracking_v3::LkMotionPriorEstimatorOptions options{};
+};
+
+aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions
+LoadTrackingV3MotionPriorOptions(const std::string &jsonConfig) {
+  using aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions;
+
+  SequentialSurfacePoseProviderOptions options;
+  if (jsonConfig.empty()) {
+    return options;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded()) {
+    LogWarn("TrackingV3 smoke failed to parse algPara.json for motion prior; using defaults.");
+    return options;
+  }
+  if (root.contains("track") && root["track"].is_object()) {
+    const auto &track = root["track"];
+    if (track.contains("icpDis") && track["icpDis"].is_array() &&
+        track["icpDis"].size() >= 2 && track["icpDis"][1].is_number()) {
+      options.legacyParticleInterDistanceMm =
+          track["icpDis"][1].get<float>();
+    }
+    if (track.contains("icpRataRay") && track["icpRataRay"].is_array() &&
+        !track["icpRataRay"].empty() && track["icpRataRay"][0].is_number()) {
+      options.legacyParticleCorrRatio =
+          track["icpRataRay"][0].get<float>();
+    }
+  }
+  if (root.contains("fusion") && root["fusion"].is_object()) {
+    const auto &fusion = root["fusion"];
+    if (fusion.contains("codeNumSet") && fusion["codeNumSet"].is_number_integer()) {
+      options.legacyParticleCodeNum =
+          std::max(fusion["codeNumSet"].get<int>(), 1);
+    }
+  }
+  if (root.contains("common") && root["common"].is_object()) {
+    const auto &common = root["common"];
+    if (common.contains("sampleRata") && common["sampleRata"].is_number_integer()) {
+      const int sample = std::max(common["sampleRata"].get<int>(), 1);
+      options.legacyParticleSampleX = sample;
+      options.legacyParticleSampleY = sample;
+    }
+    if (common.contains("leftUpCoor") && common["leftUpCoor"].is_array() &&
+        common["leftUpCoor"].size() >= 2) {
+      options.legacyParticleLeftUpCoor = Eigen::Vector2f(
+          common["leftUpCoor"][0].get<float>(),
+          common["leftUpCoor"][1].get<float>());
+    }
+  }
+  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
+    return options;
+  }
+  const auto &trackingV3 = root["trackingV3"];
+  if (!trackingV3.contains("motionPrior") ||
+      !trackingV3["motionPrior"].is_object()) {
+    return options;
+  }
+
+  const auto &motionPrior = trackingV3["motionPrior"];
+  if (motionPrior.contains("maxLkFeatures") &&
+      motionPrior["maxLkFeatures"].is_number_integer()) {
+    options.maxLkFeatures =
+        std::max(motionPrior["maxLkFeatures"].get<int>(), 1);
+  }
+  if (motionPrior.contains("lkQualityLevel") &&
+      motionPrior["lkQualityLevel"].is_number()) {
+    options.lkQualityLevel =
+        std::clamp(motionPrior["lkQualityLevel"].get<double>(), 0.0, 1.0);
+  }
+  if (motionPrior.contains("lkMinDistancePx") &&
+      motionPrior["lkMinDistancePx"].is_number()) {
+    options.lkMinDistancePx =
+        std::max(motionPrior["lkMinDistancePx"].get<double>(), 0.0);
+  }
+  if (motionPrior.contains("lkWindowSizePx") &&
+      motionPrior["lkWindowSizePx"].is_number_integer()) {
+    options.lkWindowSizePx =
+        std::max(motionPrior["lkWindowSizePx"].get<int>(), 1);
+  }
+  if (motionPrior.contains("lkMaxLevel") &&
+      motionPrior["lkMaxLevel"].is_number_integer()) {
+    options.lkMaxLevel = std::max(motionPrior["lkMaxLevel"].get<int>(), 0);
+  }
+  if (motionPrior.contains("maxForwardBackwardErrorPx") &&
+      motionPrior["maxForwardBackwardErrorPx"].is_number()) {
+    options.maxForwardBackwardErrorPx =
+        std::max(motionPrior["maxForwardBackwardErrorPx"].get<double>(), 0.0);
+  }
+  if (motionPrior.contains("maxRawPairDistanceMm") &&
+      motionPrior["maxRawPairDistanceMm"].is_number()) {
+    options.maxRawPairDistanceMm =
+        std::max(motionPrior["maxRawPairDistanceMm"].get<double>(), 0.0);
+  }
+  if (motionPrior.contains("maxAcceptedResidualMm") &&
+      motionPrior["maxAcceptedResidualMm"].is_number()) {
+    options.maxAcceptedResidualMm =
+        std::max(motionPrior["maxAcceptedResidualMm"].get<double>(), 0.0);
+  }
+  if (motionPrior.contains("enableOrderedRigidFallback") &&
+      motionPrior["enableOrderedRigidFallback"].is_boolean()) {
+    options.enableOrderedRigidFallback =
+        motionPrior["enableOrderedRigidFallback"].get<bool>();
+  }
+  if (motionPrior.contains("orderedFallbackStridePx") &&
+      motionPrior["orderedFallbackStridePx"].is_number_integer()) {
+    options.orderedFallbackStridePx =
+        std::max(motionPrior["orderedFallbackStridePx"].get<int>(), 1);
+  }
+  if (motionPrior.contains("maxOrderedFallbackPairs") &&
+      motionPrior["maxOrderedFallbackPairs"].is_number_integer()) {
+    options.maxOrderedFallbackPairs =
+        std::max(motionPrior["maxOrderedFallbackPairs"].get<int>(), 1);
+  }
+  if (motionPrior.contains("minCorrespondences") &&
+      motionPrior["minCorrespondences"].is_number_integer()) {
+    options.minCorrespondences =
+        std::max(motionPrior["minCorrespondences"].get<int>(), 1);
+  }
+  if (motionPrior.contains("minAcceptedConfidence") &&
+      motionPrior["minAcceptedConfidence"].is_number()) {
+    options.minAcceptedConfidence =
+        motionPrior["minAcceptedConfidence"].get<double>();
+  }
+  if (motionPrior.contains("maxAcceptedStepTranslationMm") &&
+      motionPrior["maxAcceptedStepTranslationMm"].is_number()) {
+    options.maxAcceptedStepTranslationMm =
+        motionPrior["maxAcceptedStepTranslationMm"].get<double>();
+  }
+  if (motionPrior.contains("maxAcceptedStepRotationRad") &&
+      motionPrior["maxAcceptedStepRotationRad"].is_number()) {
+    options.maxAcceptedStepRotationRad =
+        motionPrior["maxAcceptedStepRotationRad"].get<double>();
+  }
+  if (motionPrior.contains("constantVelocityFallbackConfidence") &&
+      motionPrior["constantVelocityFallbackConfidence"].is_number()) {
+    options.constantVelocityFallbackConfidence =
+        motionPrior["constantVelocityFallbackConfidence"].get<double>();
+  }
+  if (motionPrior.contains("enableLegacyParticleFallback") &&
+      motionPrior["enableLegacyParticleFallback"].is_boolean()) {
+    options.enableLegacyParticleFallback =
+        motionPrior["enableLegacyParticleFallback"].get<bool>();
+  }
+  if (motionPrior.contains("legacyParticlePointSampleCount") &&
+      motionPrior["legacyParticlePointSampleCount"].is_number_integer()) {
+    options.legacyParticlePointSampleCount =
+        std::max(motionPrior["legacyParticlePointSampleCount"].get<int>(), 1);
+  }
+  if (motionPrior.contains("legacyParticleInterDistanceMm") &&
+      motionPrior["legacyParticleInterDistanceMm"].is_number()) {
+    options.legacyParticleInterDistanceMm =
+        motionPrior["legacyParticleInterDistanceMm"].get<float>();
+  }
+  if (motionPrior.contains("legacyParticleInterNum") &&
+      motionPrior["legacyParticleInterNum"].is_number_integer()) {
+    options.legacyParticleInterNum =
+        std::max(motionPrior["legacyParticleInterNum"].get<int>(), 1);
+  }
+  if (motionPrior.contains("legacyParticleCodeNum") &&
+      motionPrior["legacyParticleCodeNum"].is_number_integer()) {
+    options.legacyParticleCodeNum =
+        std::max(motionPrior["legacyParticleCodeNum"].get<int>(), 1);
+  }
+  if (motionPrior.contains("legacyParticleCorrRatio") &&
+      motionPrior["legacyParticleCorrRatio"].is_number()) {
+    options.legacyParticleCorrRatio =
+        motionPrior["legacyParticleCorrRatio"].get<float>();
+  }
+  if (motionPrior.contains("legacyParticleCorrDeleteRatio") &&
+      motionPrior["legacyParticleCorrDeleteRatio"].is_number()) {
+    options.legacyParticleCorrDeleteRatio =
+        motionPrior["legacyParticleCorrDeleteRatio"].get<float>();
+  }
+  if (motionPrior.contains("legacyParticleSampleX") &&
+      motionPrior["legacyParticleSampleX"].is_number_integer()) {
+    options.legacyParticleSampleX =
+        std::max(motionPrior["legacyParticleSampleX"].get<int>(), 1);
+  }
+  if (motionPrior.contains("legacyParticleSampleY") &&
+      motionPrior["legacyParticleSampleY"].is_number_integer()) {
+    options.legacyParticleSampleY =
+        std::max(motionPrior["legacyParticleSampleY"].get<int>(), 1);
+  }
+  if (motionPrior.contains("advanceTransientStateOnEstimate") &&
+      motionPrior["advanceTransientStateOnEstimate"].is_boolean()) {
+    options.advanceTransientStateOnEstimate =
+        motionPrior["advanceTransientStateOnEstimate"].get<bool>();
+  }
+
+  return options;
+}
+
+TrackingV3DiagnosticLkMotionPriorConfig LoadTrackingV3DiagnosticLkMotionPriorConfig(
+    const std::string &jsonConfig,
+    const aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions
+        &baseOptions) {
+  TrackingV3DiagnosticLkMotionPriorConfig config;
+  config.options.poseProviderOptions = baseOptions;
+  config.options.diagnosticOnly = true;
+  if (jsonConfig.empty()) {
+    return config;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded() || !root.contains("trackingV3") ||
+      !root["trackingV3"].is_object()) {
+    return config;
+  }
+  const auto &trackingV3 = root["trackingV3"];
+  if (!trackingV3.contains("motionPrior") ||
+      !trackingV3["motionPrior"].is_object()) {
+    return config;
+  }
+
+  const auto &motionPrior = trackingV3["motionPrior"];
+  if (motionPrior.contains("enableDiagnosticLkCandidate") &&
+      motionPrior["enableDiagnosticLkCandidate"].is_boolean()) {
+    config.enabled =
+        motionPrior["enableDiagnosticLkCandidate"].get<bool>();
+  }
+  if (motionPrior.contains("adoptDiagnosticLkCandidate") &&
+      motionPrior["adoptDiagnosticLkCandidate"].is_boolean()) {
+    config.options.diagnosticOnly =
+        !motionPrior["adoptDiagnosticLkCandidate"].get<bool>();
+  }
+  return config;
+}
+
+aidite::slam::tracking_v3::PriorPoseFineAlignerOptions
+LoadTrackingV3FineAlignerOptions(const std::string &jsonConfig) {
+  using aidite::slam::tracking_v3::PriorPoseFineAlignerOptions;
+
+  PriorPoseFineAlignerOptions options;
+  options.enablePclGicp = true;
+  options.adoptPclGicp = false;
+  if (jsonConfig.empty()) {
+    return options;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded()) {
+    LogWarn("TrackingV3 smoke failed to parse algPara.json for fine aligner; using defaults.");
+    return options;
+  }
+  if (root.contains("track") && root["track"].is_object()) {
+    const auto &track = root["track"];
+    if (track.contains("icpIterNum") && track["icpIterNum"].is_number_integer()) {
+      options.maxIterations = std::max(track["icpIterNum"].get<int>(), 1);
+      options.legacyIcpIterations = options.maxIterations;
+    }
+    if (track.contains("icpInterNumFixed") &&
+        track["icpInterNumFixed"].is_number_integer()) {
+      options.legacyIcpFixedIterations =
+          std::max(track["icpInterNumFixed"].get<int>(), 0);
+    }
+    if (track.contains("icpDis") && track["icpDis"].is_array() &&
+        !track["icpDis"].empty() && track["icpDis"][0].is_number()) {
+      const double fineMaxDistanceMm = track["icpDis"][0].get<double>();
+      if (fineMaxDistanceMm > 0.0) {
+        options.maxCorrespondenceDistanceMm = fineMaxDistanceMm;
+        options.legacyProjectiveMaxCorrespondenceDistanceMm =
+            fineMaxDistanceMm;
+        options.legacyIcpDistanceMm =
+            Eigen::Vector2f(static_cast<float>(fineMaxDistanceMm),
+                            static_cast<float>(fineMaxDistanceMm));
+      }
+    }
+    if (track.contains("icpDisAvgThread") &&
+        track["icpDisAvgThread"].is_number()) {
+      options.legacyIcpResidualThresholdMm =
+          track["icpDisAvgThread"].get<float>();
+    }
+    if (track.contains("icpDisAvgThreadMax") &&
+        track["icpDisAvgThreadMax"].is_number()) {
+      options.legacyIcpResidualThresholdMaxMm =
+          track["icpDisAvgThreadMax"].get<float>();
+    }
+    if (track.contains("icpRataRay") && track["icpRataRay"].is_array() &&
+        track["icpRataRay"].size() >= 2) {
+      options.legacyIcpRataRay = Eigen::Vector2f(
+          track["icpRataRay"][0].get<float>(),
+          track["icpRataRay"][1].get<float>());
+    }
+    if (track.contains("icpRataRayMax") &&
+        track["icpRataRayMax"].is_number()) {
+      options.legacyIcpRataRayMax = track["icpRataRayMax"].get<float>();
+    }
+  }
+  if (root.contains("fusion") && root["fusion"].is_object()) {
+    const auto &fusion = root["fusion"];
+    if (fusion.contains("viewBox") && fusion["viewBox"].is_array() &&
+        fusion["viewBox"].size() >= 2) {
+      options.legacyIcpViewBoxMm = Eigen::Vector2f(
+          fusion["viewBox"][0].get<float>(),
+          fusion["viewBox"][1].get<float>());
+    }
+  }
+  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
+    return options;
+  }
+  const auto &trackingV3 = root["trackingV3"];
+  if (!trackingV3.contains("fineAligner") ||
+      !trackingV3["fineAligner"].is_object()) {
+    return options;
+  }
+
+  const auto &fineAligner = trackingV3["fineAligner"];
+  if (fineAligner.contains("maxIterations") &&
+      fineAligner["maxIterations"].is_number_integer()) {
+    options.maxIterations =
+        std::max(fineAligner["maxIterations"].get<int>(), 1);
+  }
+  if (fineAligner.contains("maxSourcePoints") &&
+      fineAligner["maxSourcePoints"].is_number_integer()) {
+    options.maxSourcePoints =
+        std::max(fineAligner["maxSourcePoints"].get<int>(), 1);
+  }
+  if (fineAligner.contains("maxReferencePoints") &&
+      fineAligner["maxReferencePoints"].is_number_integer()) {
+    options.maxReferencePoints =
+        std::max(fineAligner["maxReferencePoints"].get<int>(), 1);
+  }
+  if (fineAligner.contains("pclGicpMaxReferencePoints") &&
+      fineAligner["pclGicpMaxReferencePoints"].is_number_integer()) {
+    options.pclGicpMaxReferencePoints =
+        std::max(fineAligner["pclGicpMaxReferencePoints"].get<int>(), 1);
+  }
+  if (fineAligner.contains("maxCorrespondenceDistanceMm") &&
+      fineAligner["maxCorrespondenceDistanceMm"].is_number()) {
+    options.maxCorrespondenceDistanceMm =
+        fineAligner["maxCorrespondenceDistanceMm"].get<double>();
+  }
+  if (fineAligner.contains("preferPointToPlane") &&
+      fineAligner["preferPointToPlane"].is_boolean()) {
+    options.preferPointToPlane = fineAligner["preferPointToPlane"].get<bool>();
+  }
+  if (fineAligner.contains("fallbackToPointToPoint") &&
+      fineAligner["fallbackToPointToPoint"].is_boolean()) {
+    options.fallbackToPointToPoint =
+        fineAligner["fallbackToPointToPoint"].get<bool>();
+  }
+  if (fineAligner.contains("fallbackToInitialPoseOnLargeUpdate") &&
+      fineAligner["fallbackToInitialPoseOnLargeUpdate"].is_boolean()) {
+    options.fallbackToInitialPoseOnLargeUpdate =
+        fineAligner["fallbackToInitialPoseOnLargeUpdate"].get<bool>();
+  }
+  if (fineAligner.contains("pointToPlaneRequiredResidualRatio") &&
+      fineAligner["pointToPlaneRequiredResidualRatio"].is_number()) {
+    options.pointToPlaneRequiredResidualRatio =
+        fineAligner["pointToPlaneRequiredResidualRatio"].get<double>();
+  }
+  if (fineAligner.contains("enableLegacyProjectiveGuideAlignment") &&
+      fineAligner["enableLegacyProjectiveGuideAlignment"].is_boolean()) {
+    options.enableLegacyProjectiveGuideAlignment =
+        fineAligner["enableLegacyProjectiveGuideAlignment"].get<bool>();
+  }
+  if (fineAligner.contains("adoptLegacyProjectiveGuideAlignment") &&
+      fineAligner["adoptLegacyProjectiveGuideAlignment"].is_boolean()) {
+    options.adoptLegacyProjectiveGuideAlignment =
+        fineAligner["adoptLegacyProjectiveGuideAlignment"].get<bool>();
+  }
+  if (fineAligner.contains("legacyProjectiveFallbackToPointToPoint") &&
+      fineAligner["legacyProjectiveFallbackToPointToPoint"].is_boolean()) {
+    options.legacyProjectiveFallbackToPointToPoint =
+        fineAligner["legacyProjectiveFallbackToPointToPoint"].get<bool>();
+  }
+  if (fineAligner.contains("legacyProjectiveStridePx") &&
+      fineAligner["legacyProjectiveStridePx"].is_number_integer()) {
+    options.legacyProjectiveStridePx =
+        std::max(fineAligner["legacyProjectiveStridePx"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyProjectiveSearchRadiusPx") &&
+      fineAligner["legacyProjectiveSearchRadiusPx"].is_number_integer()) {
+    options.legacyProjectiveSearchRadiusPx =
+        std::max(fineAligner["legacyProjectiveSearchRadiusPx"].get<int>(), 0);
+  }
+  if (fineAligner.contains("legacyProjectiveMinCorrespondences") &&
+      fineAligner["legacyProjectiveMinCorrespondences"].is_number_integer()) {
+    options.legacyProjectiveMinCorrespondences =
+        std::max(fineAligner["legacyProjectiveMinCorrespondences"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyProjectiveMaxCorrespondenceDistanceMm") &&
+      fineAligner["legacyProjectiveMaxCorrespondenceDistanceMm"].is_number()) {
+    options.legacyProjectiveMaxCorrespondenceDistanceMm =
+        fineAligner["legacyProjectiveMaxCorrespondenceDistanceMm"].get<double>();
+  }
+  if (fineAligner.contains("legacyProjectiveMaxResidualMm") &&
+      fineAligner["legacyProjectiveMaxResidualMm"].is_number()) {
+    options.legacyProjectiveMaxResidualMm =
+        fineAligner["legacyProjectiveMaxResidualMm"].get<double>();
+  }
+  if (fineAligner.contains("legacyProjectiveMinOverlap") &&
+      fineAligner["legacyProjectiveMinOverlap"].is_number()) {
+    options.legacyProjectiveMinOverlap =
+        fineAligner["legacyProjectiveMinOverlap"].get<double>();
+  }
+  if (fineAligner.contains("legacyProjectiveMinNormalDot") &&
+      fineAligner["legacyProjectiveMinNormalDot"].is_number()) {
+    options.legacyProjectiveMinNormalDot =
+        fineAligner["legacyProjectiveMinNormalDot"].get<double>();
+  }
+  if (fineAligner.contains("enableLegacyIcpReferenceAlignment") &&
+      fineAligner["enableLegacyIcpReferenceAlignment"].is_boolean()) {
+    options.enableLegacyIcpReferenceAlignment =
+        fineAligner["enableLegacyIcpReferenceAlignment"].get<bool>();
+  }
+  if (fineAligner.contains("adoptLegacyIcpReferenceAlignment") &&
+      fineAligner["adoptLegacyIcpReferenceAlignment"].is_boolean()) {
+    options.adoptLegacyIcpReferenceAlignment =
+        fineAligner["adoptLegacyIcpReferenceAlignment"].get<bool>();
+  }
+  if (fineAligner.contains("legacyIcpIterations") &&
+      fineAligner["legacyIcpIterations"].is_number_integer()) {
+    options.legacyIcpIterations =
+        std::max(fineAligner["legacyIcpIterations"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyIcpUseBoxDepth") &&
+      fineAligner["legacyIcpUseBoxDepth"].is_boolean()) {
+    options.legacyIcpUseBoxDepth =
+        fineAligner["legacyIcpUseBoxDepth"].get<bool>();
+  }
+  if (fineAligner.contains("enableLegacyParticleReferenceInitialization") &&
+      fineAligner["enableLegacyParticleReferenceInitialization"].is_boolean()) {
+    options.enableLegacyParticleReferenceInitialization =
+        fineAligner["enableLegacyParticleReferenceInitialization"].get<bool>();
+  }
+  if (fineAligner.contains("legacyParticleReferencePointSampleCount") &&
+      fineAligner["legacyParticleReferencePointSampleCount"].is_number_integer()) {
+    options.legacyParticleReferencePointSampleCount = std::max(
+        fineAligner["legacyParticleReferencePointSampleCount"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyParticleReferenceInterDistanceMm") &&
+      fineAligner["legacyParticleReferenceInterDistanceMm"].is_number()) {
+    options.legacyParticleReferenceInterDistanceMm =
+        fineAligner["legacyParticleReferenceInterDistanceMm"].get<float>();
+  }
+  if (fineAligner.contains("legacyParticleReferenceInterNum") &&
+      fineAligner["legacyParticleReferenceInterNum"].is_number_integer()) {
+    options.legacyParticleReferenceInterNum =
+        std::max(fineAligner["legacyParticleReferenceInterNum"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyParticleReferenceCodeNum") &&
+      fineAligner["legacyParticleReferenceCodeNum"].is_number_integer()) {
+    options.legacyParticleReferenceCodeNum =
+        std::max(fineAligner["legacyParticleReferenceCodeNum"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyParticleReferenceCorrRatio") &&
+      fineAligner["legacyParticleReferenceCorrRatio"].is_number()) {
+    options.legacyParticleReferenceCorrRatio =
+        fineAligner["legacyParticleReferenceCorrRatio"].get<float>();
+  }
+  if (fineAligner.contains("legacyParticleReferenceCorrDeleteRatio") &&
+      fineAligner["legacyParticleReferenceCorrDeleteRatio"].is_number()) {
+    options.legacyParticleReferenceCorrDeleteRatio =
+        fineAligner["legacyParticleReferenceCorrDeleteRatio"].get<float>();
+  }
+  if (fineAligner.contains("legacyParticleReferenceSampleX") &&
+      fineAligner["legacyParticleReferenceSampleX"].is_number_integer()) {
+    options.legacyParticleReferenceSampleX =
+        std::max(fineAligner["legacyParticleReferenceSampleX"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyParticleReferenceSampleY") &&
+      fineAligner["legacyParticleReferenceSampleY"].is_number_integer()) {
+    options.legacyParticleReferenceSampleY =
+        std::max(fineAligner["legacyParticleReferenceSampleY"].get<int>(), 1);
+  }
+  if (fineAligner.contains("legacyParticleReferenceMaxResidualMm") &&
+      fineAligner["legacyParticleReferenceMaxResidualMm"].is_number()) {
+    options.legacyParticleReferenceMaxResidualMm =
+        fineAligner["legacyParticleReferenceMaxResidualMm"].get<double>();
+  }
+  if (fineAligner.contains("legacyParticleReferenceMaxPoseUpdateTranslationMm") &&
+      fineAligner["legacyParticleReferenceMaxPoseUpdateTranslationMm"].is_number()) {
+    options.legacyParticleReferenceMaxPoseUpdateTranslationMm =
+        fineAligner["legacyParticleReferenceMaxPoseUpdateTranslationMm"].get<double>();
+  }
+  if (fineAligner.contains("legacyParticleReferenceMaxPoseUpdateRotationRad") &&
+      fineAligner["legacyParticleReferenceMaxPoseUpdateRotationRad"].is_number()) {
+    options.legacyParticleReferenceMaxPoseUpdateRotationRad =
+        fineAligner["legacyParticleReferenceMaxPoseUpdateRotationRad"].get<double>();
+  }
+  if (fineAligner.contains("enablePclGicp") &&
+      fineAligner["enablePclGicp"].is_boolean()) {
+    options.enablePclGicp = fineAligner["enablePclGicp"].get<bool>();
+  }
+  if (fineAligner.contains("adoptPclGicp") &&
+      fineAligner["adoptPclGicp"].is_boolean()) {
+    options.adoptPclGicp = fineAligner["adoptPclGicp"].get<bool>();
+  }
+  if (fineAligner.contains("pclGicpRequireGroundedReference") &&
+      fineAligner["pclGicpRequireGroundedReference"].is_boolean()) {
+    options.pclGicpRequireGroundedReference =
+        fineAligner["pclGicpRequireGroundedReference"].get<bool>();
+  }
+  if (fineAligner.contains("adoptPclGicpOnLargeInternalUpdate") &&
+      fineAligner["adoptPclGicpOnLargeInternalUpdate"].is_boolean()) {
+    options.adoptPclGicpOnLargeInternalUpdate =
+        fineAligner["adoptPclGicpOnLargeInternalUpdate"].get<bool>();
+  }
+  if (fineAligner.contains("adoptPclGicpRecovery") &&
+      fineAligner["adoptPclGicpRecovery"].is_boolean()) {
+    options.adoptPclGicpRecovery =
+        fineAligner["adoptPclGicpRecovery"].get<bool>();
+  }
+  if (fineAligner.contains("adoptGroundedLargeUpdateRecovery") &&
+      fineAligner["adoptGroundedLargeUpdateRecovery"].is_boolean()) {
+    options.adoptGroundedLargeUpdateRecovery =
+        fineAligner["adoptGroundedLargeUpdateRecovery"].get<bool>();
+  }
+  if (fineAligner.contains("pclGicpRecoveryMaxResidualMm") &&
+      fineAligner["pclGicpRecoveryMaxResidualMm"].is_number()) {
+    options.pclGicpRecoveryMaxResidualMm =
+        fineAligner["pclGicpRecoveryMaxResidualMm"].get<double>();
+  }
+  if (fineAligner.contains("pclGicpRecoveryMinOverlap") &&
+      fineAligner["pclGicpRecoveryMinOverlap"].is_number()) {
+    options.pclGicpRecoveryMinOverlap =
+        fineAligner["pclGicpRecoveryMinOverlap"].get<double>();
+  }
+  if (fineAligner.contains("pclGicpRecoveryMinCorrespondences") &&
+      fineAligner["pclGicpRecoveryMinCorrespondences"].is_number_integer()) {
+    options.pclGicpRecoveryMinCorrespondences =
+        std::max(fineAligner["pclGicpRecoveryMinCorrespondences"].get<int>(), 1);
+  }
+  if (fineAligner.contains("pclGicpRecoveryRequiredResidualRatio") &&
+      fineAligner["pclGicpRecoveryRequiredResidualRatio"].is_number()) {
+    options.pclGicpRecoveryRequiredResidualRatio =
+        fineAligner["pclGicpRecoveryRequiredResidualRatio"].get<double>();
+  }
+  if (fineAligner.contains("pclGicpRecoveryMaxPoseUpdateTranslationMm") &&
+      fineAligner["pclGicpRecoveryMaxPoseUpdateTranslationMm"].is_number()) {
+    options.pclGicpRecoveryMaxPoseUpdateTranslationMm =
+        fineAligner["pclGicpRecoveryMaxPoseUpdateTranslationMm"].get<double>();
+  }
+  if (fineAligner.contains("pclGicpRecoveryMaxPoseUpdateRotationRad") &&
+      fineAligner["pclGicpRecoveryMaxPoseUpdateRotationRad"].is_number()) {
+    options.pclGicpRecoveryMaxPoseUpdateRotationRad =
+        fineAligner["pclGicpRecoveryMaxPoseUpdateRotationRad"].get<double>();
+  }
+  if (fineAligner.contains("pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm") &&
+      fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm"].is_number()) {
+    options.pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm =
+        fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm"].get<double>();
+  }
+  if (fineAligner.contains("pclGicpRecoveryMaxStepFromLastAcceptedRotationRad") &&
+      fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedRotationRad"].is_number()) {
+    options.pclGicpRecoveryMaxStepFromLastAcceptedRotationRad =
+        fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedRotationRad"].get<double>();
+  }
+
+  return options;
+}
+
+aidite::slam::tracking_v3::SurfacePoseValidatorOptions
+LoadTrackingV3PoseValidatorOptions(
+    const std::string &jsonConfig,
+    const aidite::slam::tracking_v3::FusionEligibilityOptions
+        &fusionEligibilityOptions) {
+  using aidite::slam::tracking_v3::SurfacePoseValidatorOptions;
+
+  SurfacePoseValidatorOptions options;
+  options.minOverlap = fusionEligibilityOptions.minOverlap;
+  options.minCorrespondenceCount =
+      fusionEligibilityOptions.minCorrespondenceCount;
+  options.maxResidualMm = fusionEligibilityOptions.maxResidualMm;
+  options.maxPoseUpdateTranslationMm =
+      fusionEligibilityOptions.maxPoseUpdateTranslationMm;
+  options.maxPoseUpdateRotationRad =
+      fusionEligibilityOptions.maxPoseUpdateRotationRad;
+  options.minFrameValidPointCount = fusionEligibilityOptions.minValidPointCount;
+  options.minFrameValidRatio = fusionEligibilityOptions.minValidRatio;
+  if (jsonConfig.empty()) {
+    return options;
+  }
+
+  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+  if (root.is_discarded()) {
+    LogWarn("TrackingV3 smoke failed to parse algPara.json for pose validator; using defaults.");
+    return options;
+  }
+  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
+    return options;
+  }
+  const auto &trackingV3 = root["trackingV3"];
+  if (!trackingV3.contains("poseValidator") ||
+      !trackingV3["poseValidator"].is_object()) {
+    return options;
+  }
+
+  const auto &validator = trackingV3["poseValidator"];
+  if (validator.contains("minConfidence") &&
+      validator["minConfidence"].is_number()) {
+    options.minConfidence = validator["minConfidence"].get<double>();
+  }
+  if (validator.contains("minOverlap") &&
+      validator["minOverlap"].is_number()) {
+    options.minOverlap = validator["minOverlap"].get<double>();
+  }
+  if (validator.contains("minCorrespondenceCount") &&
+      validator["minCorrespondenceCount"].is_number_integer()) {
+    options.minCorrespondenceCount =
+        std::max(validator["minCorrespondenceCount"].get<int>(), 0);
+  }
+  if (validator.contains("maxResidualMm") &&
+      validator["maxResidualMm"].is_number()) {
+    options.maxResidualMm = validator["maxResidualMm"].get<double>();
+  }
+  if (validator.contains("maxPoseUpdateTranslationMm") &&
+      validator["maxPoseUpdateTranslationMm"].is_number()) {
+    options.maxPoseUpdateTranslationMm =
+        validator["maxPoseUpdateTranslationMm"].get<double>();
+  }
+  if (validator.contains("maxPoseUpdateRotationRad") &&
+      validator["maxPoseUpdateRotationRad"].is_number()) {
+    options.maxPoseUpdateRotationRad =
+        validator["maxPoseUpdateRotationRad"].get<double>();
+  }
+  if (validator.contains("maxUngroundedReferencePoseUpdateTranslationMm") &&
+      validator["maxUngroundedReferencePoseUpdateTranslationMm"].is_number()) {
+    options.maxUngroundedReferencePoseUpdateTranslationMm =
+        validator["maxUngroundedReferencePoseUpdateTranslationMm"].get<double>();
+  }
+  if (validator.contains("maxUngroundedReferencePoseUpdateRotationRad") &&
+      validator["maxUngroundedReferencePoseUpdateRotationRad"].is_number()) {
+    options.maxUngroundedReferencePoseUpdateRotationRad =
+        validator["maxUngroundedReferencePoseUpdateRotationRad"].get<double>();
+  }
+  if (validator.contains("maxGroundedReferencePoseUpdateTranslationMm") &&
+      validator["maxGroundedReferencePoseUpdateTranslationMm"].is_number()) {
+    options.maxGroundedReferencePoseUpdateTranslationMm =
+        validator["maxGroundedReferencePoseUpdateTranslationMm"].get<double>();
+  }
+  if (validator.contains("maxGroundedReferencePoseUpdateRotationRad") &&
+      validator["maxGroundedReferencePoseUpdateRotationRad"].is_number()) {
+    options.maxGroundedReferencePoseUpdateRotationRad =
+        validator["maxGroundedReferencePoseUpdateRotationRad"].get<double>();
+  }
+  if (validator.contains("maxPclGicpRecoveryPoseUpdateTranslationMm") &&
+      validator["maxPclGicpRecoveryPoseUpdateTranslationMm"].is_number()) {
+    options.maxPclGicpRecoveryPoseUpdateTranslationMm =
+        validator["maxPclGicpRecoveryPoseUpdateTranslationMm"].get<double>();
+  }
+  if (validator.contains("maxPclGicpRecoveryPoseUpdateRotationRad") &&
+      validator["maxPclGicpRecoveryPoseUpdateRotationRad"].is_number()) {
+    options.maxPclGicpRecoveryPoseUpdateRotationRad =
+        validator["maxPclGicpRecoveryPoseUpdateRotationRad"].get<double>();
+  }
+  if (validator.contains("minFrameValidRatio") &&
+      validator["minFrameValidRatio"].is_number()) {
+    options.minFrameValidRatio =
+        validator["minFrameValidRatio"].get<double>();
+  }
+  if (validator.contains("minFrameValidPointCount") &&
+      validator["minFrameValidPointCount"].is_number_integer()) {
+    const auto value = validator["minFrameValidPointCount"].get<long long>();
+    options.minFrameValidPointCount =
+        static_cast<std::size_t>(std::max<long long>(value, 0));
+  }
+  if (validator.contains("allowBootstrapWithoutGeometry") &&
+      validator["allowBootstrapWithoutGeometry"].is_boolean()) {
+    options.allowBootstrapWithoutGeometry =
+        validator["allowBootstrapWithoutGeometry"].get<bool>();
+  }
+  if (validator.contains("requireStableAlignment") &&
+      validator["requireStableAlignment"].is_boolean()) {
+    options.requireStableAlignment =
+        validator["requireStableAlignment"].get<bool>();
+  }
+
   return options;
 }
 
 bool BuildTrackingV3SmokeSurfaceFrame(
     TrackingV3SmokeFrame &frame,
     const aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions
-        &islandFilterOptions) {
+        &islandFilterOptions,
+    const aidite::slam::tracking_v3::SurfaceCameraModel &cameraModel) {
   using namespace aidite::slam::tracking_v3;
 
   if (frame.depth.empty() || frame.normal.empty() || frame.color.empty()) {
@@ -505,6 +1635,7 @@ bool BuildTrackingV3SmokeSurfaceFrame(
   descriptor.extent.width = cols;
   descriptor.extent.height = rows;
   descriptor.extent.packedCount = rows * cols;
+  descriptor.camera = cameraModel;
   descriptor.residency = FrameResidency::HostOnly;
   descriptor.source.kind = SurfaceSourceKind::LegacyPointImage;
   descriptor.source.sourceFrame = frame.depth.data;
@@ -581,7 +1712,9 @@ LoadTrackingV3SmokeFrames(const std::string &path, int startIdx, int endIdx,
                           int step, int maxFrames,
                           const aidite::slam::tracking_v3::
                               SurfaceFrameIslandFilterOptions
-                                  &islandFilterOptions) {
+                                  &islandFilterOptions,
+                          const aidite::slam::tracking_v3::SurfaceCameraModel
+                              &cameraModel) {
   std::vector<TrackingV3SmokeFrame> frames;
   const int boundedFrameCount =
       step > 0 && endIdx >= startIdx ? ((endIdx - startIdx) / step) + 1 : 0;
@@ -615,6 +1748,7 @@ LoadTrackingV3SmokeFrames(const std::string &path, int startIdx, int endIdx,
 
     TrackingV3SmokeFrame frame;
     frame.sourceIndex = i;
+    frame.sourceFolder = folder.string();
     frame.frameId = ++frameId;
     frame.depth = ContinuousClone(cv::imread(fileDepth.string(),
                                              cv::IMREAD_UNCHANGED));
@@ -627,7 +1761,8 @@ LoadTrackingV3SmokeFrames(const std::string &path, int startIdx, int endIdx,
                                               cv::IMREAD_UNCHANGED));
     }
 
-    if (!BuildTrackingV3SmokeSurfaceFrame(frame, islandFilterOptions)) {
+    if (!BuildTrackingV3SmokeSurfaceFrame(frame, islandFilterOptions,
+                                          cameraModel)) {
       LogWarn("TrackingV3 smoke skip source frame {}: failed to build SurfaceFrame.",
               i);
       --frameId;
@@ -640,9 +1775,629 @@ LoadTrackingV3SmokeFrames(const std::string &path, int startIdx, int endIdx,
   return frames;
 }
 
+const char *MotionPriorSourceName(
+    aidite::slam::tracking_v3::MotionPriorSource source) {
+  using aidite::slam::tracking_v3::MotionPriorSource;
+  switch (source) {
+  case MotionPriorSource::None:
+    return "none";
+  case MotionPriorSource::Lk:
+    return "lk";
+  case MotionPriorSource::ConstantVelocity:
+    return "constantVelocity";
+  case MotionPriorSource::SurfaceCorrespondence:
+    return "surfaceCorrespondence";
+  case MotionPriorSource::SurfaceCentroid:
+    return "surfaceCentroid";
+  case MotionPriorSource::ParticleFallback:
+    return "particleFallback";
+  case MotionPriorSource::Reloc:
+    return "reloc";
+  }
+  return "unknown";
+}
+
+const char *ReferenceSourceName(
+    aidite::slam::tracking_v3::ReferenceSource source) {
+  using aidite::slam::tracking_v3::ReferenceSource;
+  switch (source) {
+  case ReferenceSource::None:
+    return "none";
+  case ReferenceSource::TsdfRaycast:
+    return "tsdfRaycast";
+  case ReferenceSource::Cached:
+    return "cached";
+  case ReferenceSource::LocalSurfel:
+    return "localSurfel";
+  case ReferenceSource::MeshPatch:
+    return "meshPatch";
+  case ReferenceSource::ProjectiveMapAssociation:
+    return "projectiveMapAssociation";
+  }
+  return "unknown";
+}
+
+const char *ReferenceCandidateName(
+    aidite::slam::tracking_v3::TrackingFusionReferenceCandidate candidate) {
+  using aidite::slam::tracking_v3::TrackingFusionReferenceCandidate;
+  switch (candidate) {
+  case TrackingFusionReferenceCandidate::None:
+    return "none";
+  case TrackingFusionReferenceCandidate::PointMap:
+    return "pointMap";
+  case TrackingFusionReferenceCandidate::MeshPatch:
+    return "meshPatch";
+  case TrackingFusionReferenceCandidate::TsdfRaycast:
+    return "tsdfRaycast";
+  case TrackingFusionReferenceCandidate::GuideFrame:
+    return "guideFrame";
+  case TrackingFusionReferenceCandidate::MapProjective:
+    return "mapProjective";
+  }
+  return "unknown";
+}
+
+const char *ReferenceDecisionName(
+    aidite::slam::tracking_v3::TrackingFusionReferenceDecision decision) {
+  using aidite::slam::tracking_v3::TrackingFusionReferenceDecision;
+  switch (decision) {
+  case TrackingFusionReferenceDecision::None:
+    return "none";
+  case TrackingFusionReferenceDecision::NotEvaluated:
+    return "notEvaluated";
+  case TrackingFusionReferenceDecision::MissingContext:
+    return "missingContext";
+  case TrackingFusionReferenceDecision::CandidateFailed:
+    return "candidateFailed";
+  case TrackingFusionReferenceDecision::QualityRejected:
+    return "qualityRejected";
+  case TrackingFusionReferenceDecision::LowSourceSupport:
+    return "lowSourceSupport";
+  case TrackingFusionReferenceDecision::PointMapBetter:
+    return "pointMapBetter";
+  case TrackingFusionReferenceDecision::RiskRejected:
+    return "riskRejected";
+  case TrackingFusionReferenceDecision::AdoptionDisabled:
+    return "adoptionDisabled";
+  case TrackingFusionReferenceDecision::Adopted:
+    return "adopted";
+  case TrackingFusionReferenceDecision::Fallback:
+    return "fallback";
+  }
+  return "unknown";
+}
+
+struct LegacyFedFrame {
+  int frameId = 0;
+  int sourceIndex = 0;
+  std::string sourceFolder;
+};
+
+struct LegacyWorldPoseLogRecord {
+  int frameId = 0;
+  int rtRecordIndex = -1;
+  int logOrdinal = 0;
+  std::string source;
+  double tx = 0.0;
+  double ty = 0.0;
+  double tz = 0.0;
+  std::array<double, 9> r{};
+};
+
+std::string CsvEscape(const std::string &value) {
+  bool needsQuotes = false;
+  for (char c : value) {
+    if (c == '"' || c == ',' || c == '\n' || c == '\r') {
+      needsQuotes = true;
+      break;
+    }
+  }
+  if (!needsQuotes) {
+    return value;
+  }
+  std::string escaped;
+  escaped.reserve(value.size() + 2);
+  escaped.push_back('"');
+  for (char c : value) {
+    if (c == '"') {
+      escaped.push_back('"');
+    }
+    escaped.push_back(c);
+  }
+  escaped.push_back('"');
+  return escaped;
+}
+
+std::optional<std::string> ExtractLogValue(const std::string &line,
+                                           const std::string &key) {
+  const std::string needle = key + "=";
+  const std::size_t pos = line.find(needle);
+  if (pos == std::string::npos) {
+    return std::nullopt;
+  }
+  const std::size_t start = pos + needle.size();
+  std::size_t end = start;
+  while (end < line.size() && !std::isspace(static_cast<unsigned char>(line[end]))) {
+    ++end;
+  }
+  return line.substr(start, end - start);
+}
+
+std::optional<int> ExtractLogInt(const std::string &line,
+                                 const std::string &key) {
+  const auto value = ExtractLogValue(line, key);
+  if (!value) {
+    return std::nullopt;
+  }
+  try {
+    return std::stoi(*value);
+  } catch (const std::exception &) {
+    return std::nullopt;
+  }
+}
+
+std::optional<double> ExtractLogDouble(const std::string &line,
+                                       const std::string &key) {
+  const auto value = ExtractLogValue(line, key);
+  if (!value) {
+    return std::nullopt;
+  }
+  try {
+    return std::stod(*value);
+  } catch (const std::exception &) {
+    return std::nullopt;
+  }
+}
+
+std::optional<LegacyWorldPoseLogRecord>
+ParseLegacyWorldPoseLine(const std::string &line, int logOrdinal) {
+  if (line.find("LEGACY_FRAME_POSE") == std::string::npos) {
+    return std::nullopt;
+  }
+
+  LegacyWorldPoseLogRecord record;
+  record.logOrdinal = logOrdinal;
+  const auto frameId = ExtractLogInt(line, "frameId");
+  if (!frameId) {
+    return std::nullopt;
+  }
+  record.frameId = *frameId;
+  record.rtRecordIndex =
+      ExtractLogInt(line, "rtRecordIndex").value_or(logOrdinal - 1);
+  record.source = ExtractLogValue(line, "source").value_or("unknown");
+  const auto tx = ExtractLogDouble(line, "tx");
+  const auto ty = ExtractLogDouble(line, "ty");
+  const auto tz = ExtractLogDouble(line, "tz");
+  if (!tx || !ty || !tz) {
+    return std::nullopt;
+  }
+  record.tx = *tx;
+  record.ty = *ty;
+  record.tz = *tz;
+
+  constexpr const char *kRotationKeys[9] = {
+      "r00", "r01", "r02", "r10", "r11", "r12", "r20", "r21", "r22"};
+  for (std::size_t i = 0; i < record.r.size(); ++i) {
+    const auto value = ExtractLogDouble(line, kRotationKeys[i]);
+    if (!value) {
+      return std::nullopt;
+    }
+    record.r[i] = *value;
+  }
+  return record;
+}
+
+std::vector<LegacyWorldPoseLogRecord>
+ReadLegacyWorldPoseRecords(const std::filesystem::path &logFilePath) {
+  std::vector<LegacyWorldPoseLogRecord> records;
+  if (logFilePath.empty()) {
+    return records;
+  }
+  std::ifstream input(logFilePath);
+  if (!input.is_open()) {
+    LogWarn("Legacy world pose diagnostics failed to open log file: {}",
+            logFilePath.string());
+    return records;
+  }
+
+  std::string line;
+  int ordinal = 0;
+  while (std::getline(input, line)) {
+    auto record = ParseLegacyWorldPoseLine(line, ordinal + 1);
+    if (!record) {
+      continue;
+    }
+    ++ordinal;
+    record->logOrdinal = ordinal;
+    if (record->rtRecordIndex < 0) {
+      record->rtRecordIndex = ordinal - 1;
+    }
+    records.push_back(*record);
+  }
+  return records;
+}
+
+double LegacyPoseTranslationStep(const LegacyWorldPoseLogRecord &previous,
+                                 const LegacyWorldPoseLogRecord &current) {
+  const double dx = current.tx - previous.tx;
+  const double dy = current.ty - previous.ty;
+  const double dz = current.tz - previous.tz;
+  return std::sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+void WriteLegacyPoseTextRecord(std::ofstream &output,
+                               int frameId,
+                               const std::array<double, 9> &rotation,
+                               double tx,
+                               double ty,
+                               double tz) {
+  output << "Frame " << frameId << ":\n"
+         << rotation[0] << ' ' << rotation[1] << ' ' << rotation[2] << '\n'
+         << rotation[3] << ' ' << rotation[4] << ' ' << rotation[5] << '\n'
+         << rotation[6] << ' ' << rotation[7] << ' ' << rotation[8] << '\n'
+         << tx << ' ' << ty << ' ' << tz << '\n';
+}
+
+void WriteEigenPoseTextRecord(std::ofstream &output,
+                              int frameId,
+                              const Eigen::Matrix4f &pose) {
+  output << "Frame " << frameId << ":\n";
+  for (int row = 0; row < 3; ++row) {
+    output << static_cast<double>(pose(row, 0)) << ' '
+           << static_cast<double>(pose(row, 1)) << ' '
+           << static_cast<double>(pose(row, 2)) << '\n';
+  }
+  output << static_cast<double>(pose(0, 3)) << ' '
+         << static_cast<double>(pose(1, 3)) << ' '
+         << static_cast<double>(pose(2, 3)) << '\n';
+}
+
+bool WriteLegacyWorldPoseTextDump(
+    const std::vector<LegacyWorldPoseLogRecord> &records,
+    const std::filesystem::path &fileName) {
+  std::ofstream output(fileName, std::ios::out | std::ios::trunc);
+  if (!output.is_open()) {
+    LogWarn("Legacy world pose text dump failed to open file: {}",
+            fileName.string());
+    return false;
+  }
+
+  output << std::fixed << std::setprecision(6);
+  for (const auto &record : records) {
+    WriteLegacyPoseTextRecord(output, record.frameId, record.r, record.tx,
+                              record.ty, record.tz);
+  }
+  return true;
+}
+
+bool WriteLegacyFramePoseCompatibilityCsv(
+    const std::vector<LegacyWorldPoseLogRecord> &records,
+    const std::filesystem::path &fileName) {
+  std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("Legacy frame pose diagnostics failed to open CSV: {}",
+            fileName.string());
+    return false;
+  }
+
+  csv << "frameId,source,tx,ty,tz,r00,r01,r02,r10,r11,r12,r20,r21,r22\n";
+  csv << std::fixed << std::setprecision(9);
+  for (const auto &record : records) {
+    csv << record.frameId << ',' << CsvEscape(record.source) << ','
+        << record.tx << ',' << record.ty << ',' << record.tz << ','
+        << record.r[0] << ',' << record.r[1] << ',' << record.r[2] << ','
+        << record.r[3] << ',' << record.r[4] << ',' << record.r[5] << ','
+        << record.r[6] << ',' << record.r[7] << ',' << record.r[8] << '\n';
+  }
+  return true;
+}
+
+bool WriteLegacyWorldPoseDiagnosticsCsv(
+    const std::vector<LegacyWorldPoseLogRecord> &records,
+    const std::vector<LegacyFedFrame> &fedFrames,
+    const std::filesystem::path &csvFileName,
+    const std::filesystem::path &summaryFileName) {
+  std::ofstream csv(csvFileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("Legacy world pose diagnostics failed to open CSV: {}",
+            csvFileName.string());
+    return false;
+  }
+
+  std::unordered_map<int, std::size_t> recordByFrameId;
+  int duplicatePoseRecords = 0;
+  for (std::size_t i = 0; i < records.size(); ++i) {
+    if (recordByFrameId.find(records[i].frameId) != recordByFrameId.end()) {
+      ++duplicatePoseRecords;
+    }
+    recordByFrameId[records[i].frameId] = i;
+  }
+
+  csv << "frameId,sourceIndex,sourceFolder,hasWorldPose,poseSource,"
+         "rtRecordIndex,logOrdinal,tx,ty,tz,"
+         "r00,r01,r02,r10,r11,r12,r20,r21,r22,"
+         "m00,m01,m02,m03,m10,m11,m12,m13,"
+         "m20,m21,m22,m23,m30,m31,m32,m33,"
+         "stepTranslationMm,cumulativeTranslationMm\n";
+  csv << std::fixed << std::setprecision(9);
+
+  int rows = 0;
+  int rowsWithPose = 0;
+  double cumulativeTranslation = 0.0;
+  double maxStepTranslation = 0.0;
+  std::optional<LegacyWorldPoseLogRecord> previousPose;
+  std::vector<int> missingFrameIds;
+  std::vector<int> missingSourceIndices;
+
+  auto writeRow = [&](const LegacyFedFrame &fedFrame) {
+    ++rows;
+    const auto it = recordByFrameId.find(fedFrame.frameId);
+    if (it == recordByFrameId.end()) {
+      missingFrameIds.push_back(fedFrame.frameId);
+      missingSourceIndices.push_back(fedFrame.sourceIndex);
+      csv << fedFrame.frameId << ',' << fedFrame.sourceIndex << ','
+          << CsvEscape(fedFrame.sourceFolder)
+          << ",0,missing,-1,-1";
+      for (int emptyColumn = 0; emptyColumn < 30; ++emptyColumn) {
+        csv << ',';
+      }
+      csv << '\n';
+      return;
+    }
+
+    const auto &record = records[it->second];
+    double stepTranslation = 0.0;
+    if (previousPose) {
+      stepTranslation = LegacyPoseTranslationStep(*previousPose, record);
+      cumulativeTranslation += stepTranslation;
+      maxStepTranslation = std::max(maxStepTranslation, stepTranslation);
+    }
+    previousPose = record;
+    ++rowsWithPose;
+
+    csv << fedFrame.frameId << ',' << fedFrame.sourceIndex << ','
+        << CsvEscape(fedFrame.sourceFolder) << ",1,"
+        << CsvEscape(record.source) << ',' << record.rtRecordIndex << ','
+        << record.logOrdinal << ',' << record.tx << ',' << record.ty << ','
+        << record.tz << ',' << record.r[0] << ',' << record.r[1] << ','
+        << record.r[2] << ',' << record.r[3] << ',' << record.r[4] << ','
+        << record.r[5] << ',' << record.r[6] << ',' << record.r[7] << ','
+        << record.r[8] << ',' << record.r[0] << ',' << record.r[1] << ','
+        << record.r[2] << ',' << record.tx << ',' << record.r[3] << ','
+        << record.r[4] << ',' << record.r[5] << ',' << record.ty << ','
+        << record.r[6] << ',' << record.r[7] << ',' << record.r[8] << ','
+        << record.tz << ",0,0,0,1," << stepTranslation << ','
+        << cumulativeTranslation << '\n';
+  };
+
+  if (!fedFrames.empty()) {
+    for (const auto &fedFrame : fedFrames) {
+      writeRow(fedFrame);
+    }
+  } else {
+    for (const auto &record : records) {
+      LegacyFedFrame fedFrame;
+      fedFrame.frameId = record.frameId;
+      fedFrame.sourceIndex = -1;
+      fedFrame.sourceFolder = "";
+      writeRow(fedFrame);
+    }
+  }
+
+  nlohmann::json summary;
+  summary["fedFrames"] = fedFrames.empty() ? rows : static_cast<int>(fedFrames.size());
+  summary["loggedPoseRecords"] = static_cast<int>(records.size());
+  summary["rows"] = rows;
+  summary["rowsWithWorldPose"] = rowsWithPose;
+  summary["missingWorldPoseRows"] = rows - rowsWithPose;
+  summary["duplicatePoseRecords"] = duplicatePoseRecords;
+  summary["cumulativeTranslationMm"] = cumulativeTranslation;
+  summary["maxStepTranslationMm"] = maxStepTranslation;
+  summary["missingFrameIds"] = missingFrameIds;
+  summary["missingSourceIndices"] = missingSourceIndices;
+
+  std::ofstream summaryFile(summaryFileName, std::ios::out | std::ios::trunc);
+  if (summaryFile.is_open()) {
+    summaryFile << std::setw(2) << summary << '\n';
+  } else {
+    LogWarn("Legacy world pose summary failed to open JSON: {}",
+            summaryFileName.string());
+  }
+
+  LogInfo("LEGACY_WORLD_POSE_DIAGNOSTICS_CSV file={} rows={} fedFrames={} poses={} missing={} cumulativeTranslationMm={:.3f} maxStepTranslationMm={:.3f}",
+          csvFileName.filename().string(), rows,
+          fedFrames.empty() ? rows : static_cast<int>(fedFrames.size()),
+          rowsWithPose, rows - rowsWithPose, cumulativeTranslation,
+          maxStepTranslation);
+  if (!missingFrameIds.empty()) {
+    LogInfo("LEGACY_WORLD_POSE_MISSING frameIds={} sourceIndices={}",
+            FormatFrameIdsCompact(missingFrameIds),
+            FormatFrameIdsCompact(missingSourceIndices));
+  }
+  LogInfo("LEGACY_WORLD_POSE_SUMMARY_JSON file={}",
+          summaryFileName.filename().string());
+  return true;
+}
+
+bool ExportLegacyWorldPoseDiagnosticsFromLog(
+    const std::filesystem::path &logFilePath,
+    const std::vector<LegacyFedFrame> &fedFrames) {
+  const auto records = ReadLegacyWorldPoseRecords(logFilePath);
+  if (records.empty()) {
+    LogWarn("Legacy world pose diagnostics found no LEGACY_FRAME_POSE records in {}",
+            logFilePath.string());
+    return false;
+  }
+
+  const auto compatibilityCsv =
+      std::filesystem::current_path() / kLegacyFramePoseDiagnosticsCsv;
+  const auto worldPoseCsv =
+      std::filesystem::current_path() / kLegacyWorldPoseDiagnosticsCsv;
+  const auto worldPoseText =
+      std::filesystem::current_path() / kLegacyWorldPoseTextDump;
+  const auto summaryJson =
+      std::filesystem::current_path() / kLegacyWorldPoseSummaryJson;
+  WriteLegacyFramePoseCompatibilityCsv(records, compatibilityCsv);
+  if (WriteLegacyWorldPoseTextDump(records, worldPoseText)) {
+    LogInfo("LEGACY_WORLD_POSE_TEXT_DUMP file={} rows={}",
+            worldPoseText.filename().string(), records.size());
+  }
+  return WriteLegacyWorldPoseDiagnosticsCsv(records, fedFrames, worldPoseCsv,
+                                            summaryJson);
+}
+
+bool WriteTrackingV3WorldPoseDiagnosticsCsv(
+    const std::vector<TrackingV3SmokeFrame> &frames,
+    const std::vector<aidite::slam::tracking_v3::
+                          PriorPoseFineAlignerFrameDiagnostic> &diagnostics,
+    const std::vector<aidite::slam::tracking_v3::TrackingFrameSummary>
+        &frameSummaries,
+    const std::filesystem::path &csvFileName,
+    const std::filesystem::path &textFileName) {
+  std::ofstream csv(csvFileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("TrackingV3 world pose diagnostics failed to open CSV: {}",
+            csvFileName.string());
+    return false;
+  }
+
+  std::ofstream text(textFileName, std::ios::out | std::ios::trunc);
+  if (!text.is_open()) {
+    LogWarn("TrackingV3 world pose text dump failed to open file: {}",
+            textFileName.string());
+  }
+
+  std::unordered_map<int, const aidite::slam::tracking_v3::
+                              PriorPoseFineAlignerFrameDiagnostic *>
+      diagnosticByFrameId;
+  diagnosticByFrameId.reserve(diagnostics.size());
+  std::unordered_map<int, int> diagnosticOrdinalByFrameId;
+  diagnosticOrdinalByFrameId.reserve(diagnostics.size());
+  for (std::size_t i = 0; i < diagnostics.size(); ++i) {
+    diagnosticByFrameId[diagnostics[i].frameId] = &diagnostics[i];
+    diagnosticOrdinalByFrameId[diagnostics[i].frameId] =
+        static_cast<int>(i) + 1;
+  }
+
+  std::unordered_map<int, const aidite::slam::tracking_v3::TrackingFrameSummary *>
+      summaryByFrameId;
+  summaryByFrameId.reserve(frameSummaries.size());
+  for (const auto &summary : frameSummaries) {
+    summaryByFrameId[summary.frameId] = &summary;
+  }
+
+  csv << "frameId,sourceIndex,sourceFolder,hasWorldPose,poseSource,"
+         "rtRecordIndex,logOrdinal,tx,ty,tz,"
+         "r00,r01,r02,r10,r11,r12,r20,r21,r22,"
+         "m00,m01,m02,m03,m10,m11,m12,m13,"
+         "m20,m21,m22,m23,m30,m31,m32,m33,"
+         "stepTranslationMm,cumulativeTranslationMm\n";
+  csv << std::fixed << std::setprecision(9);
+  if (text.is_open()) {
+    text << std::fixed << std::setprecision(6);
+  }
+
+  int rows = 0;
+  int rowsWithPose = 0;
+  double cumulativeTranslation = 0.0;
+  double maxStepTranslation = 0.0;
+  Eigen::Vector3f previousTranslation = Eigen::Vector3f::Zero();
+  bool hasPreviousPose = false;
+  std::vector<int> missingFrameIds;
+  std::vector<int> missingSourceIndices;
+
+  for (const auto &frame : frames) {
+    ++rows;
+    const auto diagnosticIt = diagnosticByFrameId.find(frame.frameId);
+    const auto summaryIt = summaryByFrameId.find(frame.frameId);
+    const bool accepted =
+        summaryIt != summaryByFrameId.end() &&
+        summaryIt->second->event ==
+            aidite::slam::tracking_v3::TrackingMetricsEvent::FrameAccepted;
+    const bool hasPose =
+        accepted && diagnosticIt != diagnosticByFrameId.end() &&
+        diagnosticIt->second->refinedPoseValid;
+
+    if (!hasPose) {
+      missingFrameIds.push_back(frame.frameId);
+      missingSourceIndices.push_back(frame.sourceIndex);
+      csv << frame.frameId << ',' << frame.sourceIndex << ','
+          << CsvEscape(frame.sourceFolder) << ",0,missing,-1,-1";
+      for (int emptyColumn = 0; emptyColumn < 30; ++emptyColumn) {
+        csv << ',';
+      }
+      csv << '\n';
+      continue;
+    }
+
+    const auto &diagnostic = *diagnosticIt->second;
+    const Eigen::Matrix4f &pose = diagnostic.refinedPose;
+    const Eigen::Vector3f t = PoseTranslation(pose);
+    double stepTranslation = 0.0;
+    if (hasPreviousPose) {
+      stepTranslation = static_cast<double>((t - previousTranslation).norm());
+      cumulativeTranslation += stepTranslation;
+      maxStepTranslation = std::max(maxStepTranslation, stepTranslation);
+    }
+    previousTranslation = t;
+    hasPreviousPose = true;
+
+    const int rtRecordIndex = rowsWithPose;
+    ++rowsWithPose;
+
+    csv << frame.frameId << ',' << frame.sourceIndex << ','
+        << CsvEscape(frame.sourceFolder) << ",1,v3-refined,"
+        << rtRecordIndex << ','
+        << diagnosticOrdinalByFrameId[frame.frameId] << ','
+        << static_cast<double>(t.x()) << ',' << static_cast<double>(t.y())
+        << ',' << static_cast<double>(t.z()) << ',';
+
+    for (int row = 0; row < 3; ++row) {
+      for (int col = 0; col < 3; ++col) {
+        csv << static_cast<double>(pose(row, col)) << ',';
+      }
+    }
+    csv << static_cast<double>(pose(0, 0)) << ','
+        << static_cast<double>(pose(0, 1)) << ','
+        << static_cast<double>(pose(0, 2)) << ','
+        << static_cast<double>(pose(0, 3)) << ','
+        << static_cast<double>(pose(1, 0)) << ','
+        << static_cast<double>(pose(1, 1)) << ','
+        << static_cast<double>(pose(1, 2)) << ','
+        << static_cast<double>(pose(1, 3)) << ','
+        << static_cast<double>(pose(2, 0)) << ','
+        << static_cast<double>(pose(2, 1)) << ','
+        << static_cast<double>(pose(2, 2)) << ','
+        << static_cast<double>(pose(2, 3))
+        << ",0,0,0,1," << stepTranslation << ','
+        << cumulativeTranslation << '\n';
+
+    if (text.is_open()) {
+      WriteEigenPoseTextRecord(text, frame.frameId, pose);
+    }
+  }
+
+  LogInfo("TRACKING_V3_WORLD_POSE_DIAGNOSTICS_CSV file={} rows={} fedFrames={} poses={} missing={} cumulativeTranslationMm={:.3f} maxStepTranslationMm={:.3f}",
+          csvFileName.filename().string(), rows, static_cast<int>(frames.size()),
+          rowsWithPose, rows - rowsWithPose, cumulativeTranslation,
+          maxStepTranslation);
+  if (!missingFrameIds.empty()) {
+    LogInfo("TRACKING_V3_WORLD_POSE_MISSING frameIds={} sourceIndices={}",
+            FormatFrameIdsCompact(missingFrameIds),
+            FormatFrameIdsCompact(missingSourceIndices));
+  }
+  if (text.is_open()) {
+    LogInfo("TRACKING_V3_WORLD_POSE_TEXT_DUMP file={} rows={}",
+            textFileName.filename().string(), rowsWithPose);
+  }
+  return true;
+}
+
 bool WriteTrackingV3PoseDiagnosticsCsv(
     const std::vector<aidite::slam::tracking_v3::
                           PriorPoseFineAlignerFrameDiagnostic> &diagnostics,
+    const std::vector<aidite::slam::tracking_v3::TrackingFrameSummary>
+        &frameSummaries,
     const std::filesystem::path &fileName) {
   std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
   if (!csv.is_open()) {
@@ -652,28 +2407,69 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
   }
 
   csv << "frameId,status,priorSource,initialValid,refinedValid,"
+         "frameSummaryEvent,frameSummaryStatus,frameSummaryAccepted,"
+         "frameSummaryPriorSource,frameSummaryReferenceSource,"
+         "frameSummaryDecisionReason,"
          "initialTx,initialTy,initialTz,refinedTx,refinedTy,refinedTz,"
+         "initialR00,initialR01,initialR02,initialR10,initialR11,initialR12,"
+         "initialR20,initialR21,initialR22,"
+         "refinedR00,refinedR01,refinedR02,refinedR10,refinedR11,refinedR12,"
+         "refinedR20,refinedR21,refinedR22,"
          "initialStepMm,refinedStepMm,initToRefinedMm,initToRefinedRad,"
          "residual,overlap,correspondenceCount,iterationCount,confidence,"
-         "pointToPlaneUsed,pointToPointFallbackUsed,pclGicpAttempted,"
-         "pclGicpUsed,pclGicpFallbackUsed,pclGicpFailed,pclGicpDecision,"
+         "pointToPlaneUsed,pointToPointFallbackUsed,"
+         "legacyProjectiveAttempted,legacyProjectiveUsed,"
+         "legacyProjectiveFallbackUsed,legacyProjectiveFailed,"
+         "legacyProjectiveCandidateValid,legacyProjectiveCandidateResidual,"
+         "legacyProjectiveCandidateOverlap,legacyProjectiveCandidateCorr,"
+         "legacyProjectiveFailureCode,"
+         "legacyIcpAttempted,legacyIcpUsed,legacyIcpFailed,"
+         "legacyIcpCandidateValid,legacyIcpCandidateResidual,"
+         "legacyIcpCandidateOverlap,legacyIcpCandidateCorr,"
+         "legacyIcpRetVal,legacyIcpStable,legacyIcpUpdateMm,"
+         "legacyIcpUpdateRad,"
+         "legacyParticleReferenceAttempted,legacyParticleReferenceUsed,"
+         "legacyParticleReferenceFailed,legacyParticleReferenceResidual,"
+         "legacyParticleReferenceUpdateMm,legacyParticleReferenceUpdateRad,"
+         "pclGicpAttempted,"
+         "pclGicpUsed,pclGicpRecoveryUsed,pclGicpFallbackUsed,"
+         "pclGicpFailed,pclGicpDecision,largeUpdateRecoveryUsed,"
          "internalIcpValid,internalIcpResidual,internalIcpOverlap,"
          "internalIcpCorr,internalIcpUpdateMm,internalIcpUpdateRad,"
          "pclGicpCandidateValid,pclGicpCandidateResidual,"
          "pclGicpCandidateOverlap,pclGicpCandidateCorr,"
          "pclGicpCandidateUpdateMm,pclGicpCandidateUpdateRad,"
          "pclGicpResidualRatio,pclGicpExtraUpdateMm,"
-         "pclGicpExtraUpdateRad\n";
+         "pclGicpExtraUpdateRad,pclGicpRecoveryStepFromLastAcceptedMm,"
+         "pclGicpRecoveryStepFromLastAcceptedRad\n";
   csv << std::fixed << std::setprecision(6);
+
+  std::unordered_map<int, aidite::slam::tracking_v3::TrackingFrameSummary>
+      summaryByFrameId;
+  summaryByFrameId.reserve(frameSummaries.size());
+  for (const auto &summary : frameSummaries) {
+    summaryByFrameId.emplace(summary.frameId, summary);
+  }
 
   bool hasPreviousInitial = false;
   bool hasPreviousRefined = false;
   Eigen::Vector3f previousInitial = Eigen::Vector3f::Zero();
   Eigen::Vector3f previousRefined = Eigen::Vector3f::Zero();
 
+  const auto writeRotation = [&csv](const Eigen::Matrix4f &pose) {
+    for (int row = 0; row < 3; ++row) {
+      for (int col = 0; col < 3; ++col) {
+        csv << pose(row, col) << ',';
+      }
+    }
+  };
+
   for (const auto &diagnostic : diagnostics) {
     const Eigen::Vector3f initialT = PoseTranslation(diagnostic.initialPose);
     const Eigen::Vector3f refinedT = PoseTranslation(diagnostic.refinedPose);
+    const auto summaryIt = summaryByFrameId.find(diagnostic.frameId);
+    const aidite::slam::tracking_v3::TrackingFrameSummary* frameSummary =
+        summaryIt != summaryByFrameId.end() ? &summaryIt->second : nullptr;
     double initialStep = 0.0;
     double refinedStep = 0.0;
     if (diagnostic.initialPoseValid && hasPreviousInitial) {
@@ -688,9 +2484,31 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << static_cast<int>(diagnostic.priorSource) << ','
         << (diagnostic.initialPoseValid ? 1 : 0) << ','
         << (diagnostic.refinedPoseValid ? 1 : 0) << ','
+        << static_cast<int>(frameSummary ? frameSummary->event
+                                         : aidite::slam::tracking_v3::TrackingMetricsEvent::FrameRejected)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->status
+                                         : aidite::slam::tracking_v3::TrackingStatusCode::NotImplemented)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->event == aidite::slam::tracking_v3::TrackingMetricsEvent::FrameAccepted)
+                ? 1
+                : 0)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->priorSource
+                                         : aidite::slam::tracking_v3::MotionPriorSource::None)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->referenceSource
+                                         : aidite::slam::tracking_v3::ReferenceSource::None)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->decisionReason
+                                         : aidite::slam::tracking_v3::TrackingRiskReason::None)
+        << ','
         << initialT.x() << ',' << initialT.y() << ',' << initialT.z() << ','
-        << refinedT.x() << ',' << refinedT.y() << ',' << refinedT.z() << ','
-        << initialStep << ',' << refinedStep << ','
+        << refinedT.x() << ',' << refinedT.y() << ',' << refinedT.z() << ',';
+    writeRotation(diagnostic.initialPose);
+    writeRotation(diagnostic.refinedPose);
+    csv << initialStep << ',' << refinedStep << ','
         << diagnostic.poseUpdateTranslationMm << ','
         << diagnostic.poseUpdateRotationRad << ','
         << diagnostic.residual << ',' << diagnostic.overlap << ','
@@ -698,11 +2516,39 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << diagnostic.iterationCount << ',' << diagnostic.confidence << ','
         << (diagnostic.pointToPlaneUsed ? 1 : 0) << ','
         << (diagnostic.pointToPointFallbackUsed ? 1 : 0) << ','
+        << (diagnostic.legacyProjectiveAttempted ? 1 : 0) << ','
+        << (diagnostic.legacyProjectiveUsed ? 1 : 0) << ','
+        << (diagnostic.legacyProjectiveFallbackUsed ? 1 : 0) << ','
+        << (diagnostic.legacyProjectiveFailed ? 1 : 0) << ','
+        << (diagnostic.legacyProjectiveCandidateValid ? 1 : 0) << ','
+        << diagnostic.legacyProjectiveCandidateResidual << ','
+        << diagnostic.legacyProjectiveCandidateOverlap << ','
+        << diagnostic.legacyProjectiveCandidateCorrespondenceCount << ','
+        << diagnostic.legacyProjectiveFailureCode << ','
+        << (diagnostic.legacyIcpAttempted ? 1 : 0) << ','
+        << (diagnostic.legacyIcpUsed ? 1 : 0) << ','
+        << (diagnostic.legacyIcpFailed ? 1 : 0) << ','
+        << (diagnostic.legacyIcpCandidateValid ? 1 : 0) << ','
+        << diagnostic.legacyIcpCandidateResidual << ','
+        << diagnostic.legacyIcpCandidateOverlap << ','
+        << diagnostic.legacyIcpCandidateCorrespondenceCount << ','
+        << diagnostic.legacyIcpRetVal << ','
+        << (diagnostic.legacyIcpStable ? 1 : 0) << ','
+        << diagnostic.legacyIcpPoseUpdateTranslationMm << ','
+        << diagnostic.legacyIcpPoseUpdateRotationRad << ','
+        << (diagnostic.legacyParticleReferenceAttempted ? 1 : 0) << ','
+        << (diagnostic.legacyParticleReferenceUsed ? 1 : 0) << ','
+        << (diagnostic.legacyParticleReferenceFailed ? 1 : 0) << ','
+        << diagnostic.legacyParticleReferenceResidual << ','
+        << diagnostic.legacyParticleReferencePoseUpdateTranslationMm << ','
+        << diagnostic.legacyParticleReferencePoseUpdateRotationRad << ','
         << (diagnostic.pclGicpAttempted ? 1 : 0) << ','
         << (diagnostic.pclGicpUsed ? 1 : 0) << ','
+        << (diagnostic.pclGicpRecoveryUsed ? 1 : 0) << ','
         << (diagnostic.pclGicpFallbackUsed ? 1 : 0) << ','
         << (diagnostic.pclGicpFailed ? 1 : 0) << ','
         << static_cast<int>(diagnostic.pclGicpDecision) << ','
+        << (diagnostic.largeUpdateRecoveryUsed ? 1 : 0) << ','
         << (diagnostic.internalIcpValid ? 1 : 0) << ','
         << diagnostic.internalIcpResidual << ','
         << diagnostic.internalIcpOverlap << ','
@@ -717,7 +2563,9 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << diagnostic.pclGicpCandidatePoseUpdateRotationRad << ','
         << diagnostic.pclGicpResidualRatio << ','
         << diagnostic.pclGicpExtraPoseUpdateTranslationMm << ','
-        << diagnostic.pclGicpExtraPoseUpdateRotationRad << '\n';
+        << diagnostic.pclGicpExtraPoseUpdateRotationRad << ','
+        << diagnostic.pclGicpRecoveryStepFromLastAcceptedTranslationMm << ','
+        << diagnostic.pclGicpRecoveryStepFromLastAcceptedRotationRad << '\n';
 
     if (diagnostic.initialPoseValid) {
       previousInitial = initialT;
@@ -727,6 +2575,131 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
       previousRefined = refinedT;
       hasPreviousRefined = true;
     }
+  }
+
+  return true;
+}
+
+bool WriteTrackingV3MotionPriorDiagnosticsCsv(
+    const std::vector<aidite::slam::tracking_v3::LkMotionPriorFrameDiagnostic>
+        &diagnostics,
+    const std::filesystem::path &fileName) {
+  std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("TrackingV3 motion prior diagnostics failed to open CSV: {}",
+            fileName.string());
+    return false;
+  }
+
+  csv << "frameId,requested,candidateValid,diagnosticOnly,usable,"
+         "providerSource,providerSourceName,confidence,actualConfidence,"
+         "inlierRatio,residual,overlap,correspondenceCount,lkTrackedCount,"
+         "lkInlierCount,failureReason\n";
+  csv << std::fixed << std::setprecision(6);
+  for (const auto &diagnostic : diagnostics) {
+    csv << diagnostic.frameId << ','
+        << (diagnostic.requested ? 1 : 0) << ','
+        << (diagnostic.candidateValid ? 1 : 0) << ','
+        << (diagnostic.diagnosticOnly ? 1 : 0) << ','
+        << (diagnostic.usable ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.providerSource) << ','
+        << MotionPriorSourceName(diagnostic.providerSource) << ','
+        << diagnostic.confidence << ','
+        << diagnostic.actualConfidence << ','
+        << diagnostic.inlierRatio << ','
+        << diagnostic.residual << ','
+        << diagnostic.overlap << ','
+        << diagnostic.correspondenceCount << ','
+        << diagnostic.lkTrackedCount << ','
+        << diagnostic.lkInlierCount << ','
+        << CsvEscape(diagnostic.failureReason) << '\n';
+  }
+  return true;
+}
+
+bool WriteTrackingV3ReferenceDiagnosticsCsv(
+    const std::vector<aidite::slam::tracking_v3::
+                          TrackingFusionReferenceFrameDiagnostic> &diagnostics,
+    const std::filesystem::path &fileName) {
+  std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("TrackingV3 reference diagnostics failed to open CSV: {}",
+            fileName.string());
+    return false;
+  }
+
+  csv << "frameId,requestedSource,requestedSourceName,predictedPoseValid,"
+         "predictedPoseSource,predictedPoseSourceName,predictedPoseConfidence,"
+         "lastAcceptedPoseValid,lastAcceptedFrameId,selectedCandidate,"
+         "selectedCandidateName,selectedSource,selectedSourceName,"
+         "selectedStatus,pointMapEvaluated,pointMapStatus,pointMapValid,"
+         "pointMapOverlap,pointMapDecision,pointMapDecisionName,"
+         "meshEvaluated,meshStatus,meshValid,meshOverlap,meshDecision,"
+         "meshDecisionName,tsdfRaycastEvaluated,tsdfRaycastStatus,"
+         "tsdfRaycastValid,tsdfRaycastSourceValid,tsdfRaycastOverlap,tsdfRaycastDecision,"
+         "tsdfRaycastDecisionName,guideEvaluated,guideStatus,guideValid,"
+         "guideOverlap,guideStepMm,guideStepRad,guideConsecutive,"
+         "guideDecision,guideDecisionName,mapProjectiveEvaluated,"
+         "mapProjectiveStatus,mapProjectiveValid,mapProjectiveOverlap,"
+         "mapProjectiveFrames,mapProjectiveFusionEligibleFrames,"
+         "mapProjectivePoints,mapProjectiveStepMm,mapProjectiveStepRad,"
+         "mapProjectiveDecision,mapProjectiveDecisionName\n";
+  csv << std::fixed << std::setprecision(6);
+
+  for (const auto &diagnostic : diagnostics) {
+    csv << diagnostic.frameId << ','
+        << static_cast<int>(diagnostic.requestedSource) << ','
+        << ReferenceSourceName(diagnostic.requestedSource) << ','
+        << (diagnostic.predictedPoseValid ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.predictedPoseSource) << ','
+        << MotionPriorSourceName(diagnostic.predictedPoseSource) << ','
+        << diagnostic.predictedPoseConfidence << ','
+        << (diagnostic.lastAcceptedPoseValid ? 1 : 0) << ','
+        << diagnostic.lastAcceptedFrameId << ','
+        << static_cast<int>(diagnostic.selectedCandidate) << ','
+        << ReferenceCandidateName(diagnostic.selectedCandidate) << ','
+        << static_cast<int>(diagnostic.selectedSource) << ','
+        << ReferenceSourceName(diagnostic.selectedSource) << ','
+        << static_cast<int>(diagnostic.selectedStatus) << ','
+        << (diagnostic.pointMapEvaluated ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.pointMapStatus) << ','
+        << diagnostic.pointMapValidCount << ','
+        << diagnostic.pointMapOverlap << ','
+        << static_cast<int>(diagnostic.pointMapDecision) << ','
+        << ReferenceDecisionName(diagnostic.pointMapDecision) << ','
+        << (diagnostic.meshEvaluated ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.meshStatus) << ','
+        << diagnostic.meshValidCount << ','
+        << diagnostic.meshOverlap << ','
+        << static_cast<int>(diagnostic.meshDecision) << ','
+        << ReferenceDecisionName(diagnostic.meshDecision) << ','
+        << (diagnostic.tsdfRaycastEvaluated ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.tsdfRaycastStatus) << ','
+        << diagnostic.tsdfRaycastValidCount << ','
+        << diagnostic.tsdfRaycastSourceValidCount << ','
+        << diagnostic.tsdfRaycastOverlap << ','
+        << static_cast<int>(diagnostic.tsdfRaycastDecision) << ','
+        << ReferenceDecisionName(diagnostic.tsdfRaycastDecision) << ','
+        << (diagnostic.guideEvaluated ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.guideStatus) << ','
+        << diagnostic.guideValidCount << ','
+        << diagnostic.guideOverlap << ','
+        << diagnostic.guideStepMm << ','
+        << diagnostic.guideStepRad << ','
+        << diagnostic.guideConsecutive << ','
+        << static_cast<int>(diagnostic.guideDecision) << ','
+        << ReferenceDecisionName(diagnostic.guideDecision) << ','
+        << (diagnostic.mapProjectiveEvaluated ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.mapProjectiveStatus) << ','
+        << diagnostic.mapProjectiveValidCount << ','
+        << diagnostic.mapProjectiveOverlap << ','
+        << diagnostic.mapProjectiveFrameCount << ','
+        << diagnostic.mapProjectiveFusionEligibleFrameCount << ','
+        << diagnostic.mapProjectivePointCount << ','
+        << diagnostic.mapProjectiveStepMm << ','
+        << diagnostic.mapProjectiveStepRad << ','
+        << static_cast<int>(diagnostic.mapProjectiveDecision) << ','
+        << ReferenceDecisionName(diagnostic.mapProjectiveDecision) << '\n';
   }
 
   return true;
@@ -814,13 +2787,30 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                                &islandFilterOptions,
                        const aidite::slam::tracking_v3::
                            LegacyOctreeTsdfBackendOptions
-                               &legacyOctreeOptions) {
+                               &legacyOctreeOptions,
+                       const aidite::slam::tracking_v3::FusionEligibilityOptions
+                           &fusionEligibilityOptions,
+                        const aidite::slam::tracking_v3::
+                            SequentialSurfacePoseProviderOptions
+                                &poseProviderOptions,
+                        const TrackingV3DiagnosticLkMotionPriorConfig
+                            &diagnosticLkPriorConfig,
+                        const aidite::slam::tracking_v3::
+                            PriorPoseFineAlignerOptions &fineAlignerOptions,
+                        const aidite::slam::tracking_v3::
+                            SurfacePoseValidatorOptions &poseValidatorOptions,
+                       const aidite::slam::tracking_v3::
+                           BasicTrackingPipelineOptions &pipelineOptions,
+                       const aidite::slam::tracking_v3::
+                           TrackingFusionReferenceOptions &referenceOptions,
+                       TrackingV3FallbackPolicy fallbackPolicy) {
   using namespace aidite::slam::tracking_v3;
 
   const int maxFrames = force20Frames ? kTrackingV3SmokeFrameCount : 0;
   auto frames =
       LoadTrackingV3SmokeFrames(path, startIdx, endIdx, step, maxFrames,
-                                islandFilterOptions);
+                                islandFilterOptions,
+                                legacyOctreeOptions.fallbackCamera);
   if (force20Frames &&
       static_cast<int>(frames.size()) != kTrackingV3SmokeFrameCount) {
     LogError("TrackingV3 smoke20 requires {} frames, loaded {}.",
@@ -836,26 +2826,135 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   TrackingV3SmokeFrameSource source(frames);
   PointCloudSurfaceMap pointMap;
   LegacyOctreeTsdfBackend legacyOctreeMap(legacyOctreeOptions);
-  TrackingFusionSurfaceMap surfaceMap(pointMap, legacyOctreeMap);
+  TrackingFusionSurfaceMap surfaceMap(pointMap,
+                                      legacyOctreeMap,
+                                      fusionEligibilityOptions,
+                                      referenceOptions);
+  LogInfo("TRACKING_V3_SURFACE_CAMERA_MODEL fx={:.9f} fy={:.9f} cx={:.9f} cy={:.9f} valid={}",
+          legacyOctreeOptions.fallbackCamera.fx,
+          legacyOctreeOptions.fallbackCamera.fy,
+          legacyOctreeOptions.fallbackCamera.cx,
+          legacyOctreeOptions.fallbackCamera.cy,
+          legacyOctreeOptions.fallbackCamera.valid);
+  LogInfo("TRACKING_V3_FALLBACK_POLICY policy={} tsdfRaycastReferenceEnabled={} adoptTsdfRaycastReference={} allowTsdfRaycastReferenceRescue={} allowMapProjectiveReferenceRescue={} allowGuideFrameFusionRiskRescue={} allowGuideFramePointMapRescue={} backendMinRaycastReferenceValidCount={} referenceMinTsdfRaycastReferenceValidCount={} fusionLimitNumFeedsRaycastGate=false",
+          TrackingV3FallbackPolicyName(fallbackPolicy),
+          referenceOptions.tsdfRaycastReferenceEnabled,
+          referenceOptions.adoptTsdfRaycastReference,
+          referenceOptions.allowTsdfRaycastReferenceRescue,
+          referenceOptions.allowMapProjectiveReferenceRescue,
+          referenceOptions.allowGuideFrameFusionRiskRescue,
+          referenceOptions.allowGuideFramePointMapRescue,
+          legacyOctreeOptions.minRaycastReferenceValidCount,
+          referenceOptions.minTsdfRaycastReferenceValidCount);
+  LogInfo("TRACKING_V3_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={}",
+          pipelineOptions.retryRecoverableWithTsdfRaycastReference);
   PassThroughPreprocessStage preprocessStage;
   StaticFrameQualityEvaluator qualityEvaluator;
   SurfaceMapReferenceProvider referenceProvider(surfaceMap);
-  SequentialSurfacePoseProvider poseProvider;
+  SequentialSurfacePoseProvider poseProvider(poseProviderOptions);
   SequentialMotionPriorEstimator motionPrior(poseProvider);
+  LkMotionPriorEstimator diagnosticLkPrior(
+      diagnosticLkPriorConfig.options);
+  DiagnosticMotionPriorEstimator diagnosticMotionPrior(motionPrior,
+                                                       diagnosticLkPrior);
+  MotionPriorEstimator *activeMotionPrior = &motionPrior;
+  if (diagnosticLkPriorConfig.enabled) {
+    activeMotionPrior = &diagnosticMotionPrior;
+  }
   HighestConfidencePoseInitializer poseInitializer;
-  PriorPoseFineAlignerOptions fineAlignerOptions;
-  fineAlignerOptions.enablePclGicp = true;
-  fineAlignerOptions.adoptPclGicp = false;
   PriorPoseFineAligner fineAligner(fineAlignerOptions);
-  SurfacePoseValidator poseValidator;
+  LogInfo("TRACKING_V3_FINE_ALIGNER_OPTIONS maxIterations={} maxSourcePoints={} maxReferencePoints={} maxCorrespondenceDistanceMm={:.3f} preferPointToPlane={} fallbackToPointToPoint={} fallbackToInitialPoseOnLargeUpdate={} pointToPlaneRequiredResidualRatio={:.3f} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveStridePx={} legacyProjectiveSearchRadiusPx={} legacyProjectiveMinCorr={} legacyProjectiveMaxDistanceMm={:.3f} legacyProjectiveMaxResidualMm={:.3f} legacyProjectiveMinOverlap={:.3f} legacyProjectiveFallbackToPointToPoint={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} legacyIcpIterations={} legacyIcpFixedIterations={} legacyIcpDistanceMm={:.3f}/{:.3f} legacyIcpResidualThresholdMm={:.3f} legacyIcpResidualThresholdMaxMm={:.3f} legacyIcpUseBoxDepth={} enableLegacyParticleReferenceInitialization={} legacyParticleReferencePointSampleCount={} legacyParticleReferenceInterDistanceMm={:.3f} legacyParticleReferenceInterNum={} legacyParticleReferenceCodeNum={} legacyParticleReferenceCorrRatio={:.3f} legacyParticleReferenceCorrDeleteRatio={:.3f} legacyParticleReferenceSampleX={} legacyParticleReferenceSampleY={} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f} enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpOnLargeInternalUpdate={} adoptPclGicpRecovery={} adoptGroundedLargeUpdateRecovery={} pclGicpMaxReferencePoints={} pclGicpRecoveryMaxResidualMm={:.3f} pclGicpRecoveryMinOverlap={:.3f} pclGicpRecoveryMinCorr={} pclGicpRecoveryRequiredResidualRatio={:.3f} pclGicpRecoveryMaxPoseUpdateMm={:.3f} pclGicpRecoveryMaxPoseUpdateRad={:.6f} pclGicpRecoveryMaxStepFromLastAcceptedMm={:.3f} pclGicpRecoveryMaxStepFromLastAcceptedRad={:.6f}",
+          fineAlignerOptions.maxIterations,
+          fineAlignerOptions.maxSourcePoints,
+          fineAlignerOptions.maxReferencePoints,
+          fineAlignerOptions.maxCorrespondenceDistanceMm,
+          fineAlignerOptions.preferPointToPlane,
+          fineAlignerOptions.fallbackToPointToPoint,
+          fineAlignerOptions.fallbackToInitialPoseOnLargeUpdate,
+          fineAlignerOptions.pointToPlaneRequiredResidualRatio,
+          fineAlignerOptions.enableLegacyProjectiveGuideAlignment,
+          fineAlignerOptions.adoptLegacyProjectiveGuideAlignment,
+          fineAlignerOptions.legacyProjectiveStridePx,
+          fineAlignerOptions.legacyProjectiveSearchRadiusPx,
+          fineAlignerOptions.legacyProjectiveMinCorrespondences,
+          fineAlignerOptions.legacyProjectiveMaxCorrespondenceDistanceMm,
+          fineAlignerOptions.legacyProjectiveMaxResidualMm,
+          fineAlignerOptions.legacyProjectiveMinOverlap,
+          fineAlignerOptions.legacyProjectiveFallbackToPointToPoint,
+          fineAlignerOptions.enableLegacyIcpReferenceAlignment,
+          fineAlignerOptions.adoptLegacyIcpReferenceAlignment,
+          fineAlignerOptions.legacyIcpIterations,
+          fineAlignerOptions.legacyIcpFixedIterations,
+          fineAlignerOptions.legacyIcpDistanceMm.x(),
+          fineAlignerOptions.legacyIcpDistanceMm.y(),
+          fineAlignerOptions.legacyIcpResidualThresholdMm,
+          fineAlignerOptions.legacyIcpResidualThresholdMaxMm,
+          fineAlignerOptions.legacyIcpUseBoxDepth,
+          fineAlignerOptions.enableLegacyParticleReferenceInitialization,
+          fineAlignerOptions.legacyParticleReferencePointSampleCount,
+          fineAlignerOptions.legacyParticleReferenceInterDistanceMm,
+          fineAlignerOptions.legacyParticleReferenceInterNum,
+          fineAlignerOptions.legacyParticleReferenceCodeNum,
+          fineAlignerOptions.legacyParticleReferenceCorrRatio,
+          fineAlignerOptions.legacyParticleReferenceCorrDeleteRatio,
+          fineAlignerOptions.legacyParticleReferenceSampleX,
+          fineAlignerOptions.legacyParticleReferenceSampleY,
+          fineAlignerOptions.legacyParticleReferenceMaxResidualMm,
+          fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateTranslationMm,
+          fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateRotationRad,
+          fineAlignerOptions.enablePclGicp,
+          fineAlignerOptions.adoptPclGicp,
+          fineAlignerOptions.pclGicpRequireGroundedReference,
+          fineAlignerOptions.adoptPclGicpOnLargeInternalUpdate,
+          fineAlignerOptions.adoptPclGicpRecovery,
+          fineAlignerOptions.adoptGroundedLargeUpdateRecovery,
+          fineAlignerOptions.pclGicpMaxReferencePoints,
+          fineAlignerOptions.pclGicpRecoveryMaxResidualMm,
+          fineAlignerOptions.pclGicpRecoveryMinOverlap,
+          fineAlignerOptions.pclGicpRecoveryMinCorrespondences,
+          fineAlignerOptions.pclGicpRecoveryRequiredResidualRatio,
+          fineAlignerOptions.pclGicpRecoveryMaxPoseUpdateTranslationMm,
+          fineAlignerOptions.pclGicpRecoveryMaxPoseUpdateRotationRad,
+          fineAlignerOptions.pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm,
+          fineAlignerOptions.pclGicpRecoveryMaxStepFromLastAcceptedRotationRad);
+  LogInfo("TRACKING_V3_MOTION_PRIOR_OPTIONS maxLkFeatures={} lkQualityLevel={:.6f} lkMinDistancePx={:.3f} lkWindowSizePx={} lkMaxLevel={} maxForwardBackwardErrorPx={:.3f} maxRawPairDistanceMm={:.3f} maxAcceptedResidualMm={:.3f} enableDiagnosticLkCandidate={} adoptDiagnosticLkCandidate={} enableOrderedRigidFallback={} orderedFallbackStridePx={} maxOrderedFallbackPairs={} minCorrespondences={} minAcceptedConfidence={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} constantVelocityFallbackConfidence={:.3f} enableLegacyParticleFallback={} legacyParticlePointSampleCount={} legacyParticleInterDistanceMm={:.3f} legacyParticleInterNum={} legacyParticleCodeNum={} legacyParticleCorrRatio={:.3f} legacyParticleCorrDeleteRatio={:.3f} legacyParticleSampleX={} legacyParticleSampleY={} advanceTransientStateOnEstimate={}",
+          poseProviderOptions.maxLkFeatures,
+          poseProviderOptions.lkQualityLevel,
+          poseProviderOptions.lkMinDistancePx,
+          poseProviderOptions.lkWindowSizePx,
+          poseProviderOptions.lkMaxLevel,
+          poseProviderOptions.maxForwardBackwardErrorPx,
+          poseProviderOptions.maxRawPairDistanceMm,
+          poseProviderOptions.maxAcceptedResidualMm,
+          diagnosticLkPriorConfig.enabled,
+          !diagnosticLkPriorConfig.options.diagnosticOnly,
+          poseProviderOptions.enableOrderedRigidFallback,
+          poseProviderOptions.orderedFallbackStridePx,
+          poseProviderOptions.maxOrderedFallbackPairs,
+          poseProviderOptions.minCorrespondences,
+          poseProviderOptions.minAcceptedConfidence,
+          poseProviderOptions.maxAcceptedStepTranslationMm,
+          poseProviderOptions.maxAcceptedStepRotationRad,
+          poseProviderOptions.constantVelocityFallbackConfidence,
+          poseProviderOptions.enableLegacyParticleFallback,
+          poseProviderOptions.legacyParticlePointSampleCount,
+          poseProviderOptions.legacyParticleInterDistanceMm,
+          poseProviderOptions.legacyParticleInterNum,
+          poseProviderOptions.legacyParticleCodeNum,
+          poseProviderOptions.legacyParticleCorrRatio,
+          poseProviderOptions.legacyParticleCorrDeleteRatio,
+          poseProviderOptions.legacyParticleSampleX,
+          poseProviderOptions.legacyParticleSampleY,
+          poseProviderOptions.advanceTransientStateOnEstimate);
+  SurfacePoseValidator poseValidator(poseValidatorOptions);
   NullReLOCAdapter relocAdapter;
   HistoryStateCommitStage stateCommit(facade.defaultComponents().history());
   BasicTrackingPipeline surfaceMapPipeline(
-      preprocessStage, qualityEvaluator, referenceProvider, motionPrior,
+      preprocessStage, qualityEvaluator, referenceProvider, *activeMotionPrior,
       poseInitializer, fineAligner, poseValidator, relocAdapter, stateCommit,
       facade.defaultComponents().metricsSink(),
       facade.defaultComponents().publisher(),
-      facade.defaultComponents().scheduler(), &surfaceMap);
+      facade.defaultComponents().scheduler(), &surfaceMap, pipelineOptions);
   SourceDrivenTrackingRuntime runtime;
   ComputeContext context;
   context.requestedResidency = FrameResidency::HostOnly;
@@ -894,7 +2993,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     islandComponentTotal += frame.islandComponentCount;
     islandRemovedComponentTotal += frame.islandRemovedComponentCount;
   }
-  LogInfo("TRACKING_V3_SURFACE_MAP_RUNTIME_SUMMARY loadedFrames={} processedFrames={} sourceFrames={} sourceExhausted={} sourceFailures={} frameStatus={} frameCompleted={} historySize={} schedulerEvents={} mapFrames={} mapVertices={} poseMode={} poseFrames={} poseLk={} poseOrdered={} poseConstantVelocity={} poseCentroid={} poseRejectedMotion={} poseFailed={} poseLastResidual={:.3f} poseLastConfidence={:.3f} alignFrames={} alignBootstrap={} alignIcp={} alignFailed={} alignInitialFallback={} alignLargeUpdateReject={} alignPointToPlaneCandidate={} alignPointToPlane={} alignPointToPointFallback={} alignPclGicpCandidate={} alignPclGicp={} alignPclGicpFallback={} alignPclGicpFailed={} alignPclGicpRejectDisabled={} alignPclGicpRejectResidual={} alignPclGicpRejectPoseUpdate={} alignPclGicpRejectUpdateGrowth={} alignPclGicpRejectOverlap={} alignPclGicpRejectCorr={} alignPclGicpInternalUnavailable={} alignLastResidual={:.3f} alignLastOverlap={:.3f} alignLastCorr={} alignLastIter={}",
+  LogInfo("TRACKING_V3_SURFACE_MAP_RUNTIME_SUMMARY loadedFrames={} processedFrames={} sourceFrames={} sourceExhausted={} sourceFailures={} frameStatus={} frameCompleted={} historySize={} schedulerEvents={} mapFrames={} mapVertices={} poseMode={} poseFrames={} poseLk={} poseOrdered={} poseParticle={} poseConstantVelocity={} poseCentroid={} poseRejectedMotion={} poseFailed={} poseLastResidual={:.3f} poseLastConfidence={:.3f} poseLastParticleResidual={:.3f} alignFrames={} alignBootstrap={} alignIcp={} alignFailed={} alignInitialFallback={} alignLargeUpdateReject={} alignGroundedLargeUpdateRecovery={} alignPointToPlaneCandidate={} alignPointToPlane={} alignPointToPointFallback={} alignLegacyProjectiveCandidate={} alignLegacyProjective={} alignLegacyProjectiveFallback={} alignLegacyProjectiveFailed={} alignLegacyIcpCandidate={} alignLegacyIcp={} alignLegacyIcpFailed={} alignLegacyParticleReferenceCandidate={} alignLegacyParticleReference={} alignLegacyParticleReferenceFailed={} alignLegacyParticleReferenceLastResidual={:.3f} alignPclGicpCandidate={} alignPclGicp={} alignPclGicpRecovery={} alignPclGicpFallback={} alignPclGicpFailed={} alignPclGicpRejectDisabled={} alignPclGicpRejectResidual={} alignPclGicpRejectPoseUpdate={} alignPclGicpRejectUpdateGrowth={} alignPclGicpRejectOverlap={} alignPclGicpRejectCorr={} alignPclGicpInternalUnavailable={} alignPclGicpRejectUngrounded={} alignLastResidual={:.3f} alignLastOverlap={:.3f} alignLastCorr={} alignLastIter={}",
           frames.size(), runtimeSummary.facadeSummary.processedFrameCount,
           runtimeSummary.sourceDiagnostics.frameCount,
           runtimeSummary.sourceDiagnostics.exhaustedCount,
@@ -907,20 +3006,35 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           poseProvider.modeName(), poseSummary.processedFrameCount,
           poseSummary.lkAcceptedFrameCount,
           poseSummary.orderedRigidFallbackFrameCount,
+          poseSummary.legacyParticleFallbackFrameCount,
           poseSummary.constantVelocityFallbackFrameCount,
           poseSummary.centroidFallbackFrameCount,
           poseSummary.rejectedMotionFrameCount,
           poseSummary.failedFrameCount,
           poseSummary.lastResidual, poseSummary.lastConfidence,
+          poseSummary.lastParticleResidual,
           alignSummary.alignmentCount, alignSummary.bootstrapCount,
           alignSummary.refinedCount, alignSummary.failedCount,
           alignSummary.initialPoseFallbackCount,
           alignSummary.rejectedLargeUpdateCount,
+          alignSummary.groundedLargeUpdateRecoveryCount,
           alignSummary.pointToPlaneCandidateCount,
           alignSummary.pointToPlaneCount,
           alignSummary.pointToPointFallbackCount,
+          alignSummary.legacyProjectiveCandidateCount,
+          alignSummary.legacyProjectiveCount,
+          alignSummary.legacyProjectiveFallbackCount,
+          alignSummary.legacyProjectiveFailedCount,
+          alignSummary.legacyIcpCandidateCount,
+          alignSummary.legacyIcpCount,
+          alignSummary.legacyIcpFailedCount,
+          alignSummary.legacyParticleReferenceCandidateCount,
+          alignSummary.legacyParticleReferenceCount,
+          alignSummary.legacyParticleReferenceFailedCount,
+          alignSummary.lastLegacyParticleReferenceResidual,
           alignSummary.pclGicpCandidateCount,
           alignSummary.pclGicpCount,
+          alignSummary.pclGicpRecoveryCount,
           alignSummary.pclGicpFallbackCount,
           alignSummary.pclGicpFailedCount,
           alignSummary.pclGicpRejectedDisabledCount,
@@ -930,9 +3044,10 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           alignSummary.pclGicpRejectedOverlapCount,
           alignSummary.pclGicpRejectedCorrespondenceCount,
           alignSummary.pclGicpInternalUnavailableCount,
+          alignSummary.pclGicpRejectedUngroundedCount,
           alignSummary.lastResidual, alignSummary.lastOverlap,
           alignSummary.lastCorrespondenceCount, alignSummary.lastIterationCount);
-  LogInfo("TRACKING_V3_SURFACE_MAP_VALIDATION_SUMMARY evaluated={} accepted={} rejected={} bootstrapAccepted={} lowConfidence={} lowOverlap={} lowCorr={} highResidual={} largeJump={} lowFrameQuality={} unstable={} lastDecision={} lastReason={} lastResidual={:.3f} lastOverlap={:.3f} lastCorr={} lastConfidence={:.3f} lastPoseUpdateMm={:.3f} lastPoseUpdateRad={:.6f} lastFrameValidRatio={:.6f}",
+  LogInfo("TRACKING_V3_SURFACE_MAP_VALIDATION_SUMMARY evaluated={} accepted={} rejected={} bootstrapAccepted={} lowConfidence={} lowOverlap={} lowCorr={} highResidual={} largeJump={} ungroundedReferenceLargeUpdate={} groundedReferenceLargeUpdate={} pclGicpRecoveryLargeUpdate={} lowFrameQuality={} lowFramePoints={} unstable={} lastDecision={} lastReason={} lastResidual={:.3f} lastOverlap={:.3f} lastCorr={} lastConfidence={:.3f} lastPoseUpdateMm={:.3f} lastPoseUpdateRad={:.6f} lastGroundedReferencePoseUpdateMm={:.3f} lastGroundedReferencePoseUpdateRad={:.6f} lastPclGicpRecoveryPoseUpdateMm={:.3f} lastPclGicpRecoveryPoseUpdateRad={:.6f} lastFrameValidPoints={} lastFrameValidRatio={:.6f}",
           validatorSummary.evaluatedCount,
           validatorSummary.acceptedCount,
           validatorSummary.rejectedCount,
@@ -942,7 +3057,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           validatorSummary.lowCorrespondenceCount,
           validatorSummary.highResidualCount,
           validatorSummary.largeJumpCount,
+          validatorSummary.ungroundedReferenceLargeUpdateCount,
+          validatorSummary.groundedReferenceLargeUpdateCount,
+          validatorSummary.pclGicpRecoveryLargeUpdateCount,
           validatorSummary.lowFrameQualityCount,
+          validatorSummary.lowFramePointCount,
           validatorSummary.unstableAlignmentCount,
           static_cast<int>(validatorSummary.lastDecisionType),
           static_cast<int>(validatorSummary.lastReason),
@@ -952,7 +3071,30 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           validatorSummary.lastConfidence,
           validatorSummary.lastPoseUpdateTranslationMm,
           validatorSummary.lastPoseUpdateRotationRad,
+          validatorSummary.lastGroundedReferencePoseUpdateTranslationMm,
+          validatorSummary.lastGroundedReferencePoseUpdateRotationRad,
+          validatorSummary.lastPclGicpRecoveryPoseUpdateTranslationMm,
+          validatorSummary.lastPclGicpRecoveryPoseUpdateRotationRad,
+          validatorSummary.lastFrameValidPointCount,
           validatorSummary.lastFrameValidRatio);
+  const auto &validatorOptions = poseValidator.options();
+  LogInfo("TRACKING_V3_SURFACE_MAP_VALIDATION_OPTIONS minConfidence={:.3f} minOverlap={:.3f} minCorr={} maxResidualMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} maxUngroundedReferencePoseUpdateMm={:.3f} maxUngroundedReferencePoseUpdateRad={:.6f} maxGroundedReferencePoseUpdateMm={:.3f} maxGroundedReferencePoseUpdateRad={:.6f} maxPclGicpRecoveryPoseUpdateMm={:.3f} maxPclGicpRecoveryPoseUpdateRad={:.6f} minFrameValidPoints={} minFrameValidRatio={:.6f} requireStableAlignment={} allowBootstrapWithoutGeometry={}",
+          validatorOptions.minConfidence,
+          validatorOptions.minOverlap,
+          validatorOptions.minCorrespondenceCount,
+          validatorOptions.maxResidualMm,
+          validatorOptions.maxPoseUpdateTranslationMm,
+          validatorOptions.maxPoseUpdateRotationRad,
+          validatorOptions.maxUngroundedReferencePoseUpdateTranslationMm,
+          validatorOptions.maxUngroundedReferencePoseUpdateRotationRad,
+          validatorOptions.maxGroundedReferencePoseUpdateTranslationMm,
+          validatorOptions.maxGroundedReferencePoseUpdateRotationRad,
+          validatorOptions.maxPclGicpRecoveryPoseUpdateTranslationMm,
+          validatorOptions.maxPclGicpRecoveryPoseUpdateRotationRad,
+          validatorOptions.minFrameValidPointCount,
+          validatorOptions.minFrameValidRatio,
+          validatorOptions.requireStableAlignment,
+          validatorOptions.allowBootstrapWithoutGeometry);
   LogInfo("TRACKING_V3_SURFACE_MAP_INDEX_SUMMARY backend=voxel voxelSizeMm={:.3f} indexedVertices={} voxels={} nearestQueries={} nearestHits={} nearestCandidates={} avgCandidatesPerQuery={:.3f}",
           indexStats.voxelSizeMm,
           indexStats.indexedPointCount,
@@ -992,10 +3134,54 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           refineStats.maxUpdateTranslationMm,
           refineStats.averageUpdateRotationRad,
           refineStats.maxUpdateRotationRad);
+  const auto &frameSummaries =
+      facade.defaultComponents().metricsSink().frameSummaries();
+  if (WriteTrackingV3WorldPoseDiagnosticsCsv(
+          frames, poseDiagnostics, frameSummaries,
+          kTrackingV3WorldPoseDiagnosticsCsv,
+          kTrackingV3WorldPoseTextDump)) {
+    LogInfo("TRACKING_V3_WORLD_POSE_OUTPUTS csv={} text={} rows={}",
+            kTrackingV3WorldPoseDiagnosticsCsv,
+            kTrackingV3WorldPoseTextDump,
+            frames.size());
+  }
   if (WriteTrackingV3PoseDiagnosticsCsv(poseDiagnostics,
+                                        frameSummaries,
                                         kTrackingV3PoseDiagnosticsCsv)) {
     LogInfo("TRACKING_V3_POSE_DIAGNOSTICS_CSV file={} rows={}",
             kTrackingV3PoseDiagnosticsCsv, poseDiagnostics.size());
+  }
+  const auto &referenceDiagnostics = surfaceMap.referenceFrameDiagnostics();
+  if (WriteTrackingV3ReferenceDiagnosticsCsv(
+          referenceDiagnostics, kTrackingV3ReferenceDiagnosticsCsv)) {
+    LogInfo("TRACKING_V3_REFERENCE_DIAGNOSTICS_CSV file={} rows={}",
+            kTrackingV3ReferenceDiagnosticsCsv,
+            referenceDiagnostics.size());
+  }
+  if (diagnosticLkPriorConfig.enabled) {
+    const auto &lkSummary = diagnosticLkPrior.summary();
+    LogInfo("TRACKING_V3_MOTION_PRIOR_LK_DIAGNOSTIC_SUMMARY requested={} candidate={} usable={} diagnosticOnly={} skipped={} failed={} lastCorr={} lastTracked={} lastInlier={} lastConfidence={:.3f} lastActualConfidence={:.3f} lastResidual={:.3f} lastOverlap={:.3f} lastFailure={}",
+            lkSummary.requestedFrameCount,
+            lkSummary.candidateFrameCount,
+            lkSummary.usableCandidateFrameCount,
+            lkSummary.diagnosticOnlyFrameCount,
+            lkSummary.skippedFrameCount,
+            lkSummary.failedFrameCount,
+            lkSummary.lastCorrespondenceCount,
+            lkSummary.lastLkTrackedCount,
+            lkSummary.lastLkInlierCount,
+            lkSummary.lastConfidence,
+            lkSummary.lastActualConfidence,
+            lkSummary.lastResidual,
+            lkSummary.lastOverlap,
+            lkSummary.lastFailureReason);
+    if (WriteTrackingV3MotionPriorDiagnosticsCsv(
+            diagnosticLkPrior.frameDiagnostics(),
+            kTrackingV3MotionPriorDiagnosticsCsv)) {
+      LogInfo("TRACKING_V3_MOTION_PRIOR_DIAGNOSTICS_CSV file={} rows={}",
+              kTrackingV3MotionPriorDiagnosticsCsv,
+              diagnosticLkPrior.frameDiagnostics().size());
+    }
   }
   if (!ExportTrackingV3IdentityDiagnosticPointCloud(frames)) {
     return -1;
@@ -1034,9 +3220,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto octreePcaExtents = ComputePcaBoundingBoxExtents(octreeVertices);
   const auto &legacyStats = legacyOctreeMap.stats();
   const auto &fusionEligibility = surfaceMap.fusionEligibilitySummary();
-  const auto &fusionEligibilityOptions = surfaceMap.fusionEligibilityOptions();
+  const auto &fusionEligibilityConfigOptions = surfaceMap.fusionEligibilityOptions();
   const auto &fusionReference = surfaceMap.referenceSummary();
-  LogInfo("TRACKING_V3_REFERENCE_SUMMARY requested={} meshCandidate={} meshPatch={} pointMapFallback={} meshAdoptionDisabled={} meshRejectMissingPose={} meshRejectQuality={} meshRejectPointMapBetter={} tsdfRaycastCandidate={} tsdfRaycastReference={} tsdfRaycastAdoptionDisabled={} tsdfRaycastRejectMissingContext={} tsdfRaycastRejectQuality={} tsdfRaycastRejectPointMapBetter={} mapProjectiveCandidate={} mapProjectiveReference={} mapProjectiveAdoptionDisabled={} mapProjectiveRejectMissingContext={} mapProjectiveRejectFusionContext={} mapProjectiveRejectQuality={} mapProjectiveRejectPointMapBetter={} mapProjectiveRejectPoseStep={} guideCandidate={} guideFrameReference={} guideAdoptionDisabled={} guideRejectMissingContext={} guideRejectQuality={} guideRejectPointMapBetter={} guideRejectPoseStep={} guideRejectFusionRisk={} guideRejectConsecutive={} meshRefresh={} meshRefreshSkipped={} meshRefreshFailed={} lastMeshFrames={} lastMeshVertices={} lastMeshFaces={} lastMeshStatus={} lastMeshValid={} lastMeshOverlap={:.3f} lastTsdfRaycastValid={} lastTsdfRaycastOverlap={:.3f} lastMapProjectiveValid={} lastMapProjectiveOverlap={:.3f} lastMapProjectiveFrames={} lastMapProjectiveFusionEligibleFrames={} lastMapProjectivePoints={} lastMapProjectiveStepMm={:.3f} lastMapProjectiveStepRad={:.6f} lastGuideValid={} lastGuideOverlap={:.3f} lastGuideStepMm={:.3f} lastGuideStepRad={:.6f} lastGuideConsecutive={} lastPointMapValid={} lastPointMapOverlap={:.3f} meshMinValid={} meshMinOverlap={:.3f} meshMaxOverlapDrop={:.3f} tsdfRaycastMinValid={} tsdfRaycastMinOverlap={:.3f} tsdfRaycastMaxOverlapDrop={:.3f} mapProjectiveMinFrames={} mapProjectiveMaxFrames={} mapProjectiveMinEligibleFrames={} mapProjectiveMinValid={} mapProjectiveMinOverlap={:.3f} mapProjectiveMaxOverlapDrop={:.3f} mapProjectiveMaxStepMm={:.3f} mapProjectiveMaxStepRad={:.6f} guideMinValid={} guideMinOverlap={:.3f} guideMaxOverlapDrop={:.3f} guideMaxStepMm={:.3f} guideMaxStepRad={:.6f} guideRequireLastFusionEligible={} guideMaxConsecutive={}",
+  LogInfo("TRACKING_V3_REFERENCE_SUMMARY requested={} meshCandidate={} meshPatch={} pointMapFallback={} meshAdoptionDisabled={} meshRejectMissingPose={} meshRejectQuality={} meshRejectPointMapBetter={} tsdfRaycastCandidate={} tsdfRaycastReference={} tsdfRaycastAdoptionDisabled={} tsdfRaycastRejectMissingContext={} tsdfRaycastRejectLowSource={} tsdfRaycastRejectQuality={} tsdfRaycastRejectPointMapBetter={} mapProjectiveCandidate={} mapProjectiveReference={} mapProjectiveAdoptionDisabled={} mapProjectiveRejectMissingContext={} mapProjectiveRejectFusionContext={} mapProjectiveRejectQuality={} mapProjectiveRejectPointMapBetter={} mapProjectiveRejectPoseStep={} guideCandidate={} guideFrameReference={} guideAdoptionDisabled={} guideRejectMissingContext={} guideRejectQuality={} guideRejectPointMapBetter={} guidePointMapRescue={} guideRejectPoseStep={} guideRejectFusionRisk={} guideRejectConsecutive={} meshRefresh={} meshRefreshSkipped={} meshRefreshFailed={} lastMeshFrames={} lastMeshVertices={} lastMeshFaces={} lastMeshStatus={} lastMeshValid={} lastMeshOverlap={:.3f} lastTsdfRaycastValid={} lastTsdfRaycastSourceValid={} lastTsdfRaycastOverlap={:.3f} lastMapProjectiveValid={} lastMapProjectiveOverlap={:.3f} lastMapProjectiveFrames={} lastMapProjectiveFusionEligibleFrames={} lastMapProjectivePoints={} lastMapProjectiveStepMm={:.3f} lastMapProjectiveStepRad={:.6f} lastGuideValid={} lastGuideOverlap={:.3f} lastGuideStepMm={:.3f} lastGuideStepRad={:.6f} lastGuideConsecutive={} lastPointMapValid={} lastPointMapOverlap={:.3f} meshMinValid={} meshMinOverlap={:.3f} meshMaxOverlapDrop={:.3f} tsdfRaycastMinValid={} tsdfRaycastMinOverlap={:.3f} tsdfRaycastWeakPointMapRescueMinOverlap={:.3f} tsdfRaycastMaxOverlapDrop={:.3f} mapProjectiveMinFrames={} mapProjectiveMaxFrames={} mapProjectiveMinEligibleFrames={} mapProjectiveMinValid={} mapProjectiveMinOverlap={:.3f} mapProjectiveMaxOverlapDrop={:.3f} mapProjectiveMaxStepMm={:.3f} mapProjectiveMaxStepRad={:.6f} guideMinValid={} guideMinOverlap={:.3f} guideMaxOverlapDrop={:.3f} guideMaxStepMm={:.3f} guideMaxStepRad={:.6f} guideRequireLastFusionEligible={} guideMaxConsecutive={}",
           fusionReference.requestedCount,
           fusionReference.meshCandidateCount,
           fusionReference.meshReferenceCount,
@@ -1049,6 +3235,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.tsdfRaycastReferenceCount,
           fusionReference.tsdfRaycastAdoptionDisabledCount,
           fusionReference.tsdfRaycastMissingContextRejectCount,
+          fusionReference.tsdfRaycastLowSourceRejectCount,
           fusionReference.tsdfRaycastQualityRejectCount,
           fusionReference.tsdfRaycastPointMapBetterRejectCount,
           fusionReference.mapProjectiveCandidateCount,
@@ -1065,6 +3252,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.guideFrameMissingContextRejectCount,
           fusionReference.guideFrameQualityRejectCount,
           fusionReference.guideFramePointMapBetterRejectCount,
+          fusionReference.guideFramePointMapRescueCount,
           fusionReference.guideFramePoseStepRejectCount,
           fusionReference.guideFrameFusionRiskRejectCount,
           fusionReference.guideFrameConsecutiveRejectCount,
@@ -1078,6 +3266,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.lastMeshReferenceValidCount,
           fusionReference.lastMeshReferenceOverlap,
           fusionReference.lastTsdfRaycastReferenceValidCount,
+          fusionReference.lastTsdfRaycastReferenceSourceValidCount,
           fusionReference.lastTsdfRaycastReferenceOverlap,
           fusionReference.lastMapProjectiveReferenceValidCount,
           fusionReference.lastMapProjectiveReferenceOverlap,
@@ -1098,6 +3287,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           surfaceMap.referenceOptions().maxMeshReferenceOverlapDropFromPointMap,
           surfaceMap.referenceOptions().minTsdfRaycastReferenceValidCount,
           surfaceMap.referenceOptions().minTsdfRaycastReferenceOverlap,
+          surfaceMap.referenceOptions().minTsdfRaycastWeakPointMapRescueOverlap,
           surfaceMap.referenceOptions().maxTsdfRaycastReferenceOverlapDropFromPointMap,
           surfaceMap.referenceOptions().minMapProjectiveReferenceFrames,
           surfaceMap.referenceOptions().maxMapProjectiveReferenceFrames,
@@ -1114,7 +3304,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           surfaceMap.referenceOptions().maxGuideFramePredictedRotationRad,
           surfaceMap.referenceOptions().requireLastFusionEligibleForGuideFrameReference,
           surfaceMap.referenceOptions().maxConsecutiveGuideFrameReferences);
-  LogInfo("TRACKING_V3_FUSION_ELIGIBILITY_SUMMARY evaluated={} eligible={} skipped={} integrated={} bootstrapAccepted={} insufficientPoints={} lowValidRatio={} initialOnly={} unstable={} lowOverlap={} lowCorr={} highResidual={} largePoseUpdate={} largeStep={} lastFrameId={} lastReason={} lastStepMm={:.3f} minValidPoints={} minOverlap={:.3f} minCorr={} maxResidualMm={:.3f} maxStepMm={:.3f}",
+  LogInfo("TRACKING_V3_FUSION_ELIGIBILITY_SUMMARY evaluated={} eligible={} skipped={} integrated={} bootstrapAccepted={} insufficientPoints={} lowValidRatio={} initialOnly={} unstable={} lowOverlap={} lowCorr={} highResidual={} largePoseUpdate={} largePoseUpdateRecovery={} largeStep={} lastFrameId={} lastReason={} lastStepMm={:.3f} minValidPoints={} minOverlap={:.3f} minCorr={} maxResidualMm={:.3f} maxPoseUpdateMm={:.3f} allowLargePoseUpdateRecovery={} maxLargePoseUpdateRecoveryStepMm={:.3f} maxStepMm={:.3f}",
           fusionEligibility.evaluatedCount,
           fusionEligibility.eligibleCount,
           fusionEligibility.skippedCount,
@@ -1128,15 +3318,19 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionEligibility.lowCorrespondenceCount,
           fusionEligibility.highResidualCount,
           fusionEligibility.largePoseUpdateCount,
+          fusionEligibility.largePoseUpdateRecoveryCount,
           fusionEligibility.largeStepFromLastFusionCount,
           fusionEligibility.lastFrameId,
           fusionEligibilityReasonName(fusionEligibility.lastReason),
           fusionEligibility.lastStepFromLastFusionMm,
-          fusionEligibilityOptions.minValidPointCount,
-          fusionEligibilityOptions.minOverlap,
-          fusionEligibilityOptions.minCorrespondenceCount,
-          fusionEligibilityOptions.maxResidualMm,
-          fusionEligibilityOptions.maxStepFromLastFusionMm);
+          fusionEligibilityConfigOptions.minValidPointCount,
+          fusionEligibilityConfigOptions.minOverlap,
+          fusionEligibilityConfigOptions.minCorrespondenceCount,
+          fusionEligibilityConfigOptions.maxResidualMm,
+          fusionEligibilityConfigOptions.maxPoseUpdateTranslationMm,
+          fusionEligibilityConfigOptions.allowLargePoseUpdateRecovery,
+          fusionEligibilityConfigOptions.maxLargePoseUpdateRecoveryStepFromLastFusionMm,
+          fusionEligibilityConfigOptions.maxStepFromLastFusionMm);
   LogInfo("TRACKING_V3_FUSION_FRAMESET_SUMMARY eligibleFrames={} skippedFrames={}",
           FormatFrameIdsCompact(fusionEligibility.eligibleFrameIds),
           FormatFrameIdsCompact(fusionEligibility.skippedFrameIds));
@@ -1145,7 +3339,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           ? static_cast<double>(legacyStats.spaceContributionPointCount) /
                 static_cast<double>(legacyStats.spaceContributionCheckedFrameCount)
           : 0.0;
-  LogInfo("TRACKING_V3_LEGACY_OCTREE_TSDF_SUMMARY file={} frames={} attemptedPoints={} acceptedInputPoints={} depthRangeRejected={} consistencyQueued={} consistencyReady={} consistencyVotes={} consistencyRemoved={} spaceContributionChecks={} spaceContributionTotal={} spaceContributionAvg={:.3f} spaceContributionMin={} spaceContributionMax={} spaceContributionBelowThreshold={} spaceContributionThreshold={} raycastRefRequests={} raycastRefSuccess={} raycastRefFailure={} raycastRefGuidePoints={} raycastRefValid={} raycastRefOverlap={:.3f} validLeaves={} vertices={} faces={} pcaBBoxMm={:.3f}x{:.3f}x{:.3f} treeDepth={} pointDisMm={:.3f} depthFilter={} consistencyFilter={} consistencyQueueSize={} consistencyDeleteDisMm={:.3f} consistencyCorrDisMm={:.3f}",
+  LogInfo("TRACKING_V3_LEGACY_OCTREE_TSDF_SUMMARY file={} frames={} attemptedPoints={} acceptedInputPoints={} depthRangeRejected={} consistencyQueued={} consistencyReady={} consistencyVotes={} consistencyRemoved={} spaceContributionChecks={} spaceContributionTotal={} spaceContributionAvg={:.3f} spaceContributionMin={} spaceContributionMax={} spaceContributionBelowThreshold={} spaceContributionThreshold={} raycastRefRequests={} raycastRefSuccess={} raycastRefFailure={} raycastRefGuidePoints={} raycastRefGuideHistory={} raycastRefGuideLastAccepted={} raycastRefGuideNone={} raycastRefValid={} raycastRefOverlap={:.3f} validLeaves={} vertices={} faces={} pcaBBoxMm={:.3f}x{:.3f}x{:.3f} treeDepth={} pointDisMm={:.3f} depthFilter={} consistencyFilter={} consistencyQueueSize={} consistencyDeleteDisMm={:.3f} consistencyCorrDisMm={:.3f}",
           kTrackingV3OctreeTsdfFusionMeshPly,
           legacyStats.integratedFrameCount,
           legacyStats.attemptedPointCount,
@@ -1166,6 +3360,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyStats.raycastReferenceSuccessCount,
           legacyStats.raycastReferenceFailureCount,
           legacyStats.raycastReferenceGuidePointCount,
+          legacyStats.raycastReferenceHistoryGuideCount,
+          legacyStats.raycastReferenceLastAcceptedGuideCount,
+          legacyStats.raycastReferenceNoGuideCount,
           legacyStats.raycastReferenceValidPointCount,
           legacyStats.raycastReferenceOverlap,
           legacyStats.validLeafCount,
@@ -1252,6 +3449,7 @@ bool InitializeLog(LogLevel logLevel = LogLevel::Info, size_t maxLogFiles = 10,
     // 获取当前工作目录
     std::filesystem::path log_dir =
         std::filesystem::current_path() / dateBuffer;
+    gCurrentLogFilePath = log_dir;
 
     // 日志文件轮转逻辑：检查并删除超过指定数量的最老文件
     {
@@ -1611,9 +3809,9 @@ int main(int argc, char *argv[]) {
   std::string endMode = "finish";
   std::string logTag;
   int finishTimeoutMs = 60000;
-  int startIdx = 0;       // 起始ID
+  int startIdx = 30;      // 起始ID
   int step = 2;           // 步长
-  int endIdx = 1110;      // 结束ID
+  int endIdx = 70;        // 结束ID
   int nFPS = 22;          // 模拟输入帧率
   int pauseIdx = 1060;       // 暂停帧ID（如果为0则不暂停）
   int pauseDuration = 8; // 暂停持续时间（秒）
@@ -1660,17 +3858,46 @@ int main(int argc, char *argv[]) {
   LogInfo("SlamSample runtime output options: printParams={}, vtkDisplay={}, exportMesh={}",
           printInitParams, enableVtkDisplay, exportMeshArtifacts);
 
+  cv::Mat cameraParamsQ = BuildLegacySlamSampleCameraMatrix();
   if (IsTrackingV3SmokeMode(endMode)) {
     const auto islandFilterOptions =
         LoadTrackingV3IslandFilterOptions(jsonConfig);
-    const auto legacyOctreeOptions =
+    auto legacyOctreeOptions =
         LoadTrackingV3LegacyOctreeOptions(jsonConfig);
+    const auto legacyCamera =
+        TrackingV3CameraModelFromLegacyMatrix(cameraParamsQ);
+    if (legacyCamera.valid) {
+      legacyOctreeOptions.fallbackCamera = legacyCamera;
+    }
+    const auto fusionEligibilityOptions =
+        LoadTrackingV3FusionEligibilityOptions(jsonConfig);
+    const auto motionPriorOptions =
+        LoadTrackingV3MotionPriorOptions(jsonConfig);
+    const auto diagnosticLkMotionPriorConfig =
+        LoadTrackingV3DiagnosticLkMotionPriorConfig(jsonConfig,
+                                                    motionPriorOptions);
+    auto fineAlignerOptions = LoadTrackingV3FineAlignerOptions(jsonConfig);
+    const auto poseValidatorOptions =
+        LoadTrackingV3PoseValidatorOptions(jsonConfig, fusionEligibilityOptions);
+    const auto fallbackPolicy = LoadTrackingV3FallbackPolicy(jsonConfig);
+    auto trackingV3ReferenceOptions = LoadTrackingV3ReferenceOptions(jsonConfig);
+    auto trackingV3PipelineOptions = LoadTrackingV3PipelineOptions(jsonConfig);
+    ApplyTrackingV3FallbackPolicy(fallbackPolicy, trackingV3ReferenceOptions);
+    ApplyTrackingV3FallbackPolicy(fallbackPolicy, fineAlignerOptions);
     LogInfo("SlamSample: Running Tracking V3 smoke mode '{}' with path={} startIdx={} endIdx={} step={}.",
             endMode, path, startIdx, endIdx, step);
     return RunTrackingV3Smoke(path, startIdx, endIdx, step,
                               IsTrackingV3Smoke20Mode(endMode),
                               islandFilterOptions,
-                              legacyOctreeOptions);
+                              legacyOctreeOptions,
+                              fusionEligibilityOptions,
+                              motionPriorOptions,
+                              diagnosticLkMotionPriorConfig,
+                              fineAlignerOptions,
+                              poseValidatorOptions,
+                              trackingV3PipelineOptions,
+                              trackingV3ReferenceOptions,
+                              fallbackPolicy);
   }
 
   // 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）
@@ -1680,10 +3907,6 @@ int main(int argc, char *argv[]) {
     return -1;
   }
   // 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
-  cv::Mat cameraParamsQ =
-      (cv::Mat_<double>(4, 4) << 1, 0, 0, 52.06142997741699, 0, 1, 0,
-          -221.489465713501, 0, 0, 0, 3202.82728194167, 0, 0, -0.05515463140342577,
-          31.56884695474645);
   slam.SetCameraMatrix(cameraParamsQ);
 
   const bool useDirectImplOptimization = true;
@@ -1727,6 +3950,7 @@ int main(int argc, char *argv[]) {
 
   // 3. 逐帧输入数据
   int id = 0;
+  std::vector<LegacyFedFrame> legacyFedFrames;
   for (int i = startIdx; i <= endIdx; i = i + step) {
     std::filesystem::path folder =
         std::filesystem::path(path) / std::to_string(i);
@@ -1757,6 +3981,8 @@ int main(int argc, char *argv[]) {
 
     // 序列中的ID从0开始
     id++;
+    legacyFedFrames.push_back(
+        LegacyFedFrame{id, i, folder.string()});
     slam.InputFrameMat(imgDepth, imgColor, imgNorm, imgMask, id);
 
     if (id % 10 == 0) {
@@ -1864,4 +4090,9 @@ int main(int argc, char *argv[]) {
   if (endMode != "stop") {
     slam.Stop();
   }
+  if (auto *logger = aftercure::Log::GetLog()) {
+    logger->flush();
+  }
+  ExportLegacyWorldPoseDiagnosticsFromLog(gCurrentLogFilePath, legacyFedFrames);
+  return 0;
 }

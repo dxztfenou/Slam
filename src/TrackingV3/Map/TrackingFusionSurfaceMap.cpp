@@ -26,6 +26,33 @@ double poseStepRotationRad(const Eigen::Matrix4f& from,
     return std::acos(cosAngle);
 }
 
+int referenceSupportCount(const ReferenceQuality& quality) noexcept
+{
+    return quality.sourceValidCount > 0 ? quality.sourceValidCount
+                                        : quality.validCount;
+}
+
+bool guideFrameFusionRiskBlocksReference(FusionEligibilityReason reason) noexcept
+{
+    switch (reason) {
+    case FusionEligibilityReason::Eligible:
+    case FusionEligibilityReason::InsufficientPoints:
+    case FusionEligibilityReason::LowValidRatio:
+        return false;
+    case FusionEligibilityReason::InvalidInput:
+    case FusionEligibilityReason::InitialOnlyAfterBootstrap:
+    case FusionEligibilityReason::UnstableAlignment:
+    case FusionEligibilityReason::LowOverlap:
+    case FusionEligibilityReason::LowCorrespondence:
+    case FusionEligibilityReason::HighResidual:
+    case FusionEligibilityReason::LargePoseUpdate:
+    case FusionEligibilityReason::LargeStepFromLastFusion:
+        return true;
+    }
+
+    return true;
+}
+
 PointCloudSurfaceMapSnapshot downsampleSnapshot(PointCloudSurfaceMapSnapshot snapshot,
                                                 std::size_t maxPointCount)
 {
@@ -94,6 +121,11 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     if (!referenceUpdate) {
         return referenceUpdate;
     }
+    if (request.selectedFromGuideFrame) {
+        recordGuideFrameAccepted();
+    } else {
+        resetGuideFrameConsecutiveCount();
+    }
 
     const FusionEligibilityDecision eligibility = fusionEligibility_.decide(request);
     if (!eligibility.eligible) {
@@ -132,6 +164,40 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     const SurfaceMapReferenceRequest& request)
 {
     ++referenceSummary_.requestedCount;
+    TrackingFusionReferenceFrameDiagnostic diagnostic;
+    diagnostic.frameId = request.frameId;
+    diagnostic.requestedSource = request.referenceSource;
+    diagnostic.predictedPoseValid = request.predictedPoseValid;
+    diagnostic.predictedPoseSource = request.predictedPoseSource;
+    diagnostic.predictedPoseConfidence = request.predictedPoseConfidence;
+    diagnostic.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
+    diagnostic.lastAcceptedFrameId = request.lastAcceptedFrameId;
+
+    auto finishWithDiagnostic =
+        [&](TrackingResult<SurfaceMapReferenceResult> result,
+            TrackingFusionReferenceCandidate selectedCandidate)
+            -> TrackingResult<SurfaceMapReferenceResult> {
+        diagnostic.selectedCandidate = selectedCandidate;
+        diagnostic.selectedStatus = result.code;
+        if (result) {
+            diagnostic.selectedSource = result.value.reference.source;
+            result.value.reference.selectedFromGuideFrame =
+                selectedCandidate == TrackingFusionReferenceCandidate::GuideFrame;
+        }
+        referenceFrameDiagnostics_.push_back(diagnostic);
+        return result;
+    };
+
+    auto finishGroundedReference =
+        [&](TrackingResult<SurfaceMapReferenceResult> result,
+            TrackingFusionReferenceCandidate selectedCandidate)
+            -> TrackingResult<SurfaceMapReferenceResult> {
+        if (result) {
+            result.value.reference.supportsLargeUpdateRecovery = true;
+        }
+        return finishWithDiagnostic(std::move(result), selectedCandidate);
+    };
+
     const bool meshRequested = request.referenceSource == ReferenceSource::None ||
                                request.referenceSource == ReferenceSource::MeshPatch ||
                                request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
@@ -141,49 +207,116 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
             name(),
             "point-map reference was not evaluated");
     bool pointMapEvaluated = false;
+    TrackingResult<SurfaceMapReferenceResult> mapProjectiveRescueReference =
+        TrackingResult<SurfaceMapReferenceResult>::failure(
+            TrackingStatusCode::NotImplemented,
+            name(),
+            "map-projective rescue reference was not evaluated");
+    bool mapProjectiveRescueAvailable = false;
+    bool mapProjectiveAdoptionDisabledPending = false;
+    TrackingResult<SurfaceMapReferenceResult> tsdfRaycastRescueReference =
+        TrackingResult<SurfaceMapReferenceResult>::failure(
+            TrackingStatusCode::NotImplemented,
+            name(),
+            "TSDF raycast rescue reference was not evaluated");
+    bool tsdfRaycastRescueAvailable = false;
+    bool tsdfRaycastAdoptionDisabledPending = false;
+    auto recordPendingTsdfRaycastAdoptionDisabled = [&]() {
+        if (tsdfRaycastAdoptionDisabledPending) {
+            ++referenceSummary_.tsdfRaycastAdoptionDisabledCount;
+            tsdfRaycastAdoptionDisabledPending = false;
+        }
+    };
+    auto recordPendingMapProjectiveAdoptionDisabled = [&]() {
+        if (mapProjectiveAdoptionDisabledPending) {
+            ++referenceSummary_.mapProjectiveAdoptionDisabledCount;
+            mapProjectiveAdoptionDisabledPending = false;
+        }
+    };
     auto getPointMapReference = [&]() -> TrackingResult<SurfaceMapReferenceResult>& {
         if (!pointMapEvaluated) {
             pointMapReference = referenceMap_.buildReference(request);
             recordPointMapReferenceQuality(pointMapReference);
+            diagnostic.pointMapEvaluated = true;
+            diagnostic.pointMapStatus = pointMapReference.code;
+            diagnostic.pointMapDecision = TrackingFusionReferenceDecision::None;
+            if (pointMapReference) {
+                diagnostic.pointMapValidCount =
+                    pointMapReference.value.reference.quality.validCount;
+                diagnostic.pointMapOverlap =
+                    pointMapReference.value.reference.quality.overlap;
+            }
             pointMapEvaluated = true;
         }
         return pointMapReference;
+    };
+    auto returnPointMapFallback = [&]() -> TrackingResult<SurfaceMapReferenceResult> {
+        recordPendingTsdfRaycastAdoptionDisabled();
+        recordPendingMapProjectiveAdoptionDisabled();
+        auto& fallback = getPointMapReference();
+        diagnostic.pointMapDecision = TrackingFusionReferenceDecision::Fallback;
+        return finishWithDiagnostic(fallback,
+                                    TrackingFusionReferenceCandidate::PointMap);
     };
 
     if (meshRequested) {
         (void)refreshMeshReferenceIfNeeded();
         if (referenceOptions_.meshPatchReferenceEnabled && meshReferenceAvailable_) {
             ++referenceSummary_.meshCandidateCount;
+            diagnostic.meshEvaluated = true;
             if (!meshReferenceHasRequiredPose(request)) {
                 ++referenceSummary_.meshMissingPoseRejectCount;
-                ++referenceSummary_.pointMapFallbackCount;
-                resetGuideFrameConsecutiveCount();
-                return getPointMapReference();
-            }
-
-            SurfaceMapReferenceRequest meshRequest = request;
-            meshRequest.referenceSource = ReferenceSource::MeshPatch;
-            auto meshReference = meshReferenceMap_.buildReference(meshRequest);
-            recordMeshReferenceQuality(meshReference);
-            if (meshReference) {
-                const bool comparePointMap =
-                    referenceOptions_.maxMeshReferenceOverlapDropFromPointMap >= 0.0;
-                if (comparePointMap) {
-                    (void)getPointMapReference();
-                }
-
-                const SurfaceMapReferenceResult* pointMapValue =
-                    pointMapReference ? &pointMapReference.value : nullptr;
-                if (meshReferencePassesQualityGate(meshReference.value, pointMapValue)) {
-                    if (!referenceOptions_.adoptMeshPatchReference) {
-                        ++referenceSummary_.meshAdoptionDisabledCount;
-                        ++referenceSummary_.pointMapFallbackCount;
-                        resetGuideFrameConsecutiveCount();
-                        return getPointMapReference();
+                diagnostic.meshDecision = TrackingFusionReferenceDecision::MissingContext;
+            } else {
+                SurfaceMapReferenceRequest meshRequest = request;
+                meshRequest.referenceSource = ReferenceSource::MeshPatch;
+                auto meshReference = meshReferenceMap_.buildReference(meshRequest);
+                recordMeshReferenceQuality(meshReference);
+                diagnostic.meshStatus = meshReference.code;
+                if (meshReference) {
+                    diagnostic.meshValidCount =
+                        meshReference.value.reference.quality.validCount;
+                    diagnostic.meshOverlap =
+                        meshReference.value.reference.quality.overlap;
+                    const bool comparePointMap =
+                        referenceOptions_.maxMeshReferenceOverlapDropFromPointMap >= 0.0;
+                    if (comparePointMap) {
+                        (void)getPointMapReference();
                     }
-                    ++referenceSummary_.meshReferenceCount;
-                    resetGuideFrameConsecutiveCount();
-                    return meshReference;
+                    const SurfaceMapReferenceResult* pointMapValue = nullptr;
+                    if (comparePointMap) {
+                        pointMapValue = pointMapReference ? &pointMapReference.value : nullptr;
+                    }
+                    const int qualityRejectBefore = referenceSummary_.meshQualityRejectCount;
+                    const int pointMapBetterBefore =
+                        referenceSummary_.meshPointMapBetterRejectCount;
+                    if (meshReferencePassesQualityGate(meshReference.value, pointMapValue)) {
+                        if (!referenceOptions_.adoptMeshPatchReference) {
+                            diagnostic.meshDecision =
+                                TrackingFusionReferenceDecision::AdoptionDisabled;
+                            ++referenceSummary_.meshAdoptionDisabledCount;
+                        } else {
+                            diagnostic.meshDecision =
+                                TrackingFusionReferenceDecision::Adopted;
+                            ++referenceSummary_.meshReferenceCount;
+                            recordPendingTsdfRaycastAdoptionDisabled();
+                            return finishGroundedReference(
+                                meshReference,
+                                TrackingFusionReferenceCandidate::MeshPatch);
+                        }
+                    } else {
+                        diagnostic.meshDecision =
+                            referenceSummary_.meshPointMapBetterRejectCount >
+                                    pointMapBetterBefore
+                                ? TrackingFusionReferenceDecision::PointMapBetter
+                                : referenceSummary_.meshQualityRejectCount >
+                                          qualityRejectBefore
+                                      ? TrackingFusionReferenceDecision::QualityRejected
+                                      : TrackingFusionReferenceDecision::CandidateFailed;
+                    }
+                } else {
+                    diagnostic.meshDecision =
+                        TrackingFusionReferenceDecision::CandidateFailed;
                 }
             }
         }
@@ -194,65 +327,80 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                                       request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
     if (tsdfRaycastRequested && referenceOptions_.tsdfRaycastReferenceEnabled) {
         ++referenceSummary_.tsdfRaycastCandidateCount;
+        diagnostic.tsdfRaycastEvaluated = true;
         if (!tsdfRaycastReferenceHasRequiredContext(request)) {
             ++referenceSummary_.tsdfRaycastMissingContextRejectCount;
+            diagnostic.tsdfRaycastDecision =
+                TrackingFusionReferenceDecision::MissingContext;
         } else {
             SurfaceMapReferenceRequest raycastRequest = request;
             raycastRequest.referenceSource = ReferenceSource::TsdfRaycast;
             auto raycastReference = fusionMap_.buildReference(raycastRequest);
             recordTsdfRaycastReferenceQuality(raycastReference);
+            diagnostic.tsdfRaycastStatus = raycastReference.code;
             if (raycastReference) {
-                const bool comparePointMap =
-                    referenceOptions_.maxTsdfRaycastReferenceOverlapDropFromPointMap >= 0.0;
-                if (comparePointMap) {
-                    (void)getPointMapReference();
-                }
+                diagnostic.tsdfRaycastValidCount =
+                    raycastReference.value.reference.quality.validCount;
+                diagnostic.tsdfRaycastSourceValidCount =
+                    raycastReference.value.reference.quality.sourceValidCount;
+                diagnostic.tsdfRaycastOverlap =
+                    raycastReference.value.reference.quality.overlap;
+                (void)getPointMapReference();
                 const SurfaceMapReferenceResult* pointMapValue =
                     pointMapReference ? &pointMapReference.value : nullptr;
+                const int qualityRejectBefore =
+                    referenceSummary_.tsdfRaycastQualityRejectCount;
+                const int lowSourceRejectBefore =
+                    referenceSummary_.tsdfRaycastLowSourceRejectCount;
+                const int pointMapBetterBefore =
+                    referenceSummary_.tsdfRaycastPointMapBetterRejectCount;
                 if (tsdfRaycastReferencePassesQualityGate(raycastReference.value,
                                                           pointMapValue)) {
                     if (!referenceOptions_.adoptTsdfRaycastReference) {
-                        ++referenceSummary_.tsdfRaycastAdoptionDisabledCount;
+                        diagnostic.tsdfRaycastDecision =
+                            TrackingFusionReferenceDecision::AdoptionDisabled;
+                        if (referenceOptions_.allowTsdfRaycastReferenceRescue) {
+                            tsdfRaycastRescueReference = raycastReference;
+                            tsdfRaycastRescueAvailable = true;
+                            tsdfRaycastAdoptionDisabledPending = true;
+                        } else {
+                            ++referenceSummary_.tsdfRaycastAdoptionDisabledCount;
+                        }
                     } else {
+                        diagnostic.tsdfRaycastDecision =
+                            TrackingFusionReferenceDecision::Adopted;
                         ++referenceSummary_.tsdfRaycastReferenceCount;
-                        resetGuideFrameConsecutiveCount();
-                        return raycastReference;
+                        return finishGroundedReference(
+                            raycastReference,
+                            TrackingFusionReferenceCandidate::TsdfRaycast);
                     }
+                } else {
+                    diagnostic.tsdfRaycastDecision =
+                        referenceSummary_.tsdfRaycastPointMapBetterRejectCount >
+                                pointMapBetterBefore
+                            ? TrackingFusionReferenceDecision::PointMapBetter
+                            : referenceSummary_.tsdfRaycastLowSourceRejectCount >
+                                      lowSourceRejectBefore
+                                  ? TrackingFusionReferenceDecision::LowSourceSupport
+                                  : referenceSummary_.tsdfRaycastQualityRejectCount >
+                                            qualityRejectBefore
+                                        ? TrackingFusionReferenceDecision::QualityRejected
+                                        : TrackingFusionReferenceDecision::CandidateFailed;
                 }
-            }
-        }
-    }
-
-    const bool guideRequested = request.referenceSource == ReferenceSource::None ||
-                                request.referenceSource == ReferenceSource::Cached ||
-                                request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
-    if (guideRequested && referenceOptions_.guideFrameReferenceEnabled) {
-        ++referenceSummary_.guideFrameCandidateCount;
-        if (!guideFrameReferenceHasRequiredContext(request)) {
-            ++referenceSummary_.guideFrameMissingContextRejectCount;
-        } else if (!guideFrameReferencePassesRiskGate(request)) {
-            // Risk gate counters are updated by guideFrameReferencePassesRiskGate().
-        } else {
-            auto guideReference = buildGuideFrameReference(request);
-            recordGuideFrameReferenceQuality(guideReference);
-            if (guideReference) {
-                const bool comparePointMap =
-                    referenceOptions_.maxGuideFrameReferenceOverlapDropFromPointMap >= 0.0;
-                if (comparePointMap) {
-                    (void)getPointMapReference();
-                }
-                const SurfaceMapReferenceResult* pointMapValue =
-                    pointMapReference ? &pointMapReference.value : nullptr;
-                if (guideFrameReferencePassesQualityGate(guideReference.value, pointMapValue)) {
-                    if (!referenceOptions_.adoptGuideFrameReference) {
-                        ++referenceSummary_.guideFrameAdoptionDisabledCount;
-                        ++referenceSummary_.pointMapFallbackCount;
-                        resetGuideFrameConsecutiveCount();
-                        return getPointMapReference();
-                    }
-                    ++referenceSummary_.guideFrameReferenceCount;
-                    recordGuideFrameAccepted();
-                    return guideReference;
+            } else {
+                diagnostic.tsdfRaycastValidCount =
+                    raycastReference.value.reference.quality.validCount;
+                diagnostic.tsdfRaycastSourceValidCount =
+                    raycastReference.value.reference.quality.sourceValidCount;
+                diagnostic.tsdfRaycastOverlap =
+                    raycastReference.value.reference.quality.overlap;
+                if (raycastReference.code == TrackingStatusCode::InvalidInput) {
+                    ++referenceSummary_.tsdfRaycastLowSourceRejectCount;
+                    diagnostic.tsdfRaycastDecision =
+                        TrackingFusionReferenceDecision::LowSourceSupport;
+                } else {
+                    diagnostic.tsdfRaycastDecision =
+                        TrackingFusionReferenceDecision::CandidateFailed;
                 }
             }
         }
@@ -264,40 +412,216 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
         request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
     if (mapProjectiveRequested && referenceOptions_.mapProjectiveReferenceEnabled) {
         ++referenceSummary_.mapProjectiveCandidateCount;
+        diagnostic.mapProjectiveEvaluated = true;
         if (!mapProjectiveReferenceHasRequiredContext(request)) {
             ++referenceSummary_.mapProjectiveMissingContextRejectCount;
+            diagnostic.mapProjectiveDecision =
+                TrackingFusionReferenceDecision::MissingContext;
         } else if (!mapProjectiveReferencePassesRiskGate(request)) {
+            diagnostic.mapProjectiveDecision =
+                TrackingFusionReferenceDecision::RiskRejected;
+            diagnostic.mapProjectiveStepMm =
+                referenceSummary_.lastMapProjectivePredictedStepMm;
+            diagnostic.mapProjectiveStepRad =
+                referenceSummary_.lastMapProjectivePredictedRotationRad;
             // Risk gate counters are updated by mapProjectiveReferencePassesRiskGate().
         } else {
             auto mapProjectiveReference = buildMapProjectiveReference(request);
             recordMapProjectiveReferenceQuality(mapProjectiveReference);
+            diagnostic.mapProjectiveStatus = mapProjectiveReference.code;
+            diagnostic.mapProjectiveFrameCount =
+                referenceSummary_.lastMapProjectiveFrameCount;
+            diagnostic.mapProjectiveFusionEligibleFrameCount =
+                referenceSummary_.lastMapProjectiveFusionEligibleFrameCount;
+            diagnostic.mapProjectivePointCount =
+                referenceSummary_.lastMapProjectivePointCount;
+            diagnostic.mapProjectiveStepMm =
+                referenceSummary_.lastMapProjectivePredictedStepMm;
+            diagnostic.mapProjectiveStepRad =
+                referenceSummary_.lastMapProjectivePredictedRotationRad;
             if (mapProjectiveReference) {
+                diagnostic.mapProjectiveValidCount =
+                    mapProjectiveReference.value.reference.quality.validCount;
+                diagnostic.mapProjectiveOverlap =
+                    mapProjectiveReference.value.reference.quality.overlap;
                 const bool comparePointMap =
                     referenceOptions_.maxMapProjectiveReferenceOverlapDropFromPointMap >= 0.0;
                 if (comparePointMap) {
                     (void)getPointMapReference();
                 }
-                const SurfaceMapReferenceResult* pointMapValue =
-                    pointMapReference ? &pointMapReference.value : nullptr;
+                const SurfaceMapReferenceResult* pointMapValue = nullptr;
+                if (comparePointMap) {
+                    pointMapValue = pointMapReference ? &pointMapReference.value : nullptr;
+                }
+                const int qualityRejectBefore =
+                    referenceSummary_.mapProjectiveQualityRejectCount;
+                const int pointMapBetterBefore =
+                    referenceSummary_.mapProjectivePointMapBetterRejectCount;
                 if (mapProjectiveReferencePassesQualityGate(mapProjectiveReference.value,
                                                             pointMapValue)) {
                     if (!referenceOptions_.adoptMapProjectiveReference) {
-                        ++referenceSummary_.mapProjectiveAdoptionDisabledCount;
+                        diagnostic.mapProjectiveDecision =
+                            TrackingFusionReferenceDecision::AdoptionDisabled;
+                        if (referenceOptions_.allowMapProjectiveReferenceRescue) {
+                            mapProjectiveRescueReference = mapProjectiveReference;
+                            mapProjectiveRescueAvailable = true;
+                            mapProjectiveAdoptionDisabledPending = true;
+                        } else {
+                            ++referenceSummary_.mapProjectiveAdoptionDisabledCount;
+                        }
                     } else {
+                        diagnostic.mapProjectiveDecision =
+                            TrackingFusionReferenceDecision::Adopted;
                         ++referenceSummary_.mapProjectiveReferenceCount;
-                        resetGuideFrameConsecutiveCount();
-                        return mapProjectiveReference;
+                        recordPendingTsdfRaycastAdoptionDisabled();
+                        return finishGroundedReference(
+                            mapProjectiveReference,
+                            TrackingFusionReferenceCandidate::MapProjective);
                     }
+                } else {
+                    diagnostic.mapProjectiveDecision =
+                        referenceSummary_.mapProjectivePointMapBetterRejectCount >
+                                pointMapBetterBefore
+                            ? TrackingFusionReferenceDecision::PointMapBetter
+                            : referenceSummary_.mapProjectiveQualityRejectCount >
+                                      qualityRejectBefore
+                                  ? TrackingFusionReferenceDecision::QualityRejected
+                                  : TrackingFusionReferenceDecision::CandidateFailed;
                 }
             } else {
                 ++referenceSummary_.mapProjectiveFusionContextRejectCount;
+                diagnostic.mapProjectiveDecision =
+                    TrackingFusionReferenceDecision::CandidateFailed;
             }
         }
     }
 
+    const bool guideRequested = request.referenceSource == ReferenceSource::None ||
+                                request.referenceSource == ReferenceSource::Cached ||
+                                request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
+    if (guideRequested && referenceOptions_.guideFrameReferenceEnabled) {
+        ++referenceSummary_.guideFrameCandidateCount;
+        diagnostic.guideEvaluated = true;
+        if (!guideFrameReferenceHasRequiredContext(request)) {
+            ++referenceSummary_.guideFrameMissingContextRejectCount;
+            diagnostic.guideDecision =
+                TrackingFusionReferenceDecision::MissingContext;
+        } else {
+            const GuideFrameRiskGateResult guideRisk =
+                evaluateGuideFrameReferenceRiskGate(request);
+            bool rescueFusionRisk = false;
+            if (guideRisk == GuideFrameRiskGateResult::FusionRiskRejected &&
+                referenceOptions_.allowGuideFrameFusionRiskRescue) {
+                auto& pointMap = getPointMapReference();
+                const SurfaceMapReferenceResult* pointMapValue =
+                    pointMap ? &pointMap.value : nullptr;
+                rescueFusionRisk =
+                    guideFrameFusionRiskRescueAllowed(pointMapValue);
+            }
+            if (guideRisk != GuideFrameRiskGateResult::Accepted &&
+                !rescueFusionRisk) {
+                diagnostic.guideDecision =
+                    TrackingFusionReferenceDecision::RiskRejected;
+                diagnostic.guideStepMm =
+                    referenceSummary_.lastGuideFramePredictedStepMm;
+                diagnostic.guideStepRad =
+                    referenceSummary_.lastGuideFramePredictedRotationRad;
+                diagnostic.guideConsecutive =
+                    referenceSummary_.lastGuideFrameConsecutiveCount;
+                if (guideRisk == GuideFrameRiskGateResult::PoseStepRejected) {
+                    ++referenceSummary_.guideFramePoseStepRejectCount;
+                } else if (guideRisk ==
+                           GuideFrameRiskGateResult::FusionRiskRejected) {
+                    ++referenceSummary_.guideFrameFusionRiskRejectCount;
+                } else if (guideRisk ==
+                           GuideFrameRiskGateResult::ConsecutiveRejected) {
+                    ++referenceSummary_.guideFrameConsecutiveRejectCount;
+                }
+            } else {
+                auto guideReference = buildGuideFrameReference(request);
+                recordGuideFrameReferenceQuality(guideReference);
+                diagnostic.guideStatus = guideReference.code;
+                diagnostic.guideStepMm =
+                    referenceSummary_.lastGuideFramePredictedStepMm;
+                diagnostic.guideStepRad =
+                    referenceSummary_.lastGuideFramePredictedRotationRad;
+                diagnostic.guideConsecutive =
+                    referenceSummary_.lastGuideFrameConsecutiveCount;
+                if (guideReference) {
+                    diagnostic.guideValidCount =
+                        guideReference.value.reference.quality.validCount;
+                    diagnostic.guideOverlap =
+                        guideReference.value.reference.quality.overlap;
+                    const bool comparePointMap =
+                        referenceOptions_.maxGuideFrameReferenceOverlapDropFromPointMap >= 0.0;
+                    if (comparePointMap) {
+                        (void)getPointMapReference();
+                    }
+                    const SurfaceMapReferenceResult* pointMapValue = nullptr;
+                    if (comparePointMap) {
+                        pointMapValue =
+                            pointMapReference ? &pointMapReference.value : nullptr;
+                    }
+                    const int qualityRejectBefore =
+                        referenceSummary_.guideFrameQualityRejectCount;
+                    const int pointMapBetterBefore =
+                        referenceSummary_.guideFramePointMapBetterRejectCount;
+                    if (guideFrameReferencePassesQualityGate(guideReference.value,
+                                                             pointMapValue)) {
+                        if (!referenceOptions_.adoptGuideFrameReference) {
+                            diagnostic.guideDecision =
+                                TrackingFusionReferenceDecision::AdoptionDisabled;
+                            ++referenceSummary_.guideFrameAdoptionDisabledCount;
+                            ++referenceSummary_.pointMapFallbackCount;
+                            return returnPointMapFallback();
+                        }
+                        diagnostic.guideDecision =
+                            TrackingFusionReferenceDecision::Adopted;
+                        ++referenceSummary_.guideFrameReferenceCount;
+                        recordPendingTsdfRaycastAdoptionDisabled();
+                        recordPendingMapProjectiveAdoptionDisabled();
+                        return finishGroundedReference(
+                            guideReference,
+                            TrackingFusionReferenceCandidate::GuideFrame);
+                    }
+                    diagnostic.guideDecision =
+                        referenceSummary_.guideFramePointMapBetterRejectCount >
+                                pointMapBetterBefore
+                            ? TrackingFusionReferenceDecision::PointMapBetter
+                            : referenceSummary_.guideFrameQualityRejectCount >
+                                      qualityRejectBefore
+                                  ? TrackingFusionReferenceDecision::QualityRejected
+                                  : TrackingFusionReferenceDecision::CandidateFailed;
+                } else {
+                    diagnostic.guideDecision =
+                        TrackingFusionReferenceDecision::CandidateFailed;
+                }
+            }
+        }
+    }
+
+    if (tsdfRaycastRescueAvailable) {
+        diagnostic.tsdfRaycastDecision =
+            TrackingFusionReferenceDecision::Adopted;
+        tsdfRaycastAdoptionDisabledPending = false;
+        ++referenceSummary_.tsdfRaycastReferenceCount;
+        recordPendingMapProjectiveAdoptionDisabled();
+        return finishGroundedReference(
+            tsdfRaycastRescueReference,
+            TrackingFusionReferenceCandidate::TsdfRaycast);
+    }
+
+    if (mapProjectiveRescueAvailable) {
+        diagnostic.mapProjectiveDecision =
+            TrackingFusionReferenceDecision::Adopted;
+        ++referenceSummary_.mapProjectiveReferenceCount;
+        return finishGroundedReference(
+            mapProjectiveRescueReference,
+            TrackingFusionReferenceCandidate::MapProjective);
+    }
+
     ++referenceSummary_.pointMapFallbackCount;
-    resetGuideFrameConsecutiveCount();
-    return getPointMapReference();
+    return returnPointMapFallback();
 }
 
 TrackingResult<SurfaceMapMeshResult> TrackingFusionSurfaceMap::extractMesh()
@@ -349,6 +673,12 @@ TrackingFusionSurfaceMap::referenceOptions() const noexcept
     return referenceOptions_;
 }
 
+const std::vector<TrackingFusionReferenceFrameDiagnostic>&
+TrackingFusionSurfaceMap::referenceFrameDiagnostics() const noexcept
+{
+    return referenceFrameDiagnostics_;
+}
+
 void TrackingFusionSurfaceMap::setMeshPatchReferenceEnabled(bool enabled) noexcept
 {
     referenceOptions_.meshPatchReferenceEnabled = enabled;
@@ -390,15 +720,21 @@ void TrackingFusionSurfaceMap::recordMeshReferenceQuality(
 void TrackingFusionSurfaceMap::recordTsdfRaycastReferenceQuality(
     const TrackingResult<SurfaceMapReferenceResult>& reference) noexcept
 {
+    const ReferenceQuality& quality = reference.value.reference.quality;
     if (!reference) {
-        referenceSummary_.lastTsdfRaycastReferenceValidCount = 0;
-        referenceSummary_.lastTsdfRaycastReferenceOverlap = 0.0;
+        referenceSummary_.lastTsdfRaycastReferenceValidCount =
+            quality.validCount;
+        referenceSummary_.lastTsdfRaycastReferenceSourceValidCount =
+            quality.sourceValidCount;
+        referenceSummary_.lastTsdfRaycastReferenceOverlap = quality.overlap;
         return;
     }
     referenceSummary_.lastTsdfRaycastReferenceValidCount =
-        reference.value.reference.quality.validCount;
+        quality.validCount;
+    referenceSummary_.lastTsdfRaycastReferenceSourceValidCount =
+        quality.sourceValidCount;
     referenceSummary_.lastTsdfRaycastReferenceOverlap =
-        reference.value.reference.quality.overlap;
+        quality.overlap;
 }
 
 void TrackingFusionSurfaceMap::recordMapProjectiveReferenceQuality(
@@ -451,8 +787,12 @@ bool TrackingFusionSurfaceMap::meshReferencePassesQualityGate(
 
     if (pointMapReference != nullptr &&
         pointMapReference->reference.quality.validCount > 0) {
-        const double pointMapOverlap = pointMapReference->reference.quality.overlap;
-        if (pointMapOverlap - meshQuality.overlap >
+        const ReferenceQuality& pointMapQuality =
+            pointMapReference->reference.quality;
+        const double pointMapOverlap = pointMapQuality.overlap;
+        if (referenceSupportCount(pointMapQuality) >=
+                referenceSupportCount(meshQuality) &&
+            pointMapOverlap - meshQuality.overlap >
             referenceOptions_.maxMeshReferenceOverlapDropFromPointMap) {
             ++referenceSummary_.meshPointMapBetterRejectCount;
             return false;
@@ -476,17 +816,48 @@ bool TrackingFusionSurfaceMap::tsdfRaycastReferencePassesQualityGate(
     const SurfaceMapReferenceResult* pointMapReference) noexcept
 {
     const ReferenceQuality& raycastQuality = tsdfRaycastReference.reference.quality;
-    if (raycastQuality.validCount < referenceOptions_.minTsdfRaycastReferenceValidCount ||
-        raycastQuality.overlap < referenceOptions_.minTsdfRaycastReferenceOverlap) {
-        ++referenceSummary_.tsdfRaycastQualityRejectCount;
+    const int raycastSupportCount =
+        raycastQuality.sourceValidCount > 0 ? raycastQuality.sourceValidCount
+                                            : raycastQuality.validCount;
+    if (raycastSupportCount < referenceOptions_.minTsdfRaycastReferenceValidCount) {
+        ++referenceSummary_.tsdfRaycastLowSourceRejectCount;
         return false;
+    }
+    if (raycastQuality.overlap < referenceOptions_.minTsdfRaycastReferenceOverlap) {
+        bool weakPointMapRescue = false;
+        if (referenceOptions_.allowTsdfRaycastReferenceRescue &&
+            !referenceOptions_.adoptTsdfRaycastReference &&
+            pointMapReference != nullptr &&
+            pointMapReference->reference.quality.validCount > 0) {
+            const ReferenceQuality& pointMapQuality =
+                pointMapReference->reference.quality;
+            const double maxOverlapDrop = std::max(
+                referenceOptions_.maxTsdfRaycastReferenceOverlapDropFromPointMap,
+                0.0);
+            weakPointMapRescue =
+                pointMapQuality.overlap <
+                    referenceOptions_.minTsdfRaycastReferenceOverlap &&
+                raycastQuality.overlap >=
+                    referenceOptions_.minTsdfRaycastWeakPointMapRescueOverlap &&
+                pointMapQuality.overlap - raycastQuality.overlap <= maxOverlapDrop;
+        }
+        if (!weakPointMapRescue) {
+            ++referenceSummary_.tsdfRaycastQualityRejectCount;
+            return false;
+        }
     }
 
     if (pointMapReference != nullptr &&
         pointMapReference->reference.quality.validCount > 0) {
-        const double pointMapOverlap = pointMapReference->reference.quality.overlap;
-        if (pointMapOverlap - raycastQuality.overlap >
-            referenceOptions_.maxTsdfRaycastReferenceOverlapDropFromPointMap) {
+        const ReferenceQuality& pointMapQuality =
+            pointMapReference->reference.quality;
+        const double pointMapOverlap = pointMapQuality.overlap;
+        const double maxOverlapDrop = std::max(
+            referenceOptions_.maxTsdfRaycastReferenceOverlapDropFromPointMap,
+            0.0);
+        if (pointMapQuality.validCount >= raycastQuality.validCount &&
+            pointMapOverlap - raycastQuality.overlap >
+            maxOverlapDrop) {
             ++referenceSummary_.tsdfRaycastPointMapBetterRejectCount;
             return false;
         }
@@ -681,8 +1052,12 @@ bool TrackingFusionSurfaceMap::mapProjectiveReferencePassesQualityGate(
 
     if (pointMapReference != nullptr &&
         pointMapReference->reference.quality.validCount > 0) {
-        const double pointMapOverlap = pointMapReference->reference.quality.overlap;
-        if (pointMapOverlap - mapQuality.overlap >
+        const ReferenceQuality& pointMapQuality =
+            pointMapReference->reference.quality;
+        const double pointMapOverlap = pointMapQuality.overlap;
+        if (referenceSupportCount(pointMapQuality) >=
+                referenceSupportCount(mapQuality) &&
+            pointMapOverlap - mapQuality.overlap >
             referenceOptions_.maxMapProjectiveReferenceOverlapDropFromPointMap) {
             ++referenceSummary_.mapProjectivePointMapBetterRejectCount;
             return false;
@@ -701,7 +1076,8 @@ bool TrackingFusionSurfaceMap::guideFrameReferenceHasRequiredContext(
            request.lastAcceptedPoseValid;
 }
 
-bool TrackingFusionSurfaceMap::guideFrameReferencePassesRiskGate(
+TrackingFusionSurfaceMap::GuideFrameRiskGateResult
+TrackingFusionSurfaceMap::evaluateGuideFrameReferenceRiskGate(
     const SurfaceMapReferenceRequest& request) noexcept
 {
     referenceSummary_.lastGuideFramePredictedStepMm =
@@ -714,37 +1090,40 @@ bool TrackingFusionSurfaceMap::guideFrameReferencePassesRiskGate(
     if (referenceOptions_.maxGuideFramePredictedStepMm > 0.0 &&
         referenceSummary_.lastGuideFramePredictedStepMm >
             referenceOptions_.maxGuideFramePredictedStepMm) {
-        ++referenceSummary_.guideFramePoseStepRejectCount;
-        resetGuideFrameConsecutiveCount();
-        return false;
+        return GuideFrameRiskGateResult::PoseStepRejected;
     }
 
     if (referenceOptions_.maxGuideFramePredictedRotationRad > 0.0 &&
         referenceSummary_.lastGuideFramePredictedRotationRad >
             referenceOptions_.maxGuideFramePredictedRotationRad) {
-        ++referenceSummary_.guideFramePoseStepRejectCount;
-        resetGuideFrameConsecutiveCount();
-        return false;
+        return GuideFrameRiskGateResult::PoseStepRejected;
     }
 
     const auto& eligibilitySummary = fusionEligibility_.summary();
     if (referenceOptions_.requireLastFusionEligibleForGuideFrameReference &&
         eligibilitySummary.evaluatedCount > 0 &&
-        eligibilitySummary.lastReason != FusionEligibilityReason::Eligible) {
-        ++referenceSummary_.guideFrameFusionRiskRejectCount;
-        resetGuideFrameConsecutiveCount();
-        return false;
+        guideFrameFusionRiskBlocksReference(eligibilitySummary.lastReason)) {
+        return GuideFrameRiskGateResult::FusionRiskRejected;
     }
 
     if (referenceOptions_.maxConsecutiveGuideFrameReferences > 0 &&
         consecutiveGuideFrameReferenceCount_ >=
             referenceOptions_.maxConsecutiveGuideFrameReferences) {
-        ++referenceSummary_.guideFrameConsecutiveRejectCount;
-        resetGuideFrameConsecutiveCount();
-        return false;
+        return GuideFrameRiskGateResult::ConsecutiveRejected;
     }
 
-    return true;
+    return GuideFrameRiskGateResult::Accepted;
+}
+
+bool TrackingFusionSurfaceMap::guideFrameFusionRiskRescueAllowed(
+    const SurfaceMapReferenceResult* pointMapReference) const noexcept
+{
+    if (pointMapReference == nullptr) {
+        return true;
+    }
+    const ReferenceQuality& pointMapQuality = pointMapReference->reference.quality;
+    return pointMapQuality.validCount <= 0 ||
+           pointMapQuality.overlap <= referenceOptions_.maxPointMapOverlapForGuideFrameFusionRiskRescue;
 }
 
 TrackingResult<SurfaceMapReferenceResult>
@@ -770,7 +1149,16 @@ TrackingFusionSurfaceMap::buildGuideFrameReference(
     guideFrameReferenceMap_.setSpatialIndexMaxPointCount(60000);
     SurfaceMapReferenceRequest guideRequest = request;
     guideRequest.referenceSource = ReferenceSource::ProjectiveMapAssociation;
-    return guideFrameReferenceMap_.buildReference(guideRequest);
+    auto guideReference = guideFrameReferenceMap_.buildReference(guideRequest);
+    if (guideReference) {
+        guideReference.value.reference.orderedReferenceFrame =
+            request.lastAcceptedFrame;
+        guideReference.value.reference.orderedReferencePose =
+            request.lastAcceptedPose;
+        guideReference.value.reference.orderedReferencePoseValid =
+            request.lastAcceptedPoseValid;
+    }
+    return guideReference;
 }
 
 bool TrackingFusionSurfaceMap::guideFrameReferencePassesQualityGate(
@@ -786,9 +1174,17 @@ bool TrackingFusionSurfaceMap::guideFrameReferencePassesQualityGate(
 
     if (pointMapReference != nullptr &&
         pointMapReference->reference.quality.validCount > 0) {
-        const double pointMapOverlap = pointMapReference->reference.quality.overlap;
-        if (pointMapOverlap - guideQuality.overlap >
+        const ReferenceQuality& pointMapQuality =
+            pointMapReference->reference.quality;
+        const double pointMapOverlap = pointMapQuality.overlap;
+        if (referenceSupportCount(pointMapQuality) >=
+                referenceSupportCount(guideQuality) &&
+            pointMapOverlap - guideQuality.overlap >
             referenceOptions_.maxGuideFrameReferenceOverlapDropFromPointMap) {
+            if (referenceOptions_.allowGuideFramePointMapRescue) {
+                ++referenceSummary_.guideFramePointMapRescueCount;
+                return true;
+            }
             ++referenceSummary_.guideFramePointMapBetterRejectCount;
             return false;
         }

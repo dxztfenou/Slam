@@ -69,6 +69,8 @@ Avoid enabling VTK display or PLY export in benchmark-style runs unless the user
 
 For Tracking V3 real-data smoke checks, do not judge V3 output in isolation. Unless the current task is a narrower crash/build check, run the same source segment through the legacy chain and compare at least vertices/faces and PCA bounding-box dimensions from the PLY summaries. For the current aggressive refactor, a meaningful default local segment is 40 input frames at `SlamSample`'s fixed `step=2`, for example `startIdx=0, endIdx=78`; if V3 and legacy PCA bbox are clearly different on the same segment, treat that as a V3 bug until proven otherwise. PCA bbox alone is not sufficient evidence of correct tracking/fusion: if the V3 PLY visually remains a stacked raw-frame "layer cake" while the legacy chain produces a fused tooth surface, treat V3 as wrong even when bbox dimensions look close. Interpret vertex counts carefully because V3 `PointCloudSurfaceMap` is currently a raw point-map while legacy `FinalFusionFront.ply` is a TSDF mesh.
 
+For active Tracking V3 smoke work, avoid creating a new dated or stage-named output directory for every run. Reuse fixed generated folders under `dist/tracking-v3-smoke40/`: `current_v3` for V3 output and `legacy_compare` for the one legacy comparison output. Clear those folders before each rerun so generated PLY/log/CSV artifacts overwrite the previous attempt. Keep `dist/build`, `dist/bin`, `dist/include`, and `dist/lib` intact.
+
 ## Output Files
 
 Do not track generated logs, PLY files, meshes, `dist/`, `build/`, `.vs/`, or other generated artifacts unless the user explicitly asks to preserve a specific file.

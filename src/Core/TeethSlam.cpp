@@ -69,6 +69,32 @@ static std::string point_image_summary(const char* label, const PointImage& fram
 		globalCentroid[0], globalCentroid[1], globalCentroid[2]);
 }
 
+static void log_legacy_frame_pose(int frameId, const char* source,
+	const RigidMatrix& pose, int rtRecordIndex)
+{
+	const auto& t = pose.get_translation();
+	const auto& r = pose.get_rotation();
+	LogInfo(
+		"LEGACY_FRAME_POSE frameId={} rtRecordIndex={} source={} world=1 tx={:.6f} ty={:.6f} tz={:.6f} "
+		"r00={:.9f} r01={:.9f} r02={:.9f} "
+		"r10={:.9f} r11={:.9f} r12={:.9f} "
+		"r20={:.9f} r21={:.9f} r22={:.9f} "
+		"m00={:.9f} m01={:.9f} m02={:.9f} m03={:.6f} "
+		"m10={:.9f} m11={:.9f} m12={:.9f} m13={:.6f} "
+		"m20={:.9f} m21={:.9f} m22={:.9f} m23={:.6f} "
+		"m30=0.000000000 m31=0.000000000 m32=0.000000000 m33=1.000000000",
+		frameId,
+		rtRecordIndex,
+		source ? source : "unknown",
+		t[0], t[1], t[2],
+		r(0, 0), r(0, 1), r(0, 2),
+		r(1, 0), r(1, 1), r(1, 2),
+		r(2, 0), r(2, 1), r(2, 2),
+		r(0, 0), r(0, 1), r(0, 2), t[0],
+		r(1, 0), r(1, 1), r(1, 2), t[1],
+		r(2, 0), r(2, 1), r(2, 2), t[2]);
+}
+
 static double percentile_sorted(std::vector<double> values, double p)
 {
 	if (values.empty()) {
@@ -564,6 +590,10 @@ RetVal TeethSLAM::fusion_and_track_parallel(ptrScanData inputData)
 
 		_volumeFront->_rtRecord.reserve(3000);
 		_volumeFront->_rtRecord.push_back(oriMat);
+		log_legacy_frame_pose(fusionData ? fusionData->get_frameId() : 1,
+			resumeFirstFrame ? "resume-initial" : "initial",
+			_volumeFront->_rtRecord.back(),
+			static_cast<int>(_volumeFront->_rtRecord.size()) - 1);
 
 		//Eigen::Vector4i roi(28, 134, 19, 99);
 
@@ -2324,6 +2354,9 @@ bool TeethSLAM::feature_align_updata_dataForTrack(ptrScanData currentFrameData, 
 		dataForTrack._globalPos = refinedGlobalPos;
 		_volumeFront->_rtRecord.push_back(refinedGlobalPos);
 		regularizationRT(_volumeFront->_rtRecord.back());
+		log_legacy_frame_pose(fusionData->get_frameId(), "reloc",
+			_volumeFront->_rtRecord.back(),
+			static_cast<int>(_volumeFront->_rtRecord.size()) - 1);
 		dataForTrack._picId = _volumeFront->_rtRecord.size() - 1;
 		_rtToGlobalOfFramePre = _volumeFront->_rtRecord.back();
 		
@@ -3202,6 +3235,9 @@ void TeethSLAM::track_and_fusion_thread_function()
 				_icpFailTime = 0;
 				_volumeFront->_rtRecord.push_back(rtToGlobal * _rtTwoFrame);
 				regularizationRT(_volumeFront->_rtRecord.back());
+				log_legacy_frame_pose(fusionData->get_frameId(), "tracking",
+					_volumeFront->_rtRecord.back(),
+					static_cast<int>(_volumeFront->_rtRecord.size()) - 1);
 				
 				// 将计算好的全局RT赋值给returnDataFusion，供后续PoseFusionWorker使用
 				retFusionData->_currentFramRT = _volumeFront->_rtRecord.back();

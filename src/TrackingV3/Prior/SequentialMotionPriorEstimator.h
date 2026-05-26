@@ -10,6 +10,8 @@ public:
     explicit SequentialMotionPriorEstimator(SurfacePoseProvider& poseProvider);
 
     TrackingResult<MotionPriorCandidateSet> estimate(const MotionPriorRequest& request) override;
+    TrackingStatusCode notifyFrameAccepted(const SurfaceFrame& frame,
+                                           const Eigen::Matrix4f& frameToMapPose) override;
 
 private:
     SurfacePoseProvider& poseProvider_;

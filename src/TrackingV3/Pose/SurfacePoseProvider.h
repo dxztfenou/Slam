@@ -29,6 +29,13 @@ public:
     virtual ~SurfacePoseProvider() = default;
 
     virtual TrackingResult<SurfacePoseResult> estimate(const SurfacePoseRequest& request) = 0;
+    virtual TrackingStatusCode notifyFrameAccepted(const SurfaceFrame& frame,
+                                                   const Eigen::Matrix4f& frameToMapPose)
+    {
+        (void)frame;
+        (void)frameToMapPose;
+        return TrackingStatusCode::Ok;
+    }
     virtual const char* modeName() const noexcept = 0;
 };
 

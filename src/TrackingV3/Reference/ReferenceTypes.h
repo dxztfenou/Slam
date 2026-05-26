@@ -26,6 +26,7 @@ struct ReferenceRequest {
 
 struct ReferenceQuality {
     int validCount = 0;
+    int sourceValidCount = 0;
     double overlap = 0.0;
     double holeRatio = 0.0;
     double normalConsistency = 0.0;
@@ -42,6 +43,11 @@ struct ReferenceResult {
     ReferenceQuality quality{};
     const void* referenceView = nullptr;
     const SurfaceMap* surfaceMap = nullptr;
+    const SurfaceFrame* orderedReferenceFrame = nullptr;
+    Eigen::Matrix4f orderedReferencePose = Eigen::Matrix4f::Identity();
+    bool orderedReferencePoseValid = false;
+    bool supportsLargeUpdateRecovery = false;
+    bool selectedFromGuideFrame = false;
 };
 
 } // namespace aidite::slam::tracking_v3

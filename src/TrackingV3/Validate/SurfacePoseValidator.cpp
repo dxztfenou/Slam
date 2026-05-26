@@ -1,6 +1,7 @@
 #include "TrackingV3/Validate/SurfacePoseValidator.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
@@ -11,9 +12,27 @@ bool isBootstrapFrame(const ValidationInput& input,
                       const SurfacePoseValidatorOptions& options) noexcept
 {
     return options.allowBootstrapWithoutGeometry &&
+           !input.lastAcceptedPoseValid &&
            input.referenceQuality.validCount == 0 &&
            input.alignment.iterationCount == 0 &&
            input.alignment.poseValid;
+}
+
+double poseStepTranslationMm(const Eigen::Matrix4f& from,
+                             const Eigen::Matrix4f& to) noexcept
+{
+    return static_cast<double>(
+        (to.block<3, 1>(0, 3) - from.block<3, 1>(0, 3)).norm());
+}
+
+double poseStepRotationRad(const Eigen::Matrix4f& from,
+                           const Eigen::Matrix4f& to) noexcept
+{
+    const Eigen::Matrix3f delta =
+        to.block<3, 3>(0, 0) * from.block<3, 3>(0, 0).transpose();
+    const double trace = static_cast<double>(delta.trace());
+    const double cosAngle = std::clamp((trace - 1.0) * 0.5, -1.0, 1.0);
+    return std::acos(cosAngle);
 }
 
 TrackingResult<TrackingDecision> makeRejectedResult(TrackingDecision decision,
@@ -52,6 +71,11 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
     summary_.lastConfidence = input.alignment.confidence;
     summary_.lastPoseUpdateTranslationMm = input.alignment.poseUpdateTranslationMm;
     summary_.lastPoseUpdateRotationRad = input.alignment.poseUpdateRotationRad;
+    summary_.lastGroundedReferencePoseUpdateTranslationMm = 0.0;
+    summary_.lastGroundedReferencePoseUpdateRotationRad = 0.0;
+    summary_.lastPclGicpRecoveryPoseUpdateTranslationMm = 0.0;
+    summary_.lastPclGicpRecoveryPoseUpdateRotationRad = 0.0;
+    summary_.lastFrameValidPointCount = input.frameQuality.validPointCount;
     summary_.lastFrameValidRatio = input.frameQuality.validRatio;
 
     if (input.alignment.status != TrackingStatusCode::Ok || !input.alignment.poseValid) {
@@ -72,6 +96,18 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
         return makeRejectedResult(decision,
                                   TrackingRiskReason::FrameQualityLow,
                                   "frame quality after preprocessing is below validator threshold");
+    }
+
+    if (options_.minFrameValidPointCount > 0U &&
+        input.frameQuality.validPointCount < options_.minFrameValidPointCount) {
+        ++summary_.rejectedCount;
+        ++summary_.lowFrameQualityCount;
+        ++summary_.lowFramePointCount;
+        summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
+        summary_.lastReason = TrackingRiskReason::FrameQualityLow;
+        return makeRejectedResult(decision,
+                                  TrackingRiskReason::FrameQualityLow,
+                                  "frame valid point count is below validator threshold");
     }
 
     if (input.alignment.confidence < options_.minConfidence) {
@@ -125,9 +161,51 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                                   "alignment residual is above validator threshold");
     }
 
-    if (!bootstrap &&
-        (input.alignment.poseUpdateTranslationMm > options_.maxPoseUpdateTranslationMm ||
-         input.alignment.poseUpdateRotationRad > options_.maxPoseUpdateRotationRad)) {
+    const bool largeInitialPoseUpdate =
+        input.alignment.poseUpdateTranslationMm > options_.maxPoseUpdateTranslationMm ||
+        input.alignment.poseUpdateRotationRad > options_.maxPoseUpdateRotationRad;
+    const bool groundedAlignment =
+        input.reference.supportsLargeUpdateRecovery ||
+        input.alignment.legacyProjectiveUsed;
+    bool groundedLargeUpdateRecovery = false;
+    bool pclGicpLargeUpdateRecovery = false;
+    if (!bootstrap && largeInitialPoseUpdate &&
+        groundedAlignment &&
+        input.lastAcceptedPoseValid &&
+        input.alignment.poseValid) {
+        summary_.lastGroundedReferencePoseUpdateTranslationMm =
+            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        summary_.lastGroundedReferencePoseUpdateRotationRad =
+            poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
+        groundedLargeUpdateRecovery =
+            options_.maxGroundedReferencePoseUpdateTranslationMm > 0.0 &&
+            options_.maxGroundedReferencePoseUpdateRotationRad > 0.0 &&
+            summary_.lastGroundedReferencePoseUpdateTranslationMm <=
+                options_.maxGroundedReferencePoseUpdateTranslationMm &&
+            summary_.lastGroundedReferencePoseUpdateRotationRad <=
+                options_.maxGroundedReferencePoseUpdateRotationRad;
+    }
+    if (!bootstrap && largeInitialPoseUpdate &&
+        !groundedLargeUpdateRecovery &&
+        input.alignment.pclGicpRecoveryUsed &&
+        input.lastAcceptedPoseValid &&
+        input.alignment.poseValid) {
+        summary_.lastPclGicpRecoveryPoseUpdateTranslationMm =
+            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        summary_.lastPclGicpRecoveryPoseUpdateRotationRad =
+            poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
+        pclGicpLargeUpdateRecovery =
+            options_.maxPclGicpRecoveryPoseUpdateTranslationMm > 0.0 &&
+            options_.maxPclGicpRecoveryPoseUpdateRotationRad > 0.0 &&
+            summary_.lastPclGicpRecoveryPoseUpdateTranslationMm <=
+                options_.maxPclGicpRecoveryPoseUpdateTranslationMm &&
+            summary_.lastPclGicpRecoveryPoseUpdateRotationRad <=
+                options_.maxPclGicpRecoveryPoseUpdateRotationRad;
+    }
+
+    if (!bootstrap && largeInitialPoseUpdate &&
+        !groundedLargeUpdateRecovery &&
+        !pclGicpLargeUpdateRecovery) {
         ++summary_.rejectedCount;
         ++summary_.largeJumpCount;
         summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
@@ -136,9 +214,42 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                                   TrackingRiskReason::LargeJump,
                                   "fine alignment pose update is above validator threshold");
     }
+    if (!bootstrap && groundedLargeUpdateRecovery) {
+        ++summary_.groundedReferenceLargeUpdateCount;
+    }
+    if (!bootstrap && pclGicpLargeUpdateRecovery) {
+        ++summary_.pclGicpRecoveryLargeUpdateCount;
+    }
+
+    const bool hasUngroundedReference = !groundedAlignment;
+    const bool ungroundedTranslationGateEnabled =
+        options_.maxUngroundedReferencePoseUpdateTranslationMm > 0.0;
+    const bool ungroundedRotationGateEnabled =
+        options_.maxUngroundedReferencePoseUpdateRotationRad > 0.0;
+    if (!bootstrap && hasUngroundedReference &&
+        !pclGicpLargeUpdateRecovery &&
+        ((ungroundedTranslationGateEnabled &&
+          input.alignment.poseUpdateTranslationMm >
+              options_.maxUngroundedReferencePoseUpdateTranslationMm) ||
+         (ungroundedRotationGateEnabled &&
+          input.alignment.poseUpdateRotationRad >
+              options_.maxUngroundedReferencePoseUpdateRotationRad))) {
+        ++summary_.rejectedCount;
+        ++summary_.ungroundedReferenceLargeUpdateCount;
+        summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
+        summary_.lastReason = TrackingRiskReason::ReferenceInsufficient;
+        return makeRejectedResult(
+            decision,
+            TrackingRiskReason::ReferenceInsufficient,
+            "ungrounded reference cannot support this fine alignment update");
+    }
 
     decision.type = TrackingDecisionType::Accepted;
     decision.reason = TrackingRiskReason::None;
+    decision.largeUpdateRecoveryUsed =
+        input.alignment.largeUpdateRecoveryUsed ||
+        groundedLargeUpdateRecovery ||
+        pclGicpLargeUpdateRecovery;
     ++summary_.acceptedCount;
     if (bootstrap) {
         ++summary_.bootstrapAcceptedCount;
@@ -151,6 +262,11 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
 const SurfacePoseValidatorSummary& SurfacePoseValidator::summary() const noexcept
 {
     return summary_;
+}
+
+const SurfacePoseValidatorOptions& SurfacePoseValidator::options() const noexcept
+{
+    return options_;
 }
 
 void SurfacePoseValidator::reset() noexcept

@@ -31,6 +31,8 @@ struct FusionEligibilityOptions {
     double maxResidualMm = 1.20;
     double maxPoseUpdateTranslationMm = 8.0;
     double maxPoseUpdateRotationRad = 0.35;
+    bool allowLargePoseUpdateRecovery = true;
+    double maxLargePoseUpdateRecoveryStepFromLastFusionMm = 32.0;
     double maxStepFromLastFusionMm = 0.0;
 };
 
@@ -54,6 +56,7 @@ struct FusionEligibilitySummary {
     int lowCorrespondenceCount = 0;
     int highResidualCount = 0;
     int largePoseUpdateCount = 0;
+    int largePoseUpdateRecoveryCount = 0;
     int largeStepFromLastFusionCount = 0;
     int integratedFrameCount = 0;
     int lastFrameId = -1;

@@ -4,7 +4,7 @@ namespace aidite::slam::tracking_v3 {
 
 TrackingStatusCode NullTrackingMetricsSink::publishFrameSummary(const TrackingFrameSummary& summary)
 {
-    (void)summary;
+    frameSummaries_.push_back(summary);
     ++frameSummaryCount_;
     return TrackingStatusCode::Ok;
 }
@@ -43,6 +43,11 @@ std::size_t NullTrackingMetricsSink::stageLogCount() const noexcept
 std::size_t NullTrackingMetricsSink::emittedInfoLogCount() const noexcept
 {
     return emittedInfoLogCount_;
+}
+
+const std::vector<TrackingFrameSummary>& NullTrackingMetricsSink::frameSummaries() const noexcept
+{
+    return frameSummaries_;
 }
 
 bool NullTrackingMetricsSink::hasLastFrameSourceSummary() const noexcept

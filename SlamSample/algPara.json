@@ -114,6 +114,37 @@
 		"frameIslandRange": 3,
 		"frameIslandDist": 0.3
 	},
+	"trackingV3": {
+		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
+		"motionPrior": {
+			"enableDiagnosticLkCandidate": false,
+			"adoptDiagnosticLkCandidate": false,
+			"enableOrderedRigidFallback": false,
+			"enableLegacyParticleFallback": false,
+			"legacyParticlePointSampleCount": 1500,
+			"legacyParticleInterDistanceMm": 200.0,
+			"legacyParticleInterNum": 4,
+			"legacyParticleCorrRatio": 0.2,
+			"legacyParticleCorrDeleteRatio": 0.5
+		},
+		"fineAligner": {
+			"enableLegacyParticleReferenceInitialization": false,
+			"enablePclGicp": true,
+			"adoptPclGicp": false,
+			"pclGicpRequireGroundedReference": true,
+			"adoptPclGicpOnLargeInternalUpdate": true,
+			"adoptPclGicpRecovery": true,
+			"legacyParticleReferencePointSampleCount": 1500,
+			"legacyParticleReferenceInterDistanceMm": 200.0,
+			"legacyParticleReferenceInterNum": 4,
+			"legacyParticleReferenceCodeNum": 1,
+			"legacyParticleReferenceCorrRatio": 0.2,
+			"legacyParticleReferenceCorrDeleteRatio": 0.5,
+			"legacyParticleReferenceMaxResidualMm": 12.0,
+			"legacyParticleReferenceMaxPoseUpdateTranslationMm": 35.0,
+			"legacyParticleReferenceMaxPoseUpdateRotationRad": 0.75
+		}
+	},
 	"deleteIsland": {
 		"rayCastDeleteNoiseFreq": 0,
 		"showDataDeleteIslandFreq": 0,
