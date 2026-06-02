@@ -63,6 +63,14 @@ bool GetEnvFlagOrDefault(const char *name, bool defaultValue) {
   return text == "1" || text == "true" || text == "on" || text == "yes";
 }
 
+std::string GetEnvStringOrDefault(const char *name, const std::string &defaultValue) {
+  const char *value = std::getenv(name);
+  if (!value || value[0] == '\0') {
+    return defaultValue;
+  }
+  return value;
+}
+
 // 日志等级枚举
 enum class LogLevel {
   Trace,   ///< 最详细的日志级别
@@ -511,33 +519,25 @@ int main(int argc, char *argv[]) {
       (cv::Mat_<double>(4, 4) << 1, 0, 0, 52.06142997741699, 0, 1, 0,
           -221.489465713501, 0, 0, 0, 3202.82728194167, 0, 0, -0.05515463140342577,
           31.56884695474645);
+  const std::string calibParamsPath =
+      GetEnvStringOrDefault("SLAM_SAMPLE_CALIB_PARAMS", "");
+  if (!calibParamsPath.empty()) {
+    cv::FileStorage calibParams(calibParamsPath, cv::FileStorage::READ);
+    if (!calibParams.isOpened()) {
+      LogError("Failed to open calibration params: {}", calibParamsPath);
+      return -1;
+    }
+    calibParams["Q"] >> cameraParamsQ;
+    if (cameraParamsQ.empty() || cameraParamsQ.rows != 4 || cameraParamsQ.cols != 4) {
+      LogError("Calibration params missing 4x4 Q matrix: {}", calibParamsPath);
+      return -1;
+    }
+    LogInfo("Loaded camera Q matrix from calibration params: {}", calibParamsPath);
+  }
   slam.SetCameraMatrix(cameraParamsQ);
 
-  const bool useDirectImplOptimization = true;
-  const int directImplSimpleRate = 5;
-  const double directImplMaxDistance = 5.0;
-  const double directImplCenterDiffThr =
-      GetEnvDoubleOrDefault("SLAM_DIRECT_CENTER_DIFF_THR", 30.0);
-  const double directImplAngleDiffThr =
-      GetEnvDoubleOrDefault("SLAM_DIRECT_ANGLE_DIFF_THR", 30.0);
-  const double directImplAdjMeanDisThr = 0.5;
-  const double directImplDeleteThr = 10.0;
-  const bool directImplAccurateMode = true;
-  const int directImplLeastNum = 10;
-  const int directImplAdjPairNumThr = 10;
-
-  slam.SetOptimizationMode(useDirectImplOptimization);
-  if (useDirectImplOptimization) {
-    LogInfo(
-        "SlamSample: ConfigureTeethScanOptDirectImpl(simpleRate={}, maxDistance={}, centerDiffThr={}, angleDiffThr={}, adjMeanDisThr={}, deleteThr={}, accurateMode={}, leastNum={}, adjPairNumThr={})",
-        directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
-        directImplAngleDiffThr, directImplAdjMeanDisThr, directImplDeleteThr,
-        directImplAccurateMode, directImplLeastNum, directImplAdjPairNumThr);
-    slam.ConfigureTeethScanOptDirectImpl(
-        directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
-        directImplAngleDiffThr, directImplAdjMeanDisThr, directImplDeleteThr,
-        directImplAccurateMode, directImplLeastNum, directImplAdjPairNumThr);
-  }
+  // Keep this sample on the common DLL ABI used by both current and previous builds.
+  slam.SetOptimizationMode(false);
 
   // 2. 启动SLAM系统
   if (!slam.Start()) {

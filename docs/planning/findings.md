@@ -1,5 +1,36 @@
 # 粒子粗配准调参 — 发现记录
 
+## 2026-05-20 CastModel Equip2 对比测试发现
+
+- `SlamSample.cpp` 支持命令行参数：`<data_path> <startIdx> <endIdx> <configPath> <endMode> <logTag> <finishTimeoutMs>`。
+- 当前 `SlamSample.cpp` 的 `pauseIdx = 0`，不会触发 pause/global optimization 路径。
+- 当前运行参数中的第三个参数实际是结束帧 `endIdx`，不是帧数量；循环为 `i <= endIdx`。
+- 实验脚本 `tools/run_slam_experiments.ps1` 可复用运行、复制日志和调用 `tools/summarize_slam_logs.ps1`，但 case 维度主要面向配置实验；本轮 DLL 对比更适合用独立临时运行目录直接调用 `SlamSample.exe`。
+- 指定标定文件中的 `Q` 为 4x4 OpenCV matrix，数据为 `[1,0,0,-245.13906097412109; 0,1,0,-237.98874473571777; 0,0,0,3102.2716627440504; 0,0,-0.054772726358957143,30.084802103119124]`。
+- 当前 DLL 的日志包含 `ICP_SUMMARY`、`ICP_METRIC`、`RELOC_METRIC`，可直接用标准口径统计。
+- 此前 DLL 的日志没有 `ICP_SUMMARY`、`ICP_METRIC`、`RELOC_METRIC` 字段；本轮此前 DLL 指标退化统计：ICP success 以 `Recorded frame fused into TSDF volume (isNeed=true)` 近似，ICP failure 以 `fine_regist rejected by RetVal` 近似；ReLOC failure 以 `ReLOC failed` 统计，ReLOC success 需要从 stdout 中的 `ICP check pass, update the refer frame!!!` 统计。
+- 因日志字段不同，此前 DLL 的成功率与当前 DLL 的 `ICP_SUMMARY/RELOC_METRIC` 不是完全同口径，只适合作为近似对比。
+- 2026-05-20 复核：此前把 previous 的 ReLOC success 统计为 0 是错误的，因为旧 DLL 的 ReLOC 成功日志是 `printf` 输出到 stdout，不在 spdlog 文件里。重新解析 stdout 后，`Equip2_02` 的 previous ReLOC success 为 4。
+
+### 最终 common-ABI + 标定 Q 指标
+
+| DLL | 数据集 | ICP attempted | ICP success | ICP failure | ICP successRate | ReLOC triggered | ReLOC success | ReLOC failure | ReLOC successRate |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| current | Equip2_01 | 544 | 329 | 215 | 60.48% | 113 | 0 | 113 | 0.00% |
+| previous | Equip2_01 | 558 | 316 | 242 | 56.63% | 123 | 0 | 123 | 0.00% |
+| current | Equip2_02 | 646 | 352 | 294 | 54.49% | 158 | 4 | 154 | 2.53% |
+| previous | Equip2_02 | 591 | 318 | 273 | 53.81% | 151 | 4 | 147 | 2.65% |
+
+### 差异
+
+| 数据集 | ICP successRate 差值 current-previous | ReLOC successRate 差值 current-previous |
+|---|---:|---:|
+| Equip2_01 | +3.85 pp | +0.00 pp |
+| Equip2_02 | +0.68 pp | -0.12 pp |
+
+修正后 CSV：`dist\experiments-equip2-dll-compare\20260520_140424\commonabi_calib_summary_v3_reloc_fixed.csv`。
+
+
 ## 2026-05-16 ReLOC 外层并行提速实验结论
 
 ### 测试规则更新

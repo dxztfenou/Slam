@@ -29,6 +29,7 @@ add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
 add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
 # Option: keep debug info in Release builds
 option(RELEASE_WITH_DEBUG "Generate debug info in Release builds (keeps symbols)" OFF)
+option(SLAM_RELOC_MULTI_CANDIDATE "Enable experimental macro-gated multi-candidate ReLOC path" OFF)
 
 if(MSVC)
     # Enable multi-processor compilation for faster build times
@@ -74,8 +75,13 @@ endif()
 
 # --- Define dist output directory (distribution folder) ---
 set(DIST_OUTPUT_DIR ${CMAKE_SOURCE_DIR}/dist)
-set(DIST_BIN_DIR ${DIST_OUTPUT_DIR}/bin)
-set(DIST_LIB_DIR ${DIST_OUTPUT_DIR}/lib)
+if(SLAM_RELOC_MULTI_CANDIDATE)
+    set(DIST_BIN_DIR ${DIST_OUTPUT_DIR}/bin-multicandidate)
+    set(DIST_LIB_DIR ${DIST_OUTPUT_DIR}/lib-multicandidate)
+else()
+    set(DIST_BIN_DIR ${DIST_OUTPUT_DIR}/bin)
+    set(DIST_LIB_DIR ${DIST_OUTPUT_DIR}/lib)
+endif()
 set(DIST_INCLUDE_DIR ${DIST_OUTPUT_DIR}/include)
 
 # Set output directories to dist/
@@ -469,6 +475,10 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
     SLAMDLL_EXPORTS
     _USE_MATH_DEFINES
 )
+
+if(SLAM_RELOC_MULTI_CANDIDATE)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE SLAM_RELOC_MULTI_CANDIDATE)
+endif()
 
 # --- Create dist directories and copy public header ---
 file(MAKE_DIRECTORY

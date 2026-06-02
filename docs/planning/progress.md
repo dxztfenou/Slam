@@ -1,5 +1,38 @@
 # 粒子粗配准调参 — 进度日志
 
+## 2026-05-21
+
+- Equip2_01 baseline 带 PLY 输出重跑完成（`SLAM_SAMPLE_EXPORT_MESH=true`），输出 `AftOptFront.ply`（129,621 顶点, 244,576 面片, 6.7MB）。
+- PLY 几何分析：
+  - X span 59.6mm, Y span 55.8mm, Z span 36.2mm，轴比 1.07:1.00:0.65 — 典型牙弓尺寸，无扁平/拉伸
+  - 无 NaN/Inf 顶点
+  - 83.8% 唯一 0.1mm 桶 — 表面覆盖良好，无退化
+  - 最大桶密度仅 6 点 — 无大规模重复
+  - 与 4 月 27 日旧 PLY（166K 顶点）尺寸/形态一致
+- **标定参数验证结论：Q 矩阵正确，点云无畸形。ICP 低成功率的瓶颈在 `ret7_no_correspondence`（fine ICP 对应点匹配失败），非标定问题。**
+- AftOptBack.ply 导出为空（back field 无顶点），符合预期（realtimeReg 在 Equip2_01 上未完成一轮全局优化）。
+
+## 2026-05-20
+
+- 开始执行 `output260520_CastModel_Equip2_01` 与 `output260520_CastModel_Equip2_02` 的当前项目/此前项目 DLL 对比测试。
+- 已读取现有规划文件并运行 session catchup；文档示例路径不存在，改用实际安装路径 `C:\Users\lenovo\.agents\skills\planning-with-files\skills\planning-with-files-zh\scripts\session-catchup.py`，无额外恢复输出。
+- 本轮统计目标限定为 ReLOC 与 ICP 成功率差异；此前 DLL 仅替换运行目录中的 `Slam.dll`，不编译 `D:\code\slam-framework`。
+- 已确认数据集实际输入目录在 `Upper` 下：`Equip2_01` 为 `0..624` 共 625 帧；`Equip2_02` 为 `0..723` 共 724 帧。
+- 已完成当前项目 Release 构建：`cmake -B "dist/build" -S . -DCMAKE_BUILD_TYPE=Release` 与 `cmake --build "dist/build" --config Release --target SlamSample` 均成功。
+- 已创建本轮对比运行目录：`dist\experiments-equip2-dll-compare\20260520_140424`。
+- DLL SHA256：current `95F250C7AE65A794C40D28F01988C7422E5B93C6464C82A1BF47E73CD46E5973`，previous `80CF2B0BD45C7B1F842CDDA09254DD300B46B17625C23BD05D26F42B5E8E0C82`。
+- 用户补充要求：Q 矩阵必须从 `D:\code\dentalscanserviceinterface\build\Release\res\scan\config\calibParams.yml` 中读取；不要暂停帧；不要输出点云。
+- 已修改 `SlamSample.cpp` 支持通过 `SLAM_SAMPLE_CALIB_PARAMS` 读取 OpenCV YAML 中的 `Q` 矩阵；若未设置环境变量仍使用原硬编码 Q。
+- 当前 `pauseIdx = 0`，并且 `SLAM_SAMPLE_ENABLE_VTK`、`SLAM_SAMPLE_EXPORT_MESH` 默认 false，本轮重跑会保持不暂停、不输出点云。
+- 使用当前样例直接加载旧 `Slam.dll` 时曾因 `ConfigureTeethScanOptDirectImpl` 新旧签名不一致启动崩溃；本轮测试样例已改为只调用两边共有的最小接口，并通过 `slam.SetOptimizationMode(false)` 避免 9 参数新接口。
+- 已完成 common-ABI + 标定 Q 四组最终运行，均 `ExitCode=0`：current/previous × `Equip2_01`/`Equip2_02`。
+- 最终运行目录：`dist\experiments-equip2-dll-compare\20260520_140424\*_commonabi_calib`，汇总 CSV：`commonabi_calib_summary_v2.csv`。
+- 约束验证：四组日志均包含 `Loaded camera Q matrix from calibration params`；`PauseTest` 计数为 0；`AftOptFront/AftOptBack/ExportPly/Saved point cloud` 计数为 0。
+- 用户质疑 previous ReLOC 曾成功。复核旧 DLL 源码与日志后确认：旧 DLL 成功路径不写 `ReLOC success` 到 spdlog，而是 `printf("ICP check pass, update the refer frame!!!")` 到 stdout；此前只查 spdlog，漏统计了旧 DLL 成功。
+- 已修正 previous ReLOC 统计：`Equip2_01` 仍为 `0/123`，`Equip2_02` 为 `4/151 = 2.65%`。当前项目 `Equip2_02` 为 `4/158 = 2.53%`，两者基本持平，current 略低 `0.12 pp`。
+- 用户要求继续把 current 项目分别改成 small9 和 multi-candidate 复测。已确认控制方式：small9 只需 JSON `relocExternalTrialMode=1`；multi-candidate 需要 CMake `-DSLAM_RELOC_MULTI_CANDIDATE=ON` 且 JSON `relocMultiCandidateEnable=true`。
+
+
 ## 2026-05-16
 
 - 已将性能测试规则同步到 `AGENTS.md`：`output260327_ yiguanshi/Upper` 的 ReLOC/Tracking 性能结论必须跑完整 `0..1444` 共 1445 帧；只要全量不崩溃，不能用短帧 smoke/probe 替代最终结论。

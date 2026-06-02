@@ -1,5 +1,46 @@
 # 粒子粗配准（ParticleTrack）调参与优化计划
 
+## 2026-05-20 计划更新：CastModel Equip2 当前/此前 DLL ReLOC 与 ICP 对比
+
+### 2026-05-20 追加：current small9 与 multi-candidate 复测
+
+| 阶段 | 状态 | 内容 | 成功标准 |
+|---|---|---|---|
+| E5 | in_progress | 准备 small9 与 multi-candidate 两套 current 项目运行配置 | small9 使用 `relocExternalTrialMode=1`；multi-candidate 使用 `SLAM_RELOC_MULTI_CANDIDATE=ON` + `relocMultiCandidateEnable=true` |
+| E6 | planned | 构建 multi-candidate Release 产物 | `dist/bin-multicandidate/Release/Slam.dll` 与 `SlamSample.exe` 生成 |
+| E7 | planned | 在 Equip2_01/02 上运行 small9 与 multi-candidate | 四组 current 运行均 `ExitCode=0`，Q 矩阵来自指定 calib，pause/export 关闭 |
+| E8 | planned | 汇总 ICP 与 ReLOC 指标 | 输出 baseline/small9/multi-candidate 对比表 |
+
+
+### 目标
+
+对比当前项目 DLL 与此前项目 DLL 在两个新数据集上的 ReLOC 与 ICP 成功率差异。
+
+数据集：
+
+- `D:\Data\output260520_CastModel_Equip2_01`
+- `D:\Data\output260520_CastModel_Equip2_02`
+
+此前项目 DLL 来源：
+
+- `D:\code\slam-framework\dist\bin\Release\Slam.dll`
+
+### 执行计划
+
+| 阶段 | 状态 | 内容 | 成功标准 |
+|---|---|---|---|
+| E1 | complete | 确认数据集帧范围、当前构建产物、实验脚本和日志汇总字段 | 能明确每个数据集输入路径、起止帧和可用 exe/dll |
+| E2 | complete | 准备当前 DLL 与此前 DLL 两组运行目录 | 不覆盖无法恢复的产物；每组运行目录包含同一 `SlamSample.exe` 与对应 `Slam.dll` |
+| E3 | complete | 分别运行 `Equip2_01` 与 `Equip2_02` 的 current/previous 实验 | 四次运行均 `ExitCode=0`，日志包含 `ICP_SUMMARY`、`ICP_METRIC`、`RELOC_METRIC` 或可解释缺失 |
+| E4 | complete | 汇总 ICP successRate 与 ReLOC triggered/success/failure/successRate | 输出按数据集与 DLL 来源分组的对比表 |
+
+### 统计口径
+
+- ICP 成功率优先使用日志中的 `ICP_SUMMARY`，必要时用 `ICP_METRIC` 行计算。
+- ReLOC 成功率只使用 `RELOC_METRIC triggered/success/failure/successRate`，不得用总体 ICP successRate 替代。
+- 如果此前 DLL 不包含新字段，需要记录字段缺失，并退化到其日志实际可解析的最接近口径。
+- `SlamSample.cpp` 当前 `pauseIdx = 0`，测试保持关闭 pause 路径。
+
 ## 2026-05-16 计划更新：停止外层完整 raycast 并行，转向稀疏预筛
 
 ### 已验证失败的方向
