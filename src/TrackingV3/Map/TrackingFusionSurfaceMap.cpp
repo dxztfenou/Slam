@@ -519,6 +519,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                     guideFrameFusionRiskRescueAllowed(pointMapValue);
             }
             if (guideRisk != GuideFrameRiskGateResult::Accepted &&
+                guideRisk != GuideFrameRiskGateResult::StaleRestartRecoveryAccepted &&
                 !rescueFusionRisk) {
                 diagnostic.guideDecision =
                     TrackingFusionReferenceDecision::RiskRejected;
@@ -538,6 +539,12 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                     ++referenceSummary_.guideFrameConsecutiveRejectCount;
                 }
             } else {
+                const bool guideStaleRestartBypass =
+                    guideRisk == GuideFrameRiskGateResult::StaleRestartRecoveryAccepted;
+                if (guideStaleRestartBypass) {
+                    diagnostic.guideStaleRestartRecovery = true;
+                    ++referenceSummary_.guideFrameStaleRestartBypassCount;
+                }
                 auto guideReference = buildGuideFrameReference(request);
                 recordGuideFrameReferenceQuality(guideReference);
                 diagnostic.guideStatus = guideReference.code;
@@ -578,6 +585,9 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                         diagnostic.guideDecision =
                             TrackingFusionReferenceDecision::Adopted;
                         ++referenceSummary_.guideFrameReferenceCount;
+                        if (guideStaleRestartBypass) {
+                            ++referenceSummary_.guideFrameStaleRestartRecoveryCount;
+                        }
                         recordPendingTsdfRaycastAdoptionDisabled();
                         recordPendingMapProjectiveAdoptionDisabled();
                         return finishGroundedReference(
@@ -1086,16 +1096,20 @@ TrackingFusionSurfaceMap::evaluateGuideFrameReferenceRiskGate(
         poseStepRotationRad(request.lastAcceptedPose, request.predictedPose);
     referenceSummary_.lastGuideFrameConsecutiveCount =
         consecutiveGuideFrameReferenceCount_;
+    const bool staleRestartRecoveryAllowed =
+        guideFrameStaleRestartRecoveryAllowed(request);
 
-    if (referenceOptions_.maxGuideFramePredictedStepMm > 0.0 &&
-        referenceSummary_.lastGuideFramePredictedStepMm >
-            referenceOptions_.maxGuideFramePredictedStepMm) {
-        return GuideFrameRiskGateResult::PoseStepRejected;
-    }
-
-    if (referenceOptions_.maxGuideFramePredictedRotationRad > 0.0 &&
-        referenceSummary_.lastGuideFramePredictedRotationRad >
-            referenceOptions_.maxGuideFramePredictedRotationRad) {
+    const bool predictedStepRejected =
+        (referenceOptions_.maxGuideFramePredictedStepMm > 0.0 &&
+         referenceSummary_.lastGuideFramePredictedStepMm >
+             referenceOptions_.maxGuideFramePredictedStepMm) ||
+        (referenceOptions_.maxGuideFramePredictedRotationRad > 0.0 &&
+         referenceSummary_.lastGuideFramePredictedRotationRad >
+             referenceOptions_.maxGuideFramePredictedRotationRad);
+    if (predictedStepRejected) {
+        if (staleRestartRecoveryAllowed) {
+            return GuideFrameRiskGateResult::StaleRestartRecoveryAccepted;
+        }
         return GuideFrameRiskGateResult::PoseStepRejected;
     }
 
@@ -1109,10 +1123,44 @@ TrackingFusionSurfaceMap::evaluateGuideFrameReferenceRiskGate(
     if (referenceOptions_.maxConsecutiveGuideFrameReferences > 0 &&
         consecutiveGuideFrameReferenceCount_ >=
             referenceOptions_.maxConsecutiveGuideFrameReferences) {
+        if (staleRestartRecoveryAllowed) {
+            return GuideFrameRiskGateResult::StaleRestartRecoveryAccepted;
+        }
         return GuideFrameRiskGateResult::ConsecutiveRejected;
     }
 
     return GuideFrameRiskGateResult::Accepted;
+}
+
+bool TrackingFusionSurfaceMap::guideFrameStaleRestartRecoveryAllowed(
+    const SurfaceMapReferenceRequest& request) const noexcept
+{
+    if (!referenceOptions_.allowGuideFrameStaleRestartRecovery ||
+        !request.lastAcceptedPoseValid ||
+        request.lastAcceptedFrameId < 0 ||
+        request.frameId < 0) {
+        return false;
+    }
+
+    const int frameGap = request.frameId - request.lastAcceptedFrameId;
+    if (referenceOptions_.minGuideFrameStaleRestartFrameGap > 0 &&
+        frameGap < referenceOptions_.minGuideFrameStaleRestartFrameGap) {
+        return false;
+    }
+
+    if (referenceOptions_.maxGuideFrameStaleRestartStepMm > 0.0 &&
+        referenceSummary_.lastGuideFramePredictedStepMm >
+            referenceOptions_.maxGuideFrameStaleRestartStepMm) {
+        return false;
+    }
+
+    if (referenceOptions_.maxGuideFrameStaleRestartRotationRad > 0.0 &&
+        referenceSummary_.lastGuideFramePredictedRotationRad >
+            referenceOptions_.maxGuideFrameStaleRestartRotationRad) {
+        return false;
+    }
+
+    return true;
 }
 
 bool TrackingFusionSurfaceMap::guideFrameFusionRiskRescueAllowed(

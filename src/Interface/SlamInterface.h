@@ -82,11 +82,25 @@ public:
     bool Finish(int timeout_ms = -1);
     bool Stop();
     bool GlobalOptimization();
+    bool IsPaused();
+    static constexpr int kDefaultFficpSimpleRate = 4;
+    static constexpr double kDefaultFficpMaxDistance = 10.0;
+    static constexpr double kDefaultFficpDeleteThr = 5.0;
+    static constexpr bool kDefaultFficpAccurateMode = true;
+    static constexpr int kDefaultFficpLeastNum = 30;
+    bool RunFullFrameICPWhenPaused();
+    bool RunFullFrameICPWhenPaused(int simpleRate, double maxDistance, double deleteThr,
+        bool accurateMode, int leastNum);
 
     // ===== 全局优化配置 (新方法) =====
     void SetOptimizationMode(bool useTeethScanOptDirectImpl);
+    void SetTeethScanOptEngine(const std::string& engine);
+    void ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
+        double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
     void ConfigureTeethScanOptDirectImpl(int simpleRate, double maxDistance, double centerDiffThr,
         double angleDiffThr, double adjMeanDisThr, double deleteThr, bool accurateMode, int leastNum, int adjPairNumThr);
+    void ConfigureFullFrameICP(int simpleRate, double maxDistance, double deleteThr,
+        bool accurateMode, int leastNum);
 
     // ===== 数据输入/输出,相机参数设置 =====
     void SetCameraMatrix(cv::Mat& cameraparam);
@@ -98,6 +112,7 @@ public:
         bool isMesh = false,
         bool isFront = true);
     bool SaveMesh(const std::string& path);
+    bool SaveIncrementalMesh(const std::string& path);
 
     // ===== 回调注册（兼容旧版本） =====
     void SetPointCloudCallback(mastercontrol::PointCloudCallBackPtr cb);
@@ -110,6 +125,7 @@ public:
 
     //主动读取前台场或者后台场SLAM数据
     bool GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront);
+    bool GetIncrementalFusionData(mastercontrol::MeshData& outData, bool isMesh);
     bool GetResumePose(Eigen::Matrix4f& pose);
 
     // 八叉树场独立序列化与内存管控
@@ -117,6 +133,13 @@ public:
     bool LoadTsdfVolume(const std::string& path);
     bool LoadTsdfVolume(const std::string& path, Eigen::Matrix4f& resumePose, bool& hasResumePose);
     bool ClearTsdfVolume();
+
+    bool DeleteFusionData(const std::vector<Eigen::Vector3f>& vertices);
+
+    // ===== 选择性融合兼容接口 =====
+    void EnableSelectiveFusionMode(bool enable);
+    void ClearDeletedRegions();
+    bool IsSelectiveFusionMode();
 
 private:
     // ===== 私有成员（前向声明） =====

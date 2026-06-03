@@ -893,6 +893,18 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPre
         const double confidence = confidenceFor(lkEstimate.value, options_);
         if (confidence >= options_.minAcceptedConfidence &&
             isAcceptedRelativeMotion(lkEstimate.value.currentToPrevious)) {
+            const double lkStepMm = static_cast<double>(
+                lkEstimate.value.currentToPrevious.block<3, 1>(0, 3).norm());
+            if (options_.enableLegacyParticleFallback &&
+                options_.largeLkStepParticleFallbackThresholdMm > 0.0 &&
+                lkStepMm > options_.largeLkStepParticleFallbackThresholdMm) {
+                auto particleFallback = estimateLegacyParticleFallback(
+                    frame,
+                    "LK accepted but exceeded large-step particle arbitration threshold");
+                if (particleFallback) {
+                    return particleFallback;
+                }
+            }
             SurfacePoseResult result;
             result.frameId = frame.frameId();
             result.frameToMapPose = previousFrameToMapPose_ * lkEstimate.value.currentToPrevious;

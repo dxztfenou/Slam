@@ -29,6 +29,7 @@ struct SequentialSurfacePoseProviderOptions {
     double maxAcceptedStepRotationRad = 0.35;
     double constantVelocityFallbackConfidence = 0.08;
     bool enableLegacyParticleFallback = false;
+    double largeLkStepParticleFallbackThresholdMm = 0.0;
     int legacyParticlePointSampleCount = 1500;
     float legacyParticleInterDistanceMm = 200.0F;
     int legacyParticleInterNum = 4;

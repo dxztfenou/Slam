@@ -71,6 +71,12 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
     summary_.lastConfidence = input.alignment.confidence;
     summary_.lastPoseUpdateTranslationMm = input.alignment.poseUpdateTranslationMm;
     summary_.lastPoseUpdateRotationRad = input.alignment.poseUpdateRotationRad;
+    summary_.lastUngroundedReferenceStepFromLastAcceptedTranslationMm = 0.0;
+    summary_.lastUngroundedReferenceStepFromLastAcceptedRotationRad = 0.0;
+    summary_.lastUngroundedReferenceFrameGap = 0;
+    summary_.lastStaleAcceptedPoseStepFromLastAcceptedTranslationMm = 0.0;
+    summary_.lastStaleAcceptedPoseStepFromLastAcceptedRotationRad = 0.0;
+    summary_.lastStaleAcceptedPoseFrameGap = 0;
     summary_.lastGroundedReferencePoseUpdateTranslationMm = 0.0;
     summary_.lastGroundedReferencePoseUpdateRotationRad = 0.0;
     summary_.lastPclGicpRecoveryPoseUpdateTranslationMm = 0.0;
@@ -214,13 +220,9 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                                   TrackingRiskReason::LargeJump,
                                   "fine alignment pose update is above validator threshold");
     }
-    if (!bootstrap && groundedLargeUpdateRecovery) {
-        ++summary_.groundedReferenceLargeUpdateCount;
-    }
-    if (!bootstrap && pclGicpLargeUpdateRecovery) {
-        ++summary_.pclGicpRecoveryLargeUpdateCount;
-    }
 
+    const int frameGapFromLastAccepted =
+        input.lastAcceptedFrameId >= 0 ? input.frameId - input.lastAcceptedFrameId : 0;
     const bool hasUngroundedReference = !groundedAlignment;
     const bool ungroundedTranslationGateEnabled =
         options_.maxUngroundedReferencePoseUpdateTranslationMm > 0.0;
@@ -242,6 +244,90 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
             decision,
             TrackingRiskReason::ReferenceInsufficient,
             "ungrounded reference cannot support this fine alignment update");
+    }
+
+    const bool ungroundedStepTranslationGateEnabled =
+        options_.maxUngroundedReferenceStepFromLastAcceptedTranslationMm > 0.0;
+    const bool ungroundedStepRotationGateEnabled =
+        options_.maxUngroundedReferenceStepFromLastAcceptedRotationRad > 0.0;
+    const bool ungroundedStepFrameGapGateEnabled =
+        options_.minUngroundedReferenceStepFromLastAcceptedFrameGap > 0;
+    const bool ungroundedStepFrameGapReached =
+        !ungroundedStepFrameGapGateEnabled ||
+        frameGapFromLastAccepted >=
+            options_.minUngroundedReferenceStepFromLastAcceptedFrameGap;
+    if (!bootstrap && hasUngroundedReference &&
+        !pclGicpLargeUpdateRecovery &&
+        input.lastAcceptedPoseValid &&
+        input.alignment.poseValid &&
+        ungroundedStepFrameGapReached &&
+        (ungroundedStepTranslationGateEnabled ||
+         ungroundedStepRotationGateEnabled)) {
+        summary_.lastUngroundedReferenceFrameGap = frameGapFromLastAccepted;
+        summary_.lastUngroundedReferenceStepFromLastAcceptedTranslationMm =
+            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        summary_.lastUngroundedReferenceStepFromLastAcceptedRotationRad =
+            poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
+        if ((ungroundedStepTranslationGateEnabled &&
+             summary_.lastUngroundedReferenceStepFromLastAcceptedTranslationMm >
+                 options_.maxUngroundedReferenceStepFromLastAcceptedTranslationMm) ||
+            (ungroundedStepRotationGateEnabled &&
+             summary_.lastUngroundedReferenceStepFromLastAcceptedRotationRad >
+                 options_.maxUngroundedReferenceStepFromLastAcceptedRotationRad)) {
+            ++summary_.rejectedCount;
+            ++summary_.ungroundedReferenceLargeUpdateCount;
+            summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
+            summary_.lastReason = TrackingRiskReason::ReferenceInsufficient;
+            return makeRejectedResult(
+                decision,
+                TrackingRiskReason::ReferenceInsufficient,
+                "ungrounded reference cannot restart from a stale accepted pose");
+        }
+    }
+
+    const bool staleStepTranslationGateEnabled =
+        options_.maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm > 0.0;
+    const bool staleStepRotationGateEnabled =
+        options_.maxStaleAcceptedPoseStepFromLastAcceptedRotationRad > 0.0;
+    const bool staleStepFrameGapGateEnabled =
+        options_.minStaleAcceptedPoseStepFromLastAcceptedFrameGap > 0;
+    const bool staleStepFrameGapReached =
+        !staleStepFrameGapGateEnabled ||
+        frameGapFromLastAccepted >=
+            options_.minStaleAcceptedPoseStepFromLastAcceptedFrameGap;
+    if (!bootstrap &&
+        input.lastAcceptedPoseValid &&
+        input.alignment.poseValid &&
+        staleStepFrameGapReached &&
+        (staleStepTranslationGateEnabled || staleStepRotationGateEnabled)) {
+        summary_.lastStaleAcceptedPoseFrameGap = frameGapFromLastAccepted;
+        summary_.lastStaleAcceptedPoseStepFromLastAcceptedTranslationMm =
+            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        summary_.lastStaleAcceptedPoseStepFromLastAcceptedRotationRad =
+            poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
+        if ((staleStepTranslationGateEnabled &&
+             summary_.lastStaleAcceptedPoseStepFromLastAcceptedTranslationMm >
+                 options_.maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm) ||
+            (staleStepRotationGateEnabled &&
+             summary_.lastStaleAcceptedPoseStepFromLastAcceptedRotationRad >
+                 options_.maxStaleAcceptedPoseStepFromLastAcceptedRotationRad)) {
+            ++summary_.rejectedCount;
+            ++summary_.largeJumpCount;
+            ++summary_.staleAcceptedPoseRestartCount;
+            summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
+            summary_.lastReason = TrackingRiskReason::LargeJump;
+            return makeRejectedResult(
+                decision,
+                TrackingRiskReason::LargeJump,
+                "stale accepted pose restart step is above validator threshold");
+        }
+    }
+
+    if (!bootstrap && groundedLargeUpdateRecovery) {
+        ++summary_.groundedReferenceLargeUpdateCount;
+    }
+    if (!bootstrap && pclGicpLargeUpdateRecovery) {
+        ++summary_.pclGicpRecoveryLargeUpdateCount;
     }
 
     decision.type = TrackingDecisionType::Accepted;

@@ -16,6 +16,7 @@ struct ValidationInput {
     FrameQuality frameQuality{};
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid = false;
+    int lastAcceptedFrameId = -1;
 };
 
 } // namespace aidite::slam::tracking_v3

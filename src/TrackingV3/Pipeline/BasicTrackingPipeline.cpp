@@ -150,6 +150,10 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
 
     TrackingPipelineResult result = makeInitialResult(input, TrackingStatusCode::Ok);
     TrackingStatusCode firstFailure = TrackingStatusCode::Ok;
+    const bool contextLastAcceptedPoseValid = lastAcceptedPoseValid_;
+    const int contextLastAcceptedFrameId = lastAcceptedFrameId_;
+    const MotionPriorSource contextLastAcceptedPriorSource = lastAcceptedPriorSource_;
+    const ReferenceSource contextLastAcceptedReferenceSource = lastAcceptedReferenceSource_;
 
     PreprocessInput preprocessInput;
     preprocessInput.frame = input.frame;
@@ -273,6 +277,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         validationInput.frameQuality = qualityResult.value;
         validationInput.lastAcceptedPose = lastAcceptedPose_;
         validationInput.lastAcceptedPoseValid = lastAcceptedPoseValid_;
+        validationInput.lastAcceptedFrameId = lastAcceptedFrameId_;
         attempt.validationResult = poseValidator_.decide(validationInput);
         attempt.validationReachedRecoverableDecision =
             attempt.validationResult.value.type == TrackingDecisionType::RejectedRecoverable ||
@@ -308,6 +313,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     auto alignmentRequest = std::move(finalAttempt.alignmentRequest);
     auto alignmentResult = std::move(finalAttempt.alignmentResult);
     auto validationResult = std::move(finalAttempt.validationResult);
+    const TrackingDecision preRelocDecision = validationResult.value;
     result.decision = validationResult.value;
     result.decision.frameId = input.frame->frameId();
     if (result.decision.type == TrackingDecisionType::Accepted && !result.decision.poseValid) {
@@ -367,6 +373,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             lastAcceptedPose_ = result.decision.pose;
             lastAcceptedPoseValid_ = true;
             lastAcceptedFrameId_ = input.frame->frameId();
+            lastAcceptedPriorSource_ = metrics.priorSource;
+            lastAcceptedReferenceSource_ = metrics.referenceSource;
             lastAcceptedFrame_ = *input.frame;
 
             const TrackingStatusCode priorCommitStatus =
@@ -443,7 +451,38 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     summary.residual = metrics.residual;
     summary.overlap = metrics.overlap;
     summary.correspondenceCount = metrics.correspondenceCount;
+    summary.poseUpdateTranslationMm = alignmentResult.value.poseUpdateTranslationMm;
+    summary.poseUpdateRotationRad = alignmentResult.value.poseUpdateRotationRad;
+    summary.alignmentConfidence = alignmentResult.value.confidence;
+    summary.alignmentStable = alignmentResult.value.stable;
+    summary.alignmentLargeUpdateRecoveryUsed =
+        alignmentResult.value.largeUpdateRecoveryUsed;
+    summary.legacyProjectiveUsed = alignmentResult.value.legacyProjectiveUsed;
+    summary.legacyIcpUsed = alignmentResult.value.legacyIcpUsed;
+    summary.legacyParticleReferenceUsed =
+        alignmentResult.value.legacyParticleReferenceUsed;
+    summary.pclGicpUsed = alignmentResult.value.pclGicpUsed;
+    summary.pclGicpRecoveryUsed = alignmentResult.value.pclGicpRecoveryUsed;
+    summary.pclGicpDecision =
+        static_cast<int>(alignmentResult.value.pclGicpDecision);
+    summary.referenceValidCount = referenceResult.value.quality.validCount;
+    summary.referenceOverlap = referenceResult.value.quality.overlap;
+    summary.referenceSupportsLargeUpdateRecovery =
+        referenceResult.value.supportsLargeUpdateRecovery;
+    summary.selectedFromGuideFrame =
+        referenceResult.value.selectedFromGuideFrame;
     summary.decisionReason = result.decision.reason;
+    summary.preRelocDecisionType = preRelocDecision.type;
+    summary.preRelocDecisionReason = preRelocDecision.reason;
+    summary.frameQualityStatus = qualityResult.value.status;
+    summary.frameQualityReason = qualityResult.value.reason;
+    summary.frameValidPointCount = qualityResult.value.validPointCount;
+    summary.frameTotalPointCount = qualityResult.value.totalPointCount;
+    summary.frameValidRatio = qualityResult.value.validRatio;
+    summary.lastAcceptedPoseValid = contextLastAcceptedPoseValid;
+    summary.lastAcceptedFrameId = contextLastAcceptedFrameId;
+    summary.lastAcceptedPriorSource = contextLastAcceptedPriorSource;
+    summary.lastAcceptedReferenceSource = contextLastAcceptedReferenceSource;
     summary.event = result.decision.type == TrackingDecisionType::Accepted
         ? TrackingMetricsEvent::FrameAccepted
         : TrackingMetricsEvent::FrameRejected;

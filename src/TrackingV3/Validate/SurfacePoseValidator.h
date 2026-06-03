@@ -15,6 +15,12 @@ struct SurfacePoseValidatorOptions {
     double maxPoseUpdateRotationRad = 0.75;
     double maxUngroundedReferencePoseUpdateTranslationMm = 0.0;
     double maxUngroundedReferencePoseUpdateRotationRad = 0.0;
+    double maxUngroundedReferenceStepFromLastAcceptedTranslationMm = 0.0;
+    double maxUngroundedReferenceStepFromLastAcceptedRotationRad = 0.0;
+    int minUngroundedReferenceStepFromLastAcceptedFrameGap = 0;
+    double maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm = 0.0;
+    double maxStaleAcceptedPoseStepFromLastAcceptedRotationRad = 0.0;
+    int minStaleAcceptedPoseStepFromLastAcceptedFrameGap = 0;
     double maxGroundedReferencePoseUpdateTranslationMm = 16.0;
     double maxGroundedReferencePoseUpdateRotationRad = 0.50;
     double maxPclGicpRecoveryPoseUpdateTranslationMm = 32.0;
@@ -35,6 +41,7 @@ struct SurfacePoseValidatorSummary {
     int lowCorrespondenceCount = 0;
     int highResidualCount = 0;
     int largeJumpCount = 0;
+    int staleAcceptedPoseRestartCount = 0;
     int ungroundedReferenceLargeUpdateCount = 0;
     int groundedReferenceLargeUpdateCount = 0;
     int pclGicpRecoveryLargeUpdateCount = 0;
@@ -49,6 +56,12 @@ struct SurfacePoseValidatorSummary {
     double lastConfidence = 0.0;
     double lastPoseUpdateTranslationMm = 0.0;
     double lastPoseUpdateRotationRad = 0.0;
+    double lastUngroundedReferenceStepFromLastAcceptedTranslationMm = 0.0;
+    double lastUngroundedReferenceStepFromLastAcceptedRotationRad = 0.0;
+    int lastUngroundedReferenceFrameGap = 0;
+    double lastStaleAcceptedPoseStepFromLastAcceptedTranslationMm = 0.0;
+    double lastStaleAcceptedPoseStepFromLastAcceptedRotationRad = 0.0;
+    int lastStaleAcceptedPoseFrameGap = 0;
     double lastGroundedReferencePoseUpdateTranslationMm = 0.0;
     double lastGroundedReferencePoseUpdateRotationRad = 0.0;
     double lastPclGicpRecoveryPoseUpdateTranslationMm = 0.0;

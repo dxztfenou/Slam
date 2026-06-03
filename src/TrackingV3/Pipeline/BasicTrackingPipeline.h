@@ -63,6 +63,8 @@ private:
     Eigen::Matrix4f lastAcceptedPose_ = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid_ = false;
     int lastAcceptedFrameId_ = -1;
+    MotionPriorSource lastAcceptedPriorSource_ = MotionPriorSource::None;
+    ReferenceSource lastAcceptedReferenceSource_ = ReferenceSource::None;
     std::optional<SurfaceFrame> lastAcceptedFrame_{};
 };
 

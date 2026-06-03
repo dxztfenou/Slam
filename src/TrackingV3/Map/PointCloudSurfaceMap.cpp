@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
@@ -476,6 +477,35 @@ PointCloudNearestResult PointCloudSurfaceMap::findNearest(
     const double maxSquaredDistance = maxDistanceMm * maxDistanceMm;
     const VoxelKey center = voxelKeyFor(point);
 
+    struct SearchVoxel {
+        VoxelKey key;
+        double lowerBoundSquared = 0.0;
+    };
+
+    const auto squaredDistanceToVoxel = [&](const VoxelKey& key) noexcept {
+        const auto axisDistance = [voxelSize](double value, int voxel) noexcept {
+            const double minValue = static_cast<double>(voxel) * voxelSize;
+            const double maxValue = minValue + voxelSize;
+            if (value < minValue) {
+                return minValue - value;
+            }
+            if (value > maxValue) {
+                return value - maxValue;
+            }
+            return 0.0;
+        };
+
+        const double dx = axisDistance(static_cast<double>(point.x()), key.x);
+        const double dy = axisDistance(static_cast<double>(point.y()), key.y);
+        const double dz = axisDistance(static_cast<double>(point.z()), key.z);
+        return dx * dx + dy * dy + dz * dz;
+    };
+
+    const int sideLength = radius * 2 + 1;
+    std::vector<SearchVoxel> searchVoxels;
+    searchVoxels.reserve(static_cast<std::size_t>(sideLength) *
+                         static_cast<std::size_t>(sideLength) *
+                         static_cast<std::size_t>(sideLength));
     for (int dz = -radius; dz <= radius; ++dz) {
         for (int dy = -radius; dy <= radius; ++dy) {
             for (int dx = -radius; dx <= radius; ++dx) {
@@ -483,37 +513,61 @@ PointCloudNearestResult PointCloudSurfaceMap::findNearest(
                 key.x = center.x + dx;
                 key.y = center.y + dy;
                 key.z = center.z + dz;
-                const auto bucket = spatialIndex_.find(key);
-                if (bucket == spatialIndex_.end()) {
-                    continue;
-                }
-
-                ++result.visitedVoxelCount;
-                for (const std::size_t index : bucket->second) {
-                    if (index >= vertices_.size()) {
-                        continue;
-                    }
-                    const Eigen::Vector3f& candidate = vertices_[index];
-                    if (!isFiniteVector(candidate)) {
-                        continue;
-                    }
-                    ++result.candidateCount;
-                    const double squaredDistance =
-                        static_cast<double>((point - candidate).squaredNorm());
-                    if (squaredDistance < result.squaredDistance) {
-                        result.squaredDistance = squaredDistance;
-                        result.point = candidate;
-                        result.pointIndex = index;
-                    }
+                const double lowerBoundSquared = squaredDistanceToVoxel(key);
+                if (lowerBoundSquared <= maxSquaredDistance) {
+                    searchVoxels.push_back({key, lowerBoundSquared});
                 }
             }
         }
     }
 
+    std::sort(searchVoxels.begin(),
+              searchVoxels.end(),
+              [](const SearchVoxel& lhs, const SearchVoxel& rhs) noexcept {
+                  return lhs.lowerBoundSquared < rhs.lowerBoundSquared;
+              });
+
+    bool foundCandidate = false;
+    result.squaredDistance = maxSquaredDistance;
+    for (const auto& searchVoxel : searchVoxels) {
+        if (foundCandidate &&
+            searchVoxel.lowerBoundSquared > result.squaredDistance) {
+            break;
+        }
+
+        const auto bucket = spatialIndex_.find(searchVoxel.key);
+        if (bucket == spatialIndex_.end()) {
+            continue;
+        }
+
+        ++result.visitedVoxelCount;
+        for (const std::size_t index : bucket->second) {
+            if (index >= vertices_.size()) {
+                continue;
+            }
+            const Eigen::Vector3f& candidate = vertices_[index];
+            if (!isFiniteVector(candidate)) {
+                continue;
+            }
+            ++result.candidateCount;
+            const double squaredDistance =
+                static_cast<double>((point - candidate).squaredNorm());
+            if (squaredDistance <= maxSquaredDistance &&
+                (!foundCandidate || squaredDistance < result.squaredDistance)) {
+                foundCandidate = true;
+                result.squaredDistance = squaredDistance;
+                result.point = candidate;
+                result.pointIndex = index;
+            }
+        }
+    }
+
     nearestCandidateCount_ += result.candidateCount;
-    if (result.squaredDistance <= maxSquaredDistance) {
+    if (foundCandidate) {
         result.found = true;
         ++nearestHitCount_;
+    } else {
+        result.squaredDistance = std::numeric_limits<double>::max();
     }
     return result;
 }

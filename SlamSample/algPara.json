@@ -116,6 +116,13 @@
 	},
 	"trackingV3": {
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
+		"reference": {
+			"allowGuideFrameStaleRestartRecovery": false,
+			"maxGuideFramePredictedStepMm": 4.5,
+			"maxGuideFrameStaleRestartStepMm": 8.0,
+			"maxGuideFrameStaleRestartRotationRad": 0.15,
+			"minGuideFrameStaleRestartFrameGap": 8
+		},
 		"motionPrior": {
 			"enableDiagnosticLkCandidate": false,
 			"adoptDiagnosticLkCandidate": false,
@@ -142,7 +149,17 @@
 			"legacyParticleReferenceCorrDeleteRatio": 0.5,
 			"legacyParticleReferenceMaxResidualMm": 12.0,
 			"legacyParticleReferenceMaxPoseUpdateTranslationMm": 35.0,
-			"legacyParticleReferenceMaxPoseUpdateRotationRad": 0.75
+			"legacyParticleReferenceMaxPoseUpdateRotationRad": 0.75,
+			"maxSourcePoints": 2000,
+			"maxCorrespondenceDistanceMm": 3.0
+		},
+		"poseValidator": {
+			"maxUngroundedReferenceStepFromLastAcceptedTranslationMm": 8.0,
+			"maxUngroundedReferenceStepFromLastAcceptedRotationRad": 0.5,
+			"minUngroundedReferenceStepFromLastAcceptedFrameGap": 8,
+			"maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm": 8.0,
+			"maxStaleAcceptedPoseStepFromLastAcceptedRotationRad": 0.15,
+			"minStaleAcceptedPoseStepFromLastAcceptedFrameGap": 8
 		}
 	},
 	"deleteIsland": {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TrackingV3/Quality/FrameQualityTypes.h"
 #include "TrackingV3/Source/FrameSourceDiagnostics.h"
 #include "TrackingV3/TrackingStatusCode.h"
 #include "TrackingV3/TrackingTypes.h"
@@ -55,7 +56,33 @@ struct TrackingFrameSummary {
     double residual = 0.0;
     double overlap = 0.0;
     int correspondenceCount = 0;
+    double poseUpdateTranslationMm = 0.0;
+    double poseUpdateRotationRad = 0.0;
+    double alignmentConfidence = 0.0;
+    bool alignmentStable = false;
+    bool alignmentLargeUpdateRecoveryUsed = false;
+    bool legacyProjectiveUsed = false;
+    bool legacyIcpUsed = false;
+    bool legacyParticleReferenceUsed = false;
+    bool pclGicpUsed = false;
+    bool pclGicpRecoveryUsed = false;
+    int pclGicpDecision = 0;
+    int referenceValidCount = 0;
+    double referenceOverlap = 0.0;
+    bool referenceSupportsLargeUpdateRecovery = false;
+    bool selectedFromGuideFrame = false;
     TrackingRiskReason decisionReason = TrackingRiskReason::None;
+    TrackingDecisionType preRelocDecisionType = TrackingDecisionType::Dropped;
+    TrackingRiskReason preRelocDecisionReason = TrackingRiskReason::None;
+    TrackingStatusCode frameQualityStatus = TrackingStatusCode::NotImplemented;
+    FrameQualityReason frameQualityReason = FrameQualityReason::NotEvaluated;
+    std::size_t frameValidPointCount = 0;
+    std::size_t frameTotalPointCount = 0;
+    double frameValidRatio = 0.0;
+    bool lastAcceptedPoseValid = false;
+    int lastAcceptedFrameId = -1;
+    MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
+    ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
 };
 
 struct TrackingFrameSourceSummary {

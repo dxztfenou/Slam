@@ -41,6 +41,8 @@ struct TrackingFusionReferenceSummary {
     int guideFrameQualityRejectCount = 0;
     int guideFramePointMapBetterRejectCount = 0;
     int guideFramePointMapRescueCount = 0;
+    int guideFrameStaleRestartBypassCount = 0;
+    int guideFrameStaleRestartRecoveryCount = 0;
     int guideFramePoseStepRejectCount = 0;
     int guideFrameFusionRiskRejectCount = 0;
     int guideFrameConsecutiveRejectCount = 0;
@@ -137,6 +139,7 @@ struct TrackingFusionReferenceFrameDiagnostic {
     double guideStepMm = 0.0;
     double guideStepRad = 0.0;
     int guideConsecutive = 0;
+    bool guideStaleRestartRecovery = false;
     TrackingFusionReferenceDecision guideDecision =
         TrackingFusionReferenceDecision::NotEvaluated;
 
@@ -192,8 +195,12 @@ struct TrackingFusionReferenceOptions {
     bool requireLastFusionEligibleForGuideFrameReference = true;
     bool allowGuideFrameFusionRiskRescue = false;
     bool allowGuideFramePointMapRescue = true;
+    bool allowGuideFrameStaleRestartRecovery = false;
     double maxPointMapOverlapForGuideFrameFusionRiskRescue = 0.45;
     int maxConsecutiveGuideFrameReferences = 3;
+    double maxGuideFrameStaleRestartStepMm = 8.0;
+    double maxGuideFrameStaleRestartRotationRad = 0.15;
+    int minGuideFrameStaleRestartFrameGap = 8;
 };
 
 class TrackingFusionSurfaceMap final : public SurfaceMap {
@@ -235,6 +242,7 @@ private:
         PoseStepRejected = 1,
         FusionRiskRejected = 2,
         ConsecutiveRejected = 3,
+        StaleRestartRecoveryAccepted = 4,
     };
 
     bool refreshMeshReferenceIfNeeded();
@@ -268,6 +276,8 @@ private:
     bool guideFrameReferenceHasRequiredContext(const SurfaceMapReferenceRequest& request) noexcept;
     GuideFrameRiskGateResult evaluateGuideFrameReferenceRiskGate(
         const SurfaceMapReferenceRequest& request) noexcept;
+    bool guideFrameStaleRestartRecoveryAllowed(
+        const SurfaceMapReferenceRequest& request) const noexcept;
     bool guideFrameFusionRiskRescueAllowed(
         const SurfaceMapReferenceResult* pointMapReference) const noexcept;
     TrackingResult<SurfaceMapReferenceResult> buildGuideFrameReference(

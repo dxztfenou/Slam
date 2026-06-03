@@ -46,13 +46,14 @@ TrackingStatusCode ScanLifecycleStateMachine::pause()
 
 TrackingStatusCode ScanLifecycleStateMachine::finish(int timeoutMs)
 {
-    if (state_ != ScanLifecycleState::Running) {
+    if (state_ != ScanLifecycleState::Running && state_ != ScanLifecycleState::Paused) {
         return transition(ScanLifecycleEvent::Finish, state_, TrackingStatusCode::InvalidInput);
     }
 
+    const ScanLifecycleState returnState = state_;
     lastFinishTimeoutMs_ = timeoutMs;
     transition(ScanLifecycleEvent::Finish, ScanLifecycleState::Finishing, TrackingStatusCode::Ok);
-    return transition(ScanLifecycleEvent::Finish, ScanLifecycleState::Running, TrackingStatusCode::Ok);
+    return transition(ScanLifecycleEvent::Finish, returnState, TrackingStatusCode::Ok);
 }
 
 TrackingStatusCode ScanLifecycleStateMachine::stop()
