@@ -1,459 +1,219 @@
 # Tracking V3 Active Progress
 
-> Lightweight session log. Historical progress was archived to
+> Lightweight session log. Detailed history was archived to
+> `docs/planning/archive/2026-05-27-tracking-v3-stage149/` and earlier material to
 > `docs/planning/archive/2026-05-19-tracking-v3/`.
 
-## 2026-05-19 Planning Archive Reset
+## 2026-05-27 Planning Archive Reset
 
-- Confirmed `superpowers:using-superpowers` and `planning-with-files-zht` are loaded and being used.
-- Checked `git status --short --branch` before editing; the worktree already had many Tracking V3 modifications and one untracked Phase 2-0 planning document. No existing changes were reverted.
-- Read the required repository and planning context before changing files.
-- Archived the heavy active planning files into `docs/planning/archive/2026-05-19-tracking-v3/`.
-- Recreated `docs/planning/task_plan.md`, `docs/planning/findings.md`, and `docs/planning/progress.md` as a slim active working set.
-- No C++ algorithm code was modified in this archive reset.
+- Confirmed required skills are in use: `superpowers:using-superpowers`, `superpowers:executing-plans`, `superpowers:verification-before-completion`, and `planning-with-files-zht`.
+- Checked `git status --short --branch` before editing; the worktree already had Stage 149 C++/config/planning edits. No existing changes were reverted, committed, or pushed.
+- Reviewed `AGENTS.md`, active planning files, and planning-file sizes.
+- Archived bulky active history and dated planning documents into `docs/planning/archive/2026-05-27-tracking-v3-stage149/`.
+- Recreated lightweight `docs/planning/findings.md` and `docs/planning/progress.md`, and updated `docs/planning/task_plan.md` archive pointers.
+- Trimmed `docs/planning/task_plan.md` to the active Phase 2 closure / Phase 3 stages and pointed the Phase 2 closure artifact at the archive copy.
+- No C++ behavior was changed in this archive reset.
 
 ## Current Checkpoint
 
-Stage 139 remains `in_progress`. The next implementation work should stay focused on Tracking V3 Phase 2 reference/history grounding on the `0..400 step=2` segment, using the fixed V3 and legacy output directories.
+Stage 149 is complete as a negative/diagnostic candidate result. Stage 150 is pending and should focus on long-hole stale stationary/no-motion commits and recovery arbitration, while preserving the Stage 148 stale restart guards and the no-blind-GICP boundary.
 
-## 2026-05-21 Stage 139 Selected Ordered Reference Implementation
+## 2026-05-29 Stage 149 Review Fixes
 
-- Continued with required `superpowers` workflow skills, `planning-with-files-zht`, and `cpp-pro`.
-- Checked `git status --short` before editing; the worktree was already dirty with Tracking V3 C++ and planning changes. No existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, Phase 2-0 reference-grounding plan, and the three governing Tracking V3 design/review documents before editing.
-- Before code edits, declared the intended file scope: `src/TrackingV3/Reference/ReferenceTypes.h`, `src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp`, `src/TrackingV3/Align/PriorPoseFineAligner.cpp`, `tests/TrackingV3ContractTest.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Implemented the first slice of selected-reference ordered/projective alignment: TSDF raycast backend now exposes an owned V3 `SurfaceFrame` ordered reference snapshot, and `PriorPoseFineAligner` prefers that selected ordered reference before falling back to the previous accepted frame.
-- Verification:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-  - `git diff --check` passed.
-  - V3-only `0..400 step=2` smoke passed in fixed `current_v3`; `legacy_compare` was not refreshed.
-- Latest default-policy smoke still keeps TSDF raycast adoption/rescue disabled, so the new selected ordered reference path is compiled and contract-tested but not broadly activated in the default run. Latest default-policy mesh: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `101197` vertices / `189011` faces / PCA `60.120 x 45.701 x 30.262`; world poses `163`, fusion integrated `157`, missing span still includes `107..136`.
-
-## 2026-05-19 Design Conformance Review
-
-- Re-read the three governing design documents:
-  - `docs/planning/2026-05-12-aggressive-tracking-refactor-plan.md`
-  - `docs/planning/2026-05-12-tracking-v3-overview-design.md`
-  - `docs/planning/2026-05-13-tracking-v3-architecture-review.md`
-- Checked the current worktree status before review; no C++ changes were made in this review.
-- Compared current `src/TrackingV3` structure and touched files against the design boundaries.
-- Conclusion: current Stage 139 has not materially departed from the design, but follow-up C++ work must keep focus on reference/history grounding and must not global-enable rescue candidates or treat the temporary sequential prior as the final LK-prior implementation.
-
-## 2026-05-19 Controlled Fallback Discussion
-
-- User proposed a hybrid policy: keep some repeatedly fragile modules switchable at runtime so the system can temporarily route through a legacy-backed path when the new path is not yet reliable.
-- Recorded the design takeaway: this is acceptable only as an explicit module-level fallback behind the same V3 contracts, not as a silent return to the old worker/manager chain.
-- The fallback should stay temporary, config-driven, and measurable, so it can unblock progress without weakening the long-term refactor direction.
-
-## 2026-05-19 Stage 139 Gate Fix And Breakpoint Evidence
-
-- Continued with `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `planning-with-files-zht`, and `cpp-pro` loaded.
-- Checked `git status --short --branch` before editing; existing Tracking V3 C++ and planning-file changes remain dirty and were not reverted.
-- Reviewed latest fixed outputs under `dist/tracking-v3-smoke40/current_v3` and reused `dist/tracking-v3-smoke40/legacy_compare` as the reference output.
-- Recorded the prior C++ change in `SlamSample/SlamSample.cpp`: TSDF raycast backend hard gate no longer inherits `fusionLimitNum`; `trackingV3.fallbackPolicy` now logs explicit fallback mode.
-- Verified the negative TSDF rescue result from the latest artifacts: strict rescue adopted nothing, relaxed rescue adopted TSDF but collapsed accepted coverage and mesh size.
-- Current evidence points to the next fix target: in frames `106..137`, V3 stays rejected while legacy accepts most frames; frame `106` already has a plausible guide-frame candidate, but point-map dominance prevents it from entering alignment.
-- Latest PLY to inspect from the default gate-fix run: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`.
-
-## 2026-05-20 Stage 139 Controlled PCL/GICP Recovery
-
-- Continued with required `superpowers` skills and `planning-with-files-zht`; re-read active planning files, the Phase 2-0 plan, log schema, and governing design docs before editing.
-- Checked `git status --short --branch` before editing. The worktree was already dirty with Tracking V3 C++ and planning-file changes; no existing changes were reverted, committed, or pushed.
-- Implemented a bounded mature-library fine-align fallback in `PriorPoseFineAligner`: PCL/GICP can now be adopted only as a recovery path when internal ICP hits the large-update guard and the PCL/GICP candidate passes residual, overlap, correspondence, candidate-update, and last-accepted-pose-step gates.
-- Propagated `largeUpdateRecoveryUsed` / `pclGicpRecoveryUsed` through `AlignmentResult`, validator, `BasicTrackingPipeline`, and `FusionEligibilityPolicy` so accepted recovery poses are not later rejected solely because the init-to-refined correction was large.
-- Added JSON-loadable fine-aligner recovery options in `SlamSample`, runtime/CSV diagnostics for PCL/GICP recovery, and contract coverage for aligner recovery, validator large-update recovery, and fusion eligibility recovery admission.
-- Verification:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-  - `git diff --check` passed with only existing LF-to-CRLF warnings.
-  - V3-only smoke `0..400 step=2` passed using fixed `current_v3`; `legacy_compare` was not rerun.
-- Latest smoke metrics: `historySize=190`, validator `accepted=190/rejected=11`, fusion `eligible=182/integrated=182`, `alignPclGicp=7`, `alignPclGicpRecovery=4`, `pclGicpRecoveryLargeUpdate=3`, `largePoseUpdateRecovery=3`.
-- Latest PLY to inspect: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply` (`183916` vertices / `347181` faces / PCA `48.724 x 36.724 x 28.179`).
-
-## 2026-05-20 RT-Only Legacy/V3 Diagnosis
-
-- Continued with `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `superpowers:verification-before-completion`, and `planning-with-files-zht`.
-- Checked `git status --short --branch`; the worktree was already dirty with Tracking V3 C++ and planning-file changes. No existing changes were reverted, committed, or pushed.
-- Read the active planning files and reused the fixed outputs:
-  - legacy: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare\LegacyWorldPoseDiagnostics.csv`
-  - V3: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3PoseDiagnostics.csv`
-- Performed RT-only CSV analysis, ignoring PLYs. The diagnosis compared common legacy-valid plus V3-accepted rows by relative frame-pair transforms because the two logs choose different initial world-pose anchors.
-- Result: RTs are not close enough. First soft relative divergence is frameId `12` / sourceIndex `22`; first strong adjacent divergence is frameId `17` / sourceIndex `32`. Rejected frames and strong RT outliers are bursty, not periodic every fixed number of frames.
-- Updated `docs/planning/findings.md` with the RT-only evidence. Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-20 World-RT Contract Correction
-
-- User corrected the RT comparison requirement: the intended output is a per-frame world RT list, directly comparable by frame id and usable to reconstruct the trajectory, like the old `D:\code\slam\.agent\scripts\compare_rt_poses.py` workflow.
-- Rechecked the old script and old C++ `DEBUG_DUMP_RT_TXT` block. The script parses `Frame <id>:` plus `R(3x3)+t`; the old C++ writes `worldPose = print_rt * originalPose`.
-- Before code edits, declared the intended file set: `SlamSample/SlamSample.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Added V3 world-pose diagnostics in `SlamSample`: `TrackingV3WorldPoseDiagnostics.csv` uses the same world-pose columns as `LegacyWorldPoseDiagnostics.csv`, and `TrackingV3WorldPoses.txt` uses the old script-readable text format. Also added future legacy text dump output `LegacyWorldPoses.txt`; the fixed `legacy_compare` directory was not rerun.
-- Verification:
-  - `cmake --build dist/build/x64 --config Release --target SlamSample` passed.
-  - V3-only smoke `0..400 step=2` passed in fixed `current_v3`, producing `TrackingV3WorldPoseDiagnostics.csv` and `TrackingV3WorldPoses.txt`.
-  - Imported the old `compare_rt_poses.py` parser and confirmed it loads `190` poses from `TrackingV3WorldPoses.txt`.
-- Strict direct world-RT comparison using `TrackingV3WorldPoseDiagnostics.csv` vs fixed `LegacyWorldPoseDiagnostics.csv` shows the first common comparable frame is `frameId=7 / sourceIndex=12`; it already differs by `7.577mm` and `2.038deg`. Average direct translation disagreement over `168` common rows is `31.955mm`, p90 `60.147mm`, max `69.569mm`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-20 Git Line Ending Policy
-
-- User requested fixing the large line-ending diff noise through `.gitattributes`.
-- Checked `git status --short --branch` before editing; the worktree was already dirty with Tracking V3 changes and planning files. No existing changes were reverted, committed, or pushed.
-- Found the root cause: `.gitattributes` forced `* text=auto eol=crlf`, while many tracked source/docs files are stored in the index as LF. With `core.autocrlf=true`, Git reported broad `LF will be replaced by CRLF` / `CRLF will be replaced by LF` warnings.
-- Updated `.gitattributes` so source files, docs, JSON/XML, diagrams, and repo metadata stay `eol=lf`; the catch-all now only says `* text=auto`.
-- Mechanically normalized line endings to LF for currently noisy modified files: `.gitattributes`, `SlamSample/SlamSample.cpp`, `src/Core/TeethSlam.cpp`, and archived planning markdown files under `docs/planning/archive/2026-05-19-tracking-v3/`.
-- Verification: `git check-attr` now reports `text eol=lf` for representative C++/markdown files, `git ls-files --eol` shows `i/lf w/lf` for the normalized files, and `git diff --check` now emits no warnings or errors.
-
-## 2026-05-20 TrackingV3WorldPoses Direct Legacy Recheck
-
-- Continued with required `superpowers` skills and `planning-with-files-zht`; re-read `AGENTS.md`, active planning files, log schema, Phase 2-0 plan, and the governing Tracking V3 design/review documents before making the comparison.
-- Checked `git status --short --branch` before editing. The worktree was already dirty with Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Reused fixed outputs only:
-  - V3: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3WorldPoses.txt`
-  - legacy: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare\LegacyWorldPoseDiagnostics.csv`
-- `legacy_compare` still lacks `LegacyWorldPoses.txt`, so a temporary old-script-format text file was generated from the fixed legacy CSV. The legacy chain was not rerun.
-- Imported the old parser from `D:\code\slam\.agent\scripts\compare_rt_poses.py` and parsed `190` V3 poses, `176` legacy poses, and `168` common frame ids.
-- Result: `TrackingV3WorldPoses.txt` differs clearly from the legacy world-RT reference. The first common frame is `frameId=7 / sourceIndex=12`, already at `7.577297mm` translation disagreement and `2.038588deg` rotation disagreement. Direct same-frame disagreement averages `31.954683mm`; `162/168` common rows exceed `5mm`.
-- The first-order pattern is not periodic frame loss. It starts with incompatible accepted/missing sets: legacy misses `1..3` while V3 accepts them; legacy has poses for `4..6` while V3 rejects them.
-
-## 2026-05-20 MATLAB RT Comparison Script
-
-- User requested a project-local MATLAB `.m` script modeled after `D:\code\slam\.agent\scripts\compare_rt_poses.m` for manual comparison of legacy and V3 RT poses.
-- Continued with required `superpowers:using-superpowers` and `planning-with-files-zht`; checked `git status --short --branch` before editing and did not revert, commit, or push any existing changes.
-- Read the old MATLAB script, active planning files, `TrackingLogSchema.md`, Phase 2-0 plan, and the governing Tracking V3 design/review documents before adding the helper.
-- Added `tools/compare_tracking_v3_world_poses.m` instead of using `.agent/scripts`, because this repository ignores `/.agent` and `/scripts` while `tools/` is the existing project helper directory.
-- The new script compares world RT by real `frameId`, prefers `TrackingV3WorldPoses.txt`, falls back to `TrackingV3WorldPoseDiagnostics.csv`, and falls back from missing `LegacyWorldPoses.txt` to `LegacyWorldPoseDiagnostics.csv`.
-- The script prints accepted/missing frame sets, direct same-frame world RT differences, relative-pair motion differences, top translation outliers, and plots trajectory / per-frame error figures. It also writes `dist/tracking-v3-smoke40/current_v3/WorldPoseComparison_Legacy_vs_V3_matlab.csv` as a generated manual-run artifact.
-- Added `*.m text eol=lf` to `.gitattributes` so MATLAB helper scripts follow the same LF policy as other source/script files.
-- Verification: `D:\Programs\Matlab2023\bin\matlab.exe -batch "set(0,'DefaultFigureVisible','off'); run('D:\code\slam-refactor\tools\compare_tracking_v3_world_poses.m');"` passed and reproduced the known counts: V3 `190`, legacy `176`, common `168`, first direct threshold hit `frameId=7 / sourceIndex=12`, direct average translation difference `31.954683mm`.
-
-## 2026-05-20 Stage 139 Start-Anchor Fix
-
-- Continued with required `superpowers` workflow, `planning-with-files-zht`, and C++ implementation focus.
-- Checked `git status --short --branch` before editing; the worktree was already dirty with Tracking V3 and planning changes. No existing changes were reverted, committed, or pushed.
-- Confirmed root cause: legacy start and V3 start differed because V3 accepted low-point bootstrap frames `1..3` into history/world RT, while legacy only exported world RT after `_rtRecord` started at `frameId=4`. Fusion eligibility had already been rejecting those early V3 frames as `insufficientPoints`, so the V3 tracking accept gate and fusion/world pose gate were misaligned.
-- Before code edits, declared the intended file set: `src/TrackingV3/Validate/SurfacePoseValidator.h`, `src/TrackingV3/Validate/SurfacePoseValidator.cpp`, `SlamSample/SlamSample.cpp`, `tests/TrackingV3ContractTest.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Implemented `SurfacePoseValidatorOptions::minFrameValidPointCount`, wired `SlamSample` to default it from `fusionEligibility.minValidPointCount`, and added run-level validation summary/options fields for `lowFramePoints`, `lastFrameValidPoints`, and `minFrameValidPoints`.
-- Added contract coverage for rejecting low valid-point frames before they can enter V3 accepted history.
-- Verification:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-  - Cleared and reused fixed `current_v3`; did not refresh `legacy_compare`.
-  - V3-only smoke command: `SlamSample.exe D:\Data\output260128_CastModel_bareEquip_01\Upper 0 400 D:\code\slam-refactor\SlamSample\algPara.json v3-smoke phase140_start_gate_fix 300000`, environment `SLAM_SAMPLE_EXPORT_MESH=1 / SLAM_SAMPLE_ENABLE_VTK=0 / SLAM_SAMPLE_PRINT_PARAMS=0`, exit code `0`.
-- Result: V3 world RT now starts at `frameId=4 / sourceIndex=6 / rtRecordIndex=0`, matching legacy start exactly. V3 missing set begins `1-3;11;33-39;91;100;105;110-131;188`; first common frame `4` has `0.0mm` translation difference.
-- Latest point cloud / mesh outputs are under `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3`; the main mesh to inspect is `TrackingV3OctreeTsdfFusionMesh.ply` (`140815` vertices / `266015` faces / PCA `53.943 x 42.913 x 24.733`).
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed. The next problem is the remaining mid-segment break around `110..131`, not start-anchor mismatch.
-
-## 2026-05-20 Stage 139 Dense / Bootstrap Probe Handoff Sync
-
-- Continued after context handoff with required `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `superpowers:verification-before-completion`, `planning-with-files-zht`, and `cpp-pro`.
-- Checked `git status --short --branch`; the worktree was already dirty with Tracking V3 C++ and planning changes, plus the active planning archive reset. No existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 reference-grounding plan, and the governing Tracking V3 design/review documents before continuing.
-- Recorded the previous dense-sampling / point-to-plane residual / bootstrap-gate experiments in `docs/planning/findings.md` so the next C++ step does not repeat failed nearest-neighbor tuning.
-- Current implementation direction is no longer to tune point-cloud nearest-neighbor ICP/GICP. The evidence points to a projective or legacy-backed fine-aligner adapter behind the existing V3 `FineAligner` boundary.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-20 Stage 139 Camera / Prior Handoff Sync
-
-- Continued with `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `superpowers:executing-plans`, `planning-with-files-zht`, and `cpp-pro` loaded.
-- Checked `git status --short --branch` before further edits. The worktree is still dirty with Tracking V3 C++ and planning-file changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, Phase 2-0 reference-grounding plan, and the three governing Tracking V3 design/review documents.
-- Recorded the latest handoff evidence in `docs/planning/findings.md`: V3 smoke camera口径 now matches legacy, default ordered-rigid fallback is a negative experiment, and normalized point-to-plane math improved fine alignment but did not close the world-RT gap.
-- Current next step is code reading around the rough prior path: legacy `ParticleTrack::partical_track_teeth(...)` in `src/Core/TeethSlam.cpp` / `src/Tracking/ParticalTrack.cpp` versus V3 `SequentialMotionPriorEstimator` / `SequentialSurfacePoseProvider`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-20 Stage 139 Legacy Particle Prior Adapter
-
-- Continued with required `superpowers` workflow, `planning-with-files-zht`, and C++ implementation focus. Rechecked `git status --short` first and did not revert, commit, or push existing changes.
-- Re-read the active planning files, log schema, Phase 2-0 reference-grounding plan, and governing Tracking V3 design documents before editing.
-- Before code edits, declared the file scope: `src/TrackingV3/Pose/SequentialSurfacePoseProvider.*`, `SlamSample/SlamSample.cpp`, `SlamSample/algPara.json`, `tests/TrackingV3ContractTest.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`; `CMakeLists.txt` was added after the first build exposed a missing test-target dependency on `ParticleTrack`.
-- Implemented a config-visible legacy particle fallback inside `SequentialSurfacePoseProvider`, with temporary `PointImage` construction kept inside the adapter boundary and old `ParticleTrack` failure detection so identity/zero-residual stdout-only failures are not accepted as valid priors.
-- Added run-level logging fields for `enableLegacyParticleFallback`, legacy particle options, `poseParticle`, and `poseLastParticleResidual`. Updated `TrackingLogSchema.md` to document these fields.
-- Added contract coverage for the fallback order and updated `CMakeLists.txt` so `TrackingV3ContractTest` links the legacy particle implementation files needed by the adapter.
-- Verification:
-  - `SlamSample/algPara.json` parsed successfully with `ConvertFrom-Json`.
-  - First build exposed unresolved `ParticleTrack` symbols in `TrackingV3ContractTest`; after adding `src/Tracking/Count_one_particle_tbb.cpp` and `src/Tracking/ParticalTrack.cpp` to the contract source list, `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-- Controlled smoke with `enableLegacyParticleFallback=true` passed as a run but was a negative experiment: `poseParticle=29`, `accepted=126`, missing `110..175`, TSDF mesh `80843` vertices / `152488` faces / PCA `61.971 x 27.698 x 25.690`, and frame `5` still differed from legacy by about `9.161mm / 7.899deg`.
-- Set `enableLegacyParticleFallback=false` in `SlamSample/algPara.json` so the latest fixed `current_v3` output is not the negative experiment, then reran V3-only smoke from the fixed output directory. `legacy_compare` was not rerun.
-- Latest V3 output to inspect: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `101204` vertices / `189011` faces / PCA `60.120 x 45.701 x 30.261`; V3 world poses `163`, common with legacy `149`, first split remains frame `5`.
-- Removed root-level smoke artifacts from the accidental run that used the repository root as working directory.
-- Mechanically normalized `SlamSample/algPara.json` to LF to match the repo `.gitattributes` policy.
-- Final local checks for this slice: `git diff --check` passed, and `git ls-files --eol SlamSample\algPara.json` reports `i/lf w/lf attr/text eol=lf`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed. The next C++ target should move the legacy/projective idea to the selected reference / `FineAligner` boundary rather than the previous-raw-frame sequential prior.
-
-## 2026-05-21 Stage 139 Recovery Flag And Ordered Reference Cleanup
-
-- Continued from the active Stage 139 handoff with required `superpowers` skills, `planning-with-files-zht`, and `cpp-pro` in use.
-- Checked `git status --short` before editing; the worktree remained dirty with existing Tracking V3 C++ and planning-file changes. No existing changes were reverted, committed, or pushed.
-- Implemented validator-to-fusion recovery flag propagation:
-  - `src/TrackingV3/TrackingTypes.h` adds `TrackingDecision::largeUpdateRecoveryUsed`.
-  - `src/TrackingV3/Validate/SurfacePoseValidator.cpp` sets the decision flag when grounded/PCL large-update recovery is accepted.
-  - `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp` uses the decision flag for `SurfaceMapIntegrationRequest::alignmentLargeUpdateRecovery`.
-  - `tests/TrackingV3ContractTest.cpp` covers validator and fusion eligibility propagation.
-- Verification for the recovery flag slice:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-  - V3-only `0..400 step=2` smoke passed in fixed `current_v3`; `legacy_compare` was not rerun.
-  - Result: fusion eligibility `skipped=0`, `integrated=163`; frame `106` entered TSDF fusion, but the world-pose break `107..136` remained.
-- Implemented selected ordered-reference cleanup:
-  - `src/TrackingV3/Align/PriorPoseFineAligner.cpp` no longer implicitly uses `lastAcceptedFrame` for ordered/projective alignment unless the selected reference explicitly provides an ordered reference.
-  - `src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp` attaches `lastAcceptedFrame` / `lastAcceptedPose` as an ordered reference only when a guide-frame reference is selected.
-  - `tests/TrackingV3ContractTest.cpp` now asserts that point-map fallback does not secretly run `legacyProjective` through stale `lastAcceptedFrame`.
-- Verification for the ordered-reference slice:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-  - V3-only smoke passed.
-  - Result: point-map frames no longer report `legacyProjectiveUsed=1`; the remaining `107..136` break is now exposed as real point-map correspondence weakness.
-- Implemented deferred TSDF rescue semantics in `src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp` and contract coverage in `tests/TrackingV3ContractTest.cpp`.
-- Verification for deferred TSDF rescue:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-  - Default-policy V3-only smoke passed with `allowTsdfRaycastReferenceRescue=false`.
-- Latest default-policy V3 smoke metrics: `historySize=162`, validator `accepted=162/rejected=39`, fusion `eligible=162/integrated=162/skipped=0`, missing world poses `1-3;11;91;100;105;107-136;188;195`, `guideFrameReference=117`, `pointMapFallback=84`, `tsdfRaycastReference=0`, `alignLegacyProjective=117`, `alignPclGicp=2`, `alignPclGicpRecovery=2`.
-- Latest PLY to inspect: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `101396` vertices / `188969` faces / PCA `61.075 x 48.980 x 30.051`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed. The next likely implementation direction is a controlled TSDF/map-projective rescue experiment or a real selected ordered/projective map-to-frame reference behind the existing V3 boundaries.
-
-## 2026-05-21 Stage 139 Pipeline Retry Probe
-
-- Checked `git status --short` before C++ edits; the worktree was already dirty with existing Tracking V3 and planning changes. No existing changes were reverted, committed, or pushed.
-- Before code edits, declared the intended file scope: `src/TrackingV3/Pipeline/BasicTrackingPipeline.h`, `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`, `SlamSample/SlamSample.cpp`, `tests/TrackingV3ContractTest.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Ran a pre-change controlled V3 smoke with a generated ignored temp config `dist/tracking-v3-smoke40/algPara_tsdf_rescue.json` using `fallbackPolicy=legacyTsdfReferenceRescue`. This adopted TSDF references (`tsdfRaycastReference=43`) but still missed `107..136`, so reference-provider-level TSDF rescue alone is not sufficient.
-- Implemented `BasicTrackingPipelineOptions::retryRecoverableWithTsdfRaycastReference`, JSON load support under `trackingV3.pipeline.retryRecoverableWithTsdfRaycastReference`, and a run-level `TRACKING_V3_PIPELINE_OPTIONS` summary. Added contract coverage proving an enabled pipeline can retry with `ReferenceSource::TsdfRaycast` after recoverable validation rejection and commit only the accepted retry.
-- Verification:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-- Controlled forced-on smoke was negative: `retryRecoverableWithTsdfRaycastReference=true` expanded the missing span to `110..175`, dropped `historySize` to `127`, and produced `TrackingV3OctreeTsdfFusionMesh.ply` with `81868` vertices / `152073` faces / PCA `64.790 x 26.759 x 24.809`.
-- Based on that evidence, the TSDF retry option was kept default-off and was not wired to `legacyTsdfReferenceRescue`. It remains an explicit diagnostic switch, not a recommended path.
-- Rebuilt after the policy adjustment:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-- Refreshed the fixed `current_v3` output with the default config; `legacy_compare` was not rerun. Latest default metrics: `historySize=162`, validator `accepted=162/rejected=39`, fusion `eligible=162/integrated=162/skipped=0`, missing world poses `1-3;11;91;100;105;107-136;188;195`, `tsdfRaycastReference=0`, `guideFrameReference=117`, `pointMapFallback=84`.
-- Latest PLY to inspect: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `101385` vertices / `188969` faces / PCA `61.074 x 48.980 x 30.051`.
-- `git diff --check` passed.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-21 Stage 139 Grounded Gate Probe
-
-- Re-examined the restored default output around frames `100..110`. Frame `106` is accepted but already differs from fixed legacy by about `19.336mm`, making it the most likely bad anchor before the `107..136` missing span.
-- Ran one controlled smoke with `trackingV3.poseValidator.maxGroundedReferencePoseUpdateTranslationMm=9.0` in a generated ignored temp config. A first attempt used the wrong key `trackingV3.validator`; the log still showed `maxGroundedReferencePoseUpdateMm=16.000`, so that run was discarded as non-evidence.
-- Re-ran with the correct key `trackingV3.poseValidator.maxGroundedReferencePoseUpdateTranslationMm=9.0`. The option took effect, but the result was negative: `historySize=91`, validator `accepted=91/rejected=110`, missing world poses expanded to `105-106;108;110-201`, and the mesh shrank to `57531` vertices / `108747` faces / PCA `56.842 x 26.920 x 22.808`.
-- Restored `current_v3` with the default config afterward; `legacy_compare` was not rerun.
-- Latest default output to inspect: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `101393` vertices / `188969` faces / PCA `61.075 x 48.978 x 30.051`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-21 Stage 139 Reference-Bound Particle Initialization
-
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `superpowers:verification-before-completion`, `planning-with-files-zht`, and `cpp-pro`.
-- Checked `git status --short --branch` before editing. The worktree was already dirty with Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 reference-grounding plan, and the governing Tracking V3 design/review documents before editing.
-- Before code edits, declared the intended file scope: `src/TrackingV3/Align/PriorPoseFineAligner.cpp`, `src/TrackingV3/Align/PriorPoseFineAligner.h`, `SlamSample/SlamSample.cpp`, `SlamSample/algPara.json`, `tests/TrackingV3ContractTest.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Finished the reference-bound particle initialization slice in `PriorPoseFineAligner`: the aligner can now run legacy `ParticleTrack` against the selected ordered reference/current frame for weak priors, then feed the resulting pose into projective or map ICP refinement. `PointImage` remains temporary inside the fine-aligner adapter.
-- Added JSON load support and run-level logging for `trackingV3.fineAligner.enableLegacyParticleReferenceInitialization` plus the particle-reference gates. Added pose CSV and runtime summary fields for attempted/used/failed counts, residual, and update size. The default `SlamSample/algPara.json` keeps the switch `false`.
-- Verification:
-  - `SlamSample/algPara.json` parsed with `ConvertFrom-Json`.
-  - First build exposed an incomplete-type destructor issue for `std::unique_ptr<ParticleTrack>` in `PriorPoseFineAligner.h`; fixed by defining `~PriorPoseFineAligner()` out of line in the `.cpp`.
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample` passed after the destructor fix.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed after the contract test was adjusted to use a sloped ordered synthetic frame that the old particle path can solve.
-  - Final fresh checks passed: `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample`, `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe`, and `git diff --check`.
-- Controlled V3-only smoke with `enableLegacyParticleReferenceInitialization=true` was negative: `historySize=131`, fusion `integrated=130`, missing world poses expanded to `110-168`, mesh `85262` vertices / `160009` faces / PCA `60.077 x 29.022 x 24.517`. The path did execute (`alignLegacyParticleReference=22`), so the result is useful negative evidence rather than a wiring failure.
-- Restored the fixed `current_v3` directory with default config afterward; `legacy_compare` was not rerun. Latest output to inspect: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `101381` vertices / `188969` faces / PCA `61.074 x 48.979 x 30.052`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-21 Stage 139 Segmented 0..400 Smoke Split
-
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:systematic-debugging`, and `planning-with-files-zht`.
-- Checked `git status --short --branch` before running experiments. The worktree remained dirty with existing Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 reference-grounding plan, and the governing Tracking V3 design/review documents before the experiment block.
-- No C++ files were modified. The only tracked edits in this block are `docs/planning/findings.md` and `docs/planning/progress.md`.
-- Built the current executable with `cmake --build dist\build\x64 --config Release --target SlamSample`; the build passed.
-- Ran standalone legacy and V3 smoke outputs for four source-index segments at `step=2`:
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s000_100\legacy\FinalFusionFront.ply`
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s000_100\v3\TrackingV3OctreeTsdfFusionMesh.ply`
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s101_200\legacy\FinalFusionFront.ply`
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s101_200\v3\TrackingV3OctreeTsdfFusionMesh.ply`
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s201_300\legacy\FinalFusionFront.ply`
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s201_300\v3\TrackingV3OctreeTsdfFusionMesh.ply`
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s301_400\legacy\FinalFusionFront.ply`
-  - `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s301_400\v3\TrackingV3OctreeTsdfFusionMesh.ply`
-- All eight runs exited with code `0`. A generated machine-readable summary was written to `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\segment_summary.json`.
-- Main conclusion: `101..200` is locally close to legacy by mesh and RT; `201..300` is locally broken even when started fresh, with V3 accepting only `8` world poses and missing frame ids `9-50`. This localizes the main long-run fracture to the source-index range around `217..300`, rather than pure accumulated drift from `0..200`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-21 Stage 139 `s201_300` Root-Cause Pass
-
-- Continued after user visual review of the four segment outputs. Confirmed `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `planning-with-files-zht`, and `cpp-pro` are active for the current debugging/C++ workflow.
-- Checked `git status --short --branch` before further work. The worktree remained dirty with existing Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read the active planning files and inspected `s201_300` generated CSV/log outputs under `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s201_300\`.
-- Compared `s201_300` against the locally healthy `s101_200` segment. The failure starts after V3 frame `9`: frame `9` selects guideFrame but is rejected as `LargeJump`; frame `10` then rejects guideFrame as consecutive-risk and falls to weak pointMap, after which V3 misses frames `10..50`.
-- Inspected `TrackingFusionSurfaceMap` and identified the likely code root cause: `recordGuideFrameAccepted()` is called during reference selection, before validation/commit. A rejected guideFrame attempt can therefore consume the guide-consecutive budget and block the next frame from using guideFrame.
-- Recorded the finding in `docs/planning/findings.md`. The intended C++ fix is to move guide-frame consecutive state updates to accepted-frame map integration, with a contract test proving rejected guide attempts do not poison the next reference request.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
-
-## 2026-05-22 Stage 139 Fine-Aligner Distance Inheritance
-
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `planning-with-files-zht`, and `cpp-pro`.
-- Checked `git status --short --branch` before editing. The worktree was already dirty with Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 reference-grounding plan, and the governing Tracking V3 design/review documents before editing.
-- Verified the guide-consecutive state update is already on the accepted integration path in current code, so the next single-variable probe targeted legacy fine ICP correspondence distance rather than repeating that fix.
-- First attempt to run the `s201_300` dist5-only probe failed before launching `SlamSample` because the script treated the output directory as the repo root during path validation. The script was corrected to use explicit `D:\code\slam-refactor`.
-- Built `SlamSample` successfully, then ran `s201_300` with a generated ignored config that only set `trackingV3.fineAligner.maxCorrespondenceDistanceMm=5.0` and `legacyProjectiveMaxCorrespondenceDistanceMm=5.0`. This accepted `50/50`, integrated `50/50`, and produced `D:\code\slam-refactor\dist\tracking-v3-smoke40\segments\s201_300\v3\TrackingV3OctreeTsdfFusionMesh.ply`.
-- The dist5-only local mesh was `38637` vertices / `71413` faces / PCA `34.285 x 22.111 x 17.530`; RT direct comparison against the local legacy segment averaged `8.372mm / 9.667deg`, so this is a continuity fix, not final RT parity.
-- Before code edits, declared the intended file scope: `SlamSample/SlamSample.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Implemented the C++ fix in `SlamSample/SlamSample.cpp`: V3 fine-aligner and legacy projective correspondence distances inherit legacy `track.icpDis[0]` by default, while explicit `trackingV3.fineAligner.*` keys still override.
-- Rebuilt `SlamSample` and reran `s201_300` with default `SlamSample/algPara.json`; `TRACKING_V3_FINE_ALIGNER_OPTIONS` now reports both distances as `5.000`. Default local result accepted `50/50`, integrated `50/50`, and produced `TrackingV3OctreeTsdfFusionMesh.ply` with `38632` vertices / `71413` faces / PCA `34.285 x 22.108 x 17.531`.
-- Refreshed fixed long-run V3 output under `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3`; `legacy_compare` was not rerun. The latest long mesh to inspect is `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `73887` vertices / `138570` faces / PCA `58.861 x 24.980 x 22.032`.
-- The long run still is not solved: `historySize=111`, validator `accepted=111/rejected=90`, fusion `integrated=111`, missing world poses include `110-177` and `195-200`. RT comparison shows the long run already has about `29mm / 15deg` direct world-pose drift by frame `95`, before entering the local `s201_300` area.
+- Reviewed the current uncommitted Stage 147-149 C++/config/planning changes and found two diagnostic-semantics issues before Stage 150.
+- Fixed validator stale gate ordering so ungrounded stale-anchor restarts keep `ReferenceInsufficient` classification when both ungrounded and generic stale guards are enabled by default config.
+- Split guide-frame stale restart summary semantics: `guideFrameStaleRestartBypassCount` records bounded risk-gate pass-through, while `guideFrameStaleRestartRecoveryCount` now records only final guide-frame adoption into alignment.
+- Added contract coverage for default dual-gate priority and for guide stale restart bypass without adoption.
 - Verification passed:
-  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest`
   - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe`
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
+  - `cmake --build dist/build/x64 --config Release --target SlamSample`
 
-## 2026-05-23 Stage 139 Legacy ICP Fine-Aligner Adapter
+## 2026-05-29 Downstream Training DLL Compatibility
 
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `planning-with-files-zht`, and `cpp-pro`.
-- Checked `git status --short --branch` before editing. The worktree was already dirty with Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 reference-grounding plan, and the governing Tracking V3 design/review documents before editing.
-- Before code edits, declared the intended file scope: `CMakeLists.txt`, `src/TrackingV3/Align/PriorPoseFineAligner.cpp`, `src/TrackingV3/Align/PriorPoseFineAligner.h`, `tests/TrackingV3ContractTest.cpp`, `SlamSample/SlamSample.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Fixed the WIP legacy ICP adapter build by adding `src/Tracking/getIcpMat.cpp` and `src/Tracking/IcpBaseOnCam.cpp` to `TRACKING_V3_CONTRACT_SOURCES`.
-- Decoupled legacy ICP evaluation from the projective guide switch in `PriorPoseFineAligner`; `enableLegacyIcpReferenceAlignment=true` now only requires a selected ordered reference, not `enableLegacyProjectiveGuideAlignment=true`.
-- Added contract coverage proving a selected ordered reference attempts legacy ICP independently of the projective switch. The synthetic frame does not satisfy old `IcpBaseOnCam` correspondence assumptions, so the contract asserts the attempted/failed diagnostic path rather than a synthetic positive adoption.
-- Added run-level `alignLegacyIcpCandidate`, `alignLegacyIcp`, and `alignLegacyIcpFailed` fields to `TRACKING_V3_SURFACE_MAP_RUNTIME_SUMMARY` and documented them in `TrackingLogSchema.md`.
-- Verification:
-  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample` passed.
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe` passed.
-- Controlled V3-only smoke `0..100 step=2` with generated ignored config `dist\tracking-v3-smoke40\algPara_probe_legacy_icp.json` and `enableLegacyIcpReferenceAlignment=true` passed. It generated `D:\code\slam-refactor\dist\tracking-v3-smoke40\probes\legacy_icp_s000_100\TrackingV3OctreeTsdfFusionMesh.ply`, with `25109` vertices / `47527` faces / PCA `29.974 x 25.702 x 14.718`.
-- Same-code default V3-only smoke `0..100 step=2` passed for comparison. It generated `D:\code\slam-refactor\dist\tracking-v3-smoke40\probes\default_s000_100\TrackingV3OctreeTsdfFusionMesh.ply`, with `25224` vertices / `47660` faces / PCA `30.009 x 25.867 x 14.683`.
-- The legacy ICP probe was negative for coverage: both default and legacy-ICP probe produced `36` world poses and the same missing set `1-3;11-12;14-15;33-40`. The path is useful as a bounded diagnostic/fallback candidate but should remain default-off.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
+- Fetched `D:\code\slam-framework` from origin and confirmed requested old-chain commit `6dcd7c46` is available as `origin/xycglobal`.
+- Added minimal `SlamInterface` compatibility symbols used by the latest old-chain interface surface: paused/full-frame-ICP configuration methods, engine selection, old `ConfigureTeethScanOptDirectImpl` overload, incremental/delete/selective-fusion methods.
+- Kept non-tracking compatibility methods as no-op or empty-result shims; no Tracking V3 behavior was changed for this temporary downstream training replacement.
+- Verification passed:
+  - `cmake --build dist/build/x64 --config Release --target Slam`
+- Backed up downstream `Slam.dll` to `D:\code\dentalscanserviceinterface\build\Release\Slam.dll.bak-20260529-142726`.
+- Replaced downstream `D:\code\dentalscanserviceinterface\build\Release\Slam.dll` with `D:\code\slam-refactor\dist\bin\Release\Slam.dll`.
 
-## 2026-05-23 Stage 139 Raycast + Reference-Particle Rescue Policy
+## 2026-05-29 Stage 151 Downstream Realtime Replacement Start
 
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `superpowers:executing-plans`, `planning-with-files-zht`, and `cpp-pro`.
-- Checked `git status --short --branch` before editing. The worktree was already dirty with Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 reference-grounding plan, and the governing Tracking V3 design/review documents before editing.
-- Reused the fixed legacy output under `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare`; legacy was not rerun.
-- Ran the existing short combined probe through RT comparison: `tsdf_particle_ref_s000_100` had `47` V3 world poses, `44` common legacy/V3 poses, average direct world-RT error `0.800mm / 1.155deg`, and no row above `5mm` or `5deg`.
-- Ran a full `0..400 step=2` combined V3-only probe in `D:\code\slam-refactor\dist\tracking-v3-smoke40\probes\tsdf_particle_ref_0_400` with generated config `algPara_probe_tsdf_particle_ref_0_400.json`. The run exited `0` and generated `TrackingV3OctreeTsdfFusionMesh.ply`.
-- Full combined probe metrics: `historySize=192`, fusion integrated `192`, missing world poses `1-3;11;91;100;105;143;188`, mesh `107283` vertices / `204856` faces / PCA `71.556 x 53.633 x 29.645`.
-- Full combined RT comparison against fixed legacy: `175` common poses, average direct world-RT error `2.517mm / 2.652deg`, p90 `4.501mm / 4.692deg`, max `5.971mm / 5.704deg`; adjacent relative-motion comparison had no pair above `5mm` or `5deg`.
-- Before code edits, declared the intended file scope: `SlamSample/SlamSample.cpp`, `SlamSample/algPara.json`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Implemented explicit `legacyRaycastParticleReferenceRescue` fallback policy in `SlamSample`: it applies deferred TSDF raycast rescue to `TrackingFusionReferenceOptions` and enables reference-bound legacy particle initialization in `PriorPoseFineAlignerOptions`. The policy keeps global TSDF adoption disabled and does not enable sequential motion-prior particle fallback.
-- Updated `SlamSample/algPara.json` so the active V3 smoke path uses the explicit `trackingV3.fallbackPolicy=legacyRaycastParticleReferenceRescue` preset instead of relying on a temporary probe JSON.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed yet because the final fixed `current_v3` smoke and verification are still pending.
+- Scoped the replacement to realtime tracking, realtime fusion display, and `Stop` output only; `Pause` global optimization remains out of scope.
+- Recorded the fixed downstream input target:
+  - `D:\data\output260128_CastModel_bareEquip_01\Upper`
+  - `D:\code\dentalscanserviceinterface\build\Release\res\scan\config\calibParams.yml`
+- Confirmed the latest legacy log still ran legacy, while the prior V3 log returned point-map output with `faces=0`.
+- Added implementation plan:
+  - `docs/planning/2026-05-29-tracking-v3-realtime-legacy-replacement-plan.md`
 
-## 2026-05-23 Stage 139 Feedback / Particle Follow-up
+## 2026-05-29 Stage 151 Realtime Mesh Output Implementation
 
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `planning-with-files-zht`, and `cpp-pro`.
-- Checked `git status --short --branch` before editing. The worktree was already dirty with Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 plan, and the three governing Tracking V3 design/review documents before further C++ work.
-- Compared the previous strong probe `probes\tsdf_particle_ref_0_400` with the fixed `current_v3` output around frames `100..134`. The remaining direct RT jump now starts at frame `111`, while adjacent relative-motion after that point is mostly close to legacy.
-- Tested two C++ hypotheses and reverted both after evidence:
-  - A fresh `ParticleTrack` per reference-bound particle attempt prevented stale residual reuse but collapsed the run to `162` world poses and a `94693`-vertex TSDF mesh.
-  - Restricting raycast guide feedback to selected TSDF references collapsed the run to `101` world poses and a `55450`-vertex TSDF mesh.
-- Restored the fixed `current_v3` output with the active `legacyRaycastParticleReferenceRescue` preset; `legacy_compare` was not rerun.
-- Latest V3 output to inspect: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `107564` vertices / `205275` faces / PCA `72.327 x 53.442 x 29.677`.
-- Latest direct world-RT comparison against fixed legacy: `175` common poses, average `2.946mm / 3.285deg`, p90 `6.107mm / 6.143deg`, max `7.617mm / 7.283deg`, first threshold hit at frame `111`.
-- Verification passed after restoring the final code/output state:
-  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+- Updated the V3 `SlamInterface` path so `GetFusionData(..., isMesh=true, ...)` now attempts `TrackingFusionSurfaceMap::extractMesh()` first and logs `TRACKING_V3_INTERFACE_OUTPUT kind=mesh ... faces=<n>` on success.
+- Replaced the product realtime callback source from accepted-frame triangulation to periodic TSDF mesh snapshots from `surfaceMap.extractMesh()`, logged as `TRACKING_V3_INTERFACE_CHUNK_CALLBACK kind=tsdfMeshSnapshot`.
+- Kept point-map output as fallback/diagnostic when mesh extraction fails or has no faces.
+- Generated Release DLL for manual replacement:
+  - `D:\code\slam-refactor\manual_replace\Slam.dll`
+  - SHA256 `E48D560E9062DE0DADF388463F2AD6FB0501A09E33364D6829EB9A406428F9B6`
+- Verification passed:
+  - `cmake --build dist/build/x64 --config Release --target Slam`
+  - `cmake --build dist/build/x64 --config Release --target SlamSample`
+  - `git diff --check` passed with existing CRLF normalization warnings for `src/Interface/SlamInterface.cpp` and `src/Interface/SlamInterface.h`.
+  - `dumpbin /dependents manual_replace\Slam.dll` showed `Log.dll`, not `Log_d.dll`.
+
+## 2026-05-30 Stage 151 Downstream Realtime Mesh Verification
+
+- Confirmed local `SlamSample` with downstream `algPara.json` uses `TrackingV3`, effective intrinsics `fx=3202.827282 fy=3202.827282 cx=-52.061430 cy=221.489466`, emits realtime TSDF mesh callbacks, and exports final mesh output with faces.
+- Confirmed downstream `developer_auto_scan.flag` flow uses the new V3 DLL and calls the UI realtime render path:
+  - `TRACKING_V3_INTERFACE_CHUNK_CALLBACK kind=tsdfMeshSnapshot ... faces>0`
+  - `RenderMCChunkColorMeshVertex ...`
+- Fixed V3 lifecycle compatibility for downstream `StopScanner/Pause -> SetScanType/Finish`: `Finish()` now succeeds from `Paused` state and preserves the paused lifecycle state.
+- Added a V3 `SaveTsdfVolume` / `LoadTsdfVolume` compatibility cache that persists the current TSDF/marching-cube mesh snapshot to the requested `.tsdf` path and reads it back for downstream `TryLoadAndRenderTsdf`.
+- Verified downstream cache reload with no developer flag: `LoadTsdfVolume success=true`, `TRACKING_V3_INTERFACE_OUTPUT kind=loadedMeshCache vertices=2849 ... faces=5280`, `jawActor=true`, `jawActorShow=true`.
+- Refreshed Release DLLs:
+  - `D:\code\slam-refactor\manual_replace\Slam.dll`
+  - `D:\code\dentalscanserviceinterface\build\Release\Slam.dll`
+  - SHA256 `BC23A24F68DC75218BEF6D13D3F72E50D01BAF8F118F06C3C61E98A6D8F3812E`
+- Verification passed:
+  - `cmake --build dist/build/x64 --config Release --target Slam TrackingV3ContractTest`
   - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe`
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
+  - downstream auto-scan log `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260530-083443.log`
+  - downstream reload log `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260530-083718.log`
+  - `git diff --check` passed with existing CRLF normalization warnings for `src/Interface/SlamInterface.cpp` and `src/Interface/SlamInterface.h`.
+  - `dumpbin /dependents D:\code\dentalscanserviceinterface\build\Release\Slam.dll` showed `Log.dll`, not `Log_d.dll`.
 
-## 2026-05-23 Stage 139 Temporary 0..800 Expansion
+## 2026-05-30 Stage 151 Downstream Fine-Aligner Config Wiring
 
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:systematic-debugging`, `superpowers:verification-before-completion`, and `planning-with-files-zht`.
-- Checked `git status --short` before work. The worktree was already dirty with existing Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, `docs/planning/task_plan.md`, `docs/planning/findings.md`, `docs/planning/progress.md`, `docs/planning/TrackingLogSchema.md`, the Phase 2-0 plan, and the three governing Tracking V3 design/review documents.
-- The user temporarily expanded the smoke segment from `0..400` to `0..800`. Because the data segment changed, `legacy_compare` was legitimately refreshed instead of reused.
-- No C++ algorithm files were modified in this block. The tracked updates are this progress entry and the matching 0..800 evidence in `docs/planning/findings.md`.
-- The current executable was built before the run with `cmake --build dist\build\x64 --config Release --target SlamSample`.
-- Cleared and reused fixed output directories:
+- Root cause for the downstream early collapse was a realtime `SlamInterface` config gap: `SlamSample v3-smoke` loaded `trackingV3.fineAligner`, but the realtime V3 session only constructed default `PriorPoseFineAlignerOptions` plus fallback policy.
+- Wired `SlamInterfaceTrackingV3Session::MakeFineAlignerOptions()` through `LoadTrackingV3FineAlignerOptions(jsonConfig)` and added `TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS` startup logging.
+- Refreshed Release DLLs:
+  - `D:\code\slam-refactor\manual_replace\Slam.dll`
+  - `D:\code\dentalscanserviceinterface\build\Release\Slam.dll`
+  - SHA256 `D3A0F23DAA5E592D92941422F7B406455A4AC35D37558F94EA4A939B2461D094`
+- Downstream auto-scan verification:
+  - log `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260530-090044.log`
+  - Upper segment: `frames=12 accepted=12 rejected=0`, `LEGACY_FRAME_POSE=0`, realtime TSDF chunk callbacks at frame `0/4/9`.
+  - Fine-aligner log confirmed `enablePclGicp=true`, `adoptPclGicpRecovery=true`, `enableLegacyProjectiveGuideAlignment=true`, and `enableLegacyParticleReferenceInitialization=true` after fallback policy.
+- Local `SlamSample` 40-frame comparison refreshed fixed outputs:
   - V3: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3`
   - legacy: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare`
-- Ran legacy `0..800 step=2` with mesh export into `legacy_compare`. Main output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare\FinalFusionFront.ply`, `142873` vertices / `274167` faces / PCA `70.035 x 54.005 x 34.945`.
-- Ran V3 `0..800 step=2` with active `legacyRaycastParticleReferenceRescue` into `current_v3`. Main output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `171443` vertices / `324215` faces / PCA `73.089 x 53.539 x 35.872`.
-- World-RT comparison found `313` common accepted poses. Direct same-frame error averaged `9.112mm / 7.018deg`, with first `>5mm or >5deg` at frame `111` / sourceIndex `220`. Adjacent relative-motion comparison averaged `0.370mm / 0.283deg`, but had `4` adjacent pairs above the threshold.
-- The new expanded-run gap is V3 missing `276..320` and `322..329`; legacy misses only a shorter overlapping span plus scattered rows. This is the next likely long-segment target if work continues on `0..800`.
-- Stage 139 remains `in_progress`; `docs/planning/task_plan.md` was not changed.
+  - V3 mesh: `17,780 vertices / 33,404 faces / PCA 28.840 x 23.107 x 13.232mm`
+  - legacy mesh: `17,590 vertices / 32,997 faces / PCA 28.758 x 23.160 x 13.234mm`
+  - Common world-pose rows: `32`, average delta `0.553mm / 1.012deg`, max delta `1.646mm / 1.707deg`.
 
-## 2026-05-26 Phase 2 Closure Start
+## 2026-05-30 Stage 152 Tracking V3 Nearest-Search Performance
 
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:verification-before-completion`, and `planning-with-files-zht`.
-- Checked `git status --short` before editing. The worktree was already dirty with existing Tracking V3 C++ and planning changes; no existing changes were reverted, committed, or pushed.
-- Re-read active planning files and the governing Tracking V3 design documents before updating planning state.
-- Before editing, declared the intended file scope: `docs/planning/task_plan.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Updated `docs/planning/task_plan.md` so Stage 139-142 are closed as the Phase 2 grounding/baseline sequence, Stage 143 is now `in_progress` for Phase 2 baseline closure, and Stage 144/145 are pending Phase 3 plugin prework entries.
-- Updated `docs/planning/findings.md` with the Phase 2 closure decision: current V3 has continuous TSDF fusion and explicit fallback/preset boundaries, but still has larger world-RT drift than legacy and must carry frame `111` plus `276..320` / `322..329` as Phase 3 regression windows.
-- No C++ files were modified in this closure-start step.
-
-## 2026-05-26 Phase 2 Closure Executed
-
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:executing-plans`, `superpowers:verification-before-completion`, and `planning-with-files-zht`.
-- Checked `git status --short --branch` before editing; the worktree was already dirty with existing Tracking V3 C++ and planning/archive changes. No existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the Phase 2-0 plan, and the three governing Tracking V3 design/review documents before editing.
-- Rechecked fixed output artifacts under `dist/tracking-v3-smoke40/current_v3` and `dist/tracking-v3-smoke40/legacy_compare`, including current V3/legacy PLY presence and run-level summary log lines.
-- Recomputed the `0..800` world-RT comparison from `TrackingV3WorldPoseDiagnostics.csv` and `LegacyWorldPoseDiagnostics.csv`: `313` common accepted poses, direct average `9.112mm / 7.018deg`, first threshold hit frame `111` / sourceIndex `220`, V3 missing spans include `276..320` and `322..329`.
-- Before edits, declared the intended file scope: `docs/planning/2026-05-26-tracking-v3-phase2-baseline-closure.md`, `docs/planning/task_plan.md`, `docs/planning/findings.md`, and `docs/planning/progress.md`.
-- Created `docs/planning/2026-05-26-tracking-v3-phase2-baseline-closure.md` to freeze the Phase 2 baseline, record residual RT windows, and define Phase 3 entry rules.
-- Updated `docs/planning/task_plan.md`: Stage 143 is now `complete`; Stage 144/145 remain pending Phase 3 plugin prework.
-- Updated `docs/planning/findings.md` with the closure artifact summary.
-- No C++ algorithm code, runtime config, generated PLY, or fixed legacy output was modified in this closure step.
-
-## 2026-05-26 Stage 144 Phase 3 Start
-
-- Continued with required skills loaded and in use: `superpowers:using-superpowers`, `superpowers:executing-plans`, `superpowers:verification-before-completion`, and `planning-with-files-zht`; `systematic-debugging` is loaded for any later build/test/runtime failure.
-- Checked `git status --short --branch` before work. The worktree was already dirty with Tracking V3 C++ and planning/archive changes plus untracked active planning files; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the aggressive refactor plan, overview design, architecture review, Phase 2 reference-grounding plan, and Phase 2 baseline closure before code reading.
-- Stage 144 is now `in_progress`. The scope is a diagnostic `LkMotionPrior` candidate behind `MotionPriorEstimator`, default-off unless explicitly enabled through JSON/config, coexisting with the active `legacyRaycastParticleReferenceRescue` bridge baseline.
-- Fixed-output and validation boundary remains unchanged: do not refresh `legacy_compare` unless the data segment, legacy code, runtime config, or comparison contract changes; if real smoke is run, reuse `dist/tracking-v3-smoke40/current_v3` and produce PLY only.
-
-## 2026-05-26 Stage 144 LK Diagnostic Prior Implementation
-
-- Read current `MotionPriorEstimator`, `SequentialMotionPriorEstimator`, `SurfacePoseProvider`, `SequentialSurfacePoseProvider`, `BasicTrackingPipeline`, `SlamSample` Tracking V3 config loading, and `TrackingLogSchema.md` before implementation.
-- Before code edits, declared the intended file scope: `src/TrackingV3/Prior/LkMotionPriorEstimator.*`, `src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.*`, `CMakeLists.txt`, `SlamSample/SlamSample.cpp`, `SlamSample/algPara.json`, `tests/TrackingV3ContractTest.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, and this progress file.
-- Added `LkMotionPriorEstimator` as a diagnostic `MotionPriorEstimator` plugin. It reuses the existing LK pose-provider implementation, records only real `MotionPriorSource::Lk` output as an LK candidate, and treats provider fallbacks as diagnostic failures.
-- Added `DiagnosticMotionPriorEstimator` to append the diagnostic LK candidate behind the existing `SequentialMotionPriorEstimator` primary prior. Default diagnostic mode sets LK candidate confidence to `0`, so it cannot silently become the selected coarse prior.
-- Wired `SlamSample` config/logging for `enableDiagnosticLkCandidate` and `adoptDiagnosticLkCandidate`, added `TrackingV3MotionPriorDiagnostics.csv`, and kept `SlamSample/algPara.json` default-off.
-- Added contract coverage that proves a diagnostic-only LK candidate is emitted but remains non-usable, while the primary constant-velocity prior remains the selected initializer source.
+- Rejected the `maxIterations=6` perf variant after comparing against fixed legacy poses: common rows `32`, average delta `1.047mm / 3.067deg`, max delta `1.731mm / 4.489deg`.
+- Optimized `PointCloudSurfaceMap::findNearest()` by pruning voxel buckets with a point-to-voxel AABB lower-bound distance and scanning candidate voxels in increasing lower-bound order.
+- Added `maxSourcePoints=2000` and `maxCorrespondenceDistanceMm=3.0` to the repo and downstream `algPara.json`; did not lower `maxIterations`.
+- Wired `SlamInterface` to load `trackingV3.reference` options, matching the `SlamSample` config path, and added startup logs for reference and fine-aligner options.
 - Verification passed:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample`
+  - `cmake --build dist/build/x64 --config Release --target SlamSample TrackingV3ContractTest`
   - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe`
-  - `git diff --check`
-- Build emitted only existing third-party PCL/Boost CMake policy developer warnings. No real-data smoke was run in this implementation block, and `legacy_compare` was not refreshed.
-- Stage 144 is complete. Stage 145 remains pending for later GICP / robust ICP candidate evaluation against grounded selected references only.
+  - `git diff --check` passed with existing CRLF normalization warnings for `src/Interface/SlamInterface.cpp` and `src/Interface/SlamInterface.h`.
+- Local `SlamSample` 40-frame V3 run:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\log_codex_v3_0_78_pruned_nn_2026-05-30_09-59-40.log`
+  - runtime phase about `14.2s`, `processed=40`, `accepted=36`, `rejected=4`, `mapFrames=36`.
+  - nearest index stats: `nearestQueries=115731`, `nearestCandidates=45707359`, `avgCandidatesPerQuery=394.945`.
+  - V3 mesh: `17,804 vertices / 33,437 faces / PCA 28.839 x 23.111 x 13.232mm`.
+  - Legacy comparison mesh: `17,590 vertices / 32,997 faces / PCA 28.758 x 23.160 x 13.234mm`.
+  - Common world-pose rows: `32`, average delta `0.568mm / 1.013deg`, max delta `1.733mm / 1.707deg`.
+- Refreshed Release DLLs:
+  - `D:\code\slam-refactor\manual_replace\Slam.dll`
+  - `D:\code\dentalscanserviceinterface\build\Release\Slam.dll`
+  - SHA256 `18A9A565834C5A5AD09371A03151EDBC389157EE5B4AE720279D8FF3168FC718`
+  - Downstream previous DLL backup: `D:\code\dentalscanserviceinterface\build\Release\Slam.dll.bak-20260530-100200`
+- Downstream auto-scan verification:
+  - log `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260530-100306.log`
+  - `backend=TrackingV3`, `LEGACY_FRAME_POSE=0`, `maxSourcePoints=2000`, `maxCorrespondenceDistanceMm=3.000`.
+  - First run before forced close: `frames=27`, `accepted=25`, `rejected=1` (`not_running` after pause/close), `TRACKING_V3_INTERFACE_CHUNK_CALLBACK=6`, `RenderMCChunkColorMeshVertex=6`.
+  - Saved cache `D:\code\dentalscanserviceinterface\build\Release\output\Upper.tsdf`, `vertices=7385`, `faces=13811`.
+  - `dumpbin /dependents` on downstream DLL showed `Log.dll`, `MSVCP140.dll`, and `VCRUNTIME140.dll`; no `Log_d.dll`.
 
-## 2026-05-26 Stage 145 Grounded GICP Candidate Boundary
+## 2026-05-30 Stage 152 200-Frame Validation
 
-- Continued with required skills in use: `superpowers:using-superpowers`, `superpowers:executing-plans`, `planning-with-files-zht`, and `cpp-pro`; `verification-before-completion` is loaded for final checks, and `systematic-debugging` remains the required path for any build/test failure.
-- Checked `git status --short --branch` before work. The worktree was already dirty with Tracking V3 C++ and planning/archive changes; no existing changes were reverted, committed, or pushed.
-- Re-read `AGENTS.md`, active planning files, `TrackingLogSchema.md`, the aggressive refactor plan, overview design, architecture review, Phase 2 reference-grounding plan, and Phase 2 baseline closure before code reading.
-- Read `PriorPoseFineAligner`, `AlignmentTypes`, `ReferenceTypes`, `TrackingFusionSurfaceMap`, `BasicTrackingPipeline`, `SlamSample` fine-aligner config/logging, and `TrackingV3ContractTest` around existing PCL/GICP coverage.
-- Before code edits, declared the intended file scope: `src/TrackingV3/Align/AlignmentTypes.h`, `src/TrackingV3/Align/PriorPoseFineAligner.h`, `src/TrackingV3/Align/PriorPoseFineAligner.cpp`, `SlamSample/SlamSample.cpp`, `SlamSample/algPara.json`, `tests/TrackingV3ContractTest.cpp`, `docs/planning/TrackingLogSchema.md`, `docs/planning/findings.md`, this progress file, and `docs/planning/task_plan.md`.
-- Implemented `pclGicpRequireGroundedReference=true` as the default FineAligner boundary. PCL/GICP now skips raw point-map fallback references and records `UngroundedReference` / `alignPclGicpRejectUngrounded` instead of evaluating a blind point-set candidate.
-- Added contract coverage proving ungrounded point-map alignment still uses internal ICP but does not attempt PCL/GICP, while the same request marked as grounded still evaluates the PCL/GICP diagnostic candidate.
-- Verification passed:
-  - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest SlamSample`
-  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe`
-  - `git diff --check`
-- No real-data smoke was run in this block, no PLY comparison image was generated, and `legacy_compare` was not refreshed.
-- Stage 145 is complete. The grounded-only GICP boundary remains diagnostic/default-safe under the active `legacyRaycastParticleReferenceRescue` baseline.
+- Ran 200 source frames with `SlamSample` step=2 on `D:\data\output260128_CastModel_bareEquip_01\Upper`, range `0..398`.
+- V3 output:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke200\current_v3\log_codex_v3_0_398_pruned_nn_2026-05-30_10-07-38.log`
+  - `processed=200`, `accepted=127`, `rejected=73`, `mapFrames=127`.
+  - Missing V3 world poses include a long contiguous gap: `frameId=110..172`, source indices `218..342`.
+  - Main rejection buckets: `highResidual=39`, `largeJump=14`, `lowOverlap=4`, `lowFramePoints=8`.
+  - Runtime phase about `101.4s`; nearest index stats stayed bounded at `avgCandidatesPerQuery=105.752`.
+  - V3 TSDF mesh: `79,650 vertices / 149,573 faces / PCA 59.951 x 28.891 x 22.584mm`.
+- Legacy comparison:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke200\legacy_compare\log_codex_legacy_0_398_compare_2026-05-30_10-11-07.log`
+  - `ICP_SUMMARY attempted=196 success=183 failure=13 successRate=93.37%`.
+  - `LegacyWorldPoseDiagnostics.csv`: `poses=183`, `missing=17`.
+  - Legacy mesh: `106,899 vertices / 201,561 faces / PCA 69.797 x 52.730 x 29.854mm`.
+- V3/legacy common pose comparison:
+  - common world-pose rows: `123`.
+  - average delta `7.149mm / 4.147deg`.
+  - max delta `47.963mm` at frame `173`, max rotation delta `29.787deg` at frame `200`.
+- Conclusion: 200-frame validation fails quality/parity despite the nearest-search performance fix. The current V3 path remains suitable only for short local segments, not as a robust 200-frame replacement.
 
-## 2026-05-26 Stage 145 Data Smoke Follow-up
+## 2026-05-30 Stage 153 100-Frame Step-1 Validation
 
-- Continued in Chinese per user request and kept the required skills in use: `superpowers:using-superpowers`, `superpowers:executing-plans`, `superpowers:verification-before-completion`, `planning-with-files-zht`, and `systematic-debugging` for any failure. No build/test failure occurred in this follow-up.
-- Checked `git status --short --branch` before running data. The worktree was already dirty; no existing changes were reverted, committed, or pushed.
-- Reused fixed paths and did not refresh legacy:
-  - V3 output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3`
-  - legacy reference: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare`
-- Safely cleared only `current_v3` after resolving the absolute cleanup path. `legacy_compare` remained unchanged.
-- Ran real-data V3 smoke:
-  - command: `D:\code\slam-refactor\dist\bin\Release\SlamSample.exe D:\Data\output260128_CastModel_bareEquip_01\Upper 0 800 D:\code\slam-refactor\SlamSample\algPara.json v3-smoke stage145_v3_0_800_data 300000`
-  - environment: `SLAM_SAMPLE_EXPORT_MESH=1`, `SLAM_SAMPLE_ENABLE_VTK=0`, `SLAM_SAMPLE_PRINT_PARAMS=0`
-  - exit code: `0`
-- Generated V3 PLY/diagnostics only. No point-cloud comparison image was generated.
-- Main V3 output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3OctreeTsdfFusionMesh.ply`, `158864` vertices / `298136` faces / PCA `74.298 x 57.390 x 35.458`.
-- Run summaries: `historySize=286`, validator `accepted=286/rejected=115`, fusion `eligible=286/integrated=286/skipped=0`, `alignPclGicpCandidate=17`, `alignPclGicp=0`, `alignPclGicpRecovery=0`, `alignPclGicpRejectUngrounded=42`.
-- V3 world poses: `286/401`, missing `1-3;11;91;100;105;143;188;239;261-262;276-293;312-317;323-401`.
-- Direct world-RT comparison against fixed legacy: `274` common poses, average `5.455mm / 7.166deg`, median `5.022mm / 5.115deg`, p90 `8.410mm / 23.109deg`, max `29.746mm / 42.200deg`, first threshold hit frame `111` / sourceIndex `220` at `4.869mm / 5.829deg`.
-- Relative-motion comparison: `273` adjacent common pairs, average `0.703mm / 0.621deg`, first threshold hit `254 -> 255` at `5.276mm / 21.647deg`; carried pair `256 -> 257` is `0.205mm / 0.000deg`, while cross-hole `275 -> 294` remains large at `20.881mm / 12.016deg`.
-- Data-smoke conclusion: Stage 145's grounded-only GICP boundary is active and prevents blind point-map GICP, but the current 0..800 result is not an accuracy/coverage improvement and should not be promoted beyond diagnostic candidate status.
+- Changed `SlamSample` fixed replay step from `2` to `1` so local validation matches the downstream external project's step-1 input cadence.
+- Rebuilt Release `SlamSample.exe` and ran 100 source frames on `D:\data\output260128_CastModel_bareEquip_01\Upper`, range `0..99`.
+- V3 output:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke100-step1\current_v3\log_codex_v3_0_99_step1_2026-05-30_10-16-25.log`
+  - `processed=100`, `accepted=73`, `rejected=27`, `mapFrames=73`.
+  - Missing world poses: `frameIds=1-6;21;28;38;65-82`, source indices `0-5;20;27;37;64-81`.
+  - Main rejection buckets: `highResidual=6`, `largeJump=12`, `lowFramePoints=9`.
+  - Runtime phase about `37.9s`; total including diagnostic PLY export about `65.8s`.
+  - V3 TSDF mesh: `25,695 vertices / 48,622 faces / PCA 28.747 x 23.642 x 13.277mm`.
+- Legacy comparison:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke100-step1\legacy_compare\log_codex_legacy_0_99_step1_compare_2026-05-30_10-17-56.log`
+  - `ICP_SUMMARY attempted=94 success=85 failure=9 successRate=90.43%`.
+  - `LegacyWorldPoseDiagnostics.csv`: `poses=86`, `missing=14`, `cumulativeTranslationMm=70.945`, `maxStepTranslationMm=2.948`.
+  - Missing world poses: `frameIds=1-6;16;21;28;70;73-75;86`, source indices `0-5;15;20;27;69;72-74;85`.
+  - Legacy mesh: `26,991 vertices / 48,299 faces / PCA 29.268 x 29.223 x 13.396mm`.
+- V3/legacy common pose comparison:
+  - common world-pose rows: `71`.
+  - average delta `2.461mm / 2.203deg`.
+  - max delta `9.577mm` at frame `100`, max rotation delta `7.752deg` at frame `90`.
+- Conclusion: step=1 improves the short local segment relative to the failed 200-frame step=2 run, and the TSDF mesh counts are close to legacy. It still does not reach parity because V3 loses a continuous `65-82` frame span that legacy mostly tracks through.
+
+## 2026-05-30 Stage 154 Guide Step Gate Step-1 Fix
+
+- Diagnosed the 100-frame step-1 `65-82` V3 hole from `TrackingV3PoseDiagnostics.csv` and `TrackingV3ReferenceDiagnostics.csv`.
+- Root cause: frame `65` had good frame quality, but guide-frame reference was rejected by the predicted-step risk gate at `guideStepMm=4.017852` against the default `guideMaxStepMm=4.0`. The pipeline then fell back to raw point-map alignment, produced large update / high residual decisions, ReLOC failed, and the last accepted anchor stayed at frame `64` until frame `83`.
+- Config change:
+  - `SlamSample/algPara.json`: added `trackingV3.reference.maxGuideFramePredictedStepMm=4.5`.
+  - `D:\code\dentalscanserviceinterface\build\Release\algPara.json`: synced the same downstream runtime setting.
+- V3 rerun on `0..99 step=1`:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke100-step1\current_v3\log_codex_v3_0_99_step1_guide45_2026-05-30_15-58-41.log`
+  - `processed=100`, `accepted=91`, `rejected=9`, `mapFrames=91`.
+  - Missing V3 world poses reduced to `frameIds=1-6;21;28;38`; the previous `65-82` continuous hole is gone.
+  - Rejection buckets reduced to `lowFrameQuality=8/lowFramePoints=8`; `highResidual=0`, `largeJump=0`.
+  - V3 TSDF mesh: `25,683 vertices / 48,814 faces / PCA 30.251 x 29.206 x 13.309mm`.
+  - PLY comparison preview: `D:\code\slam-refactor\dist\tracking-v3-smoke100-step1\current_v3\TrackingV3_step1_guide45_preview_compare.png`.
+- V3/legacy common pose comparison after the fix:
+  - V3 poses `91`, legacy poses `86`, common rows `85`.
+  - average delta `2.469mm / 1.787deg`.
+  - max delta `6.752mm / 4.443deg` at frame `95`.
+- Conclusion: this is a real step-1 coverage and mesh-parity improvement. It removes the continuous mid-run hole without increasing high-residual or large-jump accepts on this 100-frame segment.
+
+## 2026-05-30 Stage 155 100-200 Step-1 Segment Check
+
+- Ran source range `100..200` with step `1` on `D:\data\output260128_CastModel_bareEquip_01\Upper` using the Stage 154 `maxGuideFramePredictedStepMm=4.5` setting.
+- V3 output:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke100-200-step1\current_v3\log_codex_v3_100_200_step1_guide45_2026-05-30_16-06-49.log`
+  - `processed=101`, `accepted=97`, `rejected=4`, `mapFrames=97`.
+  - Missing V3 world poses: `frameIds=64;80-81;99`, source indices `163;179-180;198`.
+  - Rejection buckets: `lowFrameQuality=4`, `lowFramePoints=4`; `highResidual=0`, `largeJump=0`.
+  - V3 TSDF mesh: `39,636 vertices / 75,341 faces / PCA 46.264 x 21.413 x 20.177mm`.
+- Legacy comparison:
+  - log `D:\code\slam-refactor\dist\tracking-v3-smoke100-200-step1\legacy_compare\log_codex_legacy_100_200_step1_compare_2026-05-30_16-08-47.log`
+  - `ICP_SUMMARY attempted=100 success=99 failure=1 successRate=99.00%`.
+  - `LegacyWorldPoseDiagnostics.csv`: `poses=100`, `missing=1`.
+  - Missing legacy world pose: `frameId=81`, source index `180`.
+  - Legacy mesh: `39,806 vertices / 75,643 faces / PCA 46.599 x 21.472 x 20.067mm`.
+- V3/legacy common pose comparison:
+  - common world-pose rows: `97`.
+  - average delta `0.352mm / 0.250deg`.
+  - max delta `1.099mm / 0.741deg` at frame `101`, source index `200`.
+- PLY comparison preview: `D:\code\slam-refactor\dist\tracking-v3-smoke100-200-step1\current_v3\TrackingV3_step1_100_200_preview_compare.png`.
+- Conclusion: no long-hole or mesh-parity anomaly was observed on `100..200 step=1`. The remaining difference is V3's stricter low-point rejection at source indices `163`, `179`, and `198`; source index `180` is rejected by both V3 and legacy.

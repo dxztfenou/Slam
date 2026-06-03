@@ -1,6 +1,7 @@
 # Tracking V3 Active Plan
 
-> Lightweight active plan. Historical planning logs were archived to
+> Lightweight active plan. Detailed pre-Stage-150 planning history is archived under
+> `docs/planning/archive/2026-05-27-tracking-v3-stage149/`; older material remains under
 > `docs/planning/archive/2026-05-19-tracking-v3/`.
 
 ## Current Goal
@@ -15,22 +16,30 @@ windows and keeping legacy data types out of V3 core.
 
 | Stage | Status | Scope |
 |---|---|---|
-| 139 | complete | Long-segment reference/history grounding produced the current baseline: continuous fusion now works, but world-RT drift remains larger than legacy. |
-| 140 | complete | Diagnosed the accepted/rejected split and confirmed the remaining gaps are reference/pose arbitration under bad anchors, not TSDF fusion eligibility. |
-| 141 | complete | Added bounded reference/align rescue paths and rejected several unsafe global toggles; the active preset is explicit rather than silent fallback. |
-| 142 | complete | Re-ran fixed-output smokes; `0..800` was allowed to refresh legacy because the data segment changed. |
 | 143 | complete | Phase 2 baseline closure: freeze the current `legacyRaycastParticleReferenceRescue` baseline, record residual RT gaps, and define Phase 3 handoff windows. |
 | 144 | complete | Phase 3 plugin prework: design a diagnostic `LkMotionPrior` candidate behind `MotionPriorEstimator` before making it a default coarse prior. |
 | 145 | complete | Phase 3 plugin prework: evaluate GICP / robust ICP only as `FineAligner` candidates against grounded selected references, not as blind point-cloud replacement. |
+| 146 | complete | Diagnosed the Stage 145 real-data regression: grounded-only GICP exposed blind point-map rescue dependence, bad anchors around `318..322`, and hidden low-frame-point rejections at the tail start. |
+| 147 | complete | Added diagnostic-only pre-ReLOC validator reason / frame-quality / last-accepted-context fields and confirmed them on V3-only `0..800` without changing tracking behavior. |
+| 148 | complete | Added stale accepted-pose restart guards after long holes; final smoke rejects the bad tail instead of accepting a wrong pose island, exposing missing recovery. |
+| 149 | complete | Tested bounded guide-frame stale restart recovery as a diagnostic candidate; it is contract-covered but not promoted because real-data smokes did not recover the long hole safely. |
+| 150 | pending | Diagnose long-hole stale stationary/no-motion commits and recovery arbitration without relaxing Stage 148 stale restart guards or enabling blind point-map GICP. |
+| 151 | in_progress | Downstream realtime legacy replacement slice: keep V3 lifecycle, return TSDF/marching-cube mesh to downstream callbacks/GetFusionData, and verify on `output260128_CastModel_bareEquip_01\Upper` with effective calibration logged. |
 
 ## Fixed Output Directories
 
 - V3 current output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3`
 - Legacy reference output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare`
 
+## Planning Archive
+
+- Active planning root now keeps only lightweight current-state files plus `TrackingLogSchema.md`.
+- Pre-Stage-150 planning history: `docs/planning/archive/2026-05-27-tracking-v3-stage149/`
+- Older planning archive: `docs/planning/archive/2026-05-19-tracking-v3/`
+
 ## Closure Artifact
 
-- Phase 2 baseline closure: `docs/planning/2026-05-26-tracking-v3-phase2-baseline-closure.md`
+- Phase 2 baseline closure: `docs/planning/archive/2026-05-27-tracking-v3-stage149/2026-05-26-tracking-v3-phase2-baseline-closure.md`
 - Phase 2 closes as continuous-fusion baseline freeze, not final world-RT parity.
 - Phase 3 opens with plugin candidates only behind V3 interfaces.
 
@@ -52,3 +61,38 @@ Phase 3 acceptance should be stricter than visual continuity: any LK, GICP, robu
 surfel, mesh-patch, or projective-map plugin must improve world-RT and break windows
 against the fixed legacy reference before it can become default. Point-cloud comparison
 images are not required; generate PLY outputs only.
+
+Stage 146 found enough evidence to avoid a blind fix: Stage 145's grounded-only GICP
+boundary is working as designed, but it exposed dependency on ungrounded point-map rescue
+and a bad accepted anchor before the `323..401` tail loss. Stage 147 should be
+diagnostic-only at first: preserve the pre-ReLOC validator reason, frame valid point count
+/ ratio, and last accepted frame/source context in the CSV/logs before changing behavior.
+Stage 147 completed that diagnostic slice. Stage 148 separated a stable bad-tail restart
+mechanism from repeat-run accepted-count variability and added a correctness guard: after
+long holes, V3 now refuses large stale accepted-pose restarts rather than committing a
+wrong tail island. This is not tracking parity or coverage progress. Stage 149 tested a
+bounded guide-frame stale restart candidate but did not produce safe long-hole recovery,
+so it remains default-off diagnostic infrastructure. Stage 150 should inspect the next
+failure mode exposed by the data: a long-hole candidate can have near-zero final step
+from the stale accepted pose yet still be far from the legacy trajectory.
+
+## Downstream Realtime Replacement Slice
+
+Stage 151 is a scoped downstream replacement slice driven by
+`D:\data\output260128_CastModel_bareEquip_01\Upper` and the downstream runtime
+configuration under `D:\code\dentalscanserviceinterface\build\Release`. It does
+not replace the Stage 150 diagnostic work; it fixes the product-facing realtime
+surface path first because the current V3 downstream run returned raw point-map
+data with `faces=0` and therefore could not display marching-cube surface
+updates.
+
+Implementation plan:
+`docs/planning/2026-05-29-tracking-v3-realtime-legacy-replacement-plan.md`.
+
+Realtime-display checkpoint:
+local `SlamSample` and downstream `developer_auto_scan.flag` both now show
+`TRACKING_V3_INTERFACE_CHUNK_CALLBACK kind=tsdfMeshSnapshot ... faces>0`.
+Downstream startup reload also succeeds through the V3 mesh-cache compatibility
+path (`LoadTsdfVolume success=true`, `fusionData ... F=5280`). Stage 151 remains
+open for the separate efficiency/parity problem and for replacing the mesh-cache
+shim with true V3 map persistence if resume-quality work requires it.
