@@ -478,6 +478,8 @@ public:
         quality.frameId = request.frameId;
         quality.status = TrackingStatusCode::Ok;
         quality.reason = FrameQualityReason::None;
+        quality.validPointCount = 4096U;
+        quality.totalPointCount = 4096U;
         quality.validRatio = 1.0;
         quality.depthCoverage = 1.0;
         return TrackingResult<FrameQuality>::success(quality);
@@ -906,6 +908,9 @@ int main()
 
     assert(lifecycle.pause() == TrackingStatusCode::Ok);
     assert(lifecycle.state() == ScanLifecycleState::Paused);
+    assert(lifecycle.finish(3000) == TrackingStatusCode::Ok);
+    assert(lifecycle.state() == ScanLifecycleState::Paused);
+    assert(lifecycle.lastFinishTimeoutMs() == 3000);
     assert(lifecycle.start() == TrackingStatusCode::Ok);
     assert(lifecycle.state() == ScanLifecycleState::Running);
 
@@ -1155,6 +1160,110 @@ int main()
     assert(rejectedUngroundedReference.value.reason ==
            TrackingRiskReason::ReferenceInsufficient);
     assert(surfaceValidator.summary().ungroundedReferenceLargeUpdateCount == 1);
+    SurfacePoseValidatorOptions staleAnchorOptions = validatorOptions;
+    staleAnchorOptions.maxUngroundedReferencePoseUpdateTranslationMm = 0.0;
+    staleAnchorOptions.maxUngroundedReferencePoseUpdateRotationRad = 0.0;
+    staleAnchorOptions.maxUngroundedReferenceStepFromLastAcceptedTranslationMm =
+        16.0;
+    staleAnchorOptions.maxUngroundedReferenceStepFromLastAcceptedRotationRad =
+        0.50;
+    staleAnchorOptions.minUngroundedReferenceStepFromLastAcceptedFrameGap = 8;
+    SurfacePoseValidator staleAnchorValidator(staleAnchorOptions);
+    ValidationInput staleAnchorValidation = geometryValidation;
+    staleAnchorValidation.frameId = 41;
+    staleAnchorValidation.alignment.pose = Eigen::Matrix4f::Identity();
+    staleAnchorValidation.alignment.pose(0, 3) = 23.0F;
+    staleAnchorValidation.alignment.poseUpdateTranslationMm = 0.8;
+    staleAnchorValidation.alignment.poseUpdateRotationRad = 0.02;
+    staleAnchorValidation.lastAcceptedPose = Eigen::Matrix4f::Identity();
+    staleAnchorValidation.lastAcceptedPoseValid = true;
+    staleAnchorValidation.lastAcceptedFrameId = 40;
+    staleAnchorValidation.reference.supportsLargeUpdateRecovery = false;
+    auto acceptedAdjacentUngroundedReference =
+        staleAnchorValidator.decide(staleAnchorValidation);
+    assert(acceptedAdjacentUngroundedReference);
+    assert(acceptedAdjacentUngroundedReference.value.type ==
+           TrackingDecisionType::Accepted);
+    staleAnchorValidation.lastAcceptedFrameId = 4;
+    auto rejectedStaleUngroundedReference =
+        staleAnchorValidator.decide(staleAnchorValidation);
+    assert(!rejectedStaleUngroundedReference);
+    assert(rejectedStaleUngroundedReference.value.reason ==
+           TrackingRiskReason::ReferenceInsufficient);
+    assert(staleAnchorValidator.summary().ungroundedReferenceLargeUpdateCount ==
+           1);
+    assert(staleAnchorValidator.summary().lastUngroundedReferenceFrameGap ==
+           37);
+    assert(std::abs(staleAnchorValidator.summary()
+                        .lastUngroundedReferenceStepFromLastAcceptedTranslationMm -
+                    23.0) < 0.01);
+    SurfacePoseValidatorOptions defaultStalePriorityOptions = validatorOptions;
+    defaultStalePriorityOptions.maxUngroundedReferencePoseUpdateTranslationMm = 0.0;
+    defaultStalePriorityOptions.maxUngroundedReferencePoseUpdateRotationRad = 0.0;
+    defaultStalePriorityOptions.maxUngroundedReferenceStepFromLastAcceptedTranslationMm =
+        8.0;
+    defaultStalePriorityOptions.maxUngroundedReferenceStepFromLastAcceptedRotationRad =
+        0.50;
+    defaultStalePriorityOptions.minUngroundedReferenceStepFromLastAcceptedFrameGap = 8;
+    defaultStalePriorityOptions.maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm =
+        8.0;
+    defaultStalePriorityOptions.maxStaleAcceptedPoseStepFromLastAcceptedRotationRad =
+        0.15;
+    defaultStalePriorityOptions.minStaleAcceptedPoseStepFromLastAcceptedFrameGap = 8;
+    SurfacePoseValidator defaultStalePriorityValidator(defaultStalePriorityOptions);
+    ValidationInput defaultStalePriorityValidation = geometryValidation;
+    defaultStalePriorityValidation.frameId = 41;
+    defaultStalePriorityValidation.alignment.pose = Eigen::Matrix4f::Identity();
+    defaultStalePriorityValidation.alignment.pose(0, 3) = 10.0F;
+    defaultStalePriorityValidation.alignment.poseUpdateTranslationMm = 0.8;
+    defaultStalePriorityValidation.alignment.poseUpdateRotationRad = 0.02;
+    defaultStalePriorityValidation.lastAcceptedPose = Eigen::Matrix4f::Identity();
+    defaultStalePriorityValidation.lastAcceptedPoseValid = true;
+    defaultStalePriorityValidation.lastAcceptedFrameId = 4;
+    defaultStalePriorityValidation.reference.supportsLargeUpdateRecovery = false;
+    auto rejectedDefaultStaleUngroundedReference =
+        defaultStalePriorityValidator.decide(defaultStalePriorityValidation);
+    assert(!rejectedDefaultStaleUngroundedReference);
+    assert(rejectedDefaultStaleUngroundedReference.value.reason ==
+           TrackingRiskReason::ReferenceInsufficient);
+    assert(defaultStalePriorityValidator.summary()
+               .ungroundedReferenceLargeUpdateCount == 1);
+    assert(defaultStalePriorityValidator.summary().staleAcceptedPoseRestartCount == 0);
+    staleAnchorValidation.alignment.pose(0, 3) = 8.0F;
+    auto acceptedBoundedUngroundedReference =
+        staleAnchorValidator.decide(staleAnchorValidation);
+    assert(acceptedBoundedUngroundedReference);
+    assert(acceptedBoundedUngroundedReference.value.type ==
+           TrackingDecisionType::Accepted);
+    SurfacePoseValidatorOptions stalePoseOptions = validatorOptions;
+    stalePoseOptions.maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm =
+        8.0;
+    stalePoseOptions.maxStaleAcceptedPoseStepFromLastAcceptedRotationRad = 0.50;
+    stalePoseOptions.minStaleAcceptedPoseStepFromLastAcceptedFrameGap = 8;
+    SurfacePoseValidator stalePoseValidator(stalePoseOptions);
+    ValidationInput stalePoseValidation = geometryValidation;
+    stalePoseValidation.frameId = 41;
+    stalePoseValidation.alignment.pose = Eigen::Matrix4f::Identity();
+    stalePoseValidation.alignment.pose(0, 3) = 10.0F;
+    stalePoseValidation.alignment.poseUpdateTranslationMm = 0.8;
+    stalePoseValidation.alignment.poseUpdateRotationRad = 0.02;
+    stalePoseValidation.lastAcceptedPose = Eigen::Matrix4f::Identity();
+    stalePoseValidation.lastAcceptedPoseValid = true;
+    stalePoseValidation.lastAcceptedFrameId = 4;
+    stalePoseValidation.reference.supportsLargeUpdateRecovery = true;
+    auto rejectedStalePoseRestart =
+        stalePoseValidator.decide(stalePoseValidation);
+    assert(!rejectedStalePoseRestart);
+    assert(rejectedStalePoseRestart.value.reason ==
+           TrackingRiskReason::LargeJump);
+    assert(stalePoseValidator.summary().staleAcceptedPoseRestartCount == 1);
+    assert(stalePoseValidator.summary().lastStaleAcceptedPoseFrameGap == 37);
+    stalePoseValidation.lastAcceptedFrameId = 40;
+    auto acceptedAdjacentPoseRestart =
+        stalePoseValidator.decide(stalePoseValidation);
+    assert(acceptedAdjacentPoseRestart);
+    assert(acceptedAdjacentPoseRestart.value.type ==
+           TrackingDecisionType::Accepted);
     geometryValidation.reference.supportsLargeUpdateRecovery = true;
     auto acceptedGroundedReference = surfaceValidator.decide(geometryValidation);
     assert(acceptedGroundedReference);
@@ -1264,6 +1373,17 @@ int main()
     frameSummary.overlap = 0.82;
     frameSummary.correspondenceCount = 128;
     frameSummary.decisionReason = TrackingRiskReason::None;
+    frameSummary.preRelocDecisionType = TrackingDecisionType::Accepted;
+    frameSummary.preRelocDecisionReason = TrackingRiskReason::None;
+    frameSummary.frameQualityStatus = TrackingStatusCode::Ok;
+    frameSummary.frameQualityReason = FrameQualityReason::None;
+    frameSummary.frameValidPointCount = 4096U;
+    frameSummary.frameTotalPointCount = 4096U;
+    frameSummary.frameValidRatio = 1.0;
+    frameSummary.lastAcceptedPoseValid = true;
+    frameSummary.lastAcceptedFrameId = 30;
+    frameSummary.lastAcceptedPriorSource = MotionPriorSource::ConstantVelocity;
+    frameSummary.lastAcceptedReferenceSource = ReferenceSource::ProjectiveMapAssociation;
     assert(frameSummary.logLevel == TrackingMetricsLogLevel::Info);
     assert(frameSummary.event == TrackingMetricsEvent::FrameAccepted);
 
@@ -1294,6 +1414,10 @@ int main()
     assert(nullMetricsSink.frameSummaries().front().frameId == 31);
     assert(nullMetricsSink.frameSummaries().front().referenceSource ==
            ReferenceSource::TsdfRaycast);
+    assert(nullMetricsSink.frameSummaries().front().preRelocDecisionType ==
+           TrackingDecisionType::Accepted);
+    assert(nullMetricsSink.frameSummaries().front().frameValidPointCount == 4096U);
+    assert(nullMetricsSink.frameSummaries().front().lastAcceptedFrameId == 30);
     assert(nullMetricsSink.frameSourceSummaryCount() == 1);
     assert(nullMetricsSink.hasLastFrameSourceSummary());
     assert(nullMetricsSink.lastFrameSourceSummary().diagnostics.frameCount == 2);
@@ -1542,6 +1666,18 @@ int main()
     assert(acceptingReference.requests[1].lastAcceptedFrame->frameId() ==
            pipelineInput.frame->frameId());
     assert(std::abs(acceptingReference.requests[1].lastAcceptedPose(0, 3) - 3.25F) < 0.001F);
+    assert(acceptingMetrics.frameSummaryCount() == 2);
+    assert(!acceptingMetrics.frameSummaries()[0].lastAcceptedPoseValid);
+    assert(acceptingMetrics.frameSummaries()[1].lastAcceptedPoseValid);
+    assert(acceptingMetrics.frameSummaries()[1].lastAcceptedFrameId ==
+           pipelineInput.frame->frameId());
+    assert(acceptingMetrics.frameSummaries()[1].lastAcceptedPriorSource ==
+           MotionPriorSource::Lk);
+    assert(acceptingMetrics.frameSummaries()[1].lastAcceptedReferenceSource ==
+           ReferenceSource::TsdfRaycast);
+    assert(acceptingMetrics.frameSummaries()[1].preRelocDecisionType ==
+           TrackingDecisionType::Accepted);
+    assert(acceptingMetrics.frameSummaries()[1].frameValidPointCount == 4096U);
 
     SourceEchoReferenceProvider retryReference;
     AcceptingFineAligner retryAligner;
@@ -1612,6 +1748,21 @@ int main()
     assert(rejectingScheduler.eventCount() == 1);
     assert(rejectingScheduler.events().back().type == OptimizationEventType::TrackingRisk);
     assert(rejectingMetrics.frameSummaryCount() == 1);
+    assert(rejectingMetrics.frameSummaries().front().event ==
+           TrackingMetricsEvent::FrameRejected);
+    assert(rejectingMetrics.frameSummaries().front().decisionReason ==
+           TrackingRiskReason::RelocFailed);
+    assert(rejectingMetrics.frameSummaries().front().preRelocDecisionType ==
+           TrackingDecisionType::RejectedRecoverable);
+    assert(rejectingMetrics.frameSummaries().front().preRelocDecisionReason ==
+           TrackingRiskReason::HighResidual);
+    assert(rejectingMetrics.frameSummaries().front().frameQualityStatus ==
+           TrackingStatusCode::Ok);
+    assert(rejectingMetrics.frameSummaries().front().frameQualityReason ==
+           FrameQualityReason::None);
+    assert(rejectingMetrics.frameSummaries().front().frameValidPointCount == 4096U);
+    assert(!rejectingMetrics.frameSummaries().front().lastAcceptedPoseValid);
+    assert(rejectingMetrics.frameSummaries().front().lastAcceptedFrameId == -1);
     assert(rejectingPublisher.publishCount() == 1);
 
     DefaultTrackingPipelineComponents defaultComponents;
@@ -2744,6 +2895,73 @@ int main()
            guideFrameReferenceOptions.maxGuideFramePredictedStepMm);
     guideFrameReferenceRequest.predictedPose = Eigen::Matrix4f::Identity();
 
+    TrackingFusionReferenceOptions staleRestartGuideOptions =
+        guideFrameReferenceOptions;
+    staleRestartGuideOptions.maxGuideFramePredictedStepMm = 0.5;
+    staleRestartGuideOptions.allowGuideFrameStaleRestartRecovery = true;
+    staleRestartGuideOptions.maxGuideFrameStaleRestartStepMm = 2.0;
+    staleRestartGuideOptions.maxGuideFrameStaleRestartRotationRad = 0.15;
+    staleRestartGuideOptions.minGuideFrameStaleRestartFrameGap = 8;
+    PointCloudSurfaceMap staleRestartGuidePointMap;
+    PointCloudSurfaceMap staleRestartGuideFusionMap;
+    TrackingFusionSurfaceMap staleRestartGuideSurfaceMap(
+        staleRestartGuidePointMap,
+        staleRestartGuideFusionMap,
+        meshReferenceEligibility,
+        staleRestartGuideOptions);
+    auto staleRestartGuidePointMapSeed =
+        staleRestartGuidePointMap.integrate(guideFramePointMapSeed);
+    assert(staleRestartGuidePointMapSeed);
+    SurfaceMapReferenceRequest staleRestartGuideRequest =
+        guideFrameReferenceRequest;
+    staleRestartGuideRequest.frameId =
+        staleRestartGuideRequest.lastAcceptedFrameId + 9;
+    staleRestartGuideRequest.predictedPose = Eigen::Matrix4f::Identity();
+    staleRestartGuideRequest.predictedPose(0, 3) = 1.0F;
+    auto staleRestartGuideReference =
+        staleRestartGuideSurfaceMap.buildReference(staleRestartGuideRequest);
+    assert(staleRestartGuideReference);
+    assert(staleRestartGuideReference.value.reference.selectedFromGuideFrame);
+    assert(staleRestartGuideSurfaceMap.referenceSummary()
+               .guideFrameStaleRestartBypassCount == 1);
+    assert(staleRestartGuideSurfaceMap.referenceSummary()
+               .guideFrameStaleRestartRecoveryCount == 1);
+    assert(staleRestartGuideSurfaceMap.referenceSummary()
+               .guideFramePoseStepRejectCount == 0);
+    assert(staleRestartGuideSurfaceMap.referenceFrameDiagnostics()
+               .back()
+               .guideStaleRestartRecovery);
+
+    TrackingFusionReferenceOptions staleRestartRejectedGuideOptions =
+        staleRestartGuideOptions;
+    staleRestartRejectedGuideOptions.minGuideFrameReferenceValidCount = 1000000;
+    PointCloudSurfaceMap staleRestartRejectedGuidePointMap;
+    PointCloudSurfaceMap staleRestartRejectedGuideFusionMap;
+    TrackingFusionSurfaceMap staleRestartRejectedGuideSurfaceMap(
+        staleRestartRejectedGuidePointMap,
+        staleRestartRejectedGuideFusionMap,
+        meshReferenceEligibility,
+        staleRestartRejectedGuideOptions);
+    auto staleRestartRejectedGuidePointMapSeed =
+        staleRestartRejectedGuidePointMap.integrate(guideFramePointMapSeed);
+    assert(staleRestartRejectedGuidePointMapSeed);
+    auto rejectedStaleRestartGuideReference =
+        staleRestartRejectedGuideSurfaceMap.buildReference(staleRestartGuideRequest);
+    assert(rejectedStaleRestartGuideReference);
+    assert(!rejectedStaleRestartGuideReference.value.reference.selectedFromGuideFrame);
+    assert(staleRestartRejectedGuideSurfaceMap.referenceSummary()
+               .guideFrameStaleRestartBypassCount == 1);
+    assert(staleRestartRejectedGuideSurfaceMap.referenceSummary()
+               .guideFrameStaleRestartRecoveryCount == 0);
+
+    staleRestartGuideRequest.predictedPose(0, 3) = 3.0F;
+    auto excessiveStaleRestartGuideReference =
+        staleRestartGuideSurfaceMap.buildReference(staleRestartGuideRequest);
+    assert(excessiveStaleRestartGuideReference);
+    assert(!excessiveStaleRestartGuideReference.value.reference.selectedFromGuideFrame);
+    assert(staleRestartGuideSurfaceMap.referenceSummary()
+               .guideFramePoseStepRejectCount == 1);
+
     TrackingFusionReferenceOptions consecutiveGuideOptions = guideFrameReferenceOptions;
     consecutiveGuideOptions.maxConsecutiveGuideFrameReferences = 1;
     PointCloudSurfaceMap consecutiveGuidePointMap;
@@ -2784,6 +3002,45 @@ int main()
     assert(!secondConsecutiveGuideReference.value.reference.selectedFromGuideFrame);
     assert(consecutiveGuideFusionSurfaceMap.referenceSummary().guideFrameReferenceCount == 2);
     assert(consecutiveGuideFusionSurfaceMap.referenceSummary().guideFrameConsecutiveRejectCount == 1);
+
+    TrackingFusionReferenceOptions staleConsecutiveGuideOptions =
+        consecutiveGuideOptions;
+    staleConsecutiveGuideOptions.allowGuideFrameStaleRestartRecovery = true;
+    staleConsecutiveGuideOptions.maxGuideFrameStaleRestartStepMm = 2.0;
+    staleConsecutiveGuideOptions.maxGuideFrameStaleRestartRotationRad = 0.15;
+    staleConsecutiveGuideOptions.minGuideFrameStaleRestartFrameGap = 8;
+    PointCloudSurfaceMap staleConsecutiveGuidePointMap;
+    PointCloudSurfaceMap staleConsecutiveGuideFusionMap;
+    TrackingFusionSurfaceMap staleConsecutiveGuideSurfaceMap(
+        staleConsecutiveGuidePointMap,
+        staleConsecutiveGuideFusionMap,
+        meshReferenceEligibility,
+        staleConsecutiveGuideOptions);
+    auto staleConsecutiveGuidePointMapSeed =
+        staleConsecutiveGuidePointMap.integrate(guideFramePointMapSeed);
+    assert(staleConsecutiveGuidePointMapSeed);
+    auto staleConsecutiveGuideUpdate =
+        staleConsecutiveGuideSurfaceMap.integrate(acceptedGuideFrameIntegration);
+    assert(staleConsecutiveGuideUpdate);
+    SurfaceMapReferenceRequest staleConsecutiveGuideRequest =
+        guideFrameReferenceRequest;
+    staleConsecutiveGuideRequest.frameId =
+        staleConsecutiveGuideRequest.lastAcceptedFrameId + 9;
+    staleConsecutiveGuideRequest.predictedPose = Eigen::Matrix4f::Identity();
+    staleConsecutiveGuideRequest.predictedPose(0, 3) = 1.0F;
+    auto staleConsecutiveGuideReference =
+        staleConsecutiveGuideSurfaceMap.buildReference(staleConsecutiveGuideRequest);
+    assert(staleConsecutiveGuideReference);
+    assert(staleConsecutiveGuideReference.value.reference.selectedFromGuideFrame);
+    assert(staleConsecutiveGuideSurfaceMap.referenceSummary()
+               .guideFrameStaleRestartBypassCount == 1);
+    assert(staleConsecutiveGuideSurfaceMap.referenceSummary()
+               .guideFrameStaleRestartRecoveryCount == 1);
+    assert(staleConsecutiveGuideSurfaceMap.referenceSummary()
+               .guideFrameConsecutiveRejectCount == 0);
+    assert(staleConsecutiveGuideSurfaceMap.referenceFrameDiagnostics()
+               .back()
+               .guideStaleRestartRecovery);
 
     FusionEligibilityOptions guideRiskEligibility = meshReferenceEligibility;
     guideRiskEligibility.requireFineAlignmentAfterBootstrap = true;
@@ -3348,6 +3605,24 @@ int main()
     assert(particlePoseProvider.summary().legacyParticleFallbackFrameCount == 1);
     assert(particlePoseProvider.summary().constantVelocityFallbackFrameCount == 0);
     assert(particleSecondPose.value.correspondenceCount > 0);
+
+    SequentialSurfacePoseProviderOptions arbitratedPoseOptions = particlePoseOptions;
+    arbitratedPoseOptions.minCorrespondences = 8;
+    arbitratedPoseOptions.largeLkStepParticleFallbackThresholdMm = 0.5;
+    SequentialSurfacePoseProvider arbitratedPoseProvider(arbitratedPoseOptions);
+    auto arbitratedFirstPose =
+        arbitratedPoseProvider.estimate({&particlePreviousFrame.frame});
+    assert(arbitratedFirstPose);
+    assert(arbitratedPoseProvider.notifyFrameAccepted(
+               particlePreviousFrame.frame,
+               arbitratedFirstPose.value.frameToMapPose) == TrackingStatusCode::Ok);
+    auto arbitratedSecondPose =
+        arbitratedPoseProvider.estimate({&particleCurrentFrame.frame});
+    assert(arbitratedSecondPose);
+    assert(arbitratedSecondPose.value.priorSource ==
+           MotionPriorSource::ParticleFallback);
+    assert(arbitratedPoseProvider.summary().legacyParticleFallbackFrameCount == 1);
+    assert(arbitratedPoseProvider.summary().constantVelocityFallbackFrameCount == 0);
 
     TestOrderedSurfaceFrame transientFrame0;
     TestOrderedSurfaceFrame transientFrame1;
