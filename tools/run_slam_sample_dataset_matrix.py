@@ -112,6 +112,21 @@ def parse_args() -> argparse.Namespace:
         help="Run both modes, V3 only, or legacy only.",
     )
     parser.add_argument(
+        "--datasets",
+        nargs="+",
+        default=None,
+        help=(
+            "Optional dataset names to run, for example "
+            "bareEquip01_upper bareEquip02_lower."
+        ),
+    )
+    parser.add_argument(
+        "--ranges",
+        nargs="+",
+        default=None,
+        help="Optional range labels to run, for example 201_500.",
+    )
+    parser.add_argument(
         "--legacy-baseline-root",
         type=Path,
         default=None,
@@ -124,6 +139,14 @@ def parse_args() -> argparse.Namespace:
         "--no-plot",
         action="store_true",
         help="Do not call plot_world_pose_rt_comparison.py after run pairs.",
+    )
+    parser.add_argument(
+        "--prune-extra-ply",
+        action="store_true",
+        help=(
+            "After collecting stats, delete generated PLY files except "
+            "TrackingV3OctreeTsdfFusionMesh.ply."
+        ),
     )
     return parser.parse_args()
 
@@ -318,6 +341,43 @@ def ply_stats(path: Path) -> Dict[str, object]:
     return stats
 
 
+def selected_cases(
+    args: argparse.Namespace,
+) -> Tuple[List[DatasetCase], List[RangeCase]]:
+    datasets = DEFAULT_DATASETS
+    ranges = DEFAULT_RANGES
+    if args.datasets:
+        selected = set(args.datasets)
+        known = {dataset.name for dataset in DEFAULT_DATASETS}
+        unknown = sorted(selected - known)
+        if unknown:
+            raise ValueError(f"unknown dataset name(s): {', '.join(unknown)}")
+        datasets = [
+            dataset for dataset in DEFAULT_DATASETS if dataset.name in selected
+        ]
+    if args.ranges:
+        selected = set(args.ranges)
+        known = {range_case.label for range_case in DEFAULT_RANGES}
+        unknown = sorted(selected - known)
+        if unknown:
+            raise ValueError(f"unknown range label(s): {', '.join(unknown)}")
+        ranges = [
+            range_case for range_case in DEFAULT_RANGES if range_case.label in selected
+        ]
+    return datasets, ranges
+
+
+def prune_extra_ply(run_dir: Path) -> None:
+    keep = {"trackingv3octreetsdffusionmesh.ply"}
+    for path in run_dir.glob("*.ply"):
+        if path.name.lower() in keep:
+            continue
+        try:
+            path.unlink()
+        except OSError as exc:
+            print(f"warning: failed to delete {path}: {exc}", file=sys.stderr)
+
+
 def run_process(
     cmd: Sequence[str], cwd: Path, timeout_sec: int, env: Dict[str, str]
 ) -> Dict[str, object]:
@@ -431,6 +491,8 @@ def run_case(
     summary_path.write_text(
         json.dumps(row, indent=2, ensure_ascii=False), encoding="utf-8"
     )
+    if args.prune_extra_ply:
+        prune_extra_ply(run_dir)
     return row
 
 
@@ -589,6 +651,8 @@ def write_markdown(
     path: Path,
     run_rows: List[Dict[str, object]],
     compare_rows: List[Dict[str, object]],
+    datasets: Sequence[DatasetCase],
+    ranges: Sequence[RangeCase],
 ) -> None:
     compare_lookup = {
         (row["dataset"], row["range"]): row for row in compare_rows
@@ -602,8 +666,8 @@ def write_markdown(
         "| Dataset | Range | V3 status | V3 sec | V3 sec/frame | V3 valid | Legacy status | Legacy sec | Legacy sec/frame | Legacy valid |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
-    for dataset in DEFAULT_DATASETS:
-        for range_case in DEFAULT_RANGES:
+    for dataset in datasets:
+        for range_case in ranges:
             v3 = get_row(run_rows, dataset.name, range_case.label, "v3") or {}
             legacy = get_row(run_rows, dataset.name, range_case.label, "legacy") or {}
             v3_status = "timeout" if v3.get("timedOut") else v3.get("returnCode", "")
@@ -631,8 +695,8 @@ def write_markdown(
         "| Dataset | Range | Direct mean mm/deg | Direct p95 mm/deg | Adjacent relative mean mm/deg | Adjacent relative p95 mm/deg | Adjacent relative max mm/deg | First adjacent hit |"
     )
     lines.append("|---|---:|---:|---:|---:|---:|---:|---|")
-    for dataset in DEFAULT_DATASETS:
-        for range_case in DEFAULT_RANGES:
+    for dataset in datasets:
+        for range_case in ranges:
             row = compare_lookup.get((dataset.name, range_case.label), {})
             first_hit = row.get("firstAdjacentHitPair", "")
             if first_hit:
@@ -675,7 +739,13 @@ def main() -> int:
     if not args.config.exists():
         print(f"missing config: {args.config}", file=sys.stderr)
         return 2
-    for dataset in DEFAULT_DATASETS:
+    try:
+        datasets, ranges = selected_cases(args)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+    for dataset in datasets:
         if not dataset.path.exists():
             print(f"missing dataset path: {dataset.path}", file=sys.stderr)
             return 2
@@ -684,8 +754,8 @@ def main() -> int:
 
     cases = [
         RunCase(dataset, range_case, mode)
-        for dataset in DEFAULT_DATASETS
-        for range_case in DEFAULT_RANGES
+        for dataset in datasets
+        for range_case in ranges
         for mode in ("v3", "legacy")
         if args.mode_set == "both" or args.mode_set == mode
     ]
@@ -699,13 +769,14 @@ def main() -> int:
         write_csv_rows(args.output_root / "run_results.partial.csv", run_rows)
 
     compare_rows: List[Dict[str, object]] = []
-    for dataset in DEFAULT_DATASETS:
-        for range_case in DEFAULT_RANGES:
+    for dataset in datasets:
+        for range_case in ranges:
             compare_rows.append(run_plot_for_pair(dataset, range_case, args, args.output_root))
 
     write_csv_rows(args.output_root / "run_results.csv", run_rows)
     write_csv_rows(args.output_root / "comparison_results.csv", compare_rows)
-    write_markdown(args.output_root / "summary.md", run_rows, compare_rows)
+    write_markdown(args.output_root / "summary.md", run_rows, compare_rows,
+                   datasets, ranges)
     elapsed = time.monotonic() - started
     manifest = {
         "elapsedSec": elapsed,
@@ -715,6 +786,8 @@ def main() -> int:
         "config": win_path(args.config),
         "outputRoot": win_path(args.output_root),
         "cases": len(cases),
+        "datasets": [dataset.name for dataset in datasets],
+        "ranges": [range_case.label for range_case in ranges],
     }
     (args.output_root / "manifest.json").write_text(
         json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"

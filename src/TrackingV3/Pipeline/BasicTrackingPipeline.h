@@ -25,6 +25,9 @@ namespace aidite::slam::tracking_v3 {
 struct BasicTrackingPipelineOptions {
     bool retryRecoverableWithTsdfRaycastReference = false;
     bool retryRecoverableWithParticlePrior = true;
+    bool retryParticlePriorBeforeReferenceRescue = false;
+    bool arbitrateAcceptedUngroundedReference = false;
+    bool quarantineAcceptedAfterDroppedUngroundedReference = false;
 };
 
 class BasicTrackingPipeline final : public TrackingPipeline {
@@ -45,6 +48,7 @@ public:
                           BasicTrackingPipelineOptions options = {});
 
     TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override;
+    const BasicTrackingPipelineOptions& options() const noexcept;
 
 private:
     PreprocessStage& preprocess_;
@@ -67,6 +71,11 @@ private:
     MotionPriorSource lastAcceptedPriorSource_ = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource_ = ReferenceSource::None;
     std::optional<SurfaceFrame> lastAcceptedFrame_{};
+    Eigen::Matrix4f lastReferenceAnchorPose_ = Eigen::Matrix4f::Identity();
+    bool lastReferenceAnchorPoseValid_ = false;
+    int lastReferenceAnchorFrameId_ = -1;
+    std::optional<SurfaceFrame> lastReferenceAnchorFrame_{};
+    bool lastAcceptedWasQuarantined_ = false;
 };
 
 } // namespace aidite::slam::tracking_v3

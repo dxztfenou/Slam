@@ -259,6 +259,55 @@ private:
     ReferenceQuality quality_{};
 };
 
+class CountingSurfaceMap final : public SurfaceMap {
+public:
+    SurfaceMapBackendKind backendKind() const noexcept override
+    {
+        return SurfaceMapBackendKind::PointCloud;
+    }
+
+    const char* name() const noexcept override
+    {
+        return "CountingSurfaceMap";
+    }
+
+    TrackingResult<SurfaceMapUpdateResult> integrate(
+        const SurfaceMapIntegrationRequest& request) override
+    {
+        ++integrateCount;
+        integratedFrameIds.push_back(
+            request.frame != nullptr ? request.frame->frameId() : -1);
+        integrationModes.push_back(request.integrationMode);
+        SurfaceMapUpdateResult result;
+        result.backendKind = backendKind();
+        result.status = TrackingStatusCode::Ok;
+        result.frameId = integratedFrameIds.back();
+        result.integrated =
+            request.integrationMode !=
+            SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
+        result.integratedPointCount = request.frameValidPointCount;
+        result.totalPointCount = request.frameTotalPointCount;
+        return TrackingResult<SurfaceMapUpdateResult>::success(result);
+    }
+
+    TrackingResult<SurfaceMapReferenceResult> buildReference(
+        const SurfaceMapReferenceRequest& request) override
+    {
+        SurfaceMapReferenceResult result;
+        result.backendKind = backendKind();
+        result.status = TrackingStatusCode::Ok;
+        result.reference.frameId = request.frameId;
+        result.reference.source = request.referenceSource;
+        result.reference.quality.validCount = 128;
+        result.reference.quality.overlap = 0.82;
+        return TrackingResult<SurfaceMapReferenceResult>::success(result);
+    }
+
+    int integrateCount = 0;
+    std::vector<int> integratedFrameIds;
+    std::vector<SurfaceMapIntegrationMode> integrationModes;
+};
+
 bool syntheticFeatureAt(int u, int v)
 {
     return ((u % 12) <= 3 && (v % 12) <= 3) ||
@@ -524,17 +573,21 @@ public:
 
 class AcceptingMotionPriorEstimator final : public MotionPriorEstimator {
 public:
-    TrackingResult<MotionPriorCandidateSet> estimate(const MotionPriorRequest&) override
+    TrackingResult<MotionPriorCandidateSet> estimate(const MotionPriorRequest& request) override
     {
+        forceParticleRequests.push_back(request.forceParticleFallback);
         MotionPriorCandidate candidate;
-        candidate.source = MotionPriorSource::Lk;
+        candidate.source = request.forceParticleFallback ? MotionPriorSource::ParticleFallback
+                                                         : MotionPriorSource::Lk;
         candidate.pose = Eigen::Matrix4f::Identity();
-        candidate.pose(0, 3) = 3.25F;
+        candidate.pose(0, 3) = request.forceParticleFallback ? 4.25F : 3.25F;
         candidate.poseValid = true;
         candidate.confidence = 0.9;
         candidate.inlierRatio = 0.8;
         return TrackingResult<MotionPriorCandidateSet>::success({candidate});
     }
+
+    std::vector<bool> forceParticleRequests;
 };
 
 class ConstantVelocityMotionPriorEstimator final : public MotionPriorEstimator {
@@ -623,6 +676,50 @@ public:
 
 private:
     int callCount_ = 0;
+};
+
+class ContinuityAwareFineAligner final : public FineAligner {
+public:
+    TrackingResult<AlignmentResult> align(const AlignmentRequest& request) override
+    {
+        AlignmentResult result;
+        result.frameId = request.frameId;
+        result.status = TrackingStatusCode::Ok;
+        result.pose = Eigen::Matrix4f::Identity();
+        result.poseValid = true;
+        result.correspondenceCount = 1000;
+        result.iterationCount = 4;
+        result.confidence = 0.85;
+        result.stable = true;
+
+        if (request.frameId == divergentFrameId &&
+            request.referenceSource == ReferenceSource::TsdfRaycast) {
+            result.pose(0, 3) = 1.0F;
+            result.residual = 0.08;
+            result.overlap = 0.80;
+        } else if (request.frameId == divergentFrameId) {
+            result.pose(0, 3) = 30.0F;
+            result.residual = 0.05;
+            result.overlap = 0.50;
+        } else if (request.frameId == fitDominantFrameId &&
+                   request.referenceSource == ReferenceSource::TsdfRaycast) {
+            result.pose(0, 3) = 30.0F;
+            result.residual = 0.01;
+            result.overlap = 0.90;
+        } else if (request.frameId == fitDominantFrameId) {
+            result.pose(0, 3) = 1.0F;
+            result.residual = 0.30;
+            result.overlap = 0.50;
+        } else {
+            result.pose(0, 3) = 0.0F;
+            result.residual = 0.01;
+            result.overlap = 0.90;
+        }
+        return TrackingResult<AlignmentResult>::success(result);
+    }
+
+    int divergentFrameId = 0;
+    int fitDominantFrameId = 0;
 };
 
 class AcceptingPoseValidator final : public PoseValidator {
@@ -803,6 +900,7 @@ int main()
     assert(capturingReferenceMap.lastReferenceRequest.lastAcceptedFrameId == 7);
     assert(std::abs(capturingReferenceMap.lastReferenceRequest.lastAcceptedPose(1, 3) - 1.25F) < 0.001F);
     assert(capturingReferenceMap.lastReferenceRequest.guideFrameAvailable);
+    assert(capturingReferenceMap.lastReferenceRequest.allowReferenceRescue);
     assert(capturingReferenceMap.lastReferenceRequest.referenceSource == ReferenceSource::MeshPatch);
 
     BackendFrameView frame;
@@ -1720,6 +1818,7 @@ int main()
     assert(std::abs(acceptingReference.requests[0].predictedPose(0, 3) - 3.25F) < 0.001F);
     assert(!acceptingReference.requests[0].lastAcceptedPoseValid);
     assert(acceptingReference.requests[0].lastAcceptedFrame == nullptr);
+    assert(!acceptingReference.requests[0].allowReferenceRescue);
 
     auto acceptedPipelineSecondResult = acceptingPipeline.process(pipelineInput);
     assert(acceptedPipelineSecondResult);
@@ -1783,7 +1882,9 @@ int main()
     assert(retryReference.requests.size() == 2);
     assert(retryReference.requests[0].source ==
            ReferenceSource::ProjectiveMapAssociation);
+    assert(!retryReference.requests[0].allowReferenceRescue);
     assert(retryReference.requests[1].source == ReferenceSource::TsdfRaycast);
+    assert(retryReference.requests[1].allowReferenceRescue);
     assert(retryValidator.callCount == 2);
     assert(retryMetrics.frameSummaryCount() == 1);
     assert(retryMetrics.frameSummaries().front().referenceSource ==
@@ -1794,6 +1895,218 @@ int main()
     assert(retryMetrics.frameSummaries().front().tsdfRetryAttempted);
     assert(retryMetrics.frameSummaries().front().tsdfRetryAccepted);
     assert(!retryMetrics.frameSummaries().front().particlePriorRetryAttempted);
+
+    SourceEchoReferenceProvider orderedRetryReference;
+    AcceptingMotionPriorEstimator orderedRetryPrior;
+    AcceptingFineAligner orderedRetryAligner;
+    TsdfOnlyAcceptingPoseValidator orderedRetryValidator;
+    InMemoryFrameHistory orderedRetryHistory;
+    HistoryStateCommitStage orderedRetryCommit(orderedRetryHistory);
+    NullTrackingMetricsSink orderedRetryMetrics;
+    NullResultPublisher orderedRetryPublisher;
+    OptimizationScheduler orderedRetryScheduler;
+    BasicTrackingPipelineOptions orderedRetryOptions;
+    orderedRetryOptions.retryRecoverableWithTsdfRaycastReference = true;
+    orderedRetryOptions.retryParticlePriorBeforeReferenceRescue = true;
+    BasicTrackingPipeline orderedRetryPipeline(acceptingPreprocess,
+                                               acceptingQuality,
+                                               orderedRetryReference,
+                                               orderedRetryPrior,
+                                               acceptingInitializer,
+                                               orderedRetryAligner,
+                                               orderedRetryValidator,
+                                               acceptingReloc,
+                                               orderedRetryCommit,
+                                               orderedRetryMetrics,
+                                               orderedRetryPublisher,
+                                               orderedRetryScheduler,
+                                               nullptr,
+                                               orderedRetryOptions);
+    auto orderedRetryResult = orderedRetryPipeline.process(pipelineInput);
+    assert(orderedRetryResult);
+    assert(orderedRetryResult.value.decision.type == TrackingDecisionType::Accepted);
+    assert(orderedRetryReference.requests.size() == 3);
+    assert(orderedRetryReference.requests[0].source ==
+           ReferenceSource::ProjectiveMapAssociation);
+    assert(!orderedRetryReference.requests[0].allowReferenceRescue);
+    assert(orderedRetryReference.requests[1].source ==
+           ReferenceSource::ProjectiveMapAssociation);
+    assert(!orderedRetryReference.requests[1].allowReferenceRescue);
+    assert(orderedRetryReference.requests[2].source == ReferenceSource::TsdfRaycast);
+    assert(orderedRetryReference.requests[2].allowReferenceRescue);
+    assert(orderedRetryPrior.forceParticleRequests.size() == 2);
+    assert(!orderedRetryPrior.forceParticleRequests[0]);
+    assert(orderedRetryPrior.forceParticleRequests[1]);
+    assert(orderedRetryMetrics.frameSummaries().front().particlePriorRetryAttempted);
+    assert(!orderedRetryMetrics.frameSummaries().front().particlePriorRetryAccepted);
+    assert(orderedRetryMetrics.frameSummaries().front().tsdfRetryAttempted);
+    assert(orderedRetryMetrics.frameSummaries().front().tsdfRetryAccepted);
+    assert(orderedRetryMetrics.frameSummaries().front().finalAttemptKind == 1);
+
+    SourceEchoReferenceProvider continuityReference;
+    ConstantVelocityMotionPriorEstimator continuityPrior;
+    ContinuityAwareFineAligner continuityAligner;
+    continuityAligner.divergentFrameId = 906;
+    continuityAligner.fitDominantFrameId = 907;
+    AcceptingPoseValidator continuityValidator;
+    InMemoryFrameHistory continuityHistory;
+    HistoryStateCommitStage continuityCommit(continuityHistory);
+    NullTrackingMetricsSink continuityMetrics;
+    NullResultPublisher continuityPublisher;
+    OptimizationScheduler continuityScheduler;
+    BasicTrackingPipelineOptions continuityOptions;
+    continuityOptions.retryRecoverableWithTsdfRaycastReference = true;
+    continuityOptions.arbitrateAcceptedUngroundedReference = true;
+    BasicTrackingPipeline continuityPipeline(acceptingPreprocess,
+                                             acceptingQuality,
+                                             continuityReference,
+                                             continuityPrior,
+                                             acceptingInitializer,
+                                             continuityAligner,
+                                             continuityValidator,
+                                             acceptingReloc,
+                                             continuityCommit,
+                                             continuityMetrics,
+                                             continuityPublisher,
+                                             continuityScheduler,
+                                             nullptr,
+                                             continuityOptions);
+    TestOrderedSurfaceFrame continuityFrame0;
+    TestOrderedSurfaceFrame continuityFrame1;
+    TestOrderedSurfaceFrame continuityFrame2;
+    buildShiftedLkSurfaceFrame(continuityFrame0,
+                               905,
+                               16,
+                               16,
+                               0,
+                               Eigen::Vector3f::Zero());
+    buildShiftedLkSurfaceFrame(continuityFrame1,
+                               906,
+                               16,
+                               16,
+                               0,
+                               Eigen::Vector3f::Zero());
+    buildShiftedLkSurfaceFrame(continuityFrame2,
+                               907,
+                               16,
+                               16,
+                               0,
+                               Eigen::Vector3f::Zero());
+    TrackingPipelineInput continuityInput;
+    continuityInput.context = context;
+    continuityInput.frame = &continuityFrame0.frame;
+    auto continuityFirst = continuityPipeline.process(continuityInput);
+    assert(continuityFirst);
+    assert(continuityHistory.size() == 1);
+    continuityInput.frame = &continuityFrame1.frame;
+    auto continuitySecond = continuityPipeline.process(continuityInput);
+    assert(continuitySecond);
+    assert(continuitySecond.value.decision.type == TrackingDecisionType::Accepted);
+    assert(std::abs(continuitySecond.value.decision.pose(0, 3) - 1.0F) < 0.001F);
+    assert(continuityMetrics.frameSummaries().back().referenceSource ==
+           ReferenceSource::TsdfRaycast);
+    assert(continuityMetrics.frameSummaries().back().tsdfRetryAttempted);
+    assert(continuityMetrics.frameSummaries().back().tsdfRetryAccepted);
+    assert(continuityMetrics.frameSummaries().back().finalAttemptKind == 1);
+    continuityInput.frame = &continuityFrame2.frame;
+    auto continuityThird = continuityPipeline.process(continuityInput);
+    assert(continuityThird);
+    assert(continuityThird.value.decision.type == TrackingDecisionType::Accepted);
+    assert(std::abs(continuityThird.value.decision.pose(0, 3) - 30.0F) < 0.001F);
+    assert(continuityMetrics.frameSummaries().back().referenceSource ==
+           ReferenceSource::TsdfRaycast);
+    assert(continuityMetrics.frameSummaries().back().tsdfRetryAttempted);
+    assert(continuityMetrics.frameSummaries().back().tsdfRetryAccepted);
+
+    TestOrderedSurfaceFrame quarantineFrame0;
+    TestOrderedSurfaceFrame quarantineFrame1;
+    TestOrderedSurfaceFrame quarantineFrame2;
+    buildShiftedLkSurfaceFrame(quarantineFrame0,
+                               901,
+                               16,
+                               16,
+                               0,
+                               Eigen::Vector3f::Zero());
+    buildShiftedLkSurfaceFrame(quarantineFrame1,
+                               903,
+                               16,
+                               16,
+                               0,
+                               Eigen::Vector3f::Zero());
+    buildShiftedLkSurfaceFrame(quarantineFrame2,
+                               904,
+                               16,
+                               16,
+                               0,
+                               Eigen::Vector3f::Zero());
+    SourceEchoReferenceProvider quarantineReference;
+    ConstantVelocityMotionPriorEstimator quarantinePrior;
+    AcceptingFineAligner quarantineAligner;
+    AcceptingPoseValidator quarantineValidator;
+    InMemoryFrameHistory quarantineHistory;
+    HistoryStateCommitStage quarantineCommit(quarantineHistory);
+    NullTrackingMetricsSink quarantineMetrics;
+    NullResultPublisher quarantinePublisher;
+    OptimizationScheduler quarantineScheduler;
+    CountingSurfaceMap quarantineSurfaceMap;
+    BasicTrackingPipelineOptions quarantineOptions;
+    quarantineOptions.quarantineAcceptedAfterDroppedUngroundedReference = true;
+    BasicTrackingPipeline quarantinePipeline(acceptingPreprocess,
+                                            acceptingQuality,
+                                            quarantineReference,
+                                            quarantinePrior,
+                                            acceptingInitializer,
+                                            quarantineAligner,
+                                            quarantineValidator,
+                                            acceptingReloc,
+                                            quarantineCommit,
+                                            quarantineMetrics,
+                                            quarantinePublisher,
+                                            quarantineScheduler,
+                                            &quarantineSurfaceMap,
+                                            quarantineOptions);
+    TrackingPipelineInput quarantineInput;
+    quarantineInput.context = context;
+    quarantineInput.frame = &quarantineFrame0.frame;
+    auto quarantineFirst = quarantinePipeline.process(quarantineInput);
+    assert(quarantineFirst);
+    assert(quarantineHistory.size() == 1);
+    assert(quarantineSurfaceMap.integrateCount == 1);
+    assert(quarantineSurfaceMap.integrationModes.back() ==
+           SurfaceMapIntegrationMode::Full);
+    assert(quarantinePrior.acceptedNotifications == 1);
+    assert(quarantineMetrics.frameSummaries().back().frameId == 901);
+    assert(!quarantineMetrics.frameSummaries().back().statePromotionSuppressed);
+
+    quarantineInput.frame = &quarantineFrame1.frame;
+    auto quarantineGapAccepted = quarantinePipeline.process(quarantineInput);
+    assert(quarantineGapAccepted);
+    assert(quarantineHistory.size() == 2);
+    assert(quarantineHistory.records().back().frameId == 903);
+    assert(quarantineSurfaceMap.integrateCount == 2);
+    assert(quarantineSurfaceMap.integratedFrameIds.back() == 903);
+    assert(quarantineSurfaceMap.integrationModes.back() ==
+           SurfaceMapIntegrationMode::ReferenceOnlyProvisional);
+    assert(quarantinePrior.acceptedNotifications == 2);
+    assert(quarantineMetrics.frameSummaries().back().frameId == 903);
+    assert(quarantineMetrics.frameSummaries().back().statePromotionSuppressed);
+
+    quarantineInput.frame = &quarantineFrame2.frame;
+    auto quarantineAfterGap = quarantinePipeline.process(quarantineInput);
+    assert(quarantineAfterGap);
+    assert(quarantineHistory.size() == 3);
+    assert(quarantineSurfaceMap.integrateCount == 3);
+    assert(quarantineSurfaceMap.integratedFrameIds.back() == 904);
+    assert(quarantineSurfaceMap.integrationModes.back() ==
+           SurfaceMapIntegrationMode::ReferenceOnlyProvisional);
+    assert(quarantinePrior.acceptedNotifications == 3);
+    assert(quarantineReference.requests.size() == 3);
+    assert(quarantineReference.requests[1].lastAcceptedPoseValid);
+    assert(quarantineReference.requests[1].lastAcceptedFrameId == 901);
+    assert(quarantineReference.requests[2].lastAcceptedPoseValid);
+    assert(quarantineReference.requests[2].lastAcceptedFrameId == 901);
+    assert(quarantineMetrics.frameSummaries().back().frameId == 904);
+    assert(quarantineMetrics.frameSummaries().back().statePromotionSuppressed);
 
     RecoverableRejectingPoseValidator rejectingValidator;
     NullReLOCAdapter rejectingReloc;
@@ -2224,6 +2537,8 @@ int main()
     assert(inMemoryFrameHistory.size() == 0);
     assert(inMemoryFrameHistory.append(historyRecord) == TrackingStatusCode::Ok);
     assert(inMemoryFrameHistory.size() == 1);
+    assert(inMemoryFrameHistory.records().size() == 1);
+    assert(inMemoryFrameHistory.records().front().frameId == 31);
     auto inMemoryLastFrame = inMemoryFrameHistory.lastFrame();
     assert(inMemoryLastFrame);
     assert(inMemoryLastFrame.value.has_value());
@@ -2242,6 +2557,8 @@ int main()
     assert(historyCommitResult.value.historyEvent.historyUpdated);
     assert(historyCommitResult.value.log.event == StateCommitLogEvent::CommitAccepted);
     assert(commitFrameHistory.size() == 1);
+    assert(commitFrameHistory.records().size() == 1);
+    assert(commitFrameHistory.records().front().frameId == 31);
     auto committedLastFrame = commitFrameHistory.lastFrame();
     assert(committedLastFrame);
     assert(committedLastFrame.value->frameId == 31);
@@ -2814,6 +3131,107 @@ int main()
     assert(mapProjectiveFusionSurfaceMap.referenceSummary().lastMapProjectivePointCount >= 2U);
     assert(mapProjectiveFusionSurfaceMap.referenceSummary().lastMapProjectiveReferenceValidCount >=
            mapProjectiveOptions.minMapProjectiveReferenceValidCount);
+
+    PointCloudSurfaceMap provisionalMapPointMap;
+    PointCloudSurfaceMap provisionalMapFusionMap;
+    TrackingFusionReferenceOptions provisionalMapOptions = mapProjectiveOptions;
+    provisionalMapOptions.maxMapProjectiveReferenceFrames = 2;
+    provisionalMapOptions.maxMapProjectiveStoredFrames = 3;
+    provisionalMapOptions.minMapProjectiveFusionEligibleFrames = 1;
+    provisionalMapOptions.maxMapProjectivePredictedStepMm = 1.0;
+    TrackingFusionSurfaceMap provisionalMapSurfaceMap(
+        provisionalMapPointMap,
+        provisionalMapFusionMap,
+        meshReferenceEligibility,
+        provisionalMapOptions);
+    SurfaceMapIntegrationRequest provisionalMapIntegration = mapProjectiveIntegration;
+    provisionalMapIntegration.bootstrapFrame = true;
+    auto provisionalAnchorUpdate =
+        provisionalMapSurfaceMap.integrate(provisionalMapIntegration);
+    assert(provisionalAnchorUpdate);
+    assert(provisionalAnchorUpdate.value.integrated);
+    provisionalMapIntegration.bootstrapFrame = false;
+    provisionalMapIntegration.integrationMode =
+        SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
+    provisionalMapIntegration.frameToMapPose(0, 3) = 1.0F;
+    auto provisionalTailUpdate0 =
+        provisionalMapSurfaceMap.integrate(provisionalMapIntegration);
+    assert(provisionalTailUpdate0);
+    assert(!provisionalTailUpdate0.value.integrated);
+    provisionalMapIntegration.frameToMapPose(0, 3) = 2.0F;
+    auto provisionalTailUpdate1 =
+        provisionalMapSurfaceMap.integrate(provisionalMapIntegration);
+    assert(provisionalTailUpdate1);
+    assert(!provisionalTailUpdate1.value.integrated);
+    provisionalMapIntegration.frameToMapPose(0, 3) = 3.0F;
+    auto provisionalTailUpdate2 =
+        provisionalMapSurfaceMap.integrate(provisionalMapIntegration);
+    assert(provisionalTailUpdate2);
+    assert(!provisionalTailUpdate2.value.integrated);
+    assert(provisionalMapPointMap.integratedFrameCount() == 1);
+    assert(provisionalMapFusionMap.integratedFrameCount() == 1);
+    SurfaceMapReferenceRequest provisionalMapRequest = mapProjectiveRequest;
+    provisionalMapRequest.predictedPose(0, 3) = 3.0F;
+    auto provisionalMapReference =
+        provisionalMapSurfaceMap.buildReference(provisionalMapRequest);
+    assert(provisionalMapReference);
+    assert(provisionalMapReference.value.reference.source ==
+           ReferenceSource::ProjectiveMapAssociation);
+    assert(provisionalMapReference.value.reference.supportsLargeUpdateRecovery);
+    assert(provisionalMapSurfaceMap.referenceSummary().lastMapProjectiveFrameCount == 2);
+    assert(provisionalMapSurfaceMap.referenceSummary()
+               .lastMapProjectiveFusionEligibleFrameCount == 0);
+    assert(provisionalMapSurfaceMap.referenceSummary()
+               .lastMapProjectiveGroundedFrameCount == 2);
+    assert(provisionalMapSurfaceMap.referenceSummary()
+               .lastMapProjectiveProvisionalFrameCount == 2);
+    assert(provisionalMapSurfaceMap.referenceSummary()
+               .mapProjectiveReferenceCount == 1);
+    const auto& provisionalMapDiagnostic =
+        provisionalMapSurfaceMap.referenceFrameDiagnostics().back();
+    assert(provisionalMapDiagnostic.selectedCandidate ==
+           TrackingFusionReferenceCandidate::MapProjective);
+    assert(provisionalMapDiagnostic.mapProjectiveDecision ==
+           TrackingFusionReferenceDecision::Adopted);
+
+    PointCloudSurfaceMap unanchoredProvisionalPointMap;
+    PointCloudSurfaceMap unanchoredProvisionalFusionMap;
+    TrackingFusionSurfaceMap unanchoredProvisionalSurfaceMap(
+        unanchoredProvisionalPointMap,
+        unanchoredProvisionalFusionMap,
+        meshReferenceEligibility,
+        provisionalMapOptions);
+    SurfaceMapIntegrationRequest unanchoredProvisionalIntegration =
+        provisionalMapIntegration;
+    unanchoredProvisionalIntegration.frameToMapPose = Eigen::Matrix4f::Identity();
+    unanchoredProvisionalIntegration.integrationMode =
+        SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
+    auto unanchoredTailUpdate0 =
+        unanchoredProvisionalSurfaceMap.integrate(unanchoredProvisionalIntegration);
+    assert(unanchoredTailUpdate0);
+    assert(!unanchoredTailUpdate0.value.integrated);
+    unanchoredProvisionalIntegration.frameToMapPose(0, 3) = 1.0F;
+    auto unanchoredTailUpdate1 =
+        unanchoredProvisionalSurfaceMap.integrate(unanchoredProvisionalIntegration);
+    assert(unanchoredTailUpdate1);
+    assert(!unanchoredTailUpdate1.value.integrated);
+    SurfaceMapReferenceRequest unanchoredProvisionalRequest = mapProjectiveRequest;
+    unanchoredProvisionalRequest.predictedPose(0, 3) = 1.0F;
+    auto unanchoredProvisionalReference =
+        unanchoredProvisionalSurfaceMap.buildReference(unanchoredProvisionalRequest);
+    assert(!unanchoredProvisionalReference);
+    assert(unanchoredProvisionalSurfaceMap.referenceSummary()
+               .lastMapProjectiveFrameCount == 2);
+    assert(unanchoredProvisionalSurfaceMap.referenceSummary()
+               .lastMapProjectiveGroundedFrameCount == 0);
+    assert(unanchoredProvisionalSurfaceMap.referenceSummary()
+               .lastMapProjectiveProvisionalFrameCount == 2);
+    assert(unanchoredProvisionalSurfaceMap.referenceSummary()
+               .mapProjectiveReferenceCount == 0);
+    const auto& unanchoredProvisionalDiagnostic =
+        unanchoredProvisionalSurfaceMap.referenceFrameDiagnostics().back();
+    assert(unanchoredProvisionalDiagnostic.mapProjectiveDecision ==
+           TrackingFusionReferenceDecision::CandidateFailed);
 
     PointCloudSurfaceMap mapBeforeGuidePointMap;
     PointCloudSurfaceMap mapBeforeGuideFusionMap;

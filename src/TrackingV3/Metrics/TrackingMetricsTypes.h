@@ -83,6 +83,7 @@ struct TrackingFrameSummary {
     int lastAcceptedFrameId = -1;
     MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
+    bool statePromotionSuppressed = false;
     int finalAttemptKind = 0;
     TrackingDecisionType primaryAttemptDecisionType = TrackingDecisionType::Dropped;
     TrackingRiskReason primaryAttemptDecisionReason = TrackingRiskReason::None;

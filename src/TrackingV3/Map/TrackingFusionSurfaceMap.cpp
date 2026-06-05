@@ -117,19 +117,36 @@ const char* TrackingFusionSurfaceMap::name() const noexcept
 TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     const SurfaceMapIntegrationRequest& request)
 {
-    auto referenceUpdate = referenceMap_.integrate(request);
-    if (!referenceUpdate) {
-        return referenceUpdate;
-    }
     if (request.selectedFromGuideFrame) {
         recordGuideFrameAccepted();
     } else {
         resetGuideFrameConsecutiveCount();
     }
 
+    if (request.integrationMode ==
+        SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
+        rememberProjectiveReferenceFrame(
+            request,
+            false,
+            provisionalReferenceCanInheritGrounding(request),
+            true);
+        SurfaceMapUpdateResult update;
+        update.backendKind = fusionMap_.backendKind();
+        update.frameId = request.frame != nullptr ? request.frame->frameId() : -1;
+        update.status = TrackingStatusCode::Ok;
+        update.integrated = false;
+        update.integratedPointCount = 0;
+        return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
+    }
+
+    auto referenceUpdate = referenceMap_.integrate(request);
+    if (!referenceUpdate) {
+        return referenceUpdate;
+    }
+
     const FusionEligibilityDecision eligibility = fusionEligibility_.decide(request);
     if (!eligibility.eligible) {
-        rememberProjectiveReferenceFrame(request, false);
+        rememberProjectiveReferenceFrame(request, false, false, false);
         SurfaceMapUpdateResult update = referenceUpdate.value;
         update.backendKind = fusionMap_.backendKind();
         update.status = TrackingStatusCode::Ok;
@@ -152,7 +169,7 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     }
 
     fusionEligibility_.recordIntegrated(request);
-    rememberProjectiveReferenceFrame(request, true);
+    rememberProjectiveReferenceFrame(request, true, true, false);
     meshReferenceDirty_ = true;
     ++fusionIntegrationsSinceMeshRefresh_;
     SurfaceMapUpdateResult update = fusionUpdate.value;
@@ -172,6 +189,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     diagnostic.predictedPoseConfidence = request.predictedPoseConfidence;
     diagnostic.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
     diagnostic.lastAcceptedFrameId = request.lastAcceptedFrameId;
+    diagnostic.allowReferenceRescue = request.allowReferenceRescue;
 
     auto finishWithDiagnostic =
         [&](TrackingResult<SurfaceMapReferenceResult> result,
@@ -355,11 +373,13 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                 const int pointMapBetterBefore =
                     referenceSummary_.tsdfRaycastPointMapBetterRejectCount;
                 if (tsdfRaycastReferencePassesQualityGate(raycastReference.value,
-                                                          pointMapValue)) {
+                                                          pointMapValue,
+                                                          request.allowReferenceRescue)) {
                     if (!referenceOptions_.adoptTsdfRaycastReference) {
                         diagnostic.tsdfRaycastDecision =
                             TrackingFusionReferenceDecision::AdoptionDisabled;
-                        if (referenceOptions_.allowTsdfRaycastReferenceRescue) {
+                        if (request.allowReferenceRescue &&
+                            referenceOptions_.allowTsdfRaycastReferenceRescue) {
                             tsdfRaycastRescueReference = raycastReference;
                             tsdfRaycastRescueAvailable = true;
                             tsdfRaycastAdoptionDisabledPending = true;
@@ -433,6 +453,10 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                 referenceSummary_.lastMapProjectiveFrameCount;
             diagnostic.mapProjectiveFusionEligibleFrameCount =
                 referenceSummary_.lastMapProjectiveFusionEligibleFrameCount;
+            diagnostic.mapProjectiveGroundedFrameCount =
+                referenceSummary_.lastMapProjectiveGroundedFrameCount;
+            diagnostic.mapProjectiveProvisionalFrameCount =
+                referenceSummary_.lastMapProjectiveProvisionalFrameCount;
             diagnostic.mapProjectivePointCount =
                 referenceSummary_.lastMapProjectivePointCount;
             diagnostic.mapProjectiveStepMm =
@@ -462,7 +486,8 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                     if (!referenceOptions_.adoptMapProjectiveReference) {
                         diagnostic.mapProjectiveDecision =
                             TrackingFusionReferenceDecision::AdoptionDisabled;
-                        if (referenceOptions_.allowMapProjectiveReferenceRescue) {
+                        if (request.allowReferenceRescue &&
+                            referenceOptions_.allowMapProjectiveReferenceRescue) {
                             mapProjectiveRescueReference = mapProjectiveReference;
                             mapProjectiveRescueAvailable = true;
                             mapProjectiveAdoptionDisabledPending = true;
@@ -823,7 +848,8 @@ bool TrackingFusionSurfaceMap::tsdfRaycastReferenceHasRequiredContext(
 
 bool TrackingFusionSurfaceMap::tsdfRaycastReferencePassesQualityGate(
     const SurfaceMapReferenceResult& tsdfRaycastReference,
-    const SurfaceMapReferenceResult* pointMapReference) noexcept
+    const SurfaceMapReferenceResult* pointMapReference,
+    bool allowReferenceRescue) noexcept
 {
     const ReferenceQuality& raycastQuality = tsdfRaycastReference.reference.quality;
     const int raycastSupportCount =
@@ -835,7 +861,8 @@ bool TrackingFusionSurfaceMap::tsdfRaycastReferencePassesQualityGate(
     }
     if (raycastQuality.overlap < referenceOptions_.minTsdfRaycastReferenceOverlap) {
         bool weakPointMapRescue = false;
-        if (referenceOptions_.allowTsdfRaycastReferenceRescue &&
+        if (allowReferenceRescue &&
+            referenceOptions_.allowTsdfRaycastReferenceRescue &&
             !referenceOptions_.adoptTsdfRaycastReference &&
             pointMapReference != nullptr &&
             pointMapReference->reference.quality.validCount > 0) {
@@ -878,7 +905,9 @@ bool TrackingFusionSurfaceMap::tsdfRaycastReferencePassesQualityGate(
 
 void TrackingFusionSurfaceMap::rememberProjectiveReferenceFrame(
     const SurfaceMapIntegrationRequest& request,
-    bool fusionEligible)
+    bool fusionEligible,
+    bool groundedReference,
+    bool provisionalReference)
 {
     if (request.frame == nullptr || !request.poseValid) {
         return;
@@ -901,6 +930,8 @@ void TrackingFusionSurfaceMap::rememberProjectiveReferenceFrame(
     frame.frameId = request.frame->frameId();
     frame.frameToMapPose = request.frameToMapPose;
     frame.fusionEligible = fusionEligible;
+    frame.groundedReference = groundedReference;
+    frame.provisionalReference = provisionalReference;
     frame.snapshot = downsampleSnapshot(singleFrameMap.snapshot(),
                                         referenceOptions_.maxMapProjectivePointsPerFrame);
     if (frame.snapshot.vertices.empty()) {
@@ -925,14 +956,35 @@ TrackingFusionSurfaceMap::selectMapProjectiveFrames() const
     }
 
     selected.reserve(static_cast<std::size_t>(maxFrames));
+    const int minFusionEligibleFrames =
+        std::max(referenceOptions_.minMapProjectiveFusionEligibleFrames, 0);
+    int selectedGroundedFrames = 0;
     for (auto it = projectiveReferenceHistory_.rbegin();
-         it != projectiveReferenceHistory_.rend() &&
-         selected.size() < static_cast<std::size_t>(maxFrames);
+         it != projectiveReferenceHistory_.rend();
          ++it) {
-        if (!it->fusionEligible) {
+        if (!it->groundedReference && !it->provisionalReference) {
             continue;
         }
-        selected.push_back(&(*it));
+        if (selected.size() < static_cast<std::size_t>(maxFrames)) {
+            selected.push_back(&(*it));
+            if (it->groundedReference) {
+                ++selectedGroundedFrames;
+            }
+            continue;
+        }
+        if (!it->groundedReference ||
+            selectedGroundedFrames >= minFusionEligibleFrames) {
+            continue;
+        }
+        auto replaceIt =
+            std::find_if(selected.rbegin(), selected.rend(), [](const auto* frame) {
+                return frame != nullptr && !frame->groundedReference;
+            });
+        if (replaceIt == selected.rend()) {
+            continue;
+        }
+        *replaceIt = &(*it);
+        ++selectedGroundedFrames;
     }
     return selected;
 }
@@ -943,19 +995,80 @@ bool TrackingFusionSurfaceMap::mapProjectiveReferenceHasRequiredContext(
     return request.frame != nullptr && request.predictedPoseValid;
 }
 
+const TrackingFusionSurfaceMap::ProjectiveReferenceFrame*
+TrackingFusionSurfaceMap::latestGroundedProjectiveAnchor() const noexcept
+{
+    for (auto it = projectiveReferenceHistory_.rbegin();
+         it != projectiveReferenceHistory_.rend();
+         ++it) {
+        if (it->groundedReference) {
+            return &(*it);
+        }
+    }
+    return nullptr;
+}
+
+bool TrackingFusionSurfaceMap::provisionalReferenceCanInheritGrounding(
+    const SurfaceMapIntegrationRequest& request) const noexcept
+{
+    if (request.frame == nullptr || !request.poseValid) {
+        return false;
+    }
+
+    const ProjectiveReferenceFrame* anchor = latestGroundedProjectiveAnchor();
+    if (anchor == nullptr) {
+        return false;
+    }
+
+    const double stepMm =
+        poseStepTranslationMm(anchor->frameToMapPose, request.frameToMapPose);
+    const double stepRad =
+        poseStepRotationRad(anchor->frameToMapPose, request.frameToMapPose);
+    if (referenceOptions_.maxMapProjectivePredictedStepMm > 0.0 &&
+        stepMm > referenceOptions_.maxMapProjectivePredictedStepMm) {
+        return false;
+    }
+    if (referenceOptions_.maxMapProjectivePredictedRotationRad > 0.0 &&
+        stepRad > referenceOptions_.maxMapProjectivePredictedRotationRad) {
+        return false;
+    }
+
+    return true;
+}
+
+const TrackingFusionSurfaceMap::ProjectiveReferenceFrame*
+TrackingFusionSurfaceMap::latestMapProjectiveRiskAnchor() const noexcept
+{
+    for (auto it = projectiveReferenceHistory_.rbegin();
+         it != projectiveReferenceHistory_.rend();
+         ++it) {
+        if (it->fusionEligible || it->provisionalReference) {
+            return &(*it);
+        }
+    }
+    return nullptr;
+}
+
 bool TrackingFusionSurfaceMap::mapProjectiveReferencePassesRiskGate(
     const SurfaceMapReferenceRequest& request) noexcept
 {
-    if (!request.lastAcceptedPoseValid) {
+    const ProjectiveReferenceFrame* historyAnchor =
+        latestMapProjectiveRiskAnchor();
+    const Eigen::Matrix4f* riskAnchorPose =
+        historyAnchor != nullptr ? &historyAnchor->frameToMapPose : nullptr;
+    if (riskAnchorPose == nullptr && request.lastAcceptedPoseValid) {
+        riskAnchorPose = &request.lastAcceptedPose;
+    }
+    if (riskAnchorPose == nullptr) {
         referenceSummary_.lastMapProjectivePredictedStepMm = 0.0;
         referenceSummary_.lastMapProjectivePredictedRotationRad = 0.0;
         return true;
     }
 
     referenceSummary_.lastMapProjectivePredictedStepMm =
-        poseStepTranslationMm(request.lastAcceptedPose, request.predictedPose);
+        poseStepTranslationMm(*riskAnchorPose, request.predictedPose);
     referenceSummary_.lastMapProjectivePredictedRotationRad =
-        poseStepRotationRad(request.lastAcceptedPose, request.predictedPose);
+        poseStepRotationRad(*riskAnchorPose, request.predictedPose);
 
     if (referenceOptions_.maxMapProjectivePredictedStepMm > 0.0 &&
         referenceSummary_.lastMapProjectivePredictedStepMm >
@@ -980,9 +1093,17 @@ TrackingFusionSurfaceMap::buildMapProjectiveReference(
 {
     const auto selectedFrames = selectMapProjectiveFrames();
     int fusionEligibleFrames = 0;
+    int groundedFrames = 0;
+    int provisionalFrames = 0;
     for (const auto* frame : selectedFrames) {
         if (frame != nullptr && frame->fusionEligible) {
             ++fusionEligibleFrames;
+        }
+        if (frame != nullptr && frame->groundedReference) {
+            ++groundedFrames;
+        }
+        if (frame != nullptr && frame->provisionalReference) {
+            ++provisionalFrames;
         }
     }
 
@@ -990,19 +1111,23 @@ TrackingFusionSurfaceMap::buildMapProjectiveReference(
         static_cast<int>(selectedFrames.size());
     referenceSummary_.lastMapProjectiveFusionEligibleFrameCount =
         fusionEligibleFrames;
+    referenceSummary_.lastMapProjectiveGroundedFrameCount =
+        groundedFrames;
+    referenceSummary_.lastMapProjectiveProvisionalFrameCount =
+        provisionalFrames;
     referenceSummary_.lastMapProjectivePointCount = 0U;
 
     if (selectedFrames.size() <
             static_cast<std::size_t>(std::max(referenceOptions_.minMapProjectiveReferenceFrames, 0)) ||
-        fusionEligibleFrames < referenceOptions_.minMapProjectiveFusionEligibleFrames) {
+        groundedFrames < referenceOptions_.minMapProjectiveFusionEligibleFrames) {
         return TrackingResult<SurfaceMapReferenceResult>::failure(
             TrackingStatusCode::InvalidInput,
             name(),
-            "map-projective reference requires enough fusion-eligible frame context");
+            "map-projective reference requires enough grounded frame context");
     }
 
     PointCloudSurfaceMapSnapshot combined;
-    combined.integratedFrameCount = fusionEligibleFrames;
+    combined.integratedFrameCount = groundedFrames;
     const std::size_t maxPoints =
         std::max<std::size_t>(referenceOptions_.maxMapProjectiveReferencePoints, 1U);
     combined.vertices.reserve(std::min<std::size_t>(maxPoints, 60000U));

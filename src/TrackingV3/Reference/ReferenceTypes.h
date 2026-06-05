@@ -21,6 +21,7 @@ struct ReferenceRequest {
     int lastAcceptedFrameId = -1;
     const SurfaceFrame* lastAcceptedFrame = nullptr;
     bool guideFrameAvailable = false;
+    bool allowReferenceRescue = true;
     ReferenceSource source = ReferenceSource::None;
 };
 

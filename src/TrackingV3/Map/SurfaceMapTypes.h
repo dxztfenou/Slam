@@ -19,10 +19,16 @@ enum class SurfaceMapBackendKind : uint8_t {
     CudaTsdf,
 };
 
+enum class SurfaceMapIntegrationMode : uint8_t {
+    Full,
+    ReferenceOnlyProvisional,
+};
+
 struct SurfaceMapIntegrationRequest {
     const SurfaceFrame* frame = nullptr;
     Eigen::Matrix4f frameToMapPose = Eigen::Matrix4f::Identity();
     bool poseValid = false;
+    SurfaceMapIntegrationMode integrationMode = SurfaceMapIntegrationMode::Full;
     std::size_t frameValidPointCount = 0;
     std::size_t frameTotalPointCount = 0;
     double frameValidRatio = 0.0;
@@ -65,6 +71,7 @@ struct SurfaceMapReferenceRequest {
     int lastAcceptedFrameId = -1;
     const SurfaceFrame* lastAcceptedFrame = nullptr;
     bool guideFrameAvailable = false;
+    bool allowReferenceRescue = true;
     ReferenceSource referenceSource = ReferenceSource::None;
 };
 

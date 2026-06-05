@@ -379,10 +379,15 @@ void ApplyTrackingV3FallbackPolicy(
     case TrackingV3FallbackPolicy::Default:
         return;
     case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
+        options.tsdfRaycastReferenceEnabled = true;
+        options.adoptTsdfRaycastReference = false;
+        options.allowTsdfRaycastReferenceRescue = true;
+        return;
     case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
         options.tsdfRaycastReferenceEnabled = true;
         options.adoptTsdfRaycastReference = false;
         options.allowTsdfRaycastReferenceRescue = true;
+        options.mapProjectiveReferenceEnabled = true;
         return;
     case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
         options.guideFrameReferenceEnabled = true;
@@ -398,6 +403,26 @@ void ApplyTrackingV3FallbackPolicy(
 {
     (void)policy;
     (void)options;
+}
+
+void ApplyTrackingV3FallbackPolicy(
+    TrackingV3FallbackPolicy policy,
+    aidite::slam::tracking_v3::BasicTrackingPipelineOptions& options)
+{
+    switch (policy) {
+    case TrackingV3FallbackPolicy::Default:
+    case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
+        return;
+    case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
+        options.retryRecoverableWithTsdfRaycastReference = true;
+        return;
+    case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
+        options.retryRecoverableWithTsdfRaycastReference = true;
+        options.retryParticlePriorBeforeReferenceRescue = true;
+        options.arbitrateAcceptedUngroundedReference = true;
+        options.quarantineAcceptedAfterDroppedUngroundedReference = true;
+        return;
+    }
 }
 
 void ApplyTrackingV3FallbackPolicy(
@@ -1827,7 +1852,7 @@ struct SlamInterfaceTrackingV3Session {
             facade.defaultComponents().publisher(),
             facade.defaultComponents().scheduler(),
             &surfaceMap,
-            tracking_v3::BasicTrackingPipelineOptions{})
+            MakePipelineOptions(jsonConfig))
         , islandFilterOptions(MakeIslandFilterOptions(common))
         , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(jsonConfig))
     {
@@ -1846,6 +1871,12 @@ struct SlamInterfaceTrackingV3Session {
             referenceOptions.mapProjectiveReferenceEnabled,
             referenceOptions.adoptMapProjectiveReference,
             referenceOptions.allowMapProjectiveReferenceRescue);
+        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} quarantineAcceptedAfterDroppedUngroundedReference={}",
+            pipeline.options().retryRecoverableWithTsdfRaycastReference,
+            pipeline.options().retryRecoverableWithParticlePrior,
+            pipeline.options().retryParticlePriorBeforeReferenceRescue,
+            pipeline.options().arbitrateAcceptedUngroundedReference,
+            pipeline.options().quarantineAcceptedAfterDroppedUngroundedReference);
         LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpRecovery={} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} enableLegacyParticleReferenceInitialization={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
             fineAlignerOptions.enablePclGicp,
             fineAlignerOptions.adoptPclGicp,
@@ -1900,6 +1931,14 @@ struct SlamInterfaceTrackingV3Session {
         const std::string& jsonConfig)
     {
         auto options = LoadTrackingV3FineAlignerOptions(jsonConfig);
+        ApplyTrackingV3FallbackPolicy(LoadTrackingV3FallbackPolicy(jsonConfig), options);
+        return options;
+    }
+
+    static tracking_v3::BasicTrackingPipelineOptions MakePipelineOptions(
+        const std::string& jsonConfig)
+    {
+        tracking_v3::BasicTrackingPipelineOptions options;
         ApplyTrackingV3FallbackPolicy(LoadTrackingV3FallbackPolicy(jsonConfig), options);
         return options;
     }

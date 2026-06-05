@@ -11,6 +11,7 @@ public:
     TrackingStatusCode append(const TrackingFrameRecord& record) override;
     TrackingResult<OptionalTrackingFrameRecord> lastFrame() const override;
     std::size_t size() const noexcept override;
+    const std::vector<TrackingFrameRecord>& records() const noexcept;
 
 private:
     std::vector<TrackingFrameRecord> records_;

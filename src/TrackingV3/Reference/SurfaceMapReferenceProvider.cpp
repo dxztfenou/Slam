@@ -21,6 +21,7 @@ TrackingResult<ReferenceResult> SurfaceMapReferenceProvider::buildReference(cons
     mapRequest.lastAcceptedFrameId = request.lastAcceptedFrameId;
     mapRequest.lastAcceptedFrame = request.lastAcceptedFrame;
     mapRequest.guideFrameAvailable = request.guideFrameAvailable;
+    mapRequest.allowReferenceRescue = request.allowReferenceRescue;
     mapRequest.referenceSource = request.source == ReferenceSource::None
         ? ReferenceSource::ProjectiveMapAssociation
         : request.source;

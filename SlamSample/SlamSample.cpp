@@ -409,10 +409,15 @@ void ApplyTrackingV3FallbackPolicy(
   case TrackingV3FallbackPolicy::Default:
     return;
   case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
+    options.tsdfRaycastReferenceEnabled = true;
+    options.adoptTsdfRaycastReference = false;
+    options.allowTsdfRaycastReferenceRescue = true;
+    return;
   case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
     options.tsdfRaycastReferenceEnabled = true;
     options.adoptTsdfRaycastReference = false;
     options.allowTsdfRaycastReferenceRescue = true;
+    options.mapProjectiveReferenceEnabled = true;
     return;
   case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
     options.guideFrameReferenceEnabled = true;
@@ -427,6 +432,25 @@ void ApplyTrackingV3FallbackPolicy(
     aidite::slam::tracking_v3::PriorPoseFineAlignerOptions &options) {
   (void)policy;
   (void)options;
+}
+
+void ApplyTrackingV3FallbackPolicy(
+    TrackingV3FallbackPolicy policy,
+    aidite::slam::tracking_v3::BasicTrackingPipelineOptions &options) {
+  switch (policy) {
+  case TrackingV3FallbackPolicy::Default:
+  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
+    return;
+  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
+    options.retryRecoverableWithTsdfRaycastReference = true;
+    return;
+  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
+    options.retryRecoverableWithTsdfRaycastReference = true;
+    options.retryParticlePriorBeforeReferenceRescue = true;
+    options.arbitrateAcceptedUngroundedReference = true;
+    options.quarantineAcceptedAfterDroppedUngroundedReference = true;
+    return;
+  }
 }
 
 void ApplyTrackingV3FallbackPolicy(
@@ -897,6 +921,21 @@ LoadTrackingV3PipelineOptions(const std::string &jsonConfig) {
       pipeline["retryRecoverableWithParticlePrior"].is_boolean()) {
     options.retryRecoverableWithParticlePrior =
         pipeline["retryRecoverableWithParticlePrior"].get<bool>();
+  }
+  if (pipeline.contains("retryParticlePriorBeforeReferenceRescue") &&
+      pipeline["retryParticlePriorBeforeReferenceRescue"].is_boolean()) {
+    options.retryParticlePriorBeforeReferenceRescue =
+        pipeline["retryParticlePriorBeforeReferenceRescue"].get<bool>();
+  }
+  if (pipeline.contains("arbitrateAcceptedUngroundedReference") &&
+      pipeline["arbitrateAcceptedUngroundedReference"].is_boolean()) {
+    options.arbitrateAcceptedUngroundedReference =
+        pipeline["arbitrateAcceptedUngroundedReference"].get<bool>();
+  }
+  if (pipeline.contains("quarantineAcceptedAfterDroppedUngroundedReference") &&
+      pipeline["quarantineAcceptedAfterDroppedUngroundedReference"].is_boolean()) {
+    options.quarantineAcceptedAfterDroppedUngroundedReference =
+        pipeline["quarantineAcceptedAfterDroppedUngroundedReference"].get<bool>();
   }
 
   return options;
@@ -2405,10 +2444,8 @@ bool ExportLegacyWorldPoseDiagnosticsFromLog(
 
 bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     const std::vector<TrackingV3SmokeFrame> &frames,
-    const std::vector<aidite::slam::tracking_v3::
-                          PriorPoseFineAlignerFrameDiagnostic> &diagnostics,
-    const std::vector<aidite::slam::tracking_v3::TrackingFrameSummary>
-        &frameSummaries,
+    const std::vector<aidite::slam::tracking_v3::TrackingFrameRecord>
+        &committedRecords,
     const std::filesystem::path &csvFileName,
     const std::filesystem::path &textFileName) {
   std::ofstream csv(csvFileName, std::ios::out | std::ios::trunc);
@@ -2424,23 +2461,16 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
             textFileName.string());
   }
 
-  std::unordered_map<int, const aidite::slam::tracking_v3::
-                              PriorPoseFineAlignerFrameDiagnostic *>
-      diagnosticByFrameId;
-  diagnosticByFrameId.reserve(diagnostics.size());
-  std::unordered_map<int, int> diagnosticOrdinalByFrameId;
-  diagnosticOrdinalByFrameId.reserve(diagnostics.size());
-  for (std::size_t i = 0; i < diagnostics.size(); ++i) {
-    diagnosticByFrameId[diagnostics[i].frameId] = &diagnostics[i];
-    diagnosticOrdinalByFrameId[diagnostics[i].frameId] =
+  std::unordered_map<int, const aidite::slam::tracking_v3::TrackingFrameRecord *>
+      committedRecordByFrameId;
+  committedRecordByFrameId.reserve(committedRecords.size());
+  std::unordered_map<int, int> committedOrdinalByFrameId;
+  committedOrdinalByFrameId.reserve(committedRecords.size());
+  for (std::size_t i = 0; i < committedRecords.size(); ++i) {
+    committedRecordByFrameId[committedRecords[i].frameId] =
+        &committedRecords[i];
+    committedOrdinalByFrameId[committedRecords[i].frameId] =
         static_cast<int>(i) + 1;
-  }
-
-  std::unordered_map<int, const aidite::slam::tracking_v3::TrackingFrameSummary *>
-      summaryByFrameId;
-  summaryByFrameId.reserve(frameSummaries.size());
-  for (const auto &summary : frameSummaries) {
-    summaryByFrameId[summary.frameId] = &summary;
   }
 
   csv << "frameId,sourceIndex,sourceFolder,hasWorldPose,poseSource,"
@@ -2465,15 +2495,10 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
 
   for (const auto &frame : frames) {
     ++rows;
-    const auto diagnosticIt = diagnosticByFrameId.find(frame.frameId);
-    const auto summaryIt = summaryByFrameId.find(frame.frameId);
-    const bool accepted =
-        summaryIt != summaryByFrameId.end() &&
-        summaryIt->second->event ==
-            aidite::slam::tracking_v3::TrackingMetricsEvent::FrameAccepted;
+    const auto committedIt = committedRecordByFrameId.find(frame.frameId);
     const bool hasPose =
-        accepted && diagnosticIt != diagnosticByFrameId.end() &&
-        diagnosticIt->second->refinedPoseValid;
+        committedIt != committedRecordByFrameId.end() &&
+        committedIt->second->poseValid;
 
     if (!hasPose) {
       missingFrameIds.push_back(frame.frameId);
@@ -2487,8 +2512,8 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
       continue;
     }
 
-    const auto &diagnostic = *diagnosticIt->second;
-    const Eigen::Matrix4f &pose = diagnostic.refinedPose;
+    const auto &committedRecord = *committedIt->second;
+    const Eigen::Matrix4f &pose = committedRecord.pose;
     const Eigen::Vector3f t = PoseTranslation(pose);
     double stepTranslation = 0.0;
     if (hasPreviousPose) {
@@ -2503,9 +2528,9 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     ++rowsWithPose;
 
     csv << frame.frameId << ',' << frame.sourceIndex << ','
-        << CsvEscape(frame.sourceFolder) << ",1,v3-refined,"
+        << CsvEscape(frame.sourceFolder) << ",1,v3-committed,"
         << rtRecordIndex << ','
-        << diagnosticOrdinalByFrameId[frame.frameId] << ','
+        << committedOrdinalByFrameId[frame.frameId] << ','
         << static_cast<double>(t.x()) << ',' << static_cast<double>(t.y())
         << ',' << static_cast<double>(t.z()) << ',';
 
@@ -2578,6 +2603,7 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
           "frameSummaryLastAcceptedFrameId,"
           "frameSummaryLastAcceptedPriorSource,"
           "frameSummaryLastAcceptedReferenceSource,"
+          "frameSummaryStatePromotionSuppressed,"
           "frameSummaryFinalAttemptKind,"
           "frameSummaryPrimaryAttemptDecisionType,"
           "frameSummaryPrimaryAttemptDecisionReason,"
@@ -2724,6 +2750,8 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << ','
         << static_cast<int>(frameSummary ? frameSummary->lastAcceptedReferenceSource
                                           : aidite::slam::tracking_v3::ReferenceSource::None)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->statePromotionSuppressed) ? 1 : 0)
         << ','
         << (frameSummary ? frameSummary->finalAttemptKind : 0)
         << ','
@@ -2910,7 +2938,7 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
 
   csv << "frameId,requestedSource,requestedSourceName,predictedPoseValid,"
          "predictedPoseSource,predictedPoseSourceName,predictedPoseConfidence,"
-         "lastAcceptedPoseValid,lastAcceptedFrameId,selectedCandidate,"
+         "lastAcceptedPoseValid,lastAcceptedFrameId,allowReferenceRescue,selectedCandidate,"
          "selectedCandidateName,selectedSource,selectedSourceName,"
          "selectedStatus,pointMapEvaluated,pointMapStatus,pointMapValid,"
          "pointMapOverlap,pointMapDecision,pointMapDecisionName,"
@@ -2920,10 +2948,12 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
          "tsdfRaycastDecisionName,guideEvaluated,guideStatus,guideValid,"
          "guideOverlap,guideStepMm,guideStepRad,guideConsecutive,"
          "guideStaleRestartRecovery,guideDecision,guideDecisionName,"
-         "mapProjectiveEvaluated,"
-         "mapProjectiveStatus,mapProjectiveValid,mapProjectiveOverlap,"
-         "mapProjectiveFrames,mapProjectiveFusionEligibleFrames,"
-         "mapProjectivePoints,mapProjectiveStepMm,mapProjectiveStepRad,"
+          "mapProjectiveEvaluated,"
+          "mapProjectiveStatus,mapProjectiveValid,mapProjectiveOverlap,"
+          "mapProjectiveFrames,mapProjectiveFusionEligibleFrames,"
+          "mapProjectiveGroundedFrames,mapProjectiveProvisionalFrames,"
+          "mapProjectivePoints,"
+          "mapProjectiveStepMm,mapProjectiveStepRad,"
          "mapProjectiveDecision,mapProjectiveDecisionName\n";
   csv << std::fixed << std::setprecision(6);
 
@@ -2937,6 +2967,7 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
         << diagnostic.predictedPoseConfidence << ','
         << (diagnostic.lastAcceptedPoseValid ? 1 : 0) << ','
         << diagnostic.lastAcceptedFrameId << ','
+        << (diagnostic.allowReferenceRescue ? 1 : 0) << ','
         << static_cast<int>(diagnostic.selectedCandidate) << ','
         << ReferenceCandidateName(diagnostic.selectedCandidate) << ','
         << static_cast<int>(diagnostic.selectedSource) << ','
@@ -2977,6 +3008,8 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
         << diagnostic.mapProjectiveOverlap << ','
         << diagnostic.mapProjectiveFrameCount << ','
         << diagnostic.mapProjectiveFusionEligibleFrameCount << ','
+        << diagnostic.mapProjectiveGroundedFrameCount << ','
+        << diagnostic.mapProjectiveProvisionalFrameCount << ','
         << diagnostic.mapProjectivePointCount << ','
         << diagnostic.mapProjectiveStepMm << ','
         << diagnostic.mapProjectiveStepRad << ','
@@ -3119,19 +3152,23 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyOctreeOptions.fallbackCamera.cx,
           legacyOctreeOptions.fallbackCamera.cy,
           legacyOctreeOptions.fallbackCamera.valid);
-  LogInfo("TRACKING_V3_FALLBACK_POLICY policy={} tsdfRaycastReferenceEnabled={} adoptTsdfRaycastReference={} allowTsdfRaycastReferenceRescue={} allowMapProjectiveReferenceRescue={} allowGuideFrameFusionRiskRescue={} allowGuideFramePointMapRescue={} backendMinRaycastReferenceValidCount={} referenceMinTsdfRaycastReferenceValidCount={} fusionLimitNumFeedsRaycastGate=false",
+  LogInfo("TRACKING_V3_FALLBACK_POLICY policy={} tsdfRaycastReferenceEnabled={} adoptTsdfRaycastReference={} allowTsdfRaycastReferenceRescue={} adoptMapProjectiveReference={} allowMapProjectiveReferenceRescue={} allowGuideFrameFusionRiskRescue={} allowGuideFramePointMapRescue={} backendMinRaycastReferenceValidCount={} referenceMinTsdfRaycastReferenceValidCount={} fusionLimitNumFeedsRaycastGate=false",
           TrackingV3FallbackPolicyName(fallbackPolicy),
           referenceOptions.tsdfRaycastReferenceEnabled,
           referenceOptions.adoptTsdfRaycastReference,
           referenceOptions.allowTsdfRaycastReferenceRescue,
+          referenceOptions.adoptMapProjectiveReference,
           referenceOptions.allowMapProjectiveReferenceRescue,
           referenceOptions.allowGuideFrameFusionRiskRescue,
           referenceOptions.allowGuideFramePointMapRescue,
           legacyOctreeOptions.minRaycastReferenceValidCount,
           referenceOptions.minTsdfRaycastReferenceValidCount);
-  LogInfo("TRACKING_V3_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={}",
+  LogInfo("TRACKING_V3_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} quarantineAcceptedAfterDroppedUngroundedReference={}",
           pipelineOptions.retryRecoverableWithTsdfRaycastReference,
-          pipelineOptions.retryRecoverableWithParticlePrior);
+          pipelineOptions.retryRecoverableWithParticlePrior,
+          pipelineOptions.retryParticlePriorBeforeReferenceRescue,
+          pipelineOptions.arbitrateAcceptedUngroundedReference,
+          pipelineOptions.quarantineAcceptedAfterDroppedUngroundedReference);
   PassThroughPreprocessStage preprocessStage;
   StaticFrameQualityEvaluator qualityEvaluator;
   SurfaceMapReferenceProvider referenceProvider(surfaceMap);
@@ -3446,8 +3483,10 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           refineStats.maxUpdateRotationRad);
   const auto &frameSummaries =
       facade.defaultComponents().metricsSink().frameSummaries();
+  const auto &committedHistoryRecords =
+      facade.defaultComponents().history().records();
   if (WriteTrackingV3WorldPoseDiagnosticsCsv(
-          frames, poseDiagnostics, frameSummaries,
+          frames, committedHistoryRecords,
           kTrackingV3WorldPoseDiagnosticsCsv,
           kTrackingV3WorldPoseTextDump)) {
     LogInfo("TRACKING_V3_WORLD_POSE_OUTPUTS csv={} text={} rows={}",
@@ -3541,7 +3580,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto &fusionEligibility = surfaceMap.fusionEligibilitySummary();
   const auto &fusionEligibilityConfigOptions = surfaceMap.fusionEligibilityOptions();
   const auto &fusionReference = surfaceMap.referenceSummary();
-  LogInfo("TRACKING_V3_REFERENCE_SUMMARY requested={} meshCandidate={} meshPatch={} pointMapFallback={} meshAdoptionDisabled={} meshRejectMissingPose={} meshRejectQuality={} meshRejectPointMapBetter={} tsdfRaycastCandidate={} tsdfRaycastReference={} tsdfRaycastAdoptionDisabled={} tsdfRaycastRejectMissingContext={} tsdfRaycastRejectLowSource={} tsdfRaycastRejectQuality={} tsdfRaycastRejectPointMapBetter={} mapProjectiveCandidate={} mapProjectiveReference={} mapProjectiveAdoptionDisabled={} mapProjectiveRejectMissingContext={} mapProjectiveRejectFusionContext={} mapProjectiveRejectQuality={} mapProjectiveRejectPointMapBetter={} mapProjectiveRejectPoseStep={} guideCandidate={} guideFrameReference={} guideAdoptionDisabled={} guideRejectMissingContext={} guideRejectQuality={} guideRejectPointMapBetter={} guidePointMapRescue={} guideStaleRestartBypass={} guideStaleRestartRecovery={} guideRejectPoseStep={} guideRejectFusionRisk={} guideRejectConsecutive={} meshRefresh={} meshRefreshSkipped={} meshRefreshFailed={} lastMeshFrames={} lastMeshVertices={} lastMeshFaces={} lastMeshStatus={} lastMeshValid={} lastMeshOverlap={:.3f} lastTsdfRaycastValid={} lastTsdfRaycastSourceValid={} lastTsdfRaycastOverlap={:.3f} lastMapProjectiveValid={} lastMapProjectiveOverlap={:.3f} lastMapProjectiveFrames={} lastMapProjectiveFusionEligibleFrames={} lastMapProjectivePoints={} lastMapProjectiveStepMm={:.3f} lastMapProjectiveStepRad={:.6f} lastGuideValid={} lastGuideOverlap={:.3f} lastGuideStepMm={:.3f} lastGuideStepRad={:.6f} lastGuideConsecutive={} lastPointMapValid={} lastPointMapOverlap={:.3f} meshMinValid={} meshMinOverlap={:.3f} meshMaxOverlapDrop={:.3f} tsdfRaycastMinValid={} tsdfRaycastMinOverlap={:.3f} tsdfRaycastWeakPointMapRescueMinOverlap={:.3f} tsdfRaycastMaxOverlapDrop={:.3f} mapProjectiveMinFrames={} mapProjectiveMaxFrames={} mapProjectiveMinEligibleFrames={} mapProjectiveMinValid={} mapProjectiveMinOverlap={:.3f} mapProjectiveMaxOverlapDrop={:.3f} mapProjectiveMaxStepMm={:.3f} mapProjectiveMaxStepRad={:.6f} guideMinValid={} guideMinOverlap={:.3f} guideMaxOverlapDrop={:.3f} guideMaxStepMm={:.3f} guideMaxStepRad={:.6f} guideRequireLastFusionEligible={} guideMaxConsecutive={} guideAllowStaleRestart={} guideStaleRestartMaxStepMm={:.3f} guideStaleRestartMaxStepRad={:.6f} guideStaleRestartMinFrameGap={}",
+  LogInfo("TRACKING_V3_REFERENCE_SUMMARY requested={} meshCandidate={} meshPatch={} pointMapFallback={} meshAdoptionDisabled={} meshRejectMissingPose={} meshRejectQuality={} meshRejectPointMapBetter={} tsdfRaycastCandidate={} tsdfRaycastReference={} tsdfRaycastAdoptionDisabled={} tsdfRaycastRejectMissingContext={} tsdfRaycastRejectLowSource={} tsdfRaycastRejectQuality={} tsdfRaycastRejectPointMapBetter={} mapProjectiveCandidate={} mapProjectiveReference={} mapProjectiveAdoptionDisabled={} mapProjectiveRejectMissingContext={} mapProjectiveRejectFusionContext={} mapProjectiveRejectQuality={} mapProjectiveRejectPointMapBetter={} mapProjectiveRejectPoseStep={} guideCandidate={} guideFrameReference={} guideAdoptionDisabled={} guideRejectMissingContext={} guideRejectQuality={} guideRejectPointMapBetter={} guidePointMapRescue={} guideStaleRestartBypass={} guideStaleRestartRecovery={} guideRejectPoseStep={} guideRejectFusionRisk={} guideRejectConsecutive={} meshRefresh={} meshRefreshSkipped={} meshRefreshFailed={} lastMeshFrames={} lastMeshVertices={} lastMeshFaces={} lastMeshStatus={} lastMeshValid={} lastMeshOverlap={:.3f} lastTsdfRaycastValid={} lastTsdfRaycastSourceValid={} lastTsdfRaycastOverlap={:.3f} lastMapProjectiveValid={} lastMapProjectiveOverlap={:.3f} lastMapProjectiveFrames={} lastMapProjectiveFusionEligibleFrames={} lastMapProjectiveGroundedFrames={} lastMapProjectiveProvisionalFrames={} lastMapProjectivePoints={} lastMapProjectiveStepMm={:.3f} lastMapProjectiveStepRad={:.6f} lastGuideValid={} lastGuideOverlap={:.3f} lastGuideStepMm={:.3f} lastGuideStepRad={:.6f} lastGuideConsecutive={} lastPointMapValid={} lastPointMapOverlap={:.3f} meshMinValid={} meshMinOverlap={:.3f} meshMaxOverlapDrop={:.3f} tsdfRaycastMinValid={} tsdfRaycastMinOverlap={:.3f} tsdfRaycastWeakPointMapRescueMinOverlap={:.3f} tsdfRaycastMaxOverlapDrop={:.3f} mapProjectiveMinFrames={} mapProjectiveMaxFrames={} mapProjectiveMinEligibleFrames={} mapProjectiveMinValid={} mapProjectiveMinOverlap={:.3f} mapProjectiveMaxOverlapDrop={:.3f} mapProjectiveMaxStepMm={:.3f} mapProjectiveMaxStepRad={:.6f} guideMinValid={} guideMinOverlap={:.3f} guideMaxOverlapDrop={:.3f} guideMaxStepMm={:.3f} guideMaxStepRad={:.6f} guideRequireLastFusionEligible={} guideMaxConsecutive={} guideAllowStaleRestart={} guideStaleRestartMaxStepMm={:.3f} guideStaleRestartMaxStepRad={:.6f} guideStaleRestartMinFrameGap={}",
           fusionReference.requestedCount,
           fusionReference.meshCandidateCount,
           fusionReference.meshReferenceCount,
@@ -3593,6 +3632,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.lastMapProjectiveReferenceOverlap,
           fusionReference.lastMapProjectiveFrameCount,
           fusionReference.lastMapProjectiveFusionEligibleFrameCount,
+          fusionReference.lastMapProjectiveGroundedFrameCount,
+          fusionReference.lastMapProjectiveProvisionalFrameCount,
           fusionReference.lastMapProjectivePointCount,
           fusionReference.lastMapProjectivePredictedStepMm,
           fusionReference.lastMapProjectivePredictedRotationRad,
@@ -4222,6 +4263,7 @@ int main(int argc, char *argv[]) {
     auto trackingV3ReferenceOptions = LoadTrackingV3ReferenceOptions(jsonConfig);
     auto trackingV3PipelineOptions = LoadTrackingV3PipelineOptions(jsonConfig);
     ApplyTrackingV3FallbackPolicy(fallbackPolicy, trackingV3ReferenceOptions);
+    ApplyTrackingV3FallbackPolicy(fallbackPolicy, trackingV3PipelineOptions);
     ApplyTrackingV3FallbackPolicy(fallbackPolicy, fineAlignerOptions);
     LogInfo("SlamSample: Running Tracking V3 smoke mode '{}' with path={} startIdx={} endIdx={} step={}.",
             endMode, path, startIdx, endIdx, step);

@@ -69,8 +69,8 @@ struct PriorPoseFineAlignerOptions {
     bool enablePclGicp = false;
     bool adoptPclGicp = false;
     bool pclGicpRequireGroundedReference = true;
-    bool adoptPclGicpOnLargeInternalUpdate = true;
-    bool adoptPclGicpRecovery = true;
+    bool adoptPclGicpOnLargeInternalUpdate = false;
+    bool adoptPclGicpRecovery = false;
     bool adoptGroundedLargeUpdateRecovery = true;
     double groundedLargeUpdateMaxResidualMm = 1.2;
     double groundedLargeUpdateMinOverlap = 0.20;

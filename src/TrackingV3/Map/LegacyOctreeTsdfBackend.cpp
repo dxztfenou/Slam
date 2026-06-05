@@ -835,6 +835,14 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         return failure;
     }
 
+    if (request.integrationMode ==
+        SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
+        update.status = TrackingStatusCode::Ok;
+        update.integrated = false;
+        update.integratedPointCount = 0;
+        return TrackingResult<SurfaceMapUpdateResult>::success(update);
+    }
+
     const TrackingStatusCode initStatus = ensureInitialized();
     if (isFailure(initStatus)) {
         update.status = initStatus;

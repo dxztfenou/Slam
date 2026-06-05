@@ -116,6 +116,9 @@
 	},
 	"trackingV3": {
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
+		"pipeline": {
+			"quarantineAcceptedAfterDroppedUngroundedReference": true
+		},
 		"reference": {
 			"allowGuideFrameStaleRestartRecovery": false,
 			"maxGuideFramePredictedStepMm": 4.5,
@@ -143,8 +146,8 @@
 			"enablePclGicp": true,
 			"adoptPclGicp": false,
 			"pclGicpRequireGroundedReference": true,
-			"adoptPclGicpOnLargeInternalUpdate": true,
-			"adoptPclGicpRecovery": true,
+			"adoptPclGicpOnLargeInternalUpdate": false,
+			"adoptPclGicpRecovery": false,
 			"legacyParticleReferencePointSampleCount": 1500,
 			"legacyParticleReferenceInterDistanceMm": 200.0,
 			"legacyParticleReferenceInterNum": 4,

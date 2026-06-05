@@ -62,6 +62,8 @@ struct TrackingFusionReferenceSummary {
     double lastMapProjectiveReferenceOverlap = 0.0;
     int lastMapProjectiveFrameCount = 0;
     int lastMapProjectiveFusionEligibleFrameCount = 0;
+    int lastMapProjectiveGroundedFrameCount = 0;
+    int lastMapProjectiveProvisionalFrameCount = 0;
     std::size_t lastMapProjectivePointCount = 0;
     double lastMapProjectivePredictedStepMm = 0.0;
     double lastMapProjectivePredictedRotationRad = 0.0;
@@ -105,6 +107,7 @@ struct TrackingFusionReferenceFrameDiagnostic {
     double predictedPoseConfidence = 0.0;
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
+    bool allowReferenceRescue = true;
     TrackingFusionReferenceCandidate selectedCandidate =
         TrackingFusionReferenceCandidate::None;
     ReferenceSource selectedSource = ReferenceSource::None;
@@ -149,6 +152,8 @@ struct TrackingFusionReferenceFrameDiagnostic {
     double mapProjectiveOverlap = 0.0;
     int mapProjectiveFrameCount = 0;
     int mapProjectiveFusionEligibleFrameCount = 0;
+    int mapProjectiveGroundedFrameCount = 0;
+    int mapProjectiveProvisionalFrameCount = 0;
     std::size_t mapProjectivePointCount = 0;
     double mapProjectiveStepMm = 0.0;
     double mapProjectiveStepRad = 0.0;
@@ -236,6 +241,8 @@ private:
         PointCloudSurfaceMapSnapshot snapshot{};
         Eigen::Matrix4f frameToMapPose = Eigen::Matrix4f::Identity();
         bool fusionEligible = false;
+        bool groundedReference = false;
+        bool provisionalReference = false;
     };
     enum class GuideFrameRiskGateResult : uint8_t {
         Accepted = 0,
@@ -260,12 +267,19 @@ private:
         const SurfaceMapReferenceRequest& request) noexcept;
     bool tsdfRaycastReferencePassesQualityGate(
         const SurfaceMapReferenceResult& tsdfRaycastReference,
-        const SurfaceMapReferenceResult* pointMapReference) noexcept;
+        const SurfaceMapReferenceResult* pointMapReference,
+        bool allowReferenceRescue) noexcept;
     void rememberProjectiveReferenceFrame(const SurfaceMapIntegrationRequest& request,
-                                          bool fusionEligible);
+                                          bool fusionEligible,
+                                          bool groundedReference,
+                                          bool provisionalReference);
     std::vector<const ProjectiveReferenceFrame*> selectMapProjectiveFrames() const;
     bool mapProjectiveReferenceHasRequiredContext(
         const SurfaceMapReferenceRequest& request) noexcept;
+    const ProjectiveReferenceFrame* latestGroundedProjectiveAnchor() const noexcept;
+    bool provisionalReferenceCanInheritGrounding(
+        const SurfaceMapIntegrationRequest& request) const noexcept;
+    const ProjectiveReferenceFrame* latestMapProjectiveRiskAnchor() const noexcept;
     bool mapProjectiveReferencePassesRiskGate(
         const SurfaceMapReferenceRequest& request) noexcept;
     TrackingResult<SurfaceMapReferenceResult> buildMapProjectiveReference(

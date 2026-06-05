@@ -26,4 +26,9 @@ std::size_t InMemoryFrameHistory::size() const noexcept
     return records_.size();
 }
 
+const std::vector<TrackingFrameRecord>& InMemoryFrameHistory::records() const noexcept
+{
+    return records_;
+}
+
 } // namespace aidite::slam::tracking_v3
