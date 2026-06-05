@@ -27,6 +27,8 @@ struct SequentialSurfacePoseProviderOptions {
     double minAcceptedConfidence = 0.02;
     double maxAcceptedStepTranslationMm = 8.0;
     double maxAcceptedStepRotationRad = 0.35;
+    double forcedParticleRecoveryMaxStepTranslationMm = 35.0;
+    double forcedParticleRecoveryMaxStepRotationRad = 0.75;
     double constantVelocityFallbackConfidence = 0.08;
     bool enableLegacyParticleFallback = false;
     double largeLkStepParticleFallbackThresholdMm = 0.0;
@@ -80,7 +82,8 @@ private:
     TrackingResult<SurfacePoseResult> estimateFromPrevious(const SurfaceFrame& frame);
     TrackingResult<SurfacePoseResult> estimateOrderedRigidFallback(const SurfaceFrame& frame);
     TrackingResult<SurfacePoseResult> estimateLegacyParticleFallback(const SurfaceFrame& frame,
-                                                                     const char* reason);
+                                                                     const char* reason,
+                                                                     bool forcedRecovery);
     TrackingResult<SurfacePoseResult> estimateConstantVelocityFallback(const SurfaceFrame& frame,
                                                                        const char* reason);
     TrackingResult<SurfacePoseResult> estimateCentroidFallback(const SurfaceFrame& frame,

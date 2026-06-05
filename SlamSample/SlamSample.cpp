@@ -112,6 +112,12 @@ constexpr const char *kLegacyWorldPoseSummaryJson =
     "LegacyWorldPoseSummary.json";
 constexpr int kTrackingV3SmokeFrameCount = 20;
 
+struct TrackingV3SmokeOutputOptions {
+  bool exportDiagnosticPointClouds = false;
+  bool exportPointCloudSurfaceMap = false;
+  bool exportOctreeTsdfMesh = true;
+};
+
 cv::Mat BuildLegacySlamSampleCameraMatrix() {
   return (cv::Mat_<double>(4, 4)
           << 1, 0, 0, 52.06142997741699,
@@ -419,15 +425,8 @@ void ApplyTrackingV3FallbackPolicy(
 void ApplyTrackingV3FallbackPolicy(
     TrackingV3FallbackPolicy policy,
     aidite::slam::tracking_v3::PriorPoseFineAlignerOptions &options) {
-  switch (policy) {
-  case TrackingV3FallbackPolicy::Default:
-  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
-  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
-    return;
-  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
-    options.enableLegacyParticleReferenceInitialization = true;
-    return;
-  }
+  (void)policy;
+  (void)options;
 }
 
 void ApplyTrackingV3FallbackPolicy(
@@ -894,6 +893,11 @@ LoadTrackingV3PipelineOptions(const std::string &jsonConfig) {
     options.retryRecoverableWithTsdfRaycastReference =
         pipeline["retryRecoverableWithTsdfRaycastReference"].get<bool>();
   }
+  if (pipeline.contains("retryRecoverableWithParticlePrior") &&
+      pipeline["retryRecoverableWithParticlePrior"].is_boolean()) {
+    options.retryRecoverableWithParticlePrior =
+        pipeline["retryRecoverableWithParticlePrior"].get<bool>();
+  }
 
   return options;
 }
@@ -1034,6 +1038,18 @@ LoadTrackingV3MotionPriorOptions(const std::string &jsonConfig) {
       motionPrior["maxAcceptedStepRotationRad"].is_number()) {
     options.maxAcceptedStepRotationRad =
         motionPrior["maxAcceptedStepRotationRad"].get<double>();
+  }
+  if (motionPrior.contains("forcedParticleRecoveryMaxStepTranslationMm") &&
+      motionPrior["forcedParticleRecoveryMaxStepTranslationMm"].is_number()) {
+    options.forcedParticleRecoveryMaxStepTranslationMm =
+        std::max(motionPrior["forcedParticleRecoveryMaxStepTranslationMm"].get<double>(),
+                 0.0);
+  }
+  if (motionPrior.contains("forcedParticleRecoveryMaxStepRotationRad") &&
+      motionPrior["forcedParticleRecoveryMaxStepRotationRad"].is_number()) {
+    options.forcedParticleRecoveryMaxStepRotationRad =
+        std::max(motionPrior["forcedParticleRecoveryMaxStepRotationRad"].get<double>(),
+                 0.0);
   }
   if (motionPrior.contains("constantVelocityFallbackConfidence") &&
       motionPrior["constantVelocityFallbackConfidence"].is_number()) {
@@ -1319,6 +1335,31 @@ LoadTrackingV3FineAlignerOptions(const std::string &jsonConfig) {
     options.legacyProjectiveMinNormalDot =
         fineAligner["legacyProjectiveMinNormalDot"].get<double>();
   }
+  if (fineAligner.contains("legacyProjectiveMaxPoseUpdateTranslationMm") &&
+      fineAligner["legacyProjectiveMaxPoseUpdateTranslationMm"].is_number()) {
+    options.legacyProjectiveMaxPoseUpdateTranslationMm =
+        fineAligner["legacyProjectiveMaxPoseUpdateTranslationMm"].get<double>();
+  }
+  if (fineAligner.contains("legacyProjectiveMaxPoseUpdateRotationRad") &&
+      fineAligner["legacyProjectiveMaxPoseUpdateRotationRad"].is_number()) {
+    options.legacyProjectiveMaxPoseUpdateRotationRad =
+        fineAligner["legacyProjectiveMaxPoseUpdateRotationRad"].get<double>();
+  }
+  if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedTranslationMm") &&
+      fineAligner["legacyProjectiveMaxStepFromLastAcceptedTranslationMm"].is_number()) {
+    options.legacyProjectiveMaxStepFromLastAcceptedTranslationMm =
+        fineAligner["legacyProjectiveMaxStepFromLastAcceptedTranslationMm"].get<double>();
+  }
+  if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedRotationRad") &&
+      fineAligner["legacyProjectiveMaxStepFromLastAcceptedRotationRad"].is_number()) {
+    options.legacyProjectiveMaxStepFromLastAcceptedRotationRad =
+        fineAligner["legacyProjectiveMaxStepFromLastAcceptedRotationRad"].get<double>();
+  }
+  if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedFrameGap") &&
+      fineAligner["legacyProjectiveMaxStepFromLastAcceptedFrameGap"].is_number_integer()) {
+    options.legacyProjectiveMaxStepFromLastAcceptedFrameGap =
+        std::max(fineAligner["legacyProjectiveMaxStepFromLastAcceptedFrameGap"].get<int>(), 0);
+  }
   if (fineAligner.contains("enableLegacyIcpReferenceAlignment") &&
       fineAligner["enableLegacyIcpReferenceAlignment"].is_boolean()) {
     options.enableLegacyIcpReferenceAlignment =
@@ -1487,7 +1528,6 @@ LoadTrackingV3PoseValidatorOptions(
       fusionEligibilityOptions.maxPoseUpdateTranslationMm;
   options.maxPoseUpdateRotationRad =
       fusionEligibilityOptions.maxPoseUpdateRotationRad;
-  options.minFrameValidPointCount = fusionEligibilityOptions.minValidPointCount;
   options.minFrameValidRatio = fusionEligibilityOptions.minValidRatio;
   if (jsonConfig.empty()) {
     return options;
@@ -1520,6 +1560,21 @@ LoadTrackingV3PoseValidatorOptions(
       validator["minCorrespondenceCount"].is_number_integer()) {
     options.minCorrespondenceCount =
         std::max(validator["minCorrespondenceCount"].get<int>(), 0);
+  }
+  if (validator.contains("minLargeStepCorrespondenceCount") &&
+      validator["minLargeStepCorrespondenceCount"].is_number_integer()) {
+    options.minLargeStepCorrespondenceCount =
+        std::max(validator["minLargeStepCorrespondenceCount"].get<int>(), 0);
+  }
+  if (validator.contains("largeStepLowCorrespondenceTranslationMm") &&
+      validator["largeStepLowCorrespondenceTranslationMm"].is_number()) {
+    options.largeStepLowCorrespondenceTranslationMm =
+        validator["largeStepLowCorrespondenceTranslationMm"].get<double>();
+  }
+  if (validator.contains("largeStepLowCorrespondenceRotationRad") &&
+      validator["largeStepLowCorrespondenceRotationRad"].is_number()) {
+    options.largeStepLowCorrespondenceRotationRad =
+        validator["largeStepLowCorrespondenceRotationRad"].get<double>();
   }
   if (validator.contains("maxResidualMm") &&
       validator["maxResidualMm"].is_number()) {
@@ -2520,10 +2575,31 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryFrameTotalPoints,"
          "frameSummaryFrameValidRatio,"
          "frameSummaryLastAcceptedPoseValid,"
-         "frameSummaryLastAcceptedFrameId,"
-         "frameSummaryLastAcceptedPriorSource,"
-         "frameSummaryLastAcceptedReferenceSource,"
-         "initialTx,initialTy,initialTz,refinedTx,refinedTy,refinedTz,"
+          "frameSummaryLastAcceptedFrameId,"
+          "frameSummaryLastAcceptedPriorSource,"
+          "frameSummaryLastAcceptedReferenceSource,"
+          "frameSummaryFinalAttemptKind,"
+          "frameSummaryPrimaryAttemptDecisionType,"
+          "frameSummaryPrimaryAttemptDecisionReason,"
+          "frameSummaryTsdfRetryAttempted,"
+          "frameSummaryTsdfRetryAccepted,"
+          "frameSummaryTsdfRetryDecisionType,"
+          "frameSummaryTsdfRetryDecisionReason,"
+          "frameSummaryParticlePriorRetryAttempted,"
+          "frameSummaryParticlePriorRetryStatus,"
+          "frameSummaryParticlePriorRetryLegacyCode,"
+          "frameSummaryParticlePriorRetryFailureReason,"
+          "frameSummaryParticlePriorRetryPriorAvailable,"
+          "frameSummaryParticlePriorRetryReferenceAvailable,"
+          "frameSummaryParticlePriorRetryAccepted,"
+          "frameSummaryParticlePriorRetryPriorSource,"
+          "frameSummaryParticlePriorRetryReferenceSource,"
+          "frameSummaryParticlePriorRetryDecisionType,"
+          "frameSummaryParticlePriorRetryDecisionReason,"
+          "frameSummaryParticlePriorRetryResidual,"
+          "frameSummaryParticlePriorRetryOverlap,"
+          "frameSummaryParticlePriorRetryCorr,"
+          "initialTx,initialTy,initialTz,refinedTx,refinedTy,refinedTz,"
          "initialR00,initialR01,initialR02,initialR10,initialR11,initialR12,"
          "initialR20,initialR21,initialR22,"
          "refinedR00,refinedR01,refinedR02,refinedR10,refinedR11,refinedR12,"
@@ -2535,6 +2611,8 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "legacyProjectiveFallbackUsed,legacyProjectiveFailed,"
          "legacyProjectiveCandidateValid,legacyProjectiveCandidateResidual,"
          "legacyProjectiveCandidateOverlap,legacyProjectiveCandidateCorr,"
+         "legacyProjectiveCandidateStepFromLastAcceptedMm,"
+         "legacyProjectiveCandidateStepFromLastAcceptedRad,"
          "legacyProjectiveFailureCode,"
          "legacyIcpAttempted,legacyIcpUsed,legacyIcpFailed,"
          "legacyIcpCandidateValid,legacyIcpCandidateResidual,"
@@ -2554,7 +2632,9 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "pclGicpCandidateUpdateMm,pclGicpCandidateUpdateRad,"
          "pclGicpResidualRatio,pclGicpExtraUpdateMm,"
          "pclGicpExtraUpdateRad,pclGicpRecoveryStepFromLastAcceptedMm,"
-         "pclGicpRecoveryStepFromLastAcceptedRad\n";
+         "pclGicpRecoveryStepFromLastAcceptedRad,"
+         "competingCandidateStepFromLastAcceptedMm,"
+         "competingCandidateStepFromLastAcceptedRad\n";
   csv << std::fixed << std::setprecision(6);
 
   std::unordered_map<int, aidite::slam::tracking_v3::TrackingFrameSummary>
@@ -2643,7 +2723,59 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
                                          : aidite::slam::tracking_v3::MotionPriorSource::None)
         << ','
         << static_cast<int>(frameSummary ? frameSummary->lastAcceptedReferenceSource
+                                          : aidite::slam::tracking_v3::ReferenceSource::None)
+        << ','
+        << (frameSummary ? frameSummary->finalAttemptKind : 0)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->primaryAttemptDecisionType
+                                         : aidite::slam::tracking_v3::TrackingDecisionType::Dropped)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->primaryAttemptDecisionReason
+                                         : aidite::slam::tracking_v3::TrackingRiskReason::None)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->tsdfRetryAttempted) ? 1 : 0)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->tsdfRetryAccepted) ? 1 : 0)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->tsdfRetryDecisionType
+                                         : aidite::slam::tracking_v3::TrackingDecisionType::Dropped)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->tsdfRetryDecisionReason
+                                         : aidite::slam::tracking_v3::TrackingRiskReason::None)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->particlePriorRetryAttempted) ? 1 : 0)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->particlePriorRetryStatus
+                                         : aidite::slam::tracking_v3::TrackingStatusCode::NotImplemented)
+        << ','
+        << (frameSummary ? frameSummary->particlePriorRetryLegacyCode : 0)
+        << ','
+        << CsvEscape(frameSummary ? frameSummary->particlePriorRetryFailureReason
+                                  : std::string{})
+        << ','
+        << ((frameSummary != nullptr && frameSummary->particlePriorRetryPriorAvailable) ? 1 : 0)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->particlePriorRetryReferenceAvailable) ? 1 : 0)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->particlePriorRetryAccepted) ? 1 : 0)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->particlePriorRetryPriorSource
+                                         : aidite::slam::tracking_v3::MotionPriorSource::None)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->particlePriorRetryReferenceSource
                                          : aidite::slam::tracking_v3::ReferenceSource::None)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->particlePriorRetryDecisionType
+                                         : aidite::slam::tracking_v3::TrackingDecisionType::Dropped)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->particlePriorRetryDecisionReason
+                                         : aidite::slam::tracking_v3::TrackingRiskReason::None)
+        << ','
+        << (frameSummary ? frameSummary->particlePriorRetryResidual : 0.0)
+        << ','
+        << (frameSummary ? frameSummary->particlePriorRetryOverlap : 0.0)
+        << ','
+        << (frameSummary ? frameSummary->particlePriorRetryCorrespondenceCount : 0)
         << ','
         << initialT.x() << ',' << initialT.y() << ',' << initialT.z() << ','
         << refinedT.x() << ',' << refinedT.y() << ',' << refinedT.z() << ',';
@@ -2665,6 +2797,10 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << diagnostic.legacyProjectiveCandidateResidual << ','
         << diagnostic.legacyProjectiveCandidateOverlap << ','
         << diagnostic.legacyProjectiveCandidateCorrespondenceCount << ','
+        << diagnostic.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm
+        << ','
+        << diagnostic.legacyProjectiveCandidateStepFromLastAcceptedRotationRad
+        << ','
         << diagnostic.legacyProjectiveFailureCode << ','
         << (diagnostic.legacyIcpAttempted ? 1 : 0) << ','
         << (diagnostic.legacyIcpUsed ? 1 : 0) << ','
@@ -2706,7 +2842,10 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << diagnostic.pclGicpExtraPoseUpdateTranslationMm << ','
         << diagnostic.pclGicpExtraPoseUpdateRotationRad << ','
         << diagnostic.pclGicpRecoveryStepFromLastAcceptedTranslationMm << ','
-        << diagnostic.pclGicpRecoveryStepFromLastAcceptedRotationRad << '\n';
+        << diagnostic.pclGicpRecoveryStepFromLastAcceptedRotationRad << ','
+        << diagnostic.competingCandidateStepFromLastAcceptedTranslationMm
+        << ','
+        << diagnostic.competingCandidateStepFromLastAcceptedRotationRad << '\n';
 
     if (diagnostic.initialPoseValid) {
       previousInitial = initialT;
@@ -2946,7 +3085,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                            BasicTrackingPipelineOptions &pipelineOptions,
                        const aidite::slam::tracking_v3::
                            TrackingFusionReferenceOptions &referenceOptions,
-                       TrackingV3FallbackPolicy fallbackPolicy) {
+                       TrackingV3FallbackPolicy fallbackPolicy,
+                       const TrackingV3SmokeOutputOptions &outputOptions) {
   using namespace aidite::slam::tracking_v3;
 
   const int maxFrames = force20Frames ? kTrackingV3SmokeFrameCount : 0;
@@ -2989,8 +3129,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           referenceOptions.allowGuideFramePointMapRescue,
           legacyOctreeOptions.minRaycastReferenceValidCount,
           referenceOptions.minTsdfRaycastReferenceValidCount);
-  LogInfo("TRACKING_V3_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={}",
-          pipelineOptions.retryRecoverableWithTsdfRaycastReference);
+  LogInfo("TRACKING_V3_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={}",
+          pipelineOptions.retryRecoverableWithTsdfRaycastReference,
+          pipelineOptions.retryRecoverableWithParticlePrior);
   PassThroughPreprocessStage preprocessStage;
   StaticFrameQualityEvaluator qualityEvaluator;
   SurfaceMapReferenceProvider referenceProvider(surfaceMap);
@@ -3006,7 +3147,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   }
   HighestConfidencePoseInitializer poseInitializer;
   PriorPoseFineAligner fineAligner(fineAlignerOptions);
-  LogInfo("TRACKING_V3_FINE_ALIGNER_OPTIONS maxIterations={} maxSourcePoints={} maxReferencePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} preferPointToPlane={} fallbackToPointToPoint={} fallbackToInitialPoseOnLargeUpdate={} pointToPlaneRequiredResidualRatio={:.3f} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveStridePx={} legacyProjectiveSearchRadiusPx={} legacyProjectiveMinCorr={} legacyProjectiveMaxDistanceMm={:.3f} legacyProjectiveMaxResidualMm={:.3f} legacyProjectiveMinOverlap={:.3f} legacyProjectiveFallbackToPointToPoint={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} legacyIcpIterations={} legacyIcpFixedIterations={} legacyIcpDistanceMm={:.3f}/{:.3f} legacyIcpResidualThresholdMm={:.3f} legacyIcpResidualThresholdMaxMm={:.3f} legacyIcpUseBoxDepth={} enableLegacyParticleReferenceInitialization={} legacyParticleReferencePointSampleCount={} legacyParticleReferenceInterDistanceMm={:.3f} legacyParticleReferenceInterNum={} legacyParticleReferenceCodeNum={} legacyParticleReferenceCorrRatio={:.3f} legacyParticleReferenceCorrDeleteRatio={:.3f} legacyParticleReferenceSampleX={} legacyParticleReferenceSampleY={} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f} enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpOnLargeInternalUpdate={} adoptPclGicpRecovery={} adoptGroundedLargeUpdateRecovery={} pclGicpMaxReferencePoints={} pclGicpRecoveryMaxResidualMm={:.3f} pclGicpRecoveryMinOverlap={:.3f} pclGicpRecoveryMinCorr={} pclGicpRecoveryRequiredResidualRatio={:.3f} pclGicpRecoveryMaxPoseUpdateMm={:.3f} pclGicpRecoveryMaxPoseUpdateRad={:.6f} pclGicpRecoveryMaxStepFromLastAcceptedMm={:.3f} pclGicpRecoveryMaxStepFromLastAcceptedRad={:.6f}",
+  LogInfo("TRACKING_V3_FINE_ALIGNER_OPTIONS maxIterations={} maxSourcePoints={} maxReferencePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} preferPointToPlane={} fallbackToPointToPoint={} fallbackToInitialPoseOnLargeUpdate={} pointToPlaneRequiredResidualRatio={:.3f} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveStridePx={} legacyProjectiveSearchRadiusPx={} legacyProjectiveMinCorr={} legacyProjectiveMaxDistanceMm={:.3f} legacyProjectiveMaxResidualMm={:.3f} legacyProjectiveMinOverlap={:.3f} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} legacyProjectiveFallbackToPointToPoint={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} legacyIcpIterations={} legacyIcpFixedIterations={} legacyIcpDistanceMm={:.3f}/{:.3f} legacyIcpResidualThresholdMm={:.3f} legacyIcpResidualThresholdMaxMm={:.3f} legacyIcpUseBoxDepth={} enableLegacyParticleReferenceInitialization={} legacyParticleReferencePointSampleCount={} legacyParticleReferenceInterDistanceMm={:.3f} legacyParticleReferenceInterNum={} legacyParticleReferenceCodeNum={} legacyParticleReferenceCorrRatio={:.3f} legacyParticleReferenceCorrDeleteRatio={:.3f} legacyParticleReferenceSampleX={} legacyParticleReferenceSampleY={} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f} enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpOnLargeInternalUpdate={} adoptPclGicpRecovery={} adoptGroundedLargeUpdateRecovery={} pclGicpMaxReferencePoints={} pclGicpRecoveryMaxResidualMm={:.3f} pclGicpRecoveryMinOverlap={:.3f} pclGicpRecoveryMinCorr={} pclGicpRecoveryRequiredResidualRatio={:.3f} pclGicpRecoveryMaxPoseUpdateMm={:.3f} pclGicpRecoveryMaxPoseUpdateRad={:.6f} pclGicpRecoveryMaxStepFromLastAcceptedMm={:.3f} pclGicpRecoveryMaxStepFromLastAcceptedRad={:.6f}",
           fineAlignerOptions.maxIterations,
           fineAlignerOptions.maxSourcePoints,
           fineAlignerOptions.maxReferencePoints,
@@ -3025,6 +3166,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fineAlignerOptions.legacyProjectiveMaxCorrespondenceDistanceMm,
           fineAlignerOptions.legacyProjectiveMaxResidualMm,
           fineAlignerOptions.legacyProjectiveMinOverlap,
+          fineAlignerOptions.legacyProjectiveMaxPoseUpdateTranslationMm,
+          fineAlignerOptions.legacyProjectiveMaxPoseUpdateRotationRad,
+          fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm,
+          fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedRotationRad,
+          fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap,
           fineAlignerOptions.legacyProjectiveFallbackToPointToPoint,
           fineAlignerOptions.enableLegacyIcpReferenceAlignment,
           fineAlignerOptions.adoptLegacyIcpReferenceAlignment,
@@ -3062,7 +3208,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fineAlignerOptions.pclGicpRecoveryMaxPoseUpdateRotationRad,
           fineAlignerOptions.pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm,
           fineAlignerOptions.pclGicpRecoveryMaxStepFromLastAcceptedRotationRad);
-  LogInfo("TRACKING_V3_MOTION_PRIOR_OPTIONS maxLkFeatures={} lkQualityLevel={:.6f} lkMinDistancePx={:.3f} lkWindowSizePx={} lkMaxLevel={} maxForwardBackwardErrorPx={:.3f} maxRawPairDistanceMm={:.3f} maxAcceptedResidualMm={:.3f} enableDiagnosticLkCandidate={} adoptDiagnosticLkCandidate={} enableOrderedRigidFallback={} orderedFallbackStridePx={} maxOrderedFallbackPairs={} minCorrespondences={} minAcceptedConfidence={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} constantVelocityFallbackConfidence={:.3f} enableLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} legacyParticlePointSampleCount={} legacyParticleInterDistanceMm={:.3f} legacyParticleInterNum={} legacyParticleCodeNum={} legacyParticleCorrRatio={:.3f} legacyParticleCorrDeleteRatio={:.3f} legacyParticleSampleX={} legacyParticleSampleY={} advanceTransientStateOnEstimate={}",
+  LogInfo("TRACKING_V3_MOTION_PRIOR_OPTIONS maxLkFeatures={} lkQualityLevel={:.6f} lkMinDistancePx={:.3f} lkWindowSizePx={} lkMaxLevel={} maxForwardBackwardErrorPx={:.3f} maxRawPairDistanceMm={:.3f} maxAcceptedResidualMm={:.3f} enableDiagnosticLkCandidate={} adoptDiagnosticLkCandidate={} enableOrderedRigidFallback={} orderedFallbackStridePx={} maxOrderedFallbackPairs={} minCorrespondences={} minAcceptedConfidence={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} constantVelocityFallbackConfidence={:.3f} enableLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} legacyParticlePointSampleCount={} legacyParticleInterDistanceMm={:.3f} legacyParticleInterNum={} legacyParticleCodeNum={} legacyParticleCorrRatio={:.3f} legacyParticleCorrDeleteRatio={:.3f} legacyParticleSampleX={} legacyParticleSampleY={} advanceTransientStateOnEstimate={}",
           poseProviderOptions.maxLkFeatures,
           poseProviderOptions.lkQualityLevel,
           poseProviderOptions.lkMinDistancePx,
@@ -3080,6 +3226,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           poseProviderOptions.minAcceptedConfidence,
           poseProviderOptions.maxAcceptedStepTranslationMm,
           poseProviderOptions.maxAcceptedStepRotationRad,
+          poseProviderOptions.forcedParticleRecoveryMaxStepTranslationMm,
+          poseProviderOptions.forcedParticleRecoveryMaxStepRotationRad,
           poseProviderOptions.constantVelocityFallbackConfidence,
           poseProviderOptions.enableLegacyParticleFallback,
           poseProviderOptions.largeLkStepParticleFallbackThresholdMm,
@@ -3231,10 +3379,13 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           validatorSummary.lastFrameValidPointCount,
           validatorSummary.lastFrameValidRatio);
   const auto &validatorOptions = poseValidator.options();
-  LogInfo("TRACKING_V3_SURFACE_MAP_VALIDATION_OPTIONS minConfidence={:.3f} minOverlap={:.3f} minCorr={} maxResidualMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} maxUngroundedReferencePoseUpdateMm={:.3f} maxUngroundedReferencePoseUpdateRad={:.6f} maxUngroundedReferenceStepFromLastAcceptedMm={:.3f} maxUngroundedReferenceStepFromLastAcceptedRad={:.6f} minUngroundedReferenceStepFromLastAcceptedFrameGap={} maxStaleAcceptedPoseStepFromLastAcceptedMm={:.3f} maxStaleAcceptedPoseStepFromLastAcceptedRad={:.6f} minStaleAcceptedPoseStepFromLastAcceptedFrameGap={} maxGroundedReferencePoseUpdateMm={:.3f} maxGroundedReferencePoseUpdateRad={:.6f} maxPclGicpRecoveryPoseUpdateMm={:.3f} maxPclGicpRecoveryPoseUpdateRad={:.6f} minFrameValidPoints={} minFrameValidRatio={:.6f} requireStableAlignment={} allowBootstrapWithoutGeometry={}",
+  LogInfo("TRACKING_V3_SURFACE_MAP_VALIDATION_OPTIONS minConfidence={:.3f} minOverlap={:.3f} minCorr={} minLargeStepCorr={} largeStepLowCorrTranslationMm={:.3f} largeStepLowCorrRotationRad={:.6f} maxResidualMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} maxUngroundedReferencePoseUpdateMm={:.3f} maxUngroundedReferencePoseUpdateRad={:.6f} maxUngroundedReferenceStepFromLastAcceptedMm={:.3f} maxUngroundedReferenceStepFromLastAcceptedRad={:.6f} minUngroundedReferenceStepFromLastAcceptedFrameGap={} maxStaleAcceptedPoseStepFromLastAcceptedMm={:.3f} maxStaleAcceptedPoseStepFromLastAcceptedRad={:.6f} minStaleAcceptedPoseStepFromLastAcceptedFrameGap={} maxGroundedReferencePoseUpdateMm={:.3f} maxGroundedReferencePoseUpdateRad={:.6f} maxPclGicpRecoveryPoseUpdateMm={:.3f} maxPclGicpRecoveryPoseUpdateRad={:.6f} minFrameValidPoints={} minFrameValidRatio={:.6f} requireStableAlignment={} allowBootstrapWithoutGeometry={}",
           validatorOptions.minConfidence,
           validatorOptions.minOverlap,
           validatorOptions.minCorrespondenceCount,
+          validatorOptions.minLargeStepCorrespondenceCount,
+          validatorOptions.largeStepLowCorrespondenceTranslationMm,
+          validatorOptions.largeStepLowCorrespondenceRotationRad,
           validatorOptions.maxResidualMm,
           validatorOptions.maxPoseUpdateTranslationMm,
           validatorOptions.maxPoseUpdateRotationRad,
@@ -3342,24 +3493,33 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
               diagnosticLkPrior.frameDiagnostics().size());
     }
   }
-  if (!ExportTrackingV3IdentityDiagnosticPointCloud(frames)) {
-    return -1;
+  if (outputOptions.exportDiagnosticPointClouds) {
+    if (!ExportTrackingV3IdentityDiagnosticPointCloud(frames)) {
+      return -1;
+    }
+    if (!ExportTrackingV3PoseDiagnosticPointCloud(
+            frames, poseDiagnostics, false, kTrackingV3InitialPosePointCloudPly,
+            "initial")) {
+      return -1;
+    }
+    if (!ExportTrackingV3PoseDiagnosticPointCloud(
+            frames, poseDiagnostics, true, kTrackingV3RefinedPosePointCloudPly,
+            "refined")) {
+      return -1;
+    }
+  } else {
+    LogInfo("TRACKING_V3_POSE_DIAGNOSTIC_POINT_CLOUD_EXPORT skipped files={},{},{}",
+            kTrackingV3IdentityPointCloudPly,
+            kTrackingV3InitialPosePointCloudPly,
+            kTrackingV3RefinedPosePointCloudPly);
   }
-  if (!ExportTrackingV3PoseDiagnosticPointCloud(
-          frames, poseDiagnostics, false, kTrackingV3InitialPosePointCloudPly,
-          "initial")) {
-    return -1;
-  }
-  if (!ExportTrackingV3PoseDiagnosticPointCloud(
-          frames, poseDiagnostics, true, kTrackingV3RefinedPosePointCloudPly,
-          "refined")) {
-    return -1;
-  }
-  LogInfo("TRACKING_V3_SURFACE_MAP_POINT_CLOUD_SUMMARY file={} vertices={} faces=0 pcaBBoxMm={:.3f}x{:.3f}x{:.3f} poseMode={}",
+  LogInfo("TRACKING_V3_SURFACE_MAP_POINT_CLOUD_SUMMARY file={} vertices={} faces=0 pcaBBoxMm={:.3f}x{:.3f}x{:.3f} poseMode={} export={}",
           kTrackingV3PointCloudSurfaceMapPly, vertices.size(), pcaExtents[0],
-          pcaExtents[1], pcaExtents[2], poseProvider.modeName());
+          pcaExtents[1], pcaExtents[2], poseProvider.modeName(),
+          outputOptions.exportPointCloudSurfaceMap);
 
-  if (!ExportPlyFile(surfaceMapPointCloud, kTrackingV3PointCloudSurfaceMapPly)) {
+  if (outputOptions.exportPointCloudSurfaceMap &&
+      !ExportPlyFile(surfaceMapPointCloud, kTrackingV3PointCloudSurfaceMapPly)) {
     return -1;
   }
 
@@ -3543,7 +3703,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyOctreeOptions.consistencyQueueSize,
           legacyOctreeOptions.consistencyDeleteDistanceMm,
           legacyOctreeOptions.consistencyCorrDistanceMm);
-  if (!ExportPlyFile(octreeMesh, kTrackingV3OctreeTsdfFusionMeshPly)) {
+  if (outputOptions.exportOctreeTsdfMesh &&
+      !ExportPlyFile(octreeMesh, kTrackingV3OctreeTsdfFusionMeshPly)) {
     return -1;
   }
 
@@ -4020,8 +4181,20 @@ int main(int argc, char *argv[]) {
   const bool printInitParams = GetEnvFlagOrDefault("SLAM_SAMPLE_PRINT_PARAMS", false);
   const bool enableVtkDisplay = GetEnvFlagOrDefault("SLAM_SAMPLE_ENABLE_VTK", false);
   const bool exportMeshArtifacts = GetEnvFlagOrDefault("SLAM_SAMPLE_EXPORT_MESH", false);
-  LogInfo("SlamSample runtime output options: printParams={}, vtkDisplay={}, exportMesh={}",
-          printInitParams, enableVtkDisplay, exportMeshArtifacts);
+  TrackingV3SmokeOutputOptions trackingV3SmokeOutputOptions;
+  trackingV3SmokeOutputOptions.exportDiagnosticPointClouds =
+      GetEnvFlagOrDefault(
+          "SLAM_SAMPLE_EXPORT_TRACKING_V3_DIAGNOSTIC_POINTCLOUDS", false);
+  trackingV3SmokeOutputOptions.exportPointCloudSurfaceMap =
+      GetEnvFlagOrDefault("SLAM_SAMPLE_EXPORT_TRACKING_V3_POINT_SURFACE_MAP",
+                          false);
+  trackingV3SmokeOutputOptions.exportOctreeTsdfMesh =
+      GetEnvFlagOrDefault("SLAM_SAMPLE_EXPORT_TRACKING_V3_TSDF_MESH", true);
+  LogInfo("SlamSample runtime output options: printParams={}, vtkDisplay={}, exportMesh={}, trackingV3DiagnosticPointClouds={}, trackingV3PointSurfaceMap={}, trackingV3TsdfMesh={}",
+          printInitParams, enableVtkDisplay, exportMeshArtifacts,
+          trackingV3SmokeOutputOptions.exportDiagnosticPointClouds,
+          trackingV3SmokeOutputOptions.exportPointCloudSurfaceMap,
+          trackingV3SmokeOutputOptions.exportOctreeTsdfMesh);
 
   cv::Mat cameraParamsQ = BuildLegacySlamSampleCameraMatrix();
   if (IsTrackingV3SmokeMode(endMode)) {
@@ -4063,7 +4236,8 @@ int main(int argc, char *argv[]) {
                               poseValidatorOptions,
                               trackingV3PipelineOptions,
                               trackingV3ReferenceOptions,
-                              fallbackPolicy);
+                              fallbackPolicy,
+                              trackingV3SmokeOutputOptions);
   }
 
   // 1. 创建并初始化接口（使用JSON数据流配置, bool值为true则打印参数方便定位）

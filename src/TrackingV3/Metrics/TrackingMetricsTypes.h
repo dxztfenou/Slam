@@ -83,6 +83,27 @@ struct TrackingFrameSummary {
     int lastAcceptedFrameId = -1;
     MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
+    int finalAttemptKind = 0;
+    TrackingDecisionType primaryAttemptDecisionType = TrackingDecisionType::Dropped;
+    TrackingRiskReason primaryAttemptDecisionReason = TrackingRiskReason::None;
+    bool tsdfRetryAttempted = false;
+    bool tsdfRetryAccepted = false;
+    TrackingDecisionType tsdfRetryDecisionType = TrackingDecisionType::Dropped;
+    TrackingRiskReason tsdfRetryDecisionReason = TrackingRiskReason::None;
+    bool particlePriorRetryAttempted = false;
+    TrackingStatusCode particlePriorRetryStatus = TrackingStatusCode::NotImplemented;
+    int particlePriorRetryLegacyCode = 0;
+    std::string particlePriorRetryFailureReason;
+    bool particlePriorRetryPriorAvailable = false;
+    bool particlePriorRetryReferenceAvailable = false;
+    bool particlePriorRetryAccepted = false;
+    MotionPriorSource particlePriorRetryPriorSource = MotionPriorSource::None;
+    ReferenceSource particlePriorRetryReferenceSource = ReferenceSource::None;
+    TrackingDecisionType particlePriorRetryDecisionType = TrackingDecisionType::Dropped;
+    TrackingRiskReason particlePriorRetryDecisionReason = TrackingRiskReason::None;
+    double particlePriorRetryResidual = 0.0;
+    double particlePriorRetryOverlap = 0.0;
+    int particlePriorRetryCorrespondenceCount = 0;
 };
 
 struct TrackingFrameSourceSummary {

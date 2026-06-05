@@ -14,6 +14,7 @@ struct MotionPriorRequest {
     const SurfaceFrame* frame = nullptr;
     bool enableLkCandidate = true;
     bool allowParticleFallback = true;
+    bool forceParticleFallback = false;
 };
 
 struct MotionPriorCandidate {

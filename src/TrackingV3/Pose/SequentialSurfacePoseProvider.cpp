@@ -506,6 +506,33 @@ double rotationAngleRad(const Eigen::Matrix3f& rotation) noexcept
     return std::acos(cosAngle);
 }
 
+bool isMotionWithinBounds(const Eigen::Matrix4f& currentToPrevious,
+                          double maxTranslationMm,
+                          double maxRotationRad) noexcept
+{
+    const double translationMm = static_cast<double>(
+        currentToPrevious.block<3, 1>(0, 3).norm());
+    const double rotationRad =
+        rotationAngleRad(currentToPrevious.block<3, 3>(0, 0));
+    return translationMm <= maxTranslationMm && rotationRad <= maxRotationRad;
+}
+
+std::string motionBoundsFailureReason(const char* prefix,
+                                      const Eigen::Matrix4f& currentToPrevious,
+                                      double maxTranslationMm,
+                                      double maxRotationRad)
+{
+    const double translationMm = static_cast<double>(
+        currentToPrevious.block<3, 1>(0, 3).norm());
+    const double rotationRad =
+        rotationAngleRad(currentToPrevious.block<3, 3>(0, 0));
+    return std::string(prefix) + " translationMm=" +
+           std::to_string(translationMm) + " maxTranslationMm=" +
+           std::to_string(maxTranslationMm) + " rotationRad=" +
+           std::to_string(rotationRad) + " maxRotationRad=" +
+           std::to_string(maxRotationRad);
+}
+
 TrackingResult<RigidPoseEstimate> robustRigidEstimate(const std::vector<Eigen::Vector3f>& currentPoints,
                                                        const std::vector<Eigen::Vector3f>& previousPoints,
                                                        const SequentialSurfacePoseProviderOptions& options)
@@ -831,6 +858,21 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimate(
         return estimateFirstFrame(*request.frame);
     }
 
+    if (request.forceParticleFallback) {
+        if (!options_.enableLegacyParticleFallback) {
+            auto failure = TrackingResult<SurfacePoseResult>::failure(
+                TrackingStatusCode::ComputeFailed,
+                kModule,
+                "forced legacy particle fallback is disabled");
+            failure.value.frameId = request.frame->frameId();
+            recordFailure();
+            return failure;
+        }
+        return estimateLegacyParticleFallback(*request.frame,
+                                              "forced recovery particle prior",
+                                              true);
+    }
+
     return estimateFromPrevious(*request.frame);
 }
 
@@ -900,7 +942,8 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPre
                 lkStepMm > options_.largeLkStepParticleFallbackThresholdMm) {
                 auto particleFallback = estimateLegacyParticleFallback(
                     frame,
-                    "LK accepted but exceeded large-step particle arbitration threshold");
+                    "LK accepted but exceeded large-step particle arbitration threshold",
+                    false);
                 if (particleFallback) {
                     return particleFallback;
                 }
@@ -940,7 +983,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPre
     const char* reason = lkEstimate ? "LK confidence below threshold"
                                     : lkEstimate.error.reason.c_str();
     if (options_.enableLegacyParticleFallback) {
-        auto particleFallback = estimateLegacyParticleFallback(frame, reason);
+        auto particleFallback = estimateLegacyParticleFallback(frame, reason, false);
         if (particleFallback) {
             return particleFallback;
         }
@@ -1008,7 +1051,8 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrdered
 
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyParticleFallback(
     const SurfaceFrame& frame,
-    const char* reason)
+    const char* reason,
+    bool forcedRecovery)
 {
     (void)reason;
     if (!hasPreviousFrame_) {
@@ -1063,12 +1107,28 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
         failure.value.frameId = frame.frameId();
         return failure;
     }
-    if (!isAcceptedRelativeMotion(currentToPrevious)) {
+    const bool acceptedMotion = forcedRecovery
+        ? isMotionWithinBounds(currentToPrevious,
+                               options_.forcedParticleRecoveryMaxStepTranslationMm,
+                               options_.forcedParticleRecoveryMaxStepRotationRad)
+        : isAcceptedRelativeMotion(currentToPrevious);
+    if (!acceptedMotion) {
         ++summary_.rejectedMotionFrameCount;
+        const char* failurePrefix = forcedRecovery
+            ? "forced legacy particle fallback motion exceeds recovery bounds"
+            : "legacy particle fallback motion exceeds frame-to-frame prior bounds";
         auto failure = TrackingResult<SurfacePoseResult>::failure(
             TrackingStatusCode::ComputeFailed,
             kModule,
-            "legacy particle fallback motion exceeds frame-to-frame prior bounds");
+            motionBoundsFailureReason(
+                failurePrefix,
+                currentToPrevious,
+                forcedRecovery
+                    ? options_.forcedParticleRecoveryMaxStepTranslationMm
+                    : options_.maxAcceptedStepTranslationMm,
+                forcedRecovery
+                    ? options_.forcedParticleRecoveryMaxStepRotationRad
+                    : options_.maxAcceptedStepRotationRad));
         failure.value.frameId = frame.frameId();
         return failure;
     }
@@ -1170,11 +1230,9 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateCentroi
 bool SequentialSurfacePoseProvider::isAcceptedRelativeMotion(
     const Eigen::Matrix4f& currentToPrevious) const noexcept
 {
-    const double translationMm = static_cast<double>(
-        currentToPrevious.block<3, 1>(0, 3).norm());
-    const double rotationRad = rotationAngleRad(currentToPrevious.block<3, 3>(0, 0));
-    return translationMm <= options_.maxAcceptedStepTranslationMm &&
-           rotationRad <= options_.maxAcceptedStepRotationRad;
+    return isMotionWithinBounds(currentToPrevious,
+                                options_.maxAcceptedStepTranslationMm,
+                                options_.maxAcceptedStepRotationRad);
 }
 
 void SequentialSurfacePoseProvider::recordEstimateResult(

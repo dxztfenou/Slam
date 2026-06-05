@@ -1,0 +1,728 @@
+#!/usr/bin/env python3
+"""Run SlamSample V3/legacy comparison matrix on local datasets.
+
+Default matrix:
+  - output260128_CastModel_bareEquip_01 Upper
+  - output260128_CastModel_bareEquip_02 Lower
+  - output260128_CastModel_bareEquip_03 Upper
+  - output260128_CastModel_bareEquip_04 Upper
+  - ranges: 0..300, 201..500, 301..600
+  - modes: Tracking V3 smoke and legacy finish
+
+The script keeps each run in an isolated output directory, enforces a per-run
+timeout, runs the existing RT plot helper when both CSVs exist, and writes a
+matrix summary table for later comparison.
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_EXE = REPO_ROOT / "dist" / "bin" / "Release" / "SlamSample.exe"
+DEFAULT_CONFIG = REPO_ROOT / "SlamSample" / "algPara.json"
+DEFAULT_OUTPUT_ROOT = (
+    REPO_ROOT / "dist" / "slamsample-dataset-matrix" / "latest"
+)
+DEFAULT_PLOT_SCRIPT = REPO_ROOT / "tools" / "plot_world_pose_rt_comparison.py"
+
+
+@dataclass(frozen=True)
+class DatasetCase:
+    name: str
+    path: Path
+
+
+@dataclass(frozen=True)
+class RangeCase:
+    label: str
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class RunCase:
+    dataset: DatasetCase
+    range_case: RangeCase
+    mode: str
+
+    @property
+    def label(self) -> str:
+        return f"{self.dataset.name}_{self.range_case.label}_{self.mode}"
+
+
+DEFAULT_DATASETS = [
+    DatasetCase(
+        "bareEquip01_upper",
+        Path(r"D:\Data\output260128_CastModel_bareEquip_01\Upper"),
+    ),
+    DatasetCase(
+        "bareEquip02_lower",
+        Path(r"D:\Data\output260128_CastModel_bareEquip_02\Lower"),
+    ),
+    DatasetCase(
+        "bareEquip03_upper",
+        Path(r"D:\Data\output260128_CastModel_bareEquip_03\Upper"),
+    ),
+    DatasetCase(
+        "bareEquip04_upper",
+        Path(r"D:\Data\output260128_CastModel_bareEquip_04\Upper"),
+    ),
+]
+
+DEFAULT_RANGES = [
+    RangeCase("000_300", 0, 300),
+    RangeCase("201_500", 201, 500),
+    RangeCase("301_600", 301, 600),
+]
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run SlamSample V3/legacy matrix and summarize results."
+    )
+    parser.add_argument("--exe", type=Path, default=DEFAULT_EXE)
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument("--plot-script", type=Path, default=DEFAULT_PLOT_SCRIPT)
+    parser.add_argument("--timeout-sec", type=int, default=600)
+    parser.add_argument("--finish-timeout-ms", type=int, default=600000)
+    parser.add_argument("--no-clean", action="store_true")
+    parser.add_argument(
+        "--skip-existing",
+        action="store_true",
+        help="Reuse completed run_summary.json files instead of rerunning.",
+    )
+    parser.add_argument(
+        "--mode-set",
+        choices=("both", "v3", "legacy"),
+        default="both",
+        help="Run both modes, V3 only, or legacy only.",
+    )
+    parser.add_argument(
+        "--legacy-baseline-root",
+        type=Path,
+        default=None,
+        help=(
+            "Use legacy CSVs from this previous matrix root when plotting "
+            "V3-only reruns."
+        ),
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="Do not call plot_world_pose_rt_comparison.py after run pairs.",
+    )
+    return parser.parse_args()
+
+
+def win_path(path: Path) -> str:
+    return str(path)
+
+
+def ensure_clean_output(root: Path, clean: bool) -> None:
+    if clean and root.exists():
+        shutil.rmtree(root)
+    root.mkdir(parents=True, exist_ok=True)
+
+
+def parse_bool(value: str) -> bool:
+    return str(value).strip().lower() in {"1", "true", "yes", "y"}
+
+
+def parse_int(value: str) -> Optional[int]:
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return int(float(text))
+    except ValueError:
+        return None
+
+
+def parse_float(value: str) -> Optional[float]:
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def pose_csv_stats(path: Path) -> Dict[str, object]:
+    stats: Dict[str, object] = {
+        "exists": path.exists(),
+        "rows": 0,
+        "valid": 0,
+        "missing": 0,
+        "firstSourceIndex": "",
+        "lastSourceIndex": "",
+        "cumulativeTranslationMm": "",
+        "maxStepTranslationMm": "",
+    }
+    if not path.exists():
+        return stats
+
+    source_indices: List[int] = []
+    cumulative = ""
+    max_step = 0.0
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            stats["rows"] = int(stats["rows"]) + 1
+            if parse_bool(row.get("hasWorldPose", "")):
+                stats["valid"] = int(stats["valid"]) + 1
+                src = parse_int(row.get("sourceIndex", ""))
+                if src is not None:
+                    source_indices.append(src)
+                step = parse_float(row.get("stepTranslationMm", ""))
+                if step is not None:
+                    max_step = max(max_step, step)
+                cum = parse_float(row.get("cumulativeTranslationMm", ""))
+                if cum is not None:
+                    cumulative = f"{cum:.6f}"
+            else:
+                stats["missing"] = int(stats["missing"]) + 1
+    if source_indices:
+        stats["firstSourceIndex"] = min(source_indices)
+        stats["lastSourceIndex"] = max(source_indices)
+    if cumulative != "":
+        stats["cumulativeTranslationMm"] = cumulative
+    if max_step > 0.0:
+        stats["maxStepTranslationMm"] = f"{max_step:.6f}"
+    return stats
+
+
+def read_numeric_csv(path: Path, key: str) -> List[float]:
+    values: List[float] = []
+    if not path.exists():
+        return values
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            value = parse_float(row.get(key, ""))
+            if value is not None and math.isfinite(value):
+                values.append(value)
+    return values
+
+
+def percentile(values: Sequence[float], pct: float) -> str:
+    if not values:
+        return ""
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return f"{ordered[0]:.6f}"
+    pos = (len(ordered) - 1) * pct / 100.0
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return f"{ordered[lo]:.6f}"
+    frac = pos - lo
+    return f"{ordered[lo] * (1.0 - frac) + ordered[hi] * frac:.6f}"
+
+
+def numeric_summary(values: Sequence[float]) -> Dict[str, str]:
+    if not values:
+        return {"mean": "", "p95": "", "max": ""}
+    return {
+        "mean": f"{sum(values) / len(values):.6f}",
+        "p95": percentile(values, 95),
+        "max": f"{max(values):.6f}",
+    }
+
+
+def count_outliers(path: Path) -> Tuple[int, int]:
+    direct = 0
+    relative = 0
+    if not path.exists():
+        return direct, relative
+    with path.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            kind = str(row.get("kind", "")).strip().lower()
+            if kind == "direct":
+                direct += 1
+            elif kind == "relative":
+                relative += 1
+    return direct, relative
+
+
+def first_adjacent_relative_hit(relative_csv: Path) -> Dict[str, object]:
+    empty = {
+        "firstAdjacentHitPair": "",
+        "firstAdjacentHitSourceIndex": "",
+        "firstAdjacentHitTranslationMm": "",
+        "firstAdjacentHitRotationDeg": "",
+    }
+    if not relative_csv.exists():
+        return empty
+    with relative_csv.open(newline="", encoding="utf-8") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            source_gap = parse_int(row.get("sourceIndexGap", ""))
+            if source_gap != 1:
+                continue
+            trans = parse_float(row.get("relativeTranslationMm", ""))
+            rot = parse_float(row.get("relativeRotationDeg", ""))
+            if trans is None or rot is None:
+                continue
+            if trans > 2.0 or rot > 2.0:
+                return {
+                    "firstAdjacentHitPair": (
+                        f"{row.get('fromFrameId', '')}->{row.get('toFrameId', '')}"
+                    ),
+                    "firstAdjacentHitSourceIndex": row.get("sourceIndex", ""),
+                    "firstAdjacentHitTranslationMm": f"{trans:.6f}",
+                    "firstAdjacentHitRotationDeg": f"{rot:.6f}",
+                }
+    return empty
+
+
+def ply_stats(path: Path) -> Dict[str, object]:
+    stats: Dict[str, object] = {
+        "exists": path.exists(),
+        "vertices": "",
+        "faces": "",
+        "bytes": path.stat().st_size if path.exists() else "",
+    }
+    if not path.exists():
+        return stats
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as handle:
+            for _ in range(80):
+                line = handle.readline()
+                if not line:
+                    break
+                parts = line.strip().split()
+                if len(parts) == 3 and parts[0] == "element" and parts[1] == "vertex":
+                    stats["vertices"] = parts[2]
+                elif len(parts) == 3 and parts[0] == "element" and parts[1] == "face":
+                    stats["faces"] = parts[2]
+                elif line.strip() == "end_header":
+                    break
+    except OSError:
+        pass
+    return stats
+
+
+def run_process(
+    cmd: Sequence[str], cwd: Path, timeout_sec: int, env: Dict[str, str]
+) -> Dict[str, object]:
+    started = time.monotonic()
+    stdout_path = cwd / "stdout.txt"
+    stderr_path = cwd / "stderr.txt"
+    timed_out = False
+    return_code: Optional[int] = None
+    with stdout_path.open("w", encoding="utf-8", errors="replace") as stdout, (
+        stderr_path.open("w", encoding="utf-8", errors="replace")
+    ) as stderr:
+        try:
+            proc = subprocess.run(
+                list(cmd),
+                cwd=win_path(cwd),
+                env=env,
+                stdout=stdout,
+                stderr=stderr,
+                timeout=timeout_sec,
+                check=False,
+            )
+            return_code = proc.returncode
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            return_code = None
+    elapsed = time.monotonic() - started
+    return {
+        "returnCode": return_code if return_code is not None else "",
+        "timedOut": timed_out,
+        "elapsedSec": elapsed,
+        "stdout": str(stdout_path),
+        "stderr": str(stderr_path),
+    }
+
+
+def run_case(
+    case: RunCase,
+    args: argparse.Namespace,
+    run_dir: Path,
+) -> Dict[str, object]:
+    summary_path = run_dir / "run_summary.json"
+    if args.skip_existing and summary_path.exists():
+        return json.loads(summary_path.read_text(encoding="utf-8"))
+
+    run_dir.mkdir(parents=True, exist_ok=True)
+    mode_arg = "v3-smoke" if case.mode == "v3" else "finish"
+    log_tag = f"matrix_{case.label}"
+    cmd = [
+        win_path(args.exe),
+        win_path(case.dataset.path),
+        str(case.range_case.start),
+        str(case.range_case.end),
+        win_path(args.config),
+        mode_arg,
+        log_tag,
+        str(args.finish_timeout_ms),
+    ]
+    env = os.environ.copy()
+    env["SLAM_SAMPLE_ENABLE_VTK"] = "0"
+    env["SLAM_SAMPLE_PRINT_PARAMS"] = "0"
+    env["SLAM_SAMPLE_EXPORT_MESH"] = "1"
+
+    print(f"[RUN] {case.label}")
+    process = run_process(cmd, run_dir, args.timeout_sec, env)
+    elapsed_sec = float(process["elapsedSec"])
+    requested_frames = case.range_case.end - case.range_case.start + 1
+    pose_csv = (
+        run_dir / "TrackingV3WorldPoseDiagnostics.csv"
+        if case.mode == "v3"
+        else run_dir / "LegacyWorldPoseDiagnostics.csv"
+    )
+    pose_stats = pose_csv_stats(pose_csv)
+    if case.mode == "v3":
+        mesh = ply_stats(run_dir / "TrackingV3OctreeTsdfFusionMesh.ply")
+        point_map = ply_stats(run_dir / "TrackingV3PointCloudSurfaceMap.ply")
+    else:
+        mesh = ply_stats(run_dir / "FinalFusionFront.ply")
+        point_map = {"exists": False, "vertices": "", "faces": "", "bytes": ""}
+
+    row: Dict[str, object] = {
+        "dataset": case.dataset.name,
+        "dataPath": win_path(case.dataset.path),
+        "range": case.range_case.label,
+        "start": case.range_case.start,
+        "end": case.range_case.end,
+        "requestedFrames": requested_frames,
+        "mode": case.mode,
+        "runDir": win_path(run_dir),
+        "command": " ".join(cmd),
+        "returnCode": process["returnCode"],
+        "timedOut": process["timedOut"],
+        "elapsedSec": f"{elapsed_sec:.3f}",
+        "secPerRequestedFrame": f"{elapsed_sec / requested_frames:.6f}",
+        "validWorldPoses": pose_stats["valid"],
+        "missingWorldPoses": pose_stats["missing"],
+        "poseRows": pose_stats["rows"],
+        "firstSourceIndex": pose_stats["firstSourceIndex"],
+        "lastSourceIndex": pose_stats["lastSourceIndex"],
+        "cumulativeTranslationMm": pose_stats["cumulativeTranslationMm"],
+        "maxStepTranslationMm": pose_stats["maxStepTranslationMm"],
+        "meshExists": mesh["exists"],
+        "meshVertices": mesh["vertices"],
+        "meshFaces": mesh["faces"],
+        "meshBytes": mesh["bytes"],
+        "pointMapExists": point_map["exists"],
+        "pointMapVertices": point_map["vertices"],
+        "pointMapBytes": point_map["bytes"],
+        "stdout": process["stdout"],
+        "stderr": process["stderr"],
+    }
+    summary_path.write_text(
+        json.dumps(row, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return row
+
+
+def run_plot_for_pair(
+    dataset: DatasetCase,
+    range_case: RangeCase,
+    args: argparse.Namespace,
+    output_root: Path,
+) -> Dict[str, object]:
+    v3_dir = output_root / dataset.name / range_case.label / "v3"
+    legacy_root = args.legacy_baseline_root if args.legacy_baseline_root else output_root
+    legacy_dir = legacy_root / dataset.name / range_case.label / "legacy"
+    analysis_dir = output_root / dataset.name / range_case.label / "analysis"
+    analysis_dir.mkdir(parents=True, exist_ok=True)
+    label = f"{dataset.name}_{range_case.label}"
+    v3_csv = v3_dir / "TrackingV3WorldPoseDiagnostics.csv"
+    legacy_csv = legacy_dir / "LegacyWorldPoseDiagnostics.csv"
+    row: Dict[str, object] = {
+        "dataset": dataset.name,
+        "range": range_case.label,
+        "analysisDir": win_path(analysis_dir),
+        "plotReturnCode": "",
+        "directMeanMm": "",
+        "directP95Mm": "",
+        "directMaxMm": "",
+        "directMeanDeg": "",
+        "directP95Deg": "",
+        "directMaxDeg": "",
+        "relativeMeanMm": "",
+        "relativeP95Mm": "",
+        "relativeMaxMm": "",
+        "relativeMeanDeg": "",
+        "relativeP95Deg": "",
+        "relativeMaxDeg": "",
+        "adjacentRelativeMeanMm": "",
+        "adjacentRelativeP95Mm": "",
+        "adjacentRelativeMaxMm": "",
+        "adjacentRelativeMeanDeg": "",
+        "adjacentRelativeP95Deg": "",
+        "adjacentRelativeMaxDeg": "",
+        "directOutliers": "",
+        "relativeOutliers": "",
+        "firstAdjacentHitPair": "",
+        "firstAdjacentHitSourceIndex": "",
+        "firstAdjacentHitTranslationMm": "",
+        "firstAdjacentHitRotationDeg": "",
+        "directPlot": "",
+        "relativePlot": "",
+    }
+    if not v3_csv.exists() or not legacy_csv.exists() or args.no_plot:
+        return row
+
+    cmd = [
+        sys.executable,
+        win_path(args.plot_script),
+        "--v3-csv",
+        win_path(v3_csv),
+        "--legacy-csv",
+        win_path(legacy_csv),
+        "--out-dir",
+        win_path(analysis_dir),
+        "--label",
+        label,
+        "--top-n",
+        "30",
+    ]
+    env = os.environ.copy()
+    print(f"[PLOT] {label}")
+    proc = subprocess.run(cmd, cwd=win_path(REPO_ROOT), env=env, check=False)
+    row["plotReturnCode"] = proc.returncode
+
+    direct_csv = analysis_dir / f"{label}_direct.csv"
+    relative_csv = analysis_dir / f"{label}_relative.csv"
+    outlier_csv = analysis_dir / f"{label}_outliers.csv"
+    direct_t = read_numeric_csv(direct_csv, "directTranslationMm")
+    direct_r = read_numeric_csv(direct_csv, "directRotationDeg")
+    rel_t = read_numeric_csv(relative_csv, "relativeTranslationMm")
+    rel_r = read_numeric_csv(relative_csv, "relativeRotationDeg")
+
+    adjacent_t: List[float] = []
+    adjacent_r: List[float] = []
+    if relative_csv.exists():
+        with relative_csv.open(newline="", encoding="utf-8") as handle:
+            reader = csv.DictReader(handle)
+            for rel_row in reader:
+                if parse_int(rel_row.get("sourceIndexGap", "")) != 1:
+                    continue
+                t = parse_float(rel_row.get("relativeTranslationMm", ""))
+                r = parse_float(rel_row.get("relativeRotationDeg", ""))
+                if t is not None:
+                    adjacent_t.append(t)
+                if r is not None:
+                    adjacent_r.append(r)
+
+    direct_ts = numeric_summary(direct_t)
+    direct_rs = numeric_summary(direct_r)
+    rel_ts = numeric_summary(rel_t)
+    rel_rs = numeric_summary(rel_r)
+    adj_ts = numeric_summary(adjacent_t)
+    adj_rs = numeric_summary(adjacent_r)
+    row.update(
+        {
+            "directMeanMm": direct_ts["mean"],
+            "directP95Mm": direct_ts["p95"],
+            "directMaxMm": direct_ts["max"],
+            "directMeanDeg": direct_rs["mean"],
+            "directP95Deg": direct_rs["p95"],
+            "directMaxDeg": direct_rs["max"],
+            "relativeMeanMm": rel_ts["mean"],
+            "relativeP95Mm": rel_ts["p95"],
+            "relativeMaxMm": rel_ts["max"],
+            "relativeMeanDeg": rel_rs["mean"],
+            "relativeP95Deg": rel_rs["p95"],
+            "relativeMaxDeg": rel_rs["max"],
+            "adjacentRelativeMeanMm": adj_ts["mean"],
+            "adjacentRelativeP95Mm": adj_ts["p95"],
+            "adjacentRelativeMaxMm": adj_ts["max"],
+            "adjacentRelativeMeanDeg": adj_rs["mean"],
+            "adjacentRelativeP95Deg": adj_rs["p95"],
+            "adjacentRelativeMaxDeg": adj_rs["max"],
+        }
+    )
+    direct_outliers, relative_outliers = count_outliers(outlier_csv)
+    row["directOutliers"] = direct_outliers
+    row["relativeOutliers"] = relative_outliers
+    row.update(first_adjacent_relative_hit(relative_csv))
+    direct_plot = analysis_dir / f"{label}_direct_error.png"
+    relative_plot = analysis_dir / f"{label}_relative_error.png"
+    row["directPlot"] = win_path(direct_plot) if direct_plot.exists() else ""
+    row["relativePlot"] = win_path(relative_plot) if relative_plot.exists() else ""
+    return row
+
+
+def write_csv_rows(path: Path, rows: List[Dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fieldnames: List[str] = []
+    for row in rows:
+        for key in row.keys():
+            if key not in fieldnames:
+                fieldnames.append(key)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in rows:
+            writer.writerow(row)
+
+
+def get_row(rows: List[Dict[str, object]], dataset: str, range_label: str, mode: str):
+    for row in rows:
+        if row["dataset"] == dataset and row["range"] == range_label and row["mode"] == mode:
+            return row
+    return None
+
+
+def write_markdown(
+    path: Path,
+    run_rows: List[Dict[str, object]],
+    compare_rows: List[Dict[str, object]],
+) -> None:
+    compare_lookup = {
+        (row["dataset"], row["range"]): row for row in compare_rows
+    }
+    lines: List[str] = []
+    lines.append("# SlamSample Dataset Matrix Summary")
+    lines.append("")
+    lines.append("## Run Efficiency")
+    lines.append("")
+    lines.append(
+        "| Dataset | Range | V3 status | V3 sec | V3 sec/frame | V3 valid | Legacy status | Legacy sec | Legacy sec/frame | Legacy valid |"
+    )
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for dataset in DEFAULT_DATASETS:
+        for range_case in DEFAULT_RANGES:
+            v3 = get_row(run_rows, dataset.name, range_case.label, "v3") or {}
+            legacy = get_row(run_rows, dataset.name, range_case.label, "legacy") or {}
+            v3_status = "timeout" if v3.get("timedOut") else v3.get("returnCode", "")
+            legacy_status = (
+                "timeout" if legacy.get("timedOut") else legacy.get("returnCode", "")
+            )
+            lines.append(
+                "| {dataset} | {range} | {v3_status} | {v3_sec} | {v3_spf} | {v3_valid} | {legacy_status} | {legacy_sec} | {legacy_spf} | {legacy_valid} |".format(
+                    dataset=dataset.name,
+                    range=range_case.label,
+                    v3_status=v3_status,
+                    v3_sec=v3.get("elapsedSec", ""),
+                    v3_spf=v3.get("secPerRequestedFrame", ""),
+                    v3_valid=v3.get("validWorldPoses", ""),
+                    legacy_status=legacy_status,
+                    legacy_sec=legacy.get("elapsedSec", ""),
+                    legacy_spf=legacy.get("secPerRequestedFrame", ""),
+                    legacy_valid=legacy.get("validWorldPoses", ""),
+                )
+            )
+    lines.append("")
+    lines.append("## RT Comparison")
+    lines.append("")
+    lines.append(
+        "| Dataset | Range | Direct mean mm/deg | Direct p95 mm/deg | Adjacent relative mean mm/deg | Adjacent relative p95 mm/deg | Adjacent relative max mm/deg | First adjacent hit |"
+    )
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---|")
+    for dataset in DEFAULT_DATASETS:
+        for range_case in DEFAULT_RANGES:
+            row = compare_lookup.get((dataset.name, range_case.label), {})
+            first_hit = row.get("firstAdjacentHitPair", "")
+            if first_hit:
+                first_hit = (
+                    f"{first_hit} @src {row.get('firstAdjacentHitSourceIndex', '')} "
+                    f"{row.get('firstAdjacentHitTranslationMm', '')}mm/"
+                    f"{row.get('firstAdjacentHitRotationDeg', '')}deg"
+                )
+            lines.append(
+                "| {dataset} | {range} | {dm}/{dr} | {dp}/{dpr} | {am}/{ar} | {ap}/{apr} | {ax}/{axr} | {hit} |".format(
+                    dataset=dataset.name,
+                    range=range_case.label,
+                    dm=row.get("directMeanMm", ""),
+                    dr=row.get("directMeanDeg", ""),
+                    dp=row.get("directP95Mm", ""),
+                    dpr=row.get("directP95Deg", ""),
+                    am=row.get("adjacentRelativeMeanMm", ""),
+                    ar=row.get("adjacentRelativeMeanDeg", ""),
+                    ap=row.get("adjacentRelativeP95Mm", ""),
+                    apr=row.get("adjacentRelativeP95Deg", ""),
+                    ax=row.get("adjacentRelativeMaxMm", ""),
+                    axr=row.get("adjacentRelativeMaxDeg", ""),
+                    hit=first_hit,
+                )
+            )
+    lines.append("")
+    lines.append("## Output")
+    lines.append("")
+    lines.append(f"- Run CSV: `{path.parent / 'run_results.csv'}`")
+    lines.append(f"- Compare CSV: `{path.parent / 'comparison_results.csv'}`")
+    lines.append("")
+    path.write_text("\n".join(lines), encoding="utf-8")
+
+
+def main() -> int:
+    args = parse_args()
+    if not args.exe.exists():
+        print(f"missing SlamSample executable: {args.exe}", file=sys.stderr)
+        return 2
+    if not args.config.exists():
+        print(f"missing config: {args.config}", file=sys.stderr)
+        return 2
+    for dataset in DEFAULT_DATASETS:
+        if not dataset.path.exists():
+            print(f"missing dataset path: {dataset.path}", file=sys.stderr)
+            return 2
+
+    ensure_clean_output(args.output_root, not args.no_clean)
+
+    cases = [
+        RunCase(dataset, range_case, mode)
+        for dataset in DEFAULT_DATASETS
+        for range_case in DEFAULT_RANGES
+        for mode in ("v3", "legacy")
+        if args.mode_set == "both" or args.mode_set == mode
+    ]
+    run_rows: List[Dict[str, object]] = []
+    started = time.monotonic()
+    for index, case in enumerate(cases, start=1):
+        run_dir = args.output_root / case.dataset.name / case.range_case.label / case.mode
+        print(f"[{index:02d}/{len(cases)}] {case.label}", flush=True)
+        row = run_case(case, args, run_dir)
+        run_rows.append(row)
+        write_csv_rows(args.output_root / "run_results.partial.csv", run_rows)
+
+    compare_rows: List[Dict[str, object]] = []
+    for dataset in DEFAULT_DATASETS:
+        for range_case in DEFAULT_RANGES:
+            compare_rows.append(run_plot_for_pair(dataset, range_case, args, args.output_root))
+
+    write_csv_rows(args.output_root / "run_results.csv", run_rows)
+    write_csv_rows(args.output_root / "comparison_results.csv", compare_rows)
+    write_markdown(args.output_root / "summary.md", run_rows, compare_rows)
+    elapsed = time.monotonic() - started
+    manifest = {
+        "elapsedSec": elapsed,
+        "timeoutSec": args.timeout_sec,
+        "finishTimeoutMs": args.finish_timeout_ms,
+        "exe": win_path(args.exe),
+        "config": win_path(args.config),
+        "outputRoot": win_path(args.output_root),
+        "cases": len(cases),
+    }
+    (args.output_root / "manifest.json").write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    print(f"[DONE] output={args.output_root}")
+    print(f"[DONE] elapsedSec={elapsed:.3f}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -35,6 +35,11 @@ struct PriorPoseFineAlignerOptions {
     double legacyProjectiveMaxResidualMm = 1.2;
     double legacyProjectiveMinOverlap = 0.08;
     double legacyProjectiveMinNormalDot = 0.0;
+    double legacyProjectiveMaxPoseUpdateTranslationMm = 3.0;
+    double legacyProjectiveMaxPoseUpdateRotationRad = 0.0;
+    double legacyProjectiveMaxStepFromLastAcceptedTranslationMm = 1.5;
+    double legacyProjectiveMaxStepFromLastAcceptedRotationRad = 0.035;
+    int legacyProjectiveMaxStepFromLastAcceptedFrameGap = 1;
     bool enableLegacyIcpReferenceAlignment = false;
     bool adoptLegacyIcpReferenceAlignment = true;
     int legacyIcpIterations = 15;
@@ -161,6 +166,8 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     double legacyProjectiveCandidateResidual = 0.0;
     double legacyProjectiveCandidateOverlap = 0.0;
     int legacyProjectiveCandidateCorrespondenceCount = 0;
+    double legacyProjectiveCandidateStepFromLastAcceptedTranslationMm = 0.0;
+    double legacyProjectiveCandidateStepFromLastAcceptedRotationRad = 0.0;
     int legacyProjectiveFailureCode = 0;
     bool legacyIcpAttempted = false;
     bool legacyIcpUsed = false;
@@ -203,6 +210,8 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     double pclGicpExtraPoseUpdateRotationRad = 0.0;
     double pclGicpRecoveryStepFromLastAcceptedTranslationMm = 0.0;
     double pclGicpRecoveryStepFromLastAcceptedRotationRad = 0.0;
+    double competingCandidateStepFromLastAcceptedTranslationMm = 0.0;
+    double competingCandidateStepFromLastAcceptedRotationRad = 0.0;
 };
 
 class PriorPoseFineAligner final : public FineAligner {

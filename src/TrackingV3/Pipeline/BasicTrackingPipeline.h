@@ -24,6 +24,7 @@ namespace aidite::slam::tracking_v3 {
 
 struct BasicTrackingPipelineOptions {
     bool retryRecoverableWithTsdfRaycastReference = false;
+    bool retryRecoverableWithParticlePrior = true;
 };
 
 class BasicTrackingPipeline final : public TrackingPipeline {

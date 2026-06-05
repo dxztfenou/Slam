@@ -396,9 +396,8 @@ void ApplyTrackingV3FallbackPolicy(
     TrackingV3FallbackPolicy policy,
     aidite::slam::tracking_v3::PriorPoseFineAlignerOptions& options)
 {
-    if (policy == TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue) {
-        options.enableLegacyParticleReferenceInitialization = true;
-    }
+    (void)policy;
+    (void)options;
 }
 
 void ApplyTrackingV3FallbackPolicy(
@@ -809,6 +808,18 @@ LoadTrackingV3MotionPriorOptions(const std::string& jsonConfig)
         options.maxAcceptedStepRotationRad =
             motionPrior["maxAcceptedStepRotationRad"].get<double>();
     }
+    if (motionPrior.contains("forcedParticleRecoveryMaxStepTranslationMm") &&
+        motionPrior["forcedParticleRecoveryMaxStepTranslationMm"].is_number()) {
+        options.forcedParticleRecoveryMaxStepTranslationMm =
+            std::max(motionPrior["forcedParticleRecoveryMaxStepTranslationMm"].get<double>(),
+                     0.0);
+    }
+    if (motionPrior.contains("forcedParticleRecoveryMaxStepRotationRad") &&
+        motionPrior["forcedParticleRecoveryMaxStepRotationRad"].is_number()) {
+        options.forcedParticleRecoveryMaxStepRotationRad =
+            std::max(motionPrior["forcedParticleRecoveryMaxStepRotationRad"].get<double>(),
+                     0.0);
+    }
     if (motionPrior.contains("constantVelocityFallbackConfidence") &&
         motionPrior["constantVelocityFallbackConfidence"].is_number()) {
         options.constantVelocityFallbackConfidence =
@@ -1059,6 +1070,31 @@ LoadTrackingV3FineAlignerOptions(const std::string& jsonConfig)
         fineAligner["legacyProjectiveMinNormalDot"].is_number()) {
         options.legacyProjectiveMinNormalDot =
             fineAligner["legacyProjectiveMinNormalDot"].get<double>();
+    }
+    if (fineAligner.contains("legacyProjectiveMaxPoseUpdateTranslationMm") &&
+        fineAligner["legacyProjectiveMaxPoseUpdateTranslationMm"].is_number()) {
+        options.legacyProjectiveMaxPoseUpdateTranslationMm =
+            fineAligner["legacyProjectiveMaxPoseUpdateTranslationMm"].get<double>();
+    }
+    if (fineAligner.contains("legacyProjectiveMaxPoseUpdateRotationRad") &&
+        fineAligner["legacyProjectiveMaxPoseUpdateRotationRad"].is_number()) {
+        options.legacyProjectiveMaxPoseUpdateRotationRad =
+            fineAligner["legacyProjectiveMaxPoseUpdateRotationRad"].get<double>();
+    }
+    if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedTranslationMm") &&
+        fineAligner["legacyProjectiveMaxStepFromLastAcceptedTranslationMm"].is_number()) {
+        options.legacyProjectiveMaxStepFromLastAcceptedTranslationMm =
+            fineAligner["legacyProjectiveMaxStepFromLastAcceptedTranslationMm"].get<double>();
+    }
+    if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedRotationRad") &&
+        fineAligner["legacyProjectiveMaxStepFromLastAcceptedRotationRad"].is_number()) {
+        options.legacyProjectiveMaxStepFromLastAcceptedRotationRad =
+            fineAligner["legacyProjectiveMaxStepFromLastAcceptedRotationRad"].get<double>();
+    }
+    if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedFrameGap") &&
+        fineAligner["legacyProjectiveMaxStepFromLastAcceptedFrameGap"].is_number_integer()) {
+        options.legacyProjectiveMaxStepFromLastAcceptedFrameGap =
+            std::max(fineAligner["legacyProjectiveMaxStepFromLastAcceptedFrameGap"].get<int>(), 0);
     }
     if (fineAligner.contains("enableLegacyIcpReferenceAlignment") &&
         fineAligner["enableLegacyIcpReferenceAlignment"].is_boolean()) {
@@ -1810,13 +1846,18 @@ struct SlamInterfaceTrackingV3Session {
             referenceOptions.mapProjectiveReferenceEnabled,
             referenceOptions.adoptMapProjectiveReference,
             referenceOptions.allowMapProjectiveReferenceRescue);
-        LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpRecovery={} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} enableLegacyParticleReferenceInitialization={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
+        LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpRecovery={} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} enableLegacyParticleReferenceInitialization={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
             fineAlignerOptions.enablePclGicp,
             fineAlignerOptions.adoptPclGicp,
             fineAlignerOptions.pclGicpRequireGroundedReference,
             fineAlignerOptions.adoptPclGicpRecovery,
             fineAlignerOptions.enableLegacyProjectiveGuideAlignment,
             fineAlignerOptions.adoptLegacyProjectiveGuideAlignment,
+            fineAlignerOptions.legacyProjectiveMaxPoseUpdateTranslationMm,
+            fineAlignerOptions.legacyProjectiveMaxPoseUpdateRotationRad,
+            fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm,
+            fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedRotationRad,
+            fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap,
             fineAlignerOptions.enableLegacyIcpReferenceAlignment,
             fineAlignerOptions.adoptLegacyIcpReferenceAlignment,
             fineAlignerOptions.enableLegacyParticleReferenceInitialization,
@@ -1828,11 +1869,13 @@ struct SlamInterfaceTrackingV3Session {
             fineAlignerOptions.legacyParticleReferenceMaxResidualMm,
             fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateTranslationMm,
             fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateRotationRad);
-        LogInfo("TRACKING_V3_INTERFACE_MOTION_PRIOR_OPTIONS enableLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} minCorrespondences={} legacyParticlePointSampleCount={}",
+        LogInfo("TRACKING_V3_INTERFACE_MOTION_PRIOR_OPTIONS enableLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} minCorrespondences={} legacyParticlePointSampleCount={}",
             poseProviderOptions.enableLegacyParticleFallback,
             poseProviderOptions.largeLkStepParticleFallbackThresholdMm,
             poseProviderOptions.maxAcceptedStepTranslationMm,
             poseProviderOptions.maxAcceptedStepRotationRad,
+            poseProviderOptions.forcedParticleRecoveryMaxStepTranslationMm,
+            poseProviderOptions.forcedParticleRecoveryMaxStepRotationRad,
             poseProviderOptions.minCorrespondences,
             poseProviderOptions.legacyParticlePointSampleCount);
     }

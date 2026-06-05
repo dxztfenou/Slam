@@ -76,6 +76,8 @@ struct IcpRefinement {
     double legacyProjectiveCandidateResidual = 0.0;
     double legacyProjectiveCandidateOverlap = 0.0;
     int legacyProjectiveCandidateCorrespondenceCount = 0;
+    double legacyProjectiveCandidateStepFromLastAcceptedTranslationMm = 0.0;
+    double legacyProjectiveCandidateStepFromLastAcceptedRotationRad = 0.0;
     int legacyProjectiveFailureCode = 0;
     bool legacyIcpAttempted = false;
     bool usedLegacyIcp = false;
@@ -118,6 +120,8 @@ struct IcpRefinement {
     double pclGicpExtraPoseUpdateRotationRad = 0.0;
     double pclGicpRecoveryStepFromLastAcceptedTranslationMm = 0.0;
     double pclGicpRecoveryStepFromLastAcceptedRotationRad = 0.0;
+    double competingCandidateStepFromLastAcceptedTranslationMm = 0.0;
+    double competingCandidateStepFromLastAcceptedRotationRad = 0.0;
 };
 
 struct PoseGeometryEvaluation {
@@ -854,6 +858,10 @@ void copyLegacyProjectiveCandidateMetrics(IcpRefinement& target,
         source.legacyProjectiveCandidateOverlap;
     target.legacyProjectiveCandidateCorrespondenceCount =
         source.legacyProjectiveCandidateCorrespondenceCount;
+    target.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm =
+        source.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm;
+    target.legacyProjectiveCandidateStepFromLastAcceptedRotationRad =
+        source.legacyProjectiveCandidateStepFromLastAcceptedRotationRad;
     target.legacyProjectiveFailureCode = source.legacyProjectiveFailureCode;
 }
 
@@ -1190,6 +1198,334 @@ PoseUpdateMetrics poseStepMetrics(const Eigen::Matrix4f& from,
         to.block<3, 3>(0, 0) * from.block<3, 3>(0, 0).transpose();
     metrics.rotationRad = rotationAngleRad(delta);
     return metrics;
+}
+
+bool poseMetricExceedsGate(double value, double maxValue) noexcept
+{
+    return maxValue > 0.0 && value > maxValue;
+}
+
+int lastAcceptedFrameIdFor(const AlignmentRequest& request)
+{
+    if (request.lastAcceptedFrameId >= 0) {
+        return request.lastAcceptedFrameId;
+    }
+    return request.lastAcceptedFrame != nullptr
+        ? request.lastAcceptedFrame->frameId()
+        : -1;
+}
+
+struct CandidateStepGate {
+    bool evaluated = false;
+    bool exceeded = false;
+    int frameGap = 0;
+    PoseUpdateMetrics step{};
+};
+
+CandidateStepGate candidateLocalStepGate(
+    const AlignmentRequest& request,
+    const Eigen::Matrix4f& pose,
+    const PriorPoseFineAlignerOptions& options)
+{
+    CandidateStepGate gate;
+    if (!request.lastAcceptedPoseValid) {
+        return gate;
+    }
+    if (options.legacyProjectiveMaxStepFromLastAcceptedTranslationMm <= 0.0 &&
+        options.legacyProjectiveMaxStepFromLastAcceptedRotationRad <= 0.0) {
+        return gate;
+    }
+
+    const int lastAcceptedFrameId = lastAcceptedFrameIdFor(request);
+    const int frameGap =
+        lastAcceptedFrameId >= 0 ? request.frameId - lastAcceptedFrameId : 1;
+    gate.frameGap = frameGap;
+    if (frameGap < 0) {
+        gate.evaluated = true;
+        gate.exceeded = true;
+        return gate;
+    }
+    const double gapScale = static_cast<double>(std::max(frameGap, 1));
+    gate.evaluated = true;
+    gate.step = poseStepMetrics(request.lastAcceptedPose, pose);
+    gate.exceeded =
+        poseMetricExceedsGate(
+            gate.step.translationMm,
+            options.legacyProjectiveMaxStepFromLastAcceptedTranslationMm *
+                gapScale) ||
+        poseMetricExceedsGate(
+            gate.step.rotationRad,
+            options.legacyProjectiveMaxStepFromLastAcceptedRotationRad *
+                gapScale);
+    return gate;
+}
+
+bool projectiveStepGateMustReject(
+    const CandidateStepGate& gate,
+    const PriorPoseFineAlignerOptions& options) noexcept
+{
+    if (!gate.evaluated || !gate.exceeded) {
+        return false;
+    }
+    if (gate.frameGap < 0) {
+        return true;
+    }
+    return options.legacyProjectiveMaxStepFromLastAcceptedFrameGap > 0 &&
+           gate.frameGap >
+               options.legacyProjectiveMaxStepFromLastAcceptedFrameGap;
+}
+
+PoseUpdateMetrics candidateStepMetrics(const AlignmentRequest& request,
+                                       const Eigen::Matrix4f& pose)
+{
+    if (request.lastAcceptedPoseValid) {
+        return poseStepMetrics(request.lastAcceptedPose, pose);
+    }
+    if (request.initialPoseValid) {
+        return poseUpdateMetricsFromInitial(pose, request.initialPose);
+    }
+    return {};
+}
+
+PoseUpdateMetrics candidateStepFromLastAccepted(
+    const AlignmentRequest& request,
+    const Eigen::Matrix4f& pose)
+{
+    if (!request.lastAcceptedPoseValid) {
+        return {};
+    }
+    return poseStepMetrics(request.lastAcceptedPose, pose);
+}
+
+void annotateLegacyProjectiveCandidateStep(IcpRefinement& refinement,
+                                           const AlignmentRequest& request)
+{
+    const PoseUpdateMetrics step =
+        candidateStepFromLastAccepted(request, refinement.pose);
+    refinement.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm =
+        step.translationMm;
+    refinement.legacyProjectiveCandidateStepFromLastAcceptedRotationRad =
+        step.rotationRad;
+}
+
+void annotateCompetingCandidateStep(IcpRefinement& refinement,
+                                    const AlignmentRequest& request)
+{
+    const PoseUpdateMetrics step =
+        candidateStepFromLastAccepted(request, refinement.pose);
+    refinement.competingCandidateStepFromLastAcceptedTranslationMm =
+        step.translationMm;
+    refinement.competingCandidateStepFromLastAcceptedRotationRad =
+        step.rotationRad;
+}
+
+double alignmentCandidateScore(const IcpRefinement& refinement,
+                               const AlignmentRequest& request)
+{
+    const PoseUpdateMetrics step = candidateStepMetrics(request, refinement.pose);
+    return refinement.residual +
+           0.05 * step.translationMm +
+           2.0 * step.rotationRad;
+}
+
+bool projectiveHasClearEvidenceWin(
+    const IcpRefinement& projectiveRefinement,
+    const IcpRefinement& competing,
+    const PriorPoseFineAlignerOptions& options,
+    const PoseUpdateMetrics& projectiveStep,
+    const PoseUpdateMetrics& competingStep)
+{
+    const int minProjectiveCorrespondences =
+        std::max(options.legacyProjectiveMinCorrespondences, 1);
+    const bool projectiveQualityOk =
+        projectiveRefinement.residual <=
+            options.legacyProjectiveMaxResidualMm &&
+        projectiveRefinement.overlap >= options.legacyProjectiveMinOverlap &&
+        projectiveRefinement.correspondenceCount >= minProjectiveCorrespondences;
+    if (!projectiveQualityOk || competing.correspondenceCount <= 0) {
+        return false;
+    }
+
+    const bool residualWin =
+        projectiveRefinement.residual <= competing.residual * 0.90;
+    const bool correspondenceWin =
+        projectiveRefinement.correspondenceCount >=
+            std::max(minProjectiveCorrespondences,
+                     competing.correspondenceCount * 4) &&
+        projectiveRefinement.correspondenceCount - competing.correspondenceCount >=
+            1000;
+    const bool stepComparable =
+        projectiveStep.translationMm <= competingStep.translationMm + 1.5 &&
+        projectiveStep.rotationRad <= competingStep.rotationRad + 0.035;
+    return residualWin && correspondenceWin && stepComparable;
+}
+
+bool shouldAdoptLegacyProjectiveCandidate(
+    const IcpRefinement& projectiveRefinement,
+    const TrackingResult<IcpRefinement>& competingRefinement,
+    const AlignmentRequest& request,
+    const PriorPoseFineAlignerOptions& options)
+{
+    if (!projectiveRefinement.usedLegacyProjective) {
+        return false;
+    }
+    const CandidateStepGate projectiveGate =
+        candidateLocalStepGate(request, projectiveRefinement.pose, options);
+    if (projectiveStepGateMustReject(projectiveGate, options)) {
+        return false;
+    }
+    if (!competingRefinement) {
+        return true;
+    }
+
+    const IcpRefinement& competing = competingRefinement.value;
+    const CandidateStepGate competingGate =
+        candidateLocalStepGate(request, competing.pose, options);
+    if (projectiveGate.evaluated && competingGate.evaluated) {
+        if (!projectiveGate.exceeded && competingGate.exceeded) {
+            return true;
+        }
+    }
+    const PoseUpdateMetrics projectiveStep =
+        candidateStepMetrics(request, projectiveRefinement.pose);
+    const PoseUpdateMetrics competingStep =
+        candidateStepMetrics(request, competing.pose);
+    if (projectiveHasClearEvidenceWin(projectiveRefinement,
+                                      competing,
+                                      options,
+                                      projectiveStep,
+                                      competingStep)) {
+        return true;
+    }
+
+    const double projectiveScore =
+        alignmentCandidateScore(projectiveRefinement, request);
+    const double competingScore =
+        alignmentCandidateScore(competing, request);
+    if (projectiveScore <= competingScore) {
+        return true;
+    }
+
+    const bool projectiveResidualClearWin =
+        projectiveRefinement.residual <= competing.residual * 0.75;
+    const bool projectiveStepComparable =
+        projectiveStep.translationMm <= competingStep.translationMm + 1.5 &&
+        projectiveStep.rotationRad <= competingStep.rotationRad + 0.035;
+    return projectiveResidualClearWin && projectiveStepComparable;
+}
+
+bool legacyProjectiveNeedsArbitration(
+    const IcpRefinement& refinement,
+    const AlignmentRequest& request,
+    const PriorPoseFineAlignerOptions& options)
+{
+    if (!refinement.usedLegacyProjective) {
+        return false;
+    }
+
+    const bool stepGateEnabled =
+        request.lastAcceptedPoseValid &&
+        options.legacyProjectiveMaxStepFromLastAcceptedFrameGap > 0 &&
+        (options.legacyProjectiveMaxStepFromLastAcceptedTranslationMm > 0.0 ||
+         options.legacyProjectiveMaxStepFromLastAcceptedRotationRad > 0.0);
+    if (stepGateEnabled) {
+        const int lastAcceptedFrameId = lastAcceptedFrameIdFor(request);
+        const int frameGap =
+            lastAcceptedFrameId >= 0 ? request.frameId - lastAcceptedFrameId : 1;
+        if (frameGap < 0 ||
+            frameGap > options.legacyProjectiveMaxStepFromLastAcceptedFrameGap) {
+            return true;
+        }
+
+        const double gapScale = static_cast<double>(std::max(frameGap, 1));
+        const PoseUpdateMetrics step =
+            poseStepMetrics(request.lastAcceptedPose, refinement.pose);
+        return poseMetricExceedsGate(
+                   step.translationMm,
+                   options.legacyProjectiveMaxStepFromLastAcceptedTranslationMm *
+                       gapScale) ||
+               poseMetricExceedsGate(
+                   step.rotationRad,
+                   options.legacyProjectiveMaxStepFromLastAcceptedRotationRad *
+                       gapScale);
+    }
+
+    if (request.initialPoseValid &&
+        (options.legacyProjectiveMaxPoseUpdateTranslationMm > 0.0 ||
+         options.legacyProjectiveMaxPoseUpdateRotationRad > 0.0)) {
+        const PoseUpdateMetrics update =
+            poseUpdateMetricsFromInitial(refinement.pose, request.initialPose);
+        return poseMetricExceedsGate(
+                   update.translationMm,
+                   options.legacyProjectiveMaxPoseUpdateTranslationMm) ||
+               poseMetricExceedsGate(
+                   update.rotationRad,
+                   options.legacyProjectiveMaxPoseUpdateRotationRad);
+    }
+
+    return false;
+}
+
+void markLegacyProjectiveArbitrationRejected(IcpRefinement& refinement)
+{
+    refinement.legacyProjectiveAttempted = true;
+    refinement.legacyProjectiveFailed = true;
+    refinement.usedLegacyProjective = false;
+    refinement.legacyProjectiveFailureCode = 10;
+}
+
+void copyInternalCandidateMetrics(IcpRefinement& target,
+                                  const IcpRefinement& source)
+{
+    target.internalIcpValid = source.internalIcpValid;
+    target.internalIcpResidual = source.internalIcpResidual;
+    target.internalIcpOverlap = source.internalIcpOverlap;
+    target.internalIcpCorrespondenceCount =
+        source.internalIcpCorrespondenceCount;
+    target.internalIcpPoseUpdateTranslationMm =
+        source.internalIcpPoseUpdateTranslationMm;
+    target.internalIcpPoseUpdateRotationRad =
+        source.internalIcpPoseUpdateRotationRad;
+}
+
+void copyPclCandidateMetrics(IcpRefinement& target,
+                             const IcpRefinement& source)
+{
+    target.pclGicpAttempted = source.pclGicpAttempted;
+    target.pclGicpFailed = source.pclGicpFailed;
+    target.pclGicpDecision = source.pclGicpDecision;
+    target.pclGicpCandidateValid = source.pclGicpCandidateValid;
+    target.pclGicpCandidateResidual = source.pclGicpCandidateResidual;
+    target.pclGicpCandidateOverlap = source.pclGicpCandidateOverlap;
+    target.pclGicpCandidateCorrespondenceCount =
+        source.pclGicpCandidateCorrespondenceCount;
+    target.pclGicpCandidatePoseUpdateTranslationMm =
+        source.pclGicpCandidatePoseUpdateTranslationMm;
+    target.pclGicpCandidatePoseUpdateRotationRad =
+        source.pclGicpCandidatePoseUpdateRotationRad;
+    target.pclGicpResidualRatio = source.pclGicpResidualRatio;
+    target.pclGicpExtraPoseUpdateTranslationMm =
+        source.pclGicpExtraPoseUpdateTranslationMm;
+    target.pclGicpExtraPoseUpdateRotationRad =
+        source.pclGicpExtraPoseUpdateRotationRad;
+    target.pclGicpRecoveryStepFromLastAcceptedTranslationMm =
+        source.pclGicpRecoveryStepFromLastAcceptedTranslationMm;
+    target.pclGicpRecoveryStepFromLastAcceptedRotationRad =
+        source.pclGicpRecoveryStepFromLastAcceptedRotationRad;
+}
+
+void copyCompetingCandidateMetrics(IcpRefinement& target,
+                                   const TrackingResult<IcpRefinement>& source)
+{
+    if (!source) {
+        return;
+    }
+    copyInternalCandidateMetrics(target, source.value);
+    copyPclCandidateMetrics(target, source.value);
+    target.competingCandidateStepFromLastAcceptedTranslationMm =
+        source.value.competingCandidateStepFromLastAcceptedTranslationMm;
+    target.competingCandidateStepFromLastAcceptedRotationRad =
+        source.value.competingCandidateStepFromLastAcceptedRotationRad;
 }
 
 RigidMatrix rigidFromEigen(const Eigen::Matrix4f& pose)
@@ -1739,6 +2075,10 @@ void copyCandidateMetricsToResult(AlignmentResult& result,
         refinement.legacyProjectiveCandidateOverlap;
     result.legacyProjectiveCandidateCorrespondenceCount =
         refinement.legacyProjectiveCandidateCorrespondenceCount;
+    result.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm =
+        refinement.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm;
+    result.legacyProjectiveCandidateStepFromLastAcceptedRotationRad =
+        refinement.legacyProjectiveCandidateStepFromLastAcceptedRotationRad;
     result.legacyProjectiveFailureCode =
         refinement.legacyProjectiveFailureCode;
     result.legacyIcpAttempted = refinement.legacyIcpAttempted;
@@ -1796,6 +2136,10 @@ void copyCandidateMetricsToResult(AlignmentResult& result,
         refinement.pclGicpRecoveryStepFromLastAcceptedTranslationMm;
     result.pclGicpRecoveryStepFromLastAcceptedRotationRad =
         refinement.pclGicpRecoveryStepFromLastAcceptedRotationRad;
+    result.competingCandidateStepFromLastAcceptedTranslationMm =
+        refinement.competingCandidateStepFromLastAcceptedTranslationMm;
+    result.competingCandidateStepFromLastAcceptedRotationRad =
+        refinement.competingCandidateStepFromLastAcceptedRotationRad;
 }
 
 TrackingResult<IcpRefinement> refinePoseWithSurfaceMap(
@@ -2336,6 +2680,10 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
         result.legacyProjectiveCandidateOverlap;
     diagnostic.legacyProjectiveCandidateCorrespondenceCount =
         result.legacyProjectiveCandidateCorrespondenceCount;
+    diagnostic.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm =
+        result.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm;
+    diagnostic.legacyProjectiveCandidateStepFromLastAcceptedRotationRad =
+        result.legacyProjectiveCandidateStepFromLastAcceptedRotationRad;
     diagnostic.legacyProjectiveFailureCode =
         result.legacyProjectiveFailureCode;
     diagnostic.legacyIcpAttempted = result.legacyIcpAttempted;
@@ -2397,6 +2745,10 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
         result.pclGicpRecoveryStepFromLastAcceptedTranslationMm;
     diagnostic.pclGicpRecoveryStepFromLastAcceptedRotationRad =
         result.pclGicpRecoveryStepFromLastAcceptedRotationRad;
+    diagnostic.competingCandidateStepFromLastAcceptedTranslationMm =
+        result.competingCandidateStepFromLastAcceptedTranslationMm;
+    diagnostic.competingCandidateStepFromLastAcceptedRotationRad =
+        result.competingCandidateStepFromLastAcceptedRotationRad;
     frameDiagnostics_.push_back(diagnostic);
 }
 
@@ -2520,6 +2872,8 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     if (projectiveGuideCandidateEnabled) {
         projectiveRefinement =
             refinePoseWithOrderedProjectiveGuide(workingRequest, options_);
+        annotateLegacyProjectiveCandidateStep(projectiveRefinement.value,
+                                              workingRequest);
         projectiveRefinement.value.legacyParticleReferenceAttempted =
             legacyParticleReferenceAttempted;
         projectiveRefinement.value.usedLegacyParticleReference =
@@ -2564,25 +2918,91 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             legacyParticleReferenceUpdateRotationRad;
     }
 
+    auto attachLegacyParticleReferenceMetrics =
+        [&](TrackingResult<IcpRefinement>& candidate) {
+            candidate.value.legacyParticleReferenceAttempted =
+                legacyParticleReferenceAttempted;
+            candidate.value.usedLegacyParticleReference =
+                legacyParticleReferenceUsed;
+            candidate.value.legacyParticleReferenceFailed =
+                legacyParticleReferenceFailed;
+            candidate.value.legacyParticleReferenceResidual =
+                legacyParticleReferenceResidual;
+            candidate.value.legacyParticleReferencePoseUpdateTranslationMm =
+                legacyParticleReferenceUpdateTranslationMm;
+            candidate.value.legacyParticleReferencePoseUpdateRotationRad =
+                legacyParticleReferenceUpdateRotationRad;
+        };
+
+    TrackingResult<IcpRefinement> competingRefinement =
+        TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::NotImplemented,
+            kModule,
+            "internal ICP/GICP alignment was not evaluated");
+    bool competingRefinementEvaluated = false;
+    auto evaluateCompetingRefinement =
+        [&]() -> TrackingResult<IcpRefinement>& {
+            if (!competingRefinementEvaluated) {
+                competingRefinement =
+                    refinePoseWithCandidates(
+                        sourcePoints.value,
+                        *surfaceMap,
+                        workingRequest.initialPose,
+                        workingRequest,
+                        options_,
+                        options_.adoptPclGicpOnLargeInternalUpdate &&
+                            workingRequest.reference.supportsLargeUpdateRecovery &&
+                            initialPoseWithinLargeUpdateFallbackBounds(
+                                workingRequest,
+                                options_));
+                annotateCompetingCandidateStep(competingRefinement.value,
+                                               workingRequest);
+                attachLegacyParticleReferenceMetrics(competingRefinement);
+                competingRefinementEvaluated = true;
+            }
+            return competingRefinement;
+        };
+
     TrackingResult<IcpRefinement> refinement =
-        orderedReferenceCandidateAvailable &&
-                legacyIcpRefinement &&
-                options_.adoptLegacyIcpReferenceAlignment
-            ? legacyIcpRefinement
-            : projectiveGuideCandidateEnabled &&
-                      projectiveRefinement &&
-                      options_.adoptLegacyProjectiveGuideAlignment
-                  ? projectiveRefinement
-                  : refinePoseWithCandidates(sourcePoints.value,
-                                             *surfaceMap,
-                                             workingRequest.initialPose,
+        TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::NotImplemented,
+            kModule,
+            "fine alignment produced no candidate");
+    if (orderedReferenceCandidateAvailable &&
+        legacyIcpRefinement &&
+        options_.adoptLegacyIcpReferenceAlignment) {
+        refinement = legacyIcpRefinement;
+    } else {
+        const bool projectiveReady =
+            projectiveGuideCandidateEnabled &&
+            projectiveRefinement &&
+            options_.adoptLegacyProjectiveGuideAlignment;
+        const bool projectiveNeedsArbitration =
+            projectiveReady &&
+            legacyProjectiveNeedsArbitration(projectiveRefinement.value,
                                              workingRequest,
-                                             options_,
-                                             options_.adoptPclGicpOnLargeInternalUpdate &&
-                                                  workingRequest.reference.supportsLargeUpdateRecovery &&
-                                                  initialPoseWithinLargeUpdateFallbackBounds(
-                                                      workingRequest,
-                                                      options_));
+                                             options_);
+        if (projectiveReady && !projectiveNeedsArbitration) {
+            refinement = projectiveRefinement;
+        } else {
+            TrackingResult<IcpRefinement>& competing =
+                evaluateCompetingRefinement();
+            if (projectiveReady &&
+                shouldAdoptLegacyProjectiveCandidate(projectiveRefinement.value,
+                                                     competing,
+                                                     workingRequest,
+                                                     options_)) {
+                refinement = projectiveRefinement;
+                copyCompetingCandidateMetrics(refinement.value, competing);
+            } else {
+                if (projectiveReady) {
+                    markLegacyProjectiveArbitrationRejected(
+                        projectiveRefinement.value);
+                }
+                refinement = competing;
+            }
+        }
+    }
     if (!projectiveGuideCandidateEnabled) {
         refinement.value.legacyParticleReferenceAttempted =
             legacyParticleReferenceAttempted;
@@ -2600,7 +3020,9 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     if (projectiveGuideCandidateEnabled &&
         (!refinement || !refinement.value.usedLegacyProjective)) {
         refinement.value.legacyProjectiveAttempted = true;
-        refinement.value.legacyProjectiveFailed = !projectiveRefinement;
+        refinement.value.legacyProjectiveFailed =
+            !projectiveRefinement ||
+            projectiveRefinement.value.legacyProjectiveFailed;
         copyLegacyProjectiveCandidateMetrics(refinement.value,
                                              projectiveRefinement.value);
     }

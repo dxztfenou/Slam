@@ -18,7 +18,10 @@ TrackingResult<MotionPriorCandidateSet> SequentialMotionPriorEstimator::estimate
         return failure;
     }
 
-    auto poseResult = poseProvider_.estimate({request.frame});
+    SurfacePoseRequest poseRequest;
+    poseRequest.frame = request.frame;
+    poseRequest.forceParticleFallback = request.forceParticleFallback;
+    auto poseResult = poseProvider_.estimate(poseRequest);
     if (!poseResult) {
         auto failure = TrackingResult<MotionPriorCandidateSet>::failure(poseResult.code,
                                                                         "SequentialMotionPriorEstimator",

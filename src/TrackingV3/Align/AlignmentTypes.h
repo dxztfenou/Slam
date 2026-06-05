@@ -32,6 +32,7 @@ struct AlignmentRequest {
     bool initialPoseValid = false;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid = false;
+    int lastAcceptedFrameId = -1;
     const SurfaceFrame* lastAcceptedFrame = nullptr;
     MotionPriorSource priorSource = MotionPriorSource::None;
     ReferenceSource referenceSource = ReferenceSource::None;
@@ -64,6 +65,8 @@ struct AlignmentResult {
     double legacyProjectiveCandidateResidual = 0.0;
     double legacyProjectiveCandidateOverlap = 0.0;
     int legacyProjectiveCandidateCorrespondenceCount = 0;
+    double legacyProjectiveCandidateStepFromLastAcceptedTranslationMm = 0.0;
+    double legacyProjectiveCandidateStepFromLastAcceptedRotationRad = 0.0;
     int legacyProjectiveFailureCode = 0;
     bool legacyIcpAttempted = false;
     bool legacyIcpUsed = false;
@@ -106,6 +109,8 @@ struct AlignmentResult {
     double pclGicpExtraPoseUpdateRotationRad = 0.0;
     double pclGicpRecoveryStepFromLastAcceptedTranslationMm = 0.0;
     double pclGicpRecoveryStepFromLastAcceptedRotationRad = 0.0;
+    double competingCandidateStepFromLastAcceptedTranslationMm = 0.0;
+    double competingCandidateStepFromLastAcceptedRotationRad = 0.0;
 };
 
 } // namespace aidite::slam::tracking_v3

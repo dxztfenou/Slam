@@ -25,6 +25,9 @@ struct SurfacePoseValidatorOptions {
     double maxGroundedReferencePoseUpdateRotationRad = 0.50;
     double maxPclGicpRecoveryPoseUpdateTranslationMm = 32.0;
     double maxPclGicpRecoveryPoseUpdateRotationRad = 0.75;
+    int minLargeStepCorrespondenceCount = 0;
+    double largeStepLowCorrespondenceTranslationMm = 0.0;
+    double largeStepLowCorrespondenceRotationRad = 0.0;
     std::size_t minFrameValidPointCount = 0;
     double minFrameValidRatio = 0.001;
     bool allowBootstrapWithoutGeometry = true;
@@ -42,6 +45,7 @@ struct SurfacePoseValidatorSummary {
     int highResidualCount = 0;
     int largeJumpCount = 0;
     int staleAcceptedPoseRestartCount = 0;
+    int largeStepLowCorrespondenceCount = 0;
     int ungroundedReferenceLargeUpdateCount = 0;
     int groundedReferenceLargeUpdateCount = 0;
     int pclGicpRecoveryLargeUpdateCount = 0;

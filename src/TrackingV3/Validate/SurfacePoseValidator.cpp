@@ -18,6 +18,34 @@ bool isBootstrapFrame(const ValidationInput& input,
            input.alignment.poseValid;
 }
 
+bool hasUsableParticleFallbackPrior(const ValidationInput& input) noexcept
+{
+    for (const auto& candidate : input.priorCandidates) {
+        if (candidate.source == MotionPriorSource::ParticleFallback &&
+            candidate.usable()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isParticleFallbackRecovery(const ValidationInput& input) noexcept
+{
+    return input.alignment.poseValid && hasUsableParticleFallbackPrior(input);
+}
+
+bool hasGeometryForParticleRecovery(const ValidationInput& input,
+                                    const SurfacePoseValidatorOptions& options) noexcept
+{
+    return isParticleFallbackRecovery(input) &&
+           input.alignment.status == TrackingStatusCode::Ok &&
+           input.alignment.poseValid &&
+           input.alignment.confidence >= options.minConfidence &&
+           input.alignment.overlap >= options.minOverlap &&
+           input.alignment.correspondenceCount >= options.minCorrespondenceCount &&
+           input.alignment.residual <= options.maxResidualMm;
+}
+
 double poseStepTranslationMm(const Eigen::Matrix4f& from,
                              const Eigen::Matrix4f& to) noexcept
 {
@@ -104,8 +132,13 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                                   "frame quality after preprocessing is below validator threshold");
     }
 
+    const bool lowFramePointRecovery =
+        options_.minFrameValidPointCount > 0U &&
+        input.frameQuality.validPointCount < options_.minFrameValidPointCount &&
+        hasGeometryForParticleRecovery(input, options_);
     if (options_.minFrameValidPointCount > 0U &&
-        input.frameQuality.validPointCount < options_.minFrameValidPointCount) {
+        input.frameQuality.validPointCount < options_.minFrameValidPointCount &&
+        !lowFramePointRecovery) {
         ++summary_.rejectedCount;
         ++summary_.lowFrameQualityCount;
         ++summary_.lowFramePointCount;
@@ -167,6 +200,44 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                                   "alignment residual is above validator threshold");
     }
 
+    const int frameGapFromLastAccepted =
+        input.lastAcceptedFrameId >= 0 ? input.frameId - input.lastAcceptedFrameId : 0;
+
+    const bool largeStepLowCorrespondenceGateEnabled =
+        options_.minLargeStepCorrespondenceCount > 0 &&
+        input.alignment.correspondenceCount <
+            options_.minLargeStepCorrespondenceCount &&
+        input.lastAcceptedPoseValid &&
+        input.alignment.poseValid &&
+        (options_.largeStepLowCorrespondenceTranslationMm > 0.0 ||
+         options_.largeStepLowCorrespondenceRotationRad > 0.0);
+    if (!bootstrap && largeStepLowCorrespondenceGateEnabled) {
+        const double stepTranslationMm =
+            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        const double stepRotationRad =
+            poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
+        const bool translationTooLarge =
+            options_.largeStepLowCorrespondenceTranslationMm > 0.0 &&
+            stepTranslationMm > options_.largeStepLowCorrespondenceTranslationMm;
+        const bool rotationTooLarge =
+            options_.largeStepLowCorrespondenceRotationRad > 0.0 &&
+            stepRotationRad > options_.largeStepLowCorrespondenceRotationRad;
+        const bool particleRecoveryWithUsableGeometry =
+            hasGeometryForParticleRecovery(input, options_);
+        if (translationTooLarge ||
+            (rotationTooLarge && !particleRecoveryWithUsableGeometry)) {
+            ++summary_.rejectedCount;
+            ++summary_.lowCorrespondenceCount;
+            ++summary_.largeStepLowCorrespondenceCount;
+            summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
+            summary_.lastReason = TrackingRiskReason::LowCorrespondence;
+            return makeRejectedResult(
+                decision,
+                TrackingRiskReason::LowCorrespondence,
+                "large pose step has insufficient alignment correspondences");
+        }
+    }
+
     const bool largeInitialPoseUpdate =
         input.alignment.poseUpdateTranslationMm > options_.maxPoseUpdateTranslationMm ||
         input.alignment.poseUpdateRotationRad > options_.maxPoseUpdateRotationRad;
@@ -221,8 +292,6 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                                   "fine alignment pose update is above validator threshold");
     }
 
-    const int frameGapFromLastAccepted =
-        input.lastAcceptedFrameId >= 0 ? input.frameId - input.lastAcceptedFrameId : 0;
     const bool hasUngroundedReference = !groundedAlignment;
     const bool ungroundedTranslationGateEnabled =
         options_.maxUngroundedReferencePoseUpdateTranslationMm > 0.0;

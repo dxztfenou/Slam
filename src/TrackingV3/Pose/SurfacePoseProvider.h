@@ -8,6 +8,7 @@ namespace aidite::slam::tracking_v3 {
 
 struct SurfacePoseRequest {
     const SurfaceFrame* frame = nullptr;
+    bool forceParticleFallback = false;
 };
 
 struct SurfacePoseResult {

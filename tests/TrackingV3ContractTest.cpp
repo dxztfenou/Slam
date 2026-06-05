@@ -1134,6 +1134,74 @@ int main()
     assert(acceptedGeometry.value.type == TrackingDecisionType::Accepted);
     assert(!acceptedGeometry.value.largeUpdateRecoveryUsed);
     assert(surfaceValidator.summary().acceptedCount == 1);
+    SurfacePoseValidatorOptions largeStepCorrOptions = validatorOptions;
+    largeStepCorrOptions.minLargeStepCorrespondenceCount = 64;
+    largeStepCorrOptions.largeStepLowCorrespondenceTranslationMm = 3.0;
+    largeStepCorrOptions.largeStepLowCorrespondenceRotationRad = 0.05;
+    SurfacePoseValidator largeStepCorrValidator(largeStepCorrOptions);
+    ValidationInput largeStepLowCorr = geometryValidation;
+    largeStepLowCorr.alignment.pose = Eigen::Matrix4f::Identity();
+    largeStepLowCorr.alignment.pose(0, 3) = 3.5F;
+    largeStepLowCorr.lastAcceptedPose = Eigen::Matrix4f::Identity();
+    largeStepLowCorr.lastAcceptedPoseValid = true;
+    largeStepLowCorr.lastAcceptedFrameId = 40;
+    largeStepLowCorr.alignment.correspondenceCount = 32;
+    auto rejectedLargeStepLowCorr =
+        largeStepCorrValidator.decide(largeStepLowCorr);
+    assert(!rejectedLargeStepLowCorr);
+    assert(rejectedLargeStepLowCorr.value.reason ==
+           TrackingRiskReason::LowCorrespondence);
+    assert(largeStepCorrValidator.summary().largeStepLowCorrespondenceCount ==
+           1);
+    largeStepLowCorr.alignment.correspondenceCount = 64;
+    auto acceptedLargeStepEnoughCorr =
+        largeStepCorrValidator.decide(largeStepLowCorr);
+    assert(acceptedLargeStepEnoughCorr);
+    assert(acceptedLargeStepEnoughCorr.value.type ==
+           TrackingDecisionType::Accepted);
+    MotionPriorCandidate particleRecoveryPrior;
+    particleRecoveryPrior.source = MotionPriorSource::ParticleFallback;
+    particleRecoveryPrior.poseValid = true;
+    particleRecoveryPrior.confidence = 0.9;
+    SurfacePoseValidator particleLargeTranslationCorrValidator(
+        largeStepCorrOptions);
+    ValidationInput particleLargeTranslationLowCorr = largeStepLowCorr;
+    particleLargeTranslationLowCorr.alignment.correspondenceCount = 32;
+    particleLargeTranslationLowCorr.priorCandidates = {particleRecoveryPrior};
+    auto rejectedParticleLargeTranslationLowCorr =
+        particleLargeTranslationCorrValidator.decide(
+            particleLargeTranslationLowCorr);
+    assert(!rejectedParticleLargeTranslationLowCorr);
+    assert(rejectedParticleLargeTranslationLowCorr.value.reason ==
+           TrackingRiskReason::LowCorrespondence);
+    assert(particleLargeTranslationCorrValidator.summary()
+               .largeStepLowCorrespondenceCount == 1);
+    SurfacePoseValidator particleLargeRotationCorrValidator(
+        largeStepCorrOptions);
+    ValidationInput particleLargeRotationLowCorr = geometryValidation;
+    particleLargeRotationLowCorr.alignment.pose = Eigen::Matrix4f::Identity();
+    const float largeRotationRad = 0.06F;
+    particleLargeRotationLowCorr.alignment.pose(0, 0) =
+        std::cos(largeRotationRad);
+    particleLargeRotationLowCorr.alignment.pose(0, 1) =
+        -std::sin(largeRotationRad);
+    particleLargeRotationLowCorr.alignment.pose(1, 0) =
+        std::sin(largeRotationRad);
+    particleLargeRotationLowCorr.alignment.pose(1, 1) =
+        std::cos(largeRotationRad);
+    particleLargeRotationLowCorr.lastAcceptedPose = Eigen::Matrix4f::Identity();
+    particleLargeRotationLowCorr.lastAcceptedPoseValid = true;
+    particleLargeRotationLowCorr.lastAcceptedFrameId = 40;
+    particleLargeRotationLowCorr.alignment.correspondenceCount = 32;
+    particleLargeRotationLowCorr.priorCandidates = {particleRecoveryPrior};
+    auto acceptedParticleLargeRotationLowCorr =
+        particleLargeRotationCorrValidator.decide(
+            particleLargeRotationLowCorr);
+    assert(acceptedParticleLargeRotationLowCorr);
+    assert(acceptedParticleLargeRotationLowCorr.value.type ==
+           TrackingDecisionType::Accepted);
+    assert(particleLargeRotationCorrValidator.summary()
+               .largeStepLowCorrespondenceCount == 0);
     SurfacePoseValidatorOptions pointCountValidatorOptions = validatorOptions;
     pointCountValidatorOptions.minFrameValidPointCount = 101U;
     SurfacePoseValidator pointCountValidator(pointCountValidatorOptions);
@@ -1677,6 +1745,10 @@ int main()
            ReferenceSource::TsdfRaycast);
     assert(acceptingMetrics.frameSummaries()[1].preRelocDecisionType ==
            TrackingDecisionType::Accepted);
+    assert(acceptingMetrics.frameSummaries()[1].finalAttemptKind == 0);
+    assert(acceptingMetrics.frameSummaries()[1].primaryAttemptDecisionType ==
+           TrackingDecisionType::Accepted);
+    assert(!acceptingMetrics.frameSummaries()[1].particlePriorRetryAttempted);
     assert(acceptingMetrics.frameSummaries()[1].frameValidPointCount == 4096U);
 
     SourceEchoReferenceProvider retryReference;
@@ -1716,6 +1788,12 @@ int main()
     assert(retryMetrics.frameSummaryCount() == 1);
     assert(retryMetrics.frameSummaries().front().referenceSource ==
            ReferenceSource::TsdfRaycast);
+    assert(retryMetrics.frameSummaries().front().finalAttemptKind == 1);
+    assert(retryMetrics.frameSummaries().front().primaryAttemptDecisionType ==
+           TrackingDecisionType::RejectedRecoverable);
+    assert(retryMetrics.frameSummaries().front().tsdfRetryAttempted);
+    assert(retryMetrics.frameSummaries().front().tsdfRetryAccepted);
+    assert(!retryMetrics.frameSummaries().front().particlePriorRetryAttempted);
 
     RecoverableRejectingPoseValidator rejectingValidator;
     NullReLOCAdapter rejectingReloc;
@@ -1755,6 +1833,17 @@ int main()
     assert(rejectingMetrics.frameSummaries().front().preRelocDecisionType ==
            TrackingDecisionType::RejectedRecoverable);
     assert(rejectingMetrics.frameSummaries().front().preRelocDecisionReason ==
+           TrackingRiskReason::HighResidual);
+    assert(rejectingMetrics.frameSummaries().front().finalAttemptKind == 0);
+    assert(rejectingMetrics.frameSummaries().front().primaryAttemptDecisionType ==
+           TrackingDecisionType::RejectedRecoverable);
+    assert(rejectingMetrics.frameSummaries().front().particlePriorRetryAttempted);
+    assert(rejectingMetrics.frameSummaries().front().particlePriorRetryPriorAvailable);
+    assert(rejectingMetrics.frameSummaries().front().particlePriorRetryReferenceAvailable);
+    assert(!rejectingMetrics.frameSummaries().front().particlePriorRetryAccepted);
+    assert(rejectingMetrics.frameSummaries().front().particlePriorRetryDecisionType ==
+           TrackingDecisionType::RejectedRecoverable);
+    assert(rejectingMetrics.frameSummaries().front().particlePriorRetryDecisionReason ==
            TrackingRiskReason::HighResidual);
     assert(rejectingMetrics.frameSummaries().front().frameQualityStatus ==
            TrackingStatusCode::Ok);
@@ -3931,6 +4020,10 @@ int main()
     projectiveOptions.legacyProjectiveMaxCorrespondenceDistanceMm = 4.0;
     projectiveOptions.legacyProjectiveMaxResidualMm = 0.4;
     projectiveOptions.legacyProjectiveMinOverlap = 0.25;
+    projectiveOptions.legacyProjectiveMaxPoseUpdateTranslationMm = 20.0;
+    projectiveOptions.legacyProjectiveMaxPoseUpdateRotationRad = 3.2;
+    projectiveOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm = 20.0;
+    projectiveOptions.legacyProjectiveMaxStepFromLastAcceptedRotationRad = 3.2;
     projectiveOptions.enablePclGicp = false;
     PriorPoseFineAligner projectiveAligner(projectiveOptions);
     auto projectiveAlignResult =
@@ -3949,6 +4042,49 @@ int main()
     assert(projectiveAligner.summary().legacyProjectiveCandidateCount == 1);
     assert(projectiveAligner.summary().legacyProjectiveCount == 1);
     assert(projectiveAligner.frameDiagnostics().back().legacyProjectiveUsed);
+
+    PriorPoseFineAlignerOptions adjacentGatedProjectiveOptions =
+        projectiveOptions;
+    adjacentGatedProjectiveOptions
+        .legacyProjectiveMaxStepFromLastAcceptedTranslationMm = 0.1;
+    adjacentGatedProjectiveOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap =
+        1;
+    PriorPoseFineAligner adjacentGatedProjectiveAligner(
+        adjacentGatedProjectiveOptions);
+    auto adjacentGatedProjectiveResult =
+        adjacentGatedProjectiveAligner.align(projectiveAlignmentRequest);
+    assert(adjacentGatedProjectiveResult);
+    assert(adjacentGatedProjectiveResult.value.legacyProjectiveAttempted);
+    assert(adjacentGatedProjectiveResult.value.legacyProjectiveUsed);
+    assert(!adjacentGatedProjectiveResult.value.legacyProjectiveFailed);
+    assert(adjacentGatedProjectiveResult.value.legacyProjectiveFailureCode == 0);
+    assert(adjacentGatedProjectiveResult.value
+               .legacyProjectiveCandidateStepFromLastAcceptedTranslationMm >
+           adjacentGatedProjectiveOptions
+               .legacyProjectiveMaxStepFromLastAcceptedTranslationMm);
+    assert(adjacentGatedProjectiveAligner.summary()
+               .legacyProjectiveCandidateCount == 1);
+    assert(adjacentGatedProjectiveAligner.summary().legacyProjectiveCount == 1);
+
+    PriorPoseFineAlignerOptions gatedProjectiveOptions = projectiveOptions;
+    gatedProjectiveOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm =
+        0.1;
+    gatedProjectiveOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap = 1;
+    AlignmentRequest gatedProjectiveRequest = projectiveAlignmentRequest;
+    gatedProjectiveRequest.lastAcceptedFrameId =
+        projectiveCurrentFrame.frame.frameId() - 3;
+    PriorPoseFineAligner gatedProjectiveAligner(gatedProjectiveOptions);
+    auto gatedProjectiveResult =
+        gatedProjectiveAligner.align(gatedProjectiveRequest);
+    assert(gatedProjectiveResult.value.legacyProjectiveAttempted);
+    assert(!gatedProjectiveResult.value.legacyProjectiveUsed);
+    assert(gatedProjectiveResult.value.legacyProjectiveFailed);
+    assert(gatedProjectiveResult.value.legacyProjectiveFailureCode == 10);
+    assert(gatedProjectiveResult.value.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm >
+           gatedProjectiveOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm);
+    assert(gatedProjectiveAligner.summary().legacyProjectiveCandidateCount == 1);
+    assert(gatedProjectiveAligner.summary().legacyProjectiveCount == 0);
+    assert(gatedProjectiveAligner.summary().legacyProjectiveFailedCount == 1);
 
     AlignmentRequest implicitLastAcceptedProjectiveRequest =
         projectiveAlignmentRequest;
