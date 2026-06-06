@@ -25,6 +25,8 @@ windows and keeping legacy data types out of V3 core.
 | 149 | complete | Tested bounded guide-frame stale restart recovery as a diagnostic candidate; it is contract-covered but not promoted because real-data smokes did not recover the long hole safely. |
 | 150 | pending | Diagnose long-hole stale stationary/no-motion commits and recovery arbitration without relaxing Stage 148 stale restart guards or enabling blind point-map GICP. |
 | 151 | in_progress | Downstream realtime legacy replacement slice: keep V3 lifecycle, return TSDF/marching-cube mesh to downstream callbacks/GetFusionData, and verify on `output260128_CastModel_bareEquip_01\Upper` with effective calibration logged. |
+| 156 | in_progress | Tracking V3 arbitration slimming reset: stop one-off fallback/gate patches, inventory current candidate paths, cut default runtime complexity, then rerun the 12-pair V3-vs-legacy matrix. |
+| 157 | pending | Phase 3 follow-up hygiene: harden matrix runner/config contracts, close retained-frame lifetime evidence, refresh the trusted 12-pair matrix, then continue with provisional graduation and adjacent-split root-cause work. |
 
 ## Fixed Output Directories
 
@@ -75,6 +77,72 @@ bounded guide-frame stale restart candidate but did not produce safe long-hole r
 so it remains default-off diagnostic infrastructure. Stage 150 should inspect the next
 failure mode exposed by the data: a long-hole candidate can have near-zero final step
 from the stale accepted pose yet still be far from the legacy trajectory.
+
+## Stage 156 Tracking V3 Arbitration Slimming
+
+The original 12 V3-vs-legacy pairs remain the regression gate, but the next
+work is no longer to add local fixes for each outlier. The immediate goal is
+to reduce Tracking V3 arbitration complexity so the default runtime has one
+clear primary candidate and one explicit recovery path before more accuracy
+tuning.
+
+Planning artifact:
+`docs/planning/2026-06-05-tracking-v3-arbitration-slimming-plan.md`.
+
+Inventory artifact:
+`docs/planning/2026-06-05-tracking-v3-arbitration-inventory.md`.
+
+The first `201..500` chase produced useful evidence but also showed the current
+failure pattern: local gates and fallback toggles can remove one symptom while
+creating another branch split. Treat `minFrameValidPointCount=20000` as
+evidence that low-point weak commits can poison recovery, not as an approved
+default config change.
+
+Current matrix artifact:
+`docs/planning/2026-06-05-tracking-v3-12-pair-catchup-table.md`.
+
+Phase 3 follow-up plan:
+`docs/planning/2026-06-06-tracking-v3-phase3-follow-up-plan.md`.
+
+Latest focused 301..600 result:
+
+- First provisional-reference attempt
+  (`dist\tracking-v3-provisional-reference-301-600-04`) was rejected. It let
+  quarantined frames enter the global point-map reference path, did not improve
+  TSDF frames (`179`), and worsened RT.
+- Current local-anchor provisional attempt
+  (`dist\tracking-v3-provisional-local-anchor-301-600-04`) keeps provisional
+  frames out of the global point map and uses the latest projective-history pose
+  as the map-projective risk anchor.
+- `bareEquip04_upper 301_600`: V3 `289/300`, common `243`, direct mean/p95/max
+  `0.831/1.479/2.717mm`, `0.638/1.327/1.949deg`; adjacent relative
+  mean/p95/max `0.379/1.084/2.679mm`, `0.238/1.016/2.343deg`; no direct
+  threshold hit. This is a precision/stability improvement over the old
+  `04_upper 301_600` tail outliers, but fusion still stalls at TSDF `179`
+  frames.
+- `bareEquip03_upper 301_600`
+  (`dist\tracking-v3-provisional-local-anchor-301-600-03`) remains a live
+  adjacent-split control: V3 `295/300`, common `265`, direct mean/p95/max
+  `1.089/2.237/6.440mm`, `1.862/2.817/9.962deg`; adjacent relative max
+  `7.513mm / 8.179deg` at `177->178/sourceIndex=478`.
+
+Next actions:
+
+1. Keep PCL/GICP adoption default-off; do not re-enable it as a hidden winner.
+2. Do not promote any of the rejected 301..600 experiments: hard projective
+   step gate, global legacy ICP reference adoption, or removal of TSDF rescue
+   from `LegacyRaycastParticleReferenceRescue`.
+3. Keep the local-anchor provisional structure as a candidate because it reduces
+   `04_upper 301_600` large RT outliers without adding a threshold, but do not
+   call it fusion parity: TSDF frame count is still unchanged.
+4. Next structural target is map-projective graduation ownership. Current logs
+   show provisional frames can fill the projective window while
+   `mapProjectiveFusionEligibleFrames` drops to zero; the recovery chain then
+   cannot become a grounded map-projective reference. This needs an explicit
+   graduation state, not a fixed-frame or threshold shortcut.
+5. Use `bareEquip03_upper 301_600` and `bareEquip03_upper 201_500` as controls
+   for the next hypothesis, then rerun only the affected V3/legacy pair and RT
+   plot before expanding the matrix.
 
 ## Downstream Realtime Replacement Slice
 

@@ -553,6 +553,42 @@ public:
     bool supportsLargeUpdateRecovery = false;
 };
 
+class CapturingAcceptedFrameReferenceProvider final : public ReferenceProvider {
+public:
+    TrackingResult<ReferenceResult> buildReference(const ReferenceRequest& request) override
+    {
+        requests.push_back(request);
+        capturedLastAcceptedFrameIds.push_back(
+            request.lastAcceptedFrame != nullptr
+                ? request.lastAcceptedFrame->frameId()
+                : -1);
+        const float* positionValues = nullptr;
+        if (request.lastAcceptedFrame != nullptr) {
+            const auto positions =
+                request.lastAcceptedFrame->storage().tensor(SurfaceAttributeKey::Positions);
+            if (positions && positions.value != nullptr &&
+                positions.value->data() != nullptr) {
+                positionValues = static_cast<const float*>(positions.value->data());
+            }
+        }
+        capturedLastAcceptedPositionPointers.push_back(positionValues);
+        capturedLastAcceptedPositionX.push_back(
+            positionValues != nullptr ? positionValues[0] : 0.0F);
+
+        ReferenceResult result;
+        result.frameId = request.frameId;
+        result.source = ReferenceSource::TsdfRaycast;
+        result.quality.validCount = 128;
+        result.quality.overlap = 0.82;
+        return TrackingResult<ReferenceResult>::success(result);
+    }
+
+    std::vector<ReferenceRequest> requests;
+    std::vector<int> capturedLastAcceptedFrameIds;
+    std::vector<const float*> capturedLastAcceptedPositionPointers;
+    std::vector<float> capturedLastAcceptedPositionX;
+};
+
 class SourceEchoReferenceProvider final : public ReferenceProvider {
 public:
     TrackingResult<ReferenceResult> buildReference(const ReferenceRequest& request) override
@@ -647,6 +683,35 @@ public:
         result.stable = true;
         return TrackingResult<AlignmentResult>::success(result);
     }
+};
+
+class PoseReturningReLOCAdapter final : public ReLOCAdapter {
+public:
+    TrackingResult<ReLOCResult> tryRecover(const ReLOCRequest& request) override
+    {
+        requests.push_back(request);
+        ReLOCResult result;
+        result.frameId = request.frameId;
+        result.status = TrackingStatusCode::Ok;
+        result.accepted = true;
+        result.pose = Eigen::Matrix4f::Identity();
+        result.pose(0, 3) = 9.0F;
+        result.poseValid = true;
+        result.residual = 0.02;
+        result.overlap = 0.80;
+        result.correspondenceCount = 2400;
+        result.candidateCount = 1;
+        result.selectedDelta = 4.0;
+        result.log.event = ReLOCLogEvent::RecoveryAccepted;
+        result.log.frameId = request.frameId;
+        result.log.triggerReason = request.triggerReason;
+        result.log.candidateCount = 1;
+        result.log.selectedDelta = 4.0;
+        result.log.status = TrackingStatusCode::Ok;
+        return TrackingResult<ReLOCResult>::success(result);
+    }
+
+    std::vector<ReLOCRequest> requests;
 };
 
 class GroundedLargeUpdateFineAligner final : public FineAligner {
@@ -1850,6 +1915,65 @@ int main()
     assert(!acceptingMetrics.frameSummaries()[1].particlePriorRetryAttempted);
     assert(acceptingMetrics.frameSummaries()[1].frameValidPointCount == 4096U);
 
+    TestOrderedSurfaceFrame retainedFrame0;
+    TestOrderedSurfaceFrame retainedFrame1;
+    buildProjectiveSurfaceFrame(retainedFrame0,
+                                41,
+                                8,
+                                6,
+                                Eigen::Vector3f::Zero());
+    buildProjectiveSurfaceFrame(retainedFrame1,
+                                42,
+                                8,
+                                6,
+                                Eigen::Vector3f(0.1F, 0.0F, 0.0F));
+    const float retainedOriginalX = retainedFrame0.positions.front();
+    AcceptingPreprocessStage retainedPreprocess;
+    AcceptingFrameQualityEvaluator retainedQuality;
+    CapturingAcceptedFrameReferenceProvider retainedReference;
+    AcceptingMotionPriorEstimator retainedPrior;
+    AcceptingPoseInitializer retainedInitializer;
+    AcceptingFineAligner retainedAligner;
+    AcceptingPoseValidator retainedValidator;
+    NullReLOCAdapter retainedReloc;
+    InMemoryFrameHistory retainedHistory;
+    HistoryStateCommitStage retainedCommit(retainedHistory);
+    NullTrackingMetricsSink retainedMetrics;
+    NullResultPublisher retainedPublisher;
+    OptimizationScheduler retainedScheduler;
+    BasicTrackingPipeline retainedPipeline(retainedPreprocess,
+                                           retainedQuality,
+                                           retainedReference,
+                                           retainedPrior,
+                                           retainedInitializer,
+                                           retainedAligner,
+                                           retainedValidator,
+                                           retainedReloc,
+                                           retainedCommit,
+                                           retainedMetrics,
+                                           retainedPublisher,
+                                           retainedScheduler);
+    TrackingPipelineInput retainedInput;
+    retainedInput.context = context;
+    retainedInput.frame = &retainedFrame0.frame;
+    auto retainedFirstResult = retainedPipeline.process(retainedInput);
+    assert(retainedFirstResult);
+    assert(retainedFirstResult.value.decision.type == TrackingDecisionType::Accepted);
+    retainedFrame0.positions.front() = retainedOriginalX + 1000.0F;
+    retainedInput.frame = &retainedFrame1.frame;
+    auto retainedSecondResult = retainedPipeline.process(retainedInput);
+    assert(retainedSecondResult);
+    assert(retainedSecondResult.value.decision.type == TrackingDecisionType::Accepted);
+    assert(retainedReference.requests.size() == 2);
+    assert(retainedReference.capturedLastAcceptedFrameIds[0] == -1);
+    assert(retainedReference.capturedLastAcceptedFrameIds[1] ==
+           retainedFrame0.frame.frameId());
+    assert(retainedReference.capturedLastAcceptedPositionPointers[1] != nullptr);
+    assert(retainedReference.capturedLastAcceptedPositionPointers[1] !=
+           retainedFrame0.positions.data());
+    assert(std::abs(retainedReference.capturedLastAcceptedPositionX[1] -
+                    retainedOriginalX) < 0.001F);
+
     SourceEchoReferenceProvider retryReference;
     AcceptingFineAligner retryAligner;
     TsdfOnlyAcceptingPoseValidator retryValidator;
@@ -2017,6 +2141,50 @@ int main()
            ReferenceSource::TsdfRaycast);
     assert(continuityMetrics.frameSummaries().back().tsdfRetryAttempted);
     assert(continuityMetrics.frameSummaries().back().tsdfRetryAccepted);
+
+    SourceEchoReferenceProvider relocPoseReference;
+    AcceptingMotionPriorEstimator relocPosePrior;
+    AcceptingFineAligner relocPoseAligner;
+    RecoverableRejectingPoseValidator relocPoseValidator;
+    PoseReturningReLOCAdapter relocPoseAdapter;
+    InMemoryFrameHistory relocPoseHistory;
+    HistoryStateCommitStage relocPoseCommit(relocPoseHistory);
+    NullTrackingMetricsSink relocPoseMetrics;
+    NullResultPublisher relocPosePublisher;
+    OptimizationScheduler relocPoseScheduler;
+    BasicTrackingPipeline relocPosePipeline(acceptingPreprocess,
+                                            acceptingQuality,
+                                            relocPoseReference,
+                                            relocPosePrior,
+                                            acceptingInitializer,
+                                            relocPoseAligner,
+                                            relocPoseValidator,
+                                            relocPoseAdapter,
+                                            relocPoseCommit,
+                                            relocPoseMetrics,
+                                            relocPosePublisher,
+                                            relocPoseScheduler);
+    auto relocPoseResult = relocPosePipeline.process(pipelineInput);
+    assert(relocPoseResult);
+    assert(relocPoseResult.value.decision.type == TrackingDecisionType::Accepted);
+    assert(std::abs(relocPoseResult.value.decision.pose(0, 3) - 9.0F) < 0.001F);
+    assert(relocPoseHistory.size() == 1);
+    assert(std::abs(relocPoseHistory.records().front().pose(0, 3) - 9.0F) <
+           0.001F);
+    assert(relocPoseAdapter.requests.size() == 1);
+    assert(relocPoseAdapter.requests.front().frame == pipelineInput.frame);
+    assert(relocPoseAdapter.requests.front().triggerReason ==
+           TrackingRiskReason::HighResidual);
+    assert(relocPoseAdapter.requests.front().rejectedPoseValid);
+    assert(relocPoseMetrics.frameSummaryCount() == 1);
+    assert(relocPoseMetrics.frameSummaries().front().preRelocDecisionType ==
+           TrackingDecisionType::RejectedRecoverable);
+    assert(relocPoseMetrics.frameSummaries().front().priorSource ==
+           MotionPriorSource::Reloc);
+    assert(std::abs(relocPoseMetrics.frameSummaries().front().residual - 0.02) <
+           0.001);
+    assert(relocPoseMetrics.frameSummaries().front().correspondenceCount ==
+           2400);
 
     TestOrderedSurfaceFrame quarantineFrame0;
     TestOrderedSurfaceFrame quarantineFrame1;

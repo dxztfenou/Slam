@@ -4,6 +4,18 @@
 > `docs/planning/archive/2026-05-27-tracking-v3-stage149/` and earlier material to
 > `docs/planning/archive/2026-05-19-tracking-v3/`.
 
+## 2026-06-06 Phase 3 Follow-up Planning
+
+- Reviewed the May 12 Tracking V3 overview design and aggressive refactor plan,
+  current active plan, active findings, and Stage 156 progress.
+- Created the detailed Phase 3 follow-up execution plan:
+  `docs/planning/2026-06-06-tracking-v3-phase3-follow-up-plan.md`.
+- Added Stage 157 to `docs/planning/task_plan.md` as the next planning umbrella:
+  harden runner/config contracts, close the retained-frame lifetime evidence,
+  refresh the trusted 12-pair matrix, then continue with provisional graduation
+  and adjacent-split root-cause work.
+- No C++ code was changed in this planning step.
+
 ## 2026-05-27 Planning Archive Reset
 
 - Confirmed required skills are in use: `superpowers:using-superpowers`, `superpowers:executing-plans`, `superpowers:verification-before-completion`, and `planning-with-files-zht`.
@@ -17,6 +29,18 @@
 ## Current Checkpoint
 
 Stage 149 is complete as a negative/diagnostic candidate result. Stage 150 is pending and should focus on long-hole stale stationary/no-motion commits and recovery arbitration, while preserving the Stage 148 stale restart guards and the no-blind-GICP boundary.
+
+## 2026-06-05 Global Optimization Porting Survey
+
+- Used the provided screenshot as a pointer to Guofeng Zhang / ZJUCVG work: ENFT, SegmentBA, and EIBA.
+- Re-read active planning context and the May Tracking V3 design notes. Confirmed the intended architecture already requires `OptimizationScheduler`, but current V3 `GlobalOptimization()` is still a noop.
+- Surveyed mature candidates: ZJUCVG/EIBA, ZJUCVG/SegmentBA, ZJUCVG/ENFT, ORB-SLAM3, VINS-Fusion, RTAB-Map, GTSAM, g2o, and Ceres.
+- Created portability artifact:
+  - `docs/planning/2026-06-05-global-optimization-portability-survey.md`
+- Current conclusion: first prototype should be a V3 pose-graph backend, preferably GTSAM, with g2o/Ceres fallback. EIBA is a second-stage candidate only if we can produce stable non-consecutive feature tracks or an adapter that faithfully maps dental-scan observations to its feature/inverse-depth interface.
+- Verification notes:
+  - GitHub API metadata fetch hit `403 rate limit exceeded`, so repo license/README facts were rechecked through raw README/LICENSE pages and selected repository HTML pages.
+  - A few `git ls-remote` / raw fetch attempts hit transient Windows schannel handshake failures. Successful raw reads still confirmed the key licensing and project-shape facts used in the artifact.
 
 ## 2026-05-29 Stage 149 Review Fixes
 
@@ -217,3 +241,198 @@ Stage 149 is complete as a negative/diagnostic candidate result. Stage 150 is pe
   - max delta `1.099mm / 0.741deg` at frame `101`, source index `200`.
 - PLY comparison preview: `D:\code\slam-refactor\dist\tracking-v3-smoke100-200-step1\current_v3\TrackingV3_step1_100_200_preview_compare.png`.
 - Conclusion: no long-hole or mesh-parity anomaly was observed on `100..200 step=1`. The remaining difference is V3's stricter low-point rejection at source indices `163`, `179`, and `198`; source index `180` is rejected by both V3 and legacy.
+
+## 2026-06-05 Stage 156 Matrix Chase Start
+
+- Re-read AGENTS.md and the slam-refactor RT arbitration workflow.
+- Restored current planning context and recorded the 12-pair chase priority in task_plan.md.
+- First focused evidence points to bareEquip04_upper 201..500 tail loss after source 364; legacy recovers with particle initialization plus normal ICP, not ReLOC.
+- Next hypothesis test: temporary config enabling fine-aligner legacy particle reference initialization on bareEquip04_upper and bareEquip02_lower 201..500, using first-pass legacy as baseline.
+
+## 2026-06-05 Stage 156 First Fix
+
+- Rejected global `enableLegacyParticleReferenceInitialization=true`: `bareEquip04_upper 201..500` fell to `94/300` V3 valid poses and introduced an earlier bad anchor.
+- Verified `poseValidator.minFrameValidPointCount=20000` as a diagnostic low-point anchor experiment:
+  - `bareEquip04_upper 201..500`: V3 valid improved from `160/300` to `291/300`; the `165..300` long missing block is gone.
+  - `bareEquip02_lower 201..500`: V3 stayed near baseline (`277/300` valid) and direct/adjacent metrics were slightly better, but `282->283/sourceIndex=483` remains.
+- Reverted the default `SlamSample/algPara.json` change after deciding this is root-cause evidence, not a safe default behavior change.
+- Formal default-config V3 rerun output: `dist\tracking-v3-chase-201-500-min-frame-points-20000-final`.
+- Rejected `legacyProjectiveMaxStepFromLastAcceptedTranslationMm=2.0`: it did not remove the `04_upper` tail precision branch and worsened relative max. Keep the current `1.5mm` gate.
+
+## 2026-06-05 Stage 156 Direction Reset
+
+- Created arbitration slimming plan: `docs/planning/2026-06-05-tracking-v3-arbitration-slimming-plan.md`.
+- Updated active plan so Stage 156 is now an arbitration inventory/default-runtime cut before further 12-pair chasing.
+- Kept the matrix runner improvements because they reduce diagnostic overhead and do not add runtime Tracking V3 complexity.
+
+## 2026-06-05 Stage 156 Arbitration Inventory
+
+- Created Stage A inventory artifact: `docs/planning/2026-06-05-tracking-v3-arbitration-inventory.md`.
+- Confirmed default runtime currently has multiple pose winners:
+  - pipeline primary attempt plus implicit forced particle-prior retry;
+  - reference-level point-map / guide-frame / TSDF rescue arbitration;
+  - motion-prior LK plus particle / constant-velocity / centroid fallbacks;
+  - fine-aligner legacy projective and PCL/GICP recovery arbitration;
+  - validator large-update/stale/ungrounded guards before commit.
+- Classified PCL/GICP adoption, pipeline forced particle retry, TSDF rescue policy,
+  constant-velocity fallback, centroid fallback, and legacy particle reference
+  initialization as the main default-runtime slimming targets.
+- No Tracking V3 runtime code or default `SlamSample/algPara.json` behavior was changed in this step.
+
+## 2026-06-05 Stage 156 PCL/GICP Adoption Cut
+
+- Rejected an over-broad default cut that disabled TSDF rescue, pipeline forced
+  particle retry, and PCL/GICP adoption together:
+  - Output root: `dist\tracking-v3-slim-cut-201-500-focused-rerun`.
+  - `bareEquip02_lower 201..500`: V3 fell to `174/300` valid, direct mean
+    `8.032mm / 6.005deg`.
+  - `bareEquip04_upper 201..500`: V3 fell to `86/300` valid, direct mean
+    `52.927mm / 21.043deg`.
+  - Conclusion: TSDF/pipeline recovery cannot be cut together with PCL/GICP yet.
+- Kept only the narrower PCL/GICP adoption cut:
+  - `SlamSample/algPara.json`: `adoptPclGicpOnLargeInternalUpdate=false`,
+    `adoptPclGicpRecovery=false`.
+  - `src/TrackingV3/Align/PriorPoseFineAligner.h`: same C++ defaults now false.
+  - Build passed: `cmake --build dist\build\x64 --config Release --target SlamSample`.
+- Focused V3-vs-legacy rerun with first-pass legacy baseline:
+  - Output root: `dist\tracking-v3-slim-cut-201-500-pcl-adoption-off`.
+  - `bareEquip02_lower 201..500`: V3 `278/300`, common `256`, direct mean
+    `2.881mm / 1.884deg`, adjacent relative max `2.138mm / 1.647deg`.
+    The known adjacent hit `282->283/sourceIndex=483` remains.
+  - `bareEquip04_upper 201..500`: V3 `281/300`, common `252`, direct mean
+    `7.847mm / 6.445deg`, adjacent relative max `3.752mm / 5.305deg`.
+- Post-build verification on the highest-priority pair:
+  - Output root: `dist\tracking-v3-slim-cut-201-500-postbuild-04`.
+  - `bareEquip04_upper 201..500`: V3 `266/300`, common `241`, direct mean
+    `5.095mm / 2.567deg`, adjacent relative max `3.670mm / 2.964deg`.
+  - Missing block is now `165..190` and `199..201` rather than the original
+    long `165..300` tail loss.
+- Current conclusion: PCL/GICP adoption should stay default-off. The remaining
+  `04_upper` issue is a recovery-anchor / restart problem after the `165..190`
+  missing block, not a reason to re-enable PCL/GICP as a hidden winner.
+
+## 2026-06-05 Stage 156 Reference Anchor Split
+
+- Implemented a structural cut instead of another threshold:
+  - Tracking accepted pose still updates motion prior and lifecycle history.
+  - Reference/guide anchor now promotes only after the accepted frame is actually
+    integrated into the fusion map.
+  - This separates pose continuity from reference ownership, so weak accepted
+    frames no longer automatically become guide/reference anchors.
+- Build passed: `cmake --build dist\build\x64 --config Release --target SlamSample`.
+- Focused post-build V3-vs-first-pass-legacy validation:
+  - `dist\tracking-v3-anchor-split-201-500-04`
+  - `bareEquip04_upper 201..500`: V3 `299/300`, common `269`, direct mean
+    `0.512mm / 0.515deg`, direct p95 `1.098mm / 1.255deg`, adjacent relative
+    max `3.512mm / 2.169deg`. Original long tail loss and restart drift are
+    gone; only frame `272` is V3-missing.
+  - `dist\tracking-v3-anchor-split-201-500-02`
+  - `bareEquip02_lower 201..500`: V3 `295/300`, common `271`, direct mean
+    `1.042mm / 0.988deg`, direct p95 `1.860mm / 1.439deg`, adjacent relative
+    max `1.673mm / 2.202deg`. The previous `282->283/sourceIndex=483`
+    translation outlier is gone; remaining first adjacent hit is a small
+    rotation-only exceedance at `6->7/sourceIndex=207`.
+- Next validation: run `bareEquip01_upper 201..500` and
+  `bareEquip03_upper 201..500` against the same first-pass legacy baseline
+  before expanding to the full 12-pair matrix.
+
+## 2026-06-05 Stage 156 Remaining 201..500 Validation
+
+- Completed the remaining anchor-split V3 rerun against the first-pass legacy baseline:
+  - Output root: `dist\tracking-v3-anchor-split-201-500-01-03`.
+  - `bareEquip01_upper 201..500`: V3 `300/300`, legacy `264/300`, common `264`; direct mean `4.679mm / 3.172deg`, adjacent relative max `0.991mm / 1.034deg`; no adjacent threshold hit.
+  - `bareEquip03_upper 201..500`: V3 `297/300`, legacy `283/300`, common `281`; direct mean `7.070mm / 4.148deg`, adjacent relative max `3.687mm / 2.697deg`; first adjacent hit `64->65/sourceIndex=265`.
+- Interpretation: anchor split fixed the large missing/restart failures on `02/04`, but `03` still has true adjacent RT divergence. `01` is now a clean-adjacent accumulated-offset case.
+- Next run: supplement the full 12-pair regression table by running only the 8 non-`201..500` pairs (`0..300` and `301..600`) in both V3 and legacy, with PLY pruning enabled.
+
+## 2026-06-05 Stage 156 12-Pair Table And 301..600 Diagnosis
+
+- Created `docs/planning/2026-06-05-tracking-v3-12-pair-catchup-table.md`.
+- Confirmed the full 12-pair table can be assembled from:
+  - `dist\tracking-v3-anchor-split-201-500-04`
+  - `dist\tracking-v3-anchor-split-201-500-02`
+  - `dist\tracking-v3-anchor-split-201-500-01-03`
+  - `dist\tracking-v3-anchor-split-non201-matrix`
+- Current minimum live recheck set is `bareEquip04_upper 301_600`, `bareEquip03_upper 301_600`, and `bareEquip03_upper 201_500`; no full-matrix rerun is needed before the next hypothesis.
+- Extracted V3/legacy diagnostics for `04_upper 301_600` and `03_upper 301_600`. Main finding: legacy's winning behavior at the top adjacent outliers is particle initialization plus normal ICP, usually without ReLOC; V3 often accepts TSDF/projective candidates after guide risk rejection.
+- Ran and rejected hardening the projective from-last-accepted step gate:
+  - Output: `dist\tracking-v3-projective-step-hardgate-301-600-03-04`.
+  - `bareEquip03_upper 301_600` regressed to `208` common frames and direct mean `28.044mm / 23.864deg`.
+  - Code change was reverted.
+- Ran and rejected global legacy ICP reference adoption:
+  - Output: `dist\tracking-v3-legacy-icp-ref-301-600-03-04`.
+  - `bareEquip04_upper 301_600` direct p95 improved, but adjacent max worsened to `11.681mm / 9.993deg`.
+  - `bareEquip03_upper 301_600` direct mean worsened to `2.416mm / 3.498deg`.
+  - Config change was reverted.
+- Ran and rejected splitting TSDF rescue out of `LegacyRaycastParticleReferenceRescue`:
+  - Output: `dist\tracking-v3-particle-policy-no-tsdf-rescue-301-600-03-04`.
+  - Both `03/04_upper 301_600` direct metrics regressed.
+  - Code change was reverted.
+- Rebuilt `SlamSample` after reverting the rejected experiments:
+  - `cmake --build dist\build\x64 --config Release --target SlamSample`
+
+## 2026-06-05 Stage 156 Grounded-Confirmed Quarantine
+
+- Fixed a world-pose diagnostics bug: `TrackingV3WorldPoseDiagnostics.csv` now exports committed `InMemoryFrameHistory` records instead of the last fine-align attempt per frame. This removed false adjacent outliers caused by multi-hypothesis diagnostics.
+- Reworked pipeline candidate arbitration from a hard continuity multiplier into fit-dominance plus continuity tie-break:
+  - obvious fit winners may still recover through a large step;
+  - near-equivalent fits use continuity to avoid jumping branches.
+- Added contract coverage for both directions: continuity wins only when fits are equivalent, and a strong fit winner is not rejected only because it is a larger recovery jump.
+- Reworked accepted-after-gap quarantine into a split-state recovery path:
+  - accepted recovery frames still commit to history and advance `lastAcceptedPose_` plus motion prior;
+  - map integration and reference-anchor promotion remain suppressed until a grounded reference wins.
+- Added contract coverage that quarantined frames advance the motion prior while keeping the fusion/reference anchor unchanged.
+- Focused verification:
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe`
+  - `dist\tracking-v3-grounded-quarantine-301-600-04`
+- Final selected `bareEquip04_upper 301_600` result:
+  - V3 `289/300`, legacy `250/300`, common `247`.
+  - Direct mean/p95/max `0.805/1.490/6.353mm`, `0.627/1.322/5.039deg`.
+  - Adjacent relative mean/p95/max `0.369/0.945/5.501mm`, `0.297/1.014/4.744deg`.
+  - Missing V3 frames: `172,209,211,213..214,220,235,250,256,258,263`.
+- Rejected experiment in the same session: immediate second-frame graduation from quarantine (`dist\tracking-v3-quarantine-graduation-301-600-04`) improved map coverage (`mapFrames=292`) but worsened RT and introduced larger V3-vs-V3 trajectory differences. Keep graduation grounded-confirmed for now.
+- Open follow-up: design provisional map/reference graduation for the quarantine chain. Current code restores pose continuity but keeps TSDF fusion at `mapFrames=209`; this is safer than polluting the map, but not final fusion parity.
+
+## 2026-06-05 Stage 156 Provisional Projective History
+
+- Implemented provisional/reference-only integration as a structural recovery
+  state, not as another numeric gate:
+  - quarantined accepted frames still commit to history and motion prior;
+  - `SurfaceMapIntegrationMode::ReferenceOnlyProvisional` records them in
+    projective-reference history without entering TSDF fusion;
+  - reference-only frames no longer update the global point-map reference path;
+  - map-projective risk gating uses the latest projective-history pose as its
+    local anchor while still requiring fusion-eligible context.
+- Added contract coverage for both semantics:
+  - pipeline quarantine sends reference-only map updates while keeping the
+    reference anchor pinned;
+  - provisional projective history can include recent recovery frames without
+    increasing TSDF/global point-map integration count.
+- Verification passed:
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+  - `D:\code\slam-refactor\dist\bin\Release\TrackingV3ContractTest.exe`
+- Rejected the first provisional attempt:
+  - Output: `dist\tracking-v3-provisional-reference-301-600-04`.
+  - It wrote quarantined frames into the global point-map reference path, did
+    not improve TSDF frames (`179`), and worsened RT
+    (`04_upper 301_600` direct p95 `2.467mm / 1.874deg`, adjacent max
+    `8.235mm / 5.141deg`).
+- Current focused validation:
+  - Output: `dist\tracking-v3-provisional-local-anchor-301-600-04`.
+  - `bareEquip04_upper 301_600`: V3 `289/300`, legacy `245/300`, common
+    `243`; direct mean/p95/max `0.831/1.479/2.717mm`,
+    `0.638/1.327/1.949deg`; adjacent relative mean/p95/max
+    `0.379/1.084/2.679mm`, `0.238/1.016/2.343deg`; no direct threshold hit.
+  - TSDF still has `179` frames, so this is precision stabilization rather than
+    fusion-parity recovery.
+  - Output: `dist\tracking-v3-provisional-local-anchor-301-600-03`.
+  - `bareEquip03_upper 301_600`: V3 `295/300`, legacy `270/300`, common
+    `265`; direct mean/p95/max `1.089/2.237/6.440mm`,
+    `1.862/2.817/9.962deg`; the true adjacent split remains at
+    `177->178/sourceIndex=478` with `7.513mm / 8.179deg`.
+- Current read: keep the local-anchor provisional structure as a candidate
+  because it removes the worst `04_upper 301_600` tail drift without threshold
+  tuning. The next bottleneck is explicit graduation: once provisional frames
+  fill the projective window and no fusion-eligible frame remains selected,
+  map-projective cannot become a grounded reference.

@@ -7,6 +7,8 @@
 
 namespace aidite::slam::tracking_v3 {
 
+class SurfaceFrame;
+
 enum class ReLOCLogLevel : uint8_t {
     Info,
     Warn,
@@ -27,6 +29,11 @@ struct ReLOCRequest {
     int candidateLimit = 1;
     ReferenceSource referenceSource = ReferenceSource::None;
     MotionPriorSource priorSource = MotionPriorSource::None;
+    const SurfaceFrame* frame = nullptr;
+    Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
+    bool lastAcceptedPoseValid = false;
+    Eigen::Matrix4f rejectedPose = Eigen::Matrix4f::Identity();
+    bool rejectedPoseValid = false;
 };
 
 struct ReLOCLogRecord {
@@ -43,6 +50,11 @@ struct ReLOCResult {
     int frameId = -1;
     TrackingStatusCode status = TrackingStatusCode::NotImplemented;
     bool accepted = false;
+    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    bool poseValid = false;
+    double residual = 0.0;
+    double overlap = 0.0;
+    int correspondenceCount = 0;
     int candidateCount = 0;
     double selectedDelta = 0.0;
     ReLOCLogRecord log{};

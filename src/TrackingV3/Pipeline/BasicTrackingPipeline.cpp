@@ -1,8 +1,12 @@
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <memory>
+#include <vector>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
@@ -12,6 +16,17 @@ constexpr int kAttemptKindTsdfRetry = 1;
 constexpr int kAttemptKindParticlePriorRetry = 2;
 constexpr double kFitDominanceRatio = 1.15;
 constexpr double kScoreEpsilon = 1.0e-12;
+
+struct RetainedSurfaceTensorCopy {
+    SurfaceAttributeKey key = SurfaceAttributeKey::Positions;
+    SurfaceScalarType scalarType = SurfaceScalarType::Unknown;
+    SurfaceTensorShape shape{};
+    std::vector<unsigned char> bytes;
+};
+
+struct RetainedSurfaceFrameStorage {
+    std::vector<RetainedSurfaceTensorCopy> tensors;
+};
 
 TrackingPipelineResult makeInitialResult(const TrackingPipelineInput& input, TrackingStatusCode status)
 {
@@ -67,6 +82,69 @@ bool shouldTryReloc(const TrackingDecision& decision)
 {
     return decision.type == TrackingDecisionType::NeedsReloc ||
            decision.type == TrackingDecisionType::RejectedRecoverable;
+}
+
+std::optional<SurfaceTensorShape> copyTensorShape(const SurfaceTensor& tensor)
+{
+    const int rank = tensor.rank();
+    if (rank == 3) {
+        const auto height = tensor.dim(0);
+        const auto width = tensor.dim(1);
+        const auto channels = tensor.dim(2);
+        if (height <= 0 || width <= 0 || channels <= 0 ||
+            height > std::numeric_limits<int>::max() ||
+            width > std::numeric_limits<int>::max() ||
+            channels > std::numeric_limits<int>::max()) {
+            return std::nullopt;
+        }
+        return SurfaceTensorShape::image(static_cast<int>(height),
+                                         static_cast<int>(width),
+                                         static_cast<int>(channels));
+    }
+    if (rank == 2) {
+        const auto count = tensor.dim(0);
+        const auto channels = tensor.dim(1);
+        if (count <= 0 || channels <= 0 ||
+            count > std::numeric_limits<int>::max() ||
+            channels > std::numeric_limits<int>::max()) {
+            return std::nullopt;
+        }
+        return SurfaceTensorShape::packed(static_cast<int>(count),
+                                          static_cast<int>(channels));
+    }
+    return std::nullopt;
+}
+
+bool copyTensor(SurfaceAttributeKey key,
+                const SurfaceFrame& source,
+                RetainedSurfaceFrameStorage& storage)
+{
+    auto tensorResult = source.storage().tensor(key);
+    if (!tensorResult) {
+        return true;
+    }
+
+    const SurfaceTensor* tensor = tensorResult.value;
+    if (tensor == nullptr || !tensor->valid() || tensor->data() == nullptr ||
+        isDeviceResidency(tensor->residency())) {
+        return false;
+    }
+
+    const auto shape = copyTensorShape(*tensor);
+    if (!shape.has_value()) {
+        return false;
+    }
+
+    RetainedSurfaceTensorCopy copy;
+    copy.key = tensor->key();
+    copy.scalarType = tensor->scalarType();
+    copy.shape = shape.value();
+    copy.bytes.resize(tensor->byteSize());
+    if (!copy.bytes.empty()) {
+        std::memcpy(copy.bytes.data(), tensor->data(), copy.bytes.size());
+    }
+    storage.tensors.push_back(std::move(copy));
+    return true;
 }
 
 double poseStepTranslationMm(const Eigen::Matrix4f& from,
@@ -169,6 +247,62 @@ const BasicTrackingPipelineOptions& BasicTrackingPipeline::options() const noexc
     return options_;
 }
 
+std::optional<BasicTrackingPipeline::RetainedSurfaceFrame>
+BasicTrackingPipeline::retainSurfaceFrame(const SurfaceFrame& source)
+{
+    auto storage = std::make_shared<RetainedSurfaceFrameStorage>();
+    storage->tensors.reserve(7U);
+    constexpr std::array<SurfaceAttributeKey, 7> keys = {
+        SurfaceAttributeKey::Positions,
+        SurfaceAttributeKey::Normals,
+        SurfaceAttributeKey::Colors,
+        SurfaceAttributeKey::Confidence,
+        SurfaceAttributeKey::Labels,
+        SurfaceAttributeKey::Validity,
+        SurfaceAttributeKey::Uv,
+    };
+
+    for (const SurfaceAttributeKey key : keys) {
+        if (!copyTensor(key, source, *storage)) {
+            return std::nullopt;
+        }
+    }
+
+    SurfaceFrameDescriptor descriptor;
+    descriptor.frameId = source.frameId();
+    descriptor.timestampNs = source.timestampNs();
+    descriptor.extent = source.extent();
+    descriptor.camera = source.camera();
+    descriptor.residency = FrameResidency::HostOnly;
+    descriptor.source = source.source();
+    descriptor.source.ownerToken = storage.get();
+    for (const auto& tensor : storage->tensors) {
+        if (tensor.key == SurfaceAttributeKey::Positions && !tensor.bytes.empty()) {
+            descriptor.source.sourceFrame = tensor.bytes.data();
+            descriptor.source.legacyFrame = tensor.bytes.data();
+            break;
+        }
+    }
+
+    SurfaceFrame retainedFrame(descriptor);
+    for (const auto& tensor : storage->tensors) {
+        const TrackingStatusCode status = retainedFrame.storage().setTensor(
+            SurfaceTensor::external(tensor.key,
+                                    tensor.scalarType,
+                                    tensor.shape,
+                                    tensor.bytes.data(),
+                                    FrameResidency::HostOnly));
+        if (status != TrackingStatusCode::Ok) {
+            return std::nullopt;
+        }
+    }
+
+    RetainedSurfaceFrame retained;
+    retained.frame = std::move(retainedFrame);
+    retained.storage = std::move(storage);
+    return retained;
+}
+
 TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const TrackingPipelineInput& input)
 {
     if (input.frame == nullptr) {
@@ -225,8 +359,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             ? lastReferenceAnchorFrameId_
             : lastAcceptedFrameId_;
         request.lastAcceptedFrame = lastReferenceAnchorFrame_.has_value()
-            ? &lastReferenceAnchorFrame_.value()
-            : (lastAcceptedFrame_.has_value() ? &lastAcceptedFrame_.value()
+            ? &lastReferenceAnchorFrame_->frame
+            : (lastAcceptedFrame_.has_value() ? &lastAcceptedFrame_->frame
                                               : nullptr);
         request.guideFrameAvailable = request.lastAcceptedPoseValid;
         request.allowReferenceRescue = false;
@@ -367,7 +501,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         attempt.alignmentRequest.lastAcceptedPoseValid = lastAcceptedPoseValid_;
         attempt.alignmentRequest.lastAcceptedFrameId = lastAcceptedFrameId_;
         attempt.alignmentRequest.lastAcceptedFrame =
-            lastAcceptedFrame_.has_value() ? &lastAcceptedFrame_.value() : nullptr;
+            lastAcceptedFrame_.has_value() ? &lastAcceptedFrame_->frame : nullptr;
         attempt.alignmentRequest.priorSource =
             attempt.initializerResult.value.selectedPriorSource != MotionPriorSource::None
                 ? attempt.initializerResult.value.selectedPriorSource
@@ -579,6 +713,14 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         relocRequest.candidateLimit = 1;
         relocRequest.referenceSource = alignmentRequest.referenceSource;
         relocRequest.priorSource = alignmentRequest.priorSource;
+        relocRequest.frame = input.frame;
+        relocRequest.lastAcceptedPose = lastAcceptedPose_;
+        relocRequest.lastAcceptedPoseValid = lastAcceptedPoseValid_;
+        relocRequest.rejectedPose = result.decision.poseValid
+            ? result.decision.pose
+            : alignmentResult.value.pose;
+        relocRequest.rejectedPoseValid =
+            result.decision.poseValid || alignmentResult.value.poseValid;
         auto relocResult = relocAdapter_.tryRecover(relocRequest);
         appendStageStatus(result,
                           TrackingPipelineStage::ReLOC,
@@ -588,6 +730,23 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         if (relocResult && relocResult.value.accepted) {
             result.decision.type = TrackingDecisionType::Accepted;
             result.decision.reason = TrackingRiskReason::None;
+            if (relocResult.value.poseValid) {
+                result.decision.pose = relocResult.value.pose;
+                result.decision.poseValid = true;
+                alignmentResult.value.pose = relocResult.value.pose;
+                alignmentResult.value.poseValid = true;
+                alignmentRequest.priorSource = MotionPriorSource::Reloc;
+            }
+            if (relocResult.value.residual > 0.0) {
+                alignmentResult.value.residual = relocResult.value.residual;
+            }
+            if (relocResult.value.overlap > 0.0) {
+                alignmentResult.value.overlap = relocResult.value.overlap;
+            }
+            if (relocResult.value.correspondenceCount > 0) {
+                alignmentResult.value.correspondenceCount =
+                    relocResult.value.correspondenceCount;
+            }
         } else {
             result.decision.type = TrackingDecisionType::Dropped;
             result.decision.reason = TrackingRiskReason::RelocFailed;
@@ -673,14 +832,14 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             lastAcceptedFrameId_ = input.frame->frameId();
             lastAcceptedPriorSource_ = metrics.priorSource;
             lastAcceptedReferenceSource_ = metrics.referenceSource;
-            lastAcceptedFrame_ = *input.frame;
+            lastAcceptedFrame_ = retainSurfaceFrame(*input.frame);
             lastAcceptedWasQuarantined_ = suppressStatePromotion;
 
             if (!suppressStatePromotion && promoteReferenceAnchor) {
                 lastReferenceAnchorPose_ = result.decision.pose;
                 lastReferenceAnchorPoseValid_ = true;
                 lastReferenceAnchorFrameId_ = input.frame->frameId();
-                lastReferenceAnchorFrame_ = *input.frame;
+                lastReferenceAnchorFrame_ = lastAcceptedFrame_;
             }
 
             const TrackingStatusCode priorCommitStatus =

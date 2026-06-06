@@ -18,6 +18,7 @@
 
 #include <Eigen/Core>
 
+#include <memory>
 #include <optional>
 
 namespace aidite::slam::tracking_v3 {
@@ -70,11 +71,17 @@ private:
     int lastAcceptedFrameId_ = -1;
     MotionPriorSource lastAcceptedPriorSource_ = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource_ = ReferenceSource::None;
-    std::optional<SurfaceFrame> lastAcceptedFrame_{};
+    struct RetainedSurfaceFrame {
+        SurfaceFrame frame;
+        std::shared_ptr<const void> storage;
+    };
+    static std::optional<RetainedSurfaceFrame> retainSurfaceFrame(const SurfaceFrame& frame);
+
+    std::optional<RetainedSurfaceFrame> lastAcceptedFrame_{};
     Eigen::Matrix4f lastReferenceAnchorPose_ = Eigen::Matrix4f::Identity();
     bool lastReferenceAnchorPoseValid_ = false;
     int lastReferenceAnchorFrameId_ = -1;
-    std::optional<SurfaceFrame> lastReferenceAnchorFrame_{};
+    std::optional<RetainedSurfaceFrame> lastReferenceAnchorFrame_{};
     bool lastAcceptedWasQuarantined_ = false;
 };
 
