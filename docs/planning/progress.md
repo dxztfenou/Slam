@@ -436,3 +436,418 @@ Stage 149 is complete as a negative/diagnostic candidate result. Stage 150 is pe
   tuning. The next bottleneck is explicit graduation: once provisional frames
   fill the projective window and no fusion-eligible frame remains selected,
   map-projective cannot become a grounded reference.
+
+## 2026-06-06 Stage 157 Runner Config Contract
+
+- Started Stage 157 by hardening `tools/run_slam_sample_dataset_matrix.py`
+  before any new trusted full-matrix refresh.
+- Added separate `--v3-config` and `--legacy-config` arguments while preserving
+  `--config` as the shared default.
+- Normalized executable, config, output-root, plot-script, and legacy-baseline
+  paths to repository-absolute paths before launching `SlamSample` from per-run
+  output directories.
+- Run summaries now record the exact config used by each V3/legacy case, and
+  `manifest.json` records default, V3, and legacy config paths.
+- The runner now fails fast for missing mode-specific config paths and warns
+  when a paired V3/legacy run still shares one config.
+- Local script checks passed so far:
+  - `python -m py_compile tools\run_slam_sample_dataset_matrix.py`
+  - `python tools\run_slam_sample_dataset_matrix.py --help`
+- Paired contract smoke passed:
+  - Command:
+    `python tools\run_slam_sample_dataset_matrix.py --exe D:\code\slam-refactor\dist\bin\Release\SlamSample.exe --v3-config D:\code\slam-refactor\dist\tracking-v3-retained-frame-fix\algPara.trackingv3-interface.json --legacy-config D:\code\slam-refactor\SlamSample\algPara.json --output-root D:\code\slam-refactor\dist\tracking-v3-stage157-runner-contract-smoke --datasets bareEquip04_upper --ranges 201_500 --prune-extra-ply --timeout-sec 600 --finish-timeout-ms 600000`
+  - Output root:
+    `dist\tracking-v3-stage157-runner-contract-smoke`.
+  - V3 `299/300`, legacy `262/300`, common valid `261`.
+  - Direct mean/p95/max `0.955/2.678/3.101mm`,
+    `0.844/2.141/3.134deg`.
+  - Adjacent relative mean/p95/max `0.261/0.658/2.847mm`,
+    `0.141/0.631/2.431deg`.
+  - First adjacent hit `149->150/sourceIndex=350` at
+    `2.190mm / 1.166deg`.
+  - `run_results.csv` and `manifest.json` record absolute V3 and legacy config
+    paths.
+  - Plot return code is `0`, and RT plots were generated under
+    `bareEquip04_upper\201_500\analysis`.
+  - PLY pruning left only
+    `TrackingV3OctreeTsdfFusionMesh.ply`.
+
+## 2026-06-06 Stage 159 Trusted Matrix Refresh
+
+- Completed a full 4 dataset x 3 range x 2 mode matrix with the Stage 157
+  split-config runner contract.
+- Output root:
+  `dist\tracking-v3-stage159-trusted-matrix`.
+- All `24/24` runs exited `0`; no timeouts.
+- All `12/12` RT plot rows have `plotReturnCode=0`.
+- Matrix elapsed time was `3154.297s`.
+- New artifact:
+  `docs/planning/2026-06-06-tracking-v3-stage159-trusted-matrix.md`.
+- Coverage-aware current counts:
+  - loose close-to-legacy: `4/12`;
+  - strict coverage plus adjacent-safe: `1/12`;
+  - raw adjacent no-hit only: `3/12`, but `bareEquip01_upper 201_500`
+    and `bareEquip01_upper 301_600` have large V3 missing blocks and are not
+    true close cases.
+- Current priority:
+  1. `bareEquip01_upper 201_500`: V3 valid only `18/300`, missing
+     `17..27,29..30,32..300`.
+  2. `bareEquip03_upper 201_500`: true adjacent hit
+     `40->41/sourceIndex=241`, `3.666mm / 3.195deg`.
+  3. `bareEquip03_upper 301_600`: true adjacent hit
+     `177->178/sourceIndex=478`, `7.607mm / 8.155deg`.
+  4. `bareEquip02_lower 301_600`: early adjacent hit
+     `9->10/sourceIndex=310`, `6.409mm / 6.644deg`.
+
+## 2026-06-06 Stage 160 Particle Reference Rescue
+
+- Diagnosed `bareEquip01_upper 201_500` as a legacy particle rough-registration
+  plus normal-ICP recovery case, not a ReLOC case.
+- Implemented a structural particle recovery path:
+  - `BasicTrackingPipelineOptions::allowParticlePriorReferenceRescue`;
+  - `legacyRaycastParticleReferenceRescue` enables map-projective rescue and
+    particle-prior reference rescue;
+  - map-projective risk gating lets `ParticleFallback + allowReferenceRescue`
+    reach the quality gate instead of rejecting it only because the stale-anchor
+    step is large.
+- Added contract tests for particle retry rescue requests and map-projective
+  particle-recovery risk-gate bypass.
+- Verification passed:
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+  - `dist\bin\Release\TrackingV3ContractTest.exe`
+- Focused full pair:
+  - `dist\tracking-v3-stage160-particle-reference-rescue-01-201-500`
+  - `bareEquip01_upper 201_500`: V3 valid improved from Stage 159 `18/300`
+    to `300/300`; common valid frames `290`; direct mean/p95
+    `5.428/7.086mm`, `3.958/4.496deg`; adjacent mean/p95
+    `0.206/0.471mm`, `0.106/0.432deg`; first adjacent hit
+    `7->8/sourceIndex=208` at `3.116mm / 3.490deg`.
+- Controls with Stage 159 legacy baseline:
+  - `bareEquip03_upper 201_500`: V3 valid `277/300`; direct mean improved, but
+    true adjacent hit `40->41/sourceIndex=241` remains.
+  - `bareEquip03_upper 301_600`: V3 valid `296/300`; direct mean worsened and
+    adjacent hit `177->178/sourceIndex=478` remains.
+  - `bareEquip04_upper 000_300`: strict guard remains adjacent-safe.
+- Rejected narrowing experiment:
+  - `dist\tracking-v3-stage161-particle-recovery-only-01-201-500`
+  - Restricting particle retry to already rejected/recoverable attempts worsened
+    `bareEquip01_upper 201_500` direct mean to `14.107mm / 8.098deg` against
+    the paired legacy run, so the narrowing was reverted.
+- Artifact:
+  `docs/planning/2026-06-06-tracking-v3-stage160-particle-reference-rescue.md`.
+
+## 2026-06-06 Stage 163-165 Guide-Hint Experiments
+
+- Tested three guide-hint directions after Stage 160 exposed the remaining
+  `bareEquip01_upper 201_500` weak-ICP commit around `sourceIndex=217..219`.
+- Stage 162 provisional accepted-state isolation was rejected:
+  - ungrounded provisional isolation worsened direct mean to about
+    `7.878mm / 6.397deg`;
+  - anchor-only provisional handling worsened direct mean to about
+    `12.725mm / 8.507deg`;
+  - freezing accepted state made the motion prior stale.
+- Stage 163 broad ordered-guide hint was rejected:
+  - target direct mean improved to about `3.453mm / 2.481deg`;
+  - control `bareEquip03_upper 201_500` regressed, with adjacent max about
+    `9.168mm / 6.036deg`.
+- Stage 164 constant-velocity-only guide hint was rejected:
+  - target direct mean improved to about `1.764mm / 1.181deg`;
+  - control `bareEquip03_upper 201_500` regressed against the Stage 159 legacy
+    baseline, with direct mean about `7.376mm / 3.978deg` and relative max
+    about `9.734mm / 6.332deg`.
+- Stage 165 clear-evidence-only guide hint was rejected:
+  - target direct mean regressed to about `6.626mm / 4.135deg`;
+  - relative max was about `4.609mm / 3.817deg`.
+- Code changes from these experiments were reverted. Keep the Stage 160
+  particle-prior reference rescue, but do not revive the guide-hint path without
+  explicit fine-aligner candidate ownership semantics.
+- Artifact:
+  `docs/planning/2026-06-06-tracking-v3-stage163-165-guide-hint-experiments.md`.
+
+## 2026-06-06 Stage 166 Promotion Quarantine Negative Result
+
+- Tested a structural accepted-pose/reference-anchor split for weak ungrounded
+  poses after guide risk rejection.
+- The code path was reverted.
+- Enabled result on `bareEquip01_upper 201_500`:
+  - output root:
+    `dist\tracking-v3-stage166-promotion-quarantine-01-201-500`;
+  - V3 dropped frames `17..19`;
+  - common valid frames `286`;
+  - direct mean/p95/max worsened to `13.969/16.945/17.376mm` and
+    `8.813/9.534/9.696deg`;
+  - first relative threshold hit crossed the new V3 hole:
+    `14->20/sourceIndex=220`, gap `6`, `12.475mm / 8.554deg`.
+- Same code with the quarantine option disabled returned to Stage160-like
+  behavior:
+  - output root:
+    `dist\tracking-v3-stage166-promotion-quarantine-off-01-201-500`;
+  - V3 `300/300` valid;
+  - against the Stage159 legacy baseline, direct mean about
+    `5.662mm / 4.080deg`;
+  - no adjacent source-index threshold hit.
+- Conclusion: do not solve this after validation by quarantining reference
+  promotion. Move earlier into explicit fine-aligner candidate ownership.
+- Artifact:
+  `docs/planning/2026-06-06-tracking-v3-stage166-promotion-quarantine-negative.md`.
+
+## 2026-06-06 Stage 167 Candidate Ownership
+
+- Removed the rejected Stage 166 promotion-quarantine switch and config
+  plumbing from the retained code path.
+- Added a fine-aligner candidate-ownership guard for weak-prior ungrounded
+  `ProjectiveMapAssociation` internal ICP: when it exceeds the existing
+  step-from-last-accepted gate and no explicit recovery candidate owns the
+  pose, the aligner now fails the candidate so the pipeline can try recovery
+  hypotheses instead of silently accepting it.
+- Verification passed:
+  - `git diff --check` (with the existing `SlamInterface.cpp` CRLF warning);
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`;
+  - `dist\bin\Release\TrackingV3ContractTest.exe`.
+- Focused pair:
+  - `dist\tracking-v3-stage167-candidate-ownership-01-201-500`;
+  - `bareEquip01_upper 201_500`: V3 `300/300`, legacy `284/300`, common
+    `284`; direct mean/p95 `5.578/7.577mm`, `4.082/4.712deg`; adjacent
+    relative max `1.092mm / 0.837deg`; no adjacent threshold hit.
+- Controls:
+  - `dist\tracking-v3-stage167-candidate-ownership-controls`;
+  - `bareEquip04_upper 000_300` stayed adjacent-safe;
+  - `bareEquip03_upper 201_500`, `bareEquip03_upper 301_600`, and
+    `bareEquip04_upper 301_600` still have adjacent threshold hits and remain
+    active controls.
+- Rejected Stage 168 map-projective takeover experiment:
+  - `dist\tracking-v3-stage168-map-projective-hypothesis-01-201-500`;
+  - `bareEquip01_upper 201_500` direct mean worsened to
+    `10.065mm / 6.813deg`;
+  - code was reverted.
+- Artifact:
+  `docs/planning/2026-06-06-tracking-v3-stage167-candidate-ownership.md`.
+
+## 2026-06-08 Stage 170 Guide Anchor and Arbitration
+
+- Added/verified guide-anchor diagnostics and contracts, but rejected the
+  behavior changes that made fresh guide anchors or guide-gap restart affect
+  default tracking.
+- Rejected experiments:
+  - automatic fresh guide anchor:
+    `dist\tracking-v3-stage170-guide-anchor-split-03-201-500`, direct mean
+    `13.065mm / 7.326deg`;
+  - guide last-resort only:
+    `dist\tracking-v3-stage170-guide-lastresort-03-201-500`, direct mean
+    improved but V3 dropped tail `281..300`;
+  - gap-restart guide:
+    `dist\tracking-v3-stage170-guide-gap-restart-03-201-500`, direct mean
+    `10.381mm / 16.357deg`;
+  - legacy-projective continuity veto:
+    `dist\tracking-v3-stage170-legacy-projective-continuity-03-201-500`,
+    common dropped to `182`.
+- Retained/restored focused result:
+  `dist\tracking-v3-stage170-guide-experiments-reverted-03-201-500`.
+  `bareEquip03_upper 201_500` V3 `297/300`, legacy `278/300`, common `277`;
+  direct mean/p95/max `0.785/1.632/3.554mm`,
+  `0.838/1.715/2.479deg`; no direct threshold hit. Adjacent first hit remains
+  `49->50/sourceIndex=250` at `3.180mm / 2.194deg`.
+- Guard runs:
+  - `bareEquip01_upper 201_500`: V3 `300/300`, common `291`, direct mean
+    `5.559mm / 3.996deg`, adjacent p95 `0.620mm / 0.470deg`.
+  - `bareEquip04_upper 301_600`: V3 `292/300`, common `238`, direct mean
+    `4.048mm / 4.252deg`, adjacent max `5.116mm / 4.828deg`.
+- Artifact:
+  `docs/planning/2026-06-08-tracking-v3-stage170-guide-anchor-and-arbitration.md`.
+
+## 2026-06-08 Stage 171-172 Guide/TSDF Phase
+
+- Cleaned up failed `publishWorldPose` / tracking-only suppression remnants.
+- Retained only the `trackingContinuityOnly` diagnostic path for large-step
+  legacy-projective continuity evidence.
+- Verified retained tree:
+  - `git diff --check` passes, with the existing `SlamInterface.cpp` CRLF
+    warning.
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+    passes.
+  - `dist\bin\Release\TrackingV3ContractTest.exe` exits `0`.
+- Real-data evidence:
+  - bad retained full pair:
+    `dist\tracking-v3-stage171-diagnostic-only-03-201-500`;
+  - good retained V3-only rerun:
+    `dist\tracking-v3-stage171-diagnostic-only-rerun-03-201-500`;
+  - rejected pure guide-provisional:
+    `dist\tracking-v3-stage172-guide-provisional-03-201-500`;
+  - rejected reference-risk tolerance:
+    `dist\tracking-v3-stage172-reference-risk-tolerance-03-201-500`;
+  - rejected guide budget cadence and rerun:
+    `dist\tracking-v3-stage172-guide-budget-cadence-03-201-500`,
+    `dist\tracking-v3-stage172-guide-budget-cadence-rerun-03-201-500`.
+- Current conclusion: `bareEquip03_upper 201_500` exposes nondeterministic
+  guide/TSDF phase coupling and should remain a control. Do not proceed with
+  another local threshold rule; design explicit multi-candidate ownership.
+- Artifact:
+  `docs/planning/2026-06-08-tracking-v3-stage171-172-guide-tsdf-phase.md`.
+
+## 2026-06-08 Stage 173 Explicit Ownership and Anchor Freeze
+
+- Implemented an explicit `CandidateStateOwnership` resolution layer in
+  `BasicTrackingPipeline` and exported final owner fields through
+  `TrackingFrameSummary` / `TrackingV3PoseDiagnostics.csv`.
+- Added a contract guard that `trackingContinuityOnly` remains diagnostic-only:
+  it can be recorded on an alignment attempt, but it does not by itself
+  suppress reference anchor or fusion ownership.
+- Rejected the first behavior attempt where `trackingContinuityOnly` forced a
+  tracking-only map update:
+  - output:
+    `dist\tracking-v3-stage173-tracking-only-ownership-rerun-03-201-500`;
+  - V3 `297/300`, common `278`;
+  - direct mean/p95/max `0.922/1.766/10.201mm`,
+    `0.581/0.979/6.707deg`;
+  - adjacent max `11.387mm / 7.548deg`;
+  - `mapFrames=208`, `lastMeshFrames=167`.
+- Rejected the narrower reference-owner-only attempt:
+  - output:
+    `dist\tracking-v3-stage173-reference-owner-only-rerun-03-201-500`;
+  - V3 `296/300`, common `277`;
+  - direct mean/p95/max `1.060/2.067/9.810mm`,
+    `0.877/1.655/6.526deg`;
+  - adjacent max `10.949mm / 7.258deg`;
+  - `mapFrames=296`, `lastMeshFrames=224`.
+- Final retained V3-only verification against the paired legacy baseline:
+  - output:
+    `dist\tracking-v3-stage173-explicit-owner-rerun-03-201-500`;
+  - V3 `297/300`, legacy baseline `280/300`, common `278`;
+  - direct mean/p95/max `0.734/1.573/10.093mm`,
+    `0.818/1.744/6.691deg`;
+  - adjacent mean/p95/max `0.433/1.231/11.143mm`,
+    `0.210/0.964/7.359deg`;
+  - `historySize=297`, `mapFrames=297`, `lastMeshFrames=225`;
+  - owner counts from the CSV: `297` accepted frames remain full
+    reference/fusion owners; `3` frames are missing.
+- Verification passed:
+  - `git diff --check` with the existing `src/Interface/SlamInterface.cpp`
+    CRLF warning;
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`;
+  - `dist\bin\Release\TrackingV3ContractTest.exe`.
+- Root-cause finding:
+  `bareEquip03_upper 201_500` frame `74/sourceIndex=274` still accepts a
+  large-step legacy-projective candidate in V3, while legacy uses particle
+  rough registration plus normal ICP and no ReLOC. The stale V3 guide/reference
+  anchor remains at frame `39` because frames `40..78` are not TSDF-fusion
+  eligible due insufficient points, and the pipeline currently promotes the
+  reference anchor only when `mapUpdate.value.integrated` is true.
+- Artifact:
+  `docs/planning/2026-06-08-tracking-v3-stage173-explicit-ownership-and-anchor-freeze.md`.
+
+## 2026-06-08 Stage 174 Reference / Anchor / Fusion Split
+
+- Added `SurfaceMapUpdateResult.referenceIntegrated` and `fusionIntegrated`,
+  wired producers, and added contract assertions for reference-map acceptance
+  versus TSDF fusion acceptance.
+- Tested direct reference-map anchor promotion:
+  - target `dist\tracking-v3-stage174-reference-anchor-split-03-201-500`;
+  - controls `dist\tracking-v3-stage174-reference-anchor-split-controls`;
+  - rejected because controls regressed to multi-mm / multi-degree direct drift.
+- Tested three safer variants and rejected all:
+  - `dist\tracking-v3-stage174-anchor-promotion-split-03-201-500`;
+  - `dist\tracking-v3-stage174-reference-only-graduation-03-201-500`;
+  - `dist\tracking-v3-stage174-legacy-projective-anchor-03-201-500`.
+- Removed the behavior-changing anchor-promotion code and retained only
+  diagnostic split fields.
+- Final retained rerun:
+  `dist\tracking-v3-stage174-result-fields-retained-03-201-500`; it still hit
+  the known bad `03_upper 201_500` guide/TSDF phase, so Stage 174 is a negative
+  result, not a quality improvement.
+- Verification passed:
+  - `git diff --check` with existing `src/Interface/SlamInterface.cpp` CRLF
+    warning;
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`;
+  - `dist\bin\Release\TrackingV3ContractTest.exe`.
+- Artifact:
+  `docs/planning/2026-06-08-tracking-v3-stage174-reference-anchor-split-negative.md`.
+
+## 2026-06-08 Stage 175-178 Reference Particle Root Cause
+
+- Verified the current tree after reverting Stage 176-178 behavior probes:
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+  - `dist\bin\Release\TrackingV3ContractTest.exe`
+  - `git diff --check` with the existing `src/Interface/SlamInterface.cpp`
+    CRLF warning.
+- Retained Stage 175 raw-validity versus fusion-validity split as the current
+  baseline for the next cut.
+- Focused result:
+  `dist\tracking-v3-stage175-validity-split-03-201-500`.
+  V3 valid `272/300`, missing sourceIndex `[265, 461..463, 477..500]`,
+  common `255`, direct mean about `2.04mm / 1.69deg`, adjacent max
+  `6.910mm / 4.762deg`.
+- Diagnosed the late missing/recovery region against legacy logs:
+  legacy uses particle rough registration against its active tracking
+  `_referFrame`, then normal ICP, with no required ReLOC success.
+- Rejected four behavior probes and reverted their behavior:
+  `advanceTransientStateOnEstimate`, last-accepted raw-frame continuity ICP,
+  predicted-view TSDF raycast, and global reference-particle initialization.
+- Current root-cause hypothesis:
+  V3 has a previous-frame particle prior, but not a typed
+  reference-particle rough candidate against the selected map/raycast/guide
+  reference. The next implementation should add the candidate and feed it into
+  arbitration; do not enable it globally as an automatic trajectory winner.
+- Artifact:
+  `docs/planning/2026-06-08-tracking-v3-stage175-178-reference-particle-root-cause.md`.
+
+## 2026-06-09 Stage 183-185 Projective / Continuity Follow-Up
+
+- Verified after reverting the Stage 182 test-only mismatch:
+  - `cmake --build dist\build\x64 --config Release --target TrackingV3ContractTest SlamSample`
+  - `dist\bin\Release\TrackingV3ContractTest.exe`
+  - `git diff --check` with the existing `src/Interface/SlamInterface.cpp`
+    CRLF warning.
+- Stage 183 controls showed the support-dominant projective rule was too broad:
+  high correspondence count with low overlap could beat a higher-overlap
+  internal ICP candidate.
+- Retained a narrowed support-dominant overlap guard in
+  `PriorPoseFineAligner`: projective must satisfy both absolute overlap
+  `max(minOverlap * 4, 0.45)` and at least half of competing overlap.
+- Stage 184 evidence:
+  - `dist\tracking-v3-stage184-projective-overlap-gate-controls`;
+  - `03_upper 301_600` improved slightly but still failed strict adjacent;
+  - `04_upper 301_600` improved adjacent max to about `2.004mm`;
+  - `dist\tracking-v3-stage184-projective-overlap-gate-03-201-500` preserved
+    most direct-RT gain, direct mean `1.019mm / 0.742deg`, but adjacent max
+    remained high at `8.245mm / 5.948deg`.
+- Stage 185 validator gate was rejected and reverted: rejecting weak
+  `trackingContinuityOnly` alignments caused `03_upper 201_500` direct mean to
+  regress to `3.327mm / 2.185deg` and max to `24.404mm / 16.591deg`.
+- Artifact:
+  `docs/planning/2026-06-09-tracking-v3-stage183-185-projective-continuity.md`.
+
+## 2026-06-09 Coarse Registration Direction Reset
+
+- Stopped adding new validator/gate logic and re-read the legacy tracking path.
+- Confirmed legacy reference selection principle:
+  `TeethSLAM::rayCast()` prepares `_dataForTrack._referFrame` from TSDF/raycast;
+  the tracking loop then uses that referFrame for both particle rough
+  registration and fine ICP.
+- Recorded the key conclusion in
+  `docs/planning/2026-06-09-tracking-v3-stage183-185-projective-continuity.md`:
+  the primary V3 gap is coarse registration / reference selection, not fine ICP
+  precision alone.
+- Evidence anchor: `bareEquip03_upper 201_500` Stage 184. Legacy frames
+  `61..65` have low particle `roughResidual` and low final ICP residual against
+  the raycast referFrame, while V3 can begin from very large initial steps and
+  then fit low-overlap candidates in the wrong basin.
+- Next direction: build a V3 first-class raycast-reference coarse registration
+  main path before adding more fallback arbitration or validation layers.
+
+## 2026-06-09 Cleanup Before Raycast-Reference Coarse Path
+
+- Rolled back uncommitted Stage 157+ algorithm experiment code in
+  `src/TrackingV3`, `SlamSample`, and `tests` to the committed baseline while
+  keeping planning docs and the matrix runner config-splitting improvement.
+- Removed the already-rejected
+  `quarantineAcceptedAfterDroppedUngroundedReference` option from:
+  - `src/TrackingV3/Pipeline/BasicTrackingPipeline.*`;
+  - `SlamSample/SlamSample.cpp`;
+  - `src/Interface/SlamInterface.cpp`;
+  - `SlamSample/algPara.json`;
+  - `tests/TrackingV3ContractTest.cpp`.
+- This cleanup intentionally does not add a new tracking heuristic. It removes
+  a negative state-quarantine path so the next fix can be a clean architectural
+  slice.
+- New implementation plan:
+  `docs/planning/2026-06-09-tracking-v3-raycast-reference-coarse-path-plan.md`.

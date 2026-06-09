@@ -684,11 +684,6 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     }
 
     auto referenceResult = std::move(finalAttempt.referenceResult);
-    const bool finalAttemptUsesGroundedReference =
-        attemptUsesGroundedReference(finalAttempt);
-    const bool acceptedAfterDroppedFrame =
-        contextLastAcceptedFrameId >= 0 &&
-        input.frame->frameId() > contextLastAcceptedFrameId + 1;
     auto initializerResult = std::move(finalAttempt.initializerResult);
     auto alignmentRequest = std::move(finalAttempt.alignmentRequest);
     auto alignmentResult = std::move(finalAttempt.alignmentResult);
@@ -764,16 +759,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     metrics.referenceSource = alignmentRequest.referenceSource;
     metrics.riskReason = result.decision.reason;
 
-    bool suppressStatePromotion = false;
     if (result.decision.type == TrackingDecisionType::Accepted) {
-        const bool recoveryChainAccepted =
-            options_.quarantineAcceptedAfterDroppedUngroundedReference &&
-            surfaceMap_ != nullptr &&
-            (acceptedAfterDroppedFrame || lastAcceptedWasQuarantined_) &&
-            result.decision.poseValid;
-        const bool referenceOnlyMapUpdate =
-            recoveryChainAccepted && !finalAttemptUsesGroundedReference;
-        suppressStatePromotion = referenceOnlyMapUpdate;
         const bool hadAcceptedPoseBeforeCommit = lastAcceptedPoseValid_;
         StateCommitInput commitInput;
         commitInput.frameId = input.frame->frameId();
@@ -790,10 +776,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             mapRequest.frame = input.frame;
             mapRequest.frameToMapPose = result.decision.pose;
             mapRequest.poseValid = result.decision.poseValid;
-            mapRequest.integrationMode =
-                referenceOnlyMapUpdate
-                    ? SurfaceMapIntegrationMode::ReferenceOnlyProvisional
-                    : SurfaceMapIntegrationMode::Full;
+            mapRequest.integrationMode = SurfaceMapIntegrationMode::Full;
             mapRequest.frameValidPointCount = qualityResult.value.validPointCount;
             mapRequest.frameTotalPointCount = qualityResult.value.totalPointCount;
             mapRequest.frameValidRatio = qualityResult.value.validRatio;
@@ -823,7 +806,6 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             auto mapUpdate = surfaceMap_->integrate(mapRequest);
             appendStageStatus(result, TrackingPipelineStage::MapUpdate, mapUpdate.code, firstFailure);
             promoteReferenceAnchor = mapUpdate && mapUpdate.value.integrated;
-            suppressStatePromotion = recoveryChainAccepted && !promoteReferenceAnchor;
         }
 
         if (committed && result.decision.poseValid) {
@@ -833,9 +815,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             lastAcceptedPriorSource_ = metrics.priorSource;
             lastAcceptedReferenceSource_ = metrics.referenceSource;
             lastAcceptedFrame_ = retainSurfaceFrame(*input.frame);
-            lastAcceptedWasQuarantined_ = suppressStatePromotion;
 
-            if (!suppressStatePromotion && promoteReferenceAnchor) {
+            if (promoteReferenceAnchor) {
                 lastReferenceAnchorPose_ = result.decision.pose;
                 lastReferenceAnchorPoseValid_ = true;
                 lastReferenceAnchorFrameId_ = input.frame->frameId();
@@ -913,9 +894,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     summary.lastAcceptedFrameId = contextLastAcceptedFrameId;
     summary.lastAcceptedPriorSource = contextLastAcceptedPriorSource;
     summary.lastAcceptedReferenceSource = contextLastAcceptedReferenceSource;
-    summary.statePromotionSuppressed =
-        options_.quarantineAcceptedAfterDroppedUngroundedReference &&
-        suppressStatePromotion;
+    summary.statePromotionSuppressed = false;
     summary.finalAttemptKind = finalAttempt.attemptKind;
     summary.primaryAttemptDecisionType = primaryAttemptDecision.type;
     summary.primaryAttemptDecisionReason = primaryAttemptDecision.reason;

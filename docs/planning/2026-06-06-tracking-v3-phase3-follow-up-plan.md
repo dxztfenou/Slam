@@ -29,6 +29,10 @@ The core position is:
   `docs/planning/findings.md`
 - Current Stage 156 matrix artifact:
   `docs/planning/2026-06-05-tracking-v3-12-pair-catchup-table.md`
+- Trusted Stage 159 matrix artifact:
+  `docs/planning/2026-06-06-tracking-v3-stage159-trusted-matrix.md`
+- Stage 160 particle-reference rescue artifact:
+  `docs/planning/2026-06-06-tracking-v3-stage160-particle-reference-rescue.md`
 - Arbitration slimming artifacts:
   `docs/planning/2026-06-05-tracking-v3-arbitration-slimming-plan.md`
   and
@@ -58,10 +62,11 @@ or actively used:
 ### What Is Not Solved
 
 - The 12-pair V3-vs-legacy matrix has not reached final parity.
-- The current 12-pair closeness count is still stale until the next full
-  matrix refresh: loose `5/12`, strict adjacent `2/12`.
-- Some recent focused results are much better than that count suggests, but
-  they have not been folded into a clean full-matrix run.
+- Stage 159 is the current trusted full-matrix refresh: loose `4/12`, strict
+  coverage plus adjacent-safe `1/12`.
+- Stage 160 fixed the `bareEquip01_upper 201_500` coverage collapse in a
+  focused run, but it has not been folded into a new full-matrix count and does
+  not yet solve direct RT parity.
 - V3 is still much slower than legacy. Efficiency is explicitly lower priority
   until accuracy and stability converge.
 - V3 `GlobalOptimization()` is still tracking-only/noop; optimization backend
@@ -77,11 +82,14 @@ or actively used:
 3. Do not move `PointImage` / `RangeImage` back into V3 core.
 4. Do not modify ReLOC internals. Only adapter, trigger, result integration,
    and diagnostics are normal surfaces.
-5. Do not promote LK, GICP, robust ICP, particle reference initialization, or
+5. OptimizationBackend is being developed in a separate worktree. Do not
+   duplicate that implementation in the main tracking worktree; absorb it later
+   when the user explicitly asks.
+6. Do not promote LK, GICP, robust ICP, particle reference initialization, or
    any other candidate to default because it improves one segment.
-6. Do not make threshold-only fixes for one dataset. A numeric gate change must
+7. Do not make threshold-only fixes for one dataset. A numeric gate change must
    be justified by a structural state or ownership model.
-7. Preserve RT evidence:
+8. Preserve RT evidence:
    - valid/missing world poses;
    - common valid frames;
    - direct RT mean/p95/max;
@@ -89,9 +97,9 @@ or actively used:
    - first threshold hit;
    - top outliers;
    - legacy behavior at V3 failure frames.
-8. Use absolute config paths in matrix runs. A relative config path can silently
+9. Use absolute config paths in matrix runs. A relative config path can silently
    fall back to executable defaults when the runner changes working directory.
-9. Keep only required artifacts. Preserve CSV, summary, RT plots, and
+10. Keep only required artifacts. Preserve CSV, summary, RT plots, and
    `TrackingV3OctreeTsdfFusionMesh.ply`; prune large diagnostic point-cloud PLYs.
 
 ## Acceptance Levels
@@ -136,15 +144,16 @@ Recommended verification:
 ```powershell
 python tools/run_slam_sample_dataset_matrix.py `
   --exe D:\code\slam-refactor\dist\bin\Release\SlamSample.exe `
-  --config <explicit V3 config if running V3 only, or use future split config support> `
+  --v3-config D:\code\slam-refactor\SlamSample\algPara.json `
+  --legacy-config D:\code\slam-refactor\SlamSample\algPara.json `
   --output-root D:\code\slam-refactor\dist\<trusted-output-root> `
   --datasets bareEquip04_upper `
   --ranges 201_500 `
   --prune-extra-ply
 ```
 
-If the script still accepts only one config, run V3 and legacy in separate
-steps with `--no-clean`, and record the exact commands in the summary.
+If V3 and legacy need different backend JSONs, keep them explicit in
+`--v3-config` and `--legacy-config`; do not rely on a relative `--config` path.
 
 ### Stage 158 - Close SurfaceFrame Lifetime Fix
 

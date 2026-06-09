@@ -420,7 +420,6 @@ void ApplyTrackingV3FallbackPolicy(
         options.retryRecoverableWithTsdfRaycastReference = true;
         options.retryParticlePriorBeforeReferenceRescue = true;
         options.arbitrateAcceptedUngroundedReference = true;
-        options.quarantineAcceptedAfterDroppedUngroundedReference = true;
         return;
     }
 }
@@ -1871,12 +1870,11 @@ struct SlamInterfaceTrackingV3Session {
             referenceOptions.mapProjectiveReferenceEnabled,
             referenceOptions.adoptMapProjectiveReference,
             referenceOptions.allowMapProjectiveReferenceRescue);
-        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} quarantineAcceptedAfterDroppedUngroundedReference={}",
+        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={}",
             pipeline.options().retryRecoverableWithTsdfRaycastReference,
             pipeline.options().retryRecoverableWithParticlePrior,
             pipeline.options().retryParticlePriorBeforeReferenceRescue,
-            pipeline.options().arbitrateAcceptedUngroundedReference,
-            pipeline.options().quarantineAcceptedAfterDroppedUngroundedReference);
+            pipeline.options().arbitrateAcceptedUngroundedReference);
         LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpRecovery={} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} enableLegacyParticleReferenceInitialization={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
             fineAlignerOptions.enablePclGicp,
             fineAlignerOptions.adoptPclGicp,

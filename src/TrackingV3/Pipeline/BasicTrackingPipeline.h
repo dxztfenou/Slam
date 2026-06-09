@@ -28,7 +28,6 @@ struct BasicTrackingPipelineOptions {
     bool retryRecoverableWithParticlePrior = true;
     bool retryParticlePriorBeforeReferenceRescue = false;
     bool arbitrateAcceptedUngroundedReference = false;
-    bool quarantineAcceptedAfterDroppedUngroundedReference = false;
 };
 
 class BasicTrackingPipeline final : public TrackingPipeline {
@@ -82,7 +81,6 @@ private:
     bool lastReferenceAnchorPoseValid_ = false;
     int lastReferenceAnchorFrameId_ = -1;
     std::optional<RetainedSurfaceFrame> lastReferenceAnchorFrame_{};
-    bool lastAcceptedWasQuarantined_ = false;
 };
 
 } // namespace aidite::slam::tracking_v3

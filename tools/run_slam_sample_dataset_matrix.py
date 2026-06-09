@@ -95,6 +95,26 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--exe", type=Path, default=DEFAULT_EXE)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    parser.add_argument(
+        "--v3-config",
+        type=Path,
+        default=None,
+        help=(
+            "Optional config used only for V3 runs. Defaults to --config. "
+            "Use this with --legacy-config when V3 and legacy require different "
+            "runtime JSONs."
+        ),
+    )
+    parser.add_argument(
+        "--legacy-config",
+        type=Path,
+        default=None,
+        help=(
+            "Optional config used only for legacy runs. Defaults to --config. "
+            "Use this to avoid accidentally running legacy with a TrackingV3 "
+            "interface config."
+        ),
+    )
     parser.add_argument("--output-root", type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument("--plot-script", type=Path, default=DEFAULT_PLOT_SCRIPT)
     parser.add_argument("--timeout-sec", type=int, default=600)
@@ -153,6 +173,34 @@ def parse_args() -> argparse.Namespace:
 
 def win_path(path: Path) -> str:
     return str(path)
+
+
+def repo_absolute(path: Path) -> Path:
+    if path.is_absolute():
+        return path.resolve()
+    return (REPO_ROOT / path).resolve()
+
+
+def normalize_args(args: argparse.Namespace) -> argparse.Namespace:
+    args.exe = repo_absolute(args.exe)
+    args.config = repo_absolute(args.config)
+    args.v3_config = repo_absolute(args.v3_config) if args.v3_config else args.config
+    args.legacy_config = (
+        repo_absolute(args.legacy_config) if args.legacy_config else args.config
+    )
+    args.output_root = repo_absolute(args.output_root)
+    args.plot_script = repo_absolute(args.plot_script)
+    if args.legacy_baseline_root:
+        args.legacy_baseline_root = repo_absolute(args.legacy_baseline_root)
+    return args
+
+
+def config_for_mode(args: argparse.Namespace, mode: str) -> Path:
+    if mode == "v3":
+        return args.v3_config
+    if mode == "legacy":
+        return args.legacy_config
+    return args.config
 
 
 def ensure_clean_output(root: Path, clean: bool) -> None:
@@ -425,12 +473,13 @@ def run_case(
     run_dir.mkdir(parents=True, exist_ok=True)
     mode_arg = "v3-smoke" if case.mode == "v3" else "finish"
     log_tag = f"matrix_{case.label}"
+    config_path = config_for_mode(args, case.mode)
     cmd = [
         win_path(args.exe),
         win_path(case.dataset.path),
         str(case.range_case.start),
         str(case.range_case.end),
-        win_path(args.config),
+        win_path(config_path),
         mode_arg,
         log_tag,
         str(args.finish_timeout_ms),
@@ -466,6 +515,7 @@ def run_case(
         "requestedFrames": requested_frames,
         "mode": case.mode,
         "runDir": win_path(run_dir),
+        "config": win_path(config_path),
         "command": " ".join(cmd),
         "returnCode": process["returnCode"],
         "timedOut": process["timedOut"],
@@ -732,13 +782,28 @@ def write_markdown(
 
 
 def main() -> int:
-    args = parse_args()
+    args = normalize_args(parse_args())
     if not args.exe.exists():
         print(f"missing SlamSample executable: {args.exe}", file=sys.stderr)
         return 2
-    if not args.config.exists():
-        print(f"missing config: {args.config}", file=sys.stderr)
+    configs_to_check = {"default": args.config}
+    if args.mode_set in {"both", "v3"}:
+        configs_to_check["v3"] = args.v3_config
+    if args.mode_set in {"both", "legacy"}:
+        configs_to_check["legacy"] = args.legacy_config
+    for label, config_path in configs_to_check.items():
+        if not config_path.exists():
+            print(f"missing {label} config: {config_path}", file=sys.stderr)
+            return 2
+    if not args.no_plot and not args.plot_script.exists():
+        print(f"missing plot script: {args.plot_script}", file=sys.stderr)
         return 2
+    if args.mode_set == "both" and args.v3_config == args.legacy_config:
+        print(
+            "warning: V3 and legacy runs share the same config; use "
+            "--v3-config and --legacy-config when backend JSONs differ.",
+            file=sys.stderr,
+        )
     try:
         datasets, ranges = selected_cases(args)
     except ValueError as exc:
@@ -784,6 +849,8 @@ def main() -> int:
         "finishTimeoutMs": args.finish_timeout_ms,
         "exe": win_path(args.exe),
         "config": win_path(args.config),
+        "v3Config": win_path(args.v3_config),
+        "legacyConfig": win_path(args.legacy_config),
         "outputRoot": win_path(args.output_root),
         "cases": len(cases),
         "datasets": [dataset.name for dataset in datasets],

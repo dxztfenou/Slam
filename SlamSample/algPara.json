@@ -116,9 +116,7 @@
 	},
 	"trackingV3": {
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
-		"pipeline": {
-			"quarantineAcceptedAfterDroppedUngroundedReference": true
-		},
+		"pipeline": {},
 		"reference": {
 			"allowGuideFrameStaleRestartRecovery": false,
 			"maxGuideFramePredictedStepMm": 4.5,

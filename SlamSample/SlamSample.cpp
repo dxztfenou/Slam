@@ -448,7 +448,6 @@ void ApplyTrackingV3FallbackPolicy(
     options.retryRecoverableWithTsdfRaycastReference = true;
     options.retryParticlePriorBeforeReferenceRescue = true;
     options.arbitrateAcceptedUngroundedReference = true;
-    options.quarantineAcceptedAfterDroppedUngroundedReference = true;
     return;
   }
 }
@@ -931,11 +930,6 @@ LoadTrackingV3PipelineOptions(const std::string &jsonConfig) {
       pipeline["arbitrateAcceptedUngroundedReference"].is_boolean()) {
     options.arbitrateAcceptedUngroundedReference =
         pipeline["arbitrateAcceptedUngroundedReference"].get<bool>();
-  }
-  if (pipeline.contains("quarantineAcceptedAfterDroppedUngroundedReference") &&
-      pipeline["quarantineAcceptedAfterDroppedUngroundedReference"].is_boolean()) {
-    options.quarantineAcceptedAfterDroppedUngroundedReference =
-        pipeline["quarantineAcceptedAfterDroppedUngroundedReference"].get<bool>();
   }
 
   return options;
@@ -3163,12 +3157,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           referenceOptions.allowGuideFramePointMapRescue,
           legacyOctreeOptions.minRaycastReferenceValidCount,
           referenceOptions.minTsdfRaycastReferenceValidCount);
-  LogInfo("TRACKING_V3_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} quarantineAcceptedAfterDroppedUngroundedReference={}",
+  LogInfo("TRACKING_V3_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={}",
           pipelineOptions.retryRecoverableWithTsdfRaycastReference,
           pipelineOptions.retryRecoverableWithParticlePrior,
           pipelineOptions.retryParticlePriorBeforeReferenceRescue,
-          pipelineOptions.arbitrateAcceptedUngroundedReference,
-          pipelineOptions.quarantineAcceptedAfterDroppedUngroundedReference);
+          pipelineOptions.arbitrateAcceptedUngroundedReference);
   PassThroughPreprocessStage preprocessStage;
   StaticFrameQualityEvaluator qualityEvaluator;
   SurfaceMapReferenceProvider referenceProvider(surfaceMap);
