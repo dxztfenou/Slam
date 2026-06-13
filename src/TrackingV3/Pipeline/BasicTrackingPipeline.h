@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrackingV3/Align/FineAligner.h"
+#include "TrackingV3/Coarse/CoarseAligner.h"
 #include "TrackingV3/Commit/StateCommitStage.h"
 #include "TrackingV3/Init/PoseInitializer.h"
 #include "TrackingV3/Map/SurfaceMap.h"
@@ -18,16 +19,24 @@
 
 #include <Eigen/Core>
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 
 namespace aidite::slam::tracking_v3 {
 
 struct BasicTrackingPipelineOptions {
+    bool preferTsdfRaycastReference = false;
     bool retryRecoverableWithTsdfRaycastReference = false;
+    bool retryRecoverableWithLegacyIcpReference = false;
     bool retryRecoverableWithParticlePrior = true;
     bool retryParticlePriorBeforeReferenceRescue = false;
     bool arbitrateAcceptedUngroundedReference = false;
+    bool diagnoseLegacyIcpReferenceForRelocTrigger = false;
+    bool triggerRelocOnSustainedLegacyIcpFailure = false;
+    bool dropAcceptedPoseOnRelocFailure = false;
+    int legacyIcpFailureRelocThreshold = 2;
+    std::size_t legacyIcpFailureRelocMinValidPoints = 10000;
 };
 
 class BasicTrackingPipeline final : public TrackingPipeline {
@@ -35,6 +44,7 @@ public:
     BasicTrackingPipeline(PreprocessStage& preprocess,
                           FrameQualityEvaluator& qualityEvaluator,
                           ReferenceProvider& referenceProvider,
+                          CoarseAligner& coarseAligner,
                           MotionPriorEstimator& motionPrior,
                           PoseInitializer& poseInitializer,
                           FineAligner& fineAligner,
@@ -54,6 +64,7 @@ private:
     PreprocessStage& preprocess_;
     FrameQualityEvaluator& qualityEvaluator_;
     ReferenceProvider& referenceProvider_;
+    CoarseAligner& coarseAligner_;
     MotionPriorEstimator& motionPrior_;
     PoseInitializer& poseInitializer_;
     FineAligner& fineAligner_;
@@ -81,6 +92,7 @@ private:
     bool lastReferenceAnchorPoseValid_ = false;
     int lastReferenceAnchorFrameId_ = -1;
     std::optional<RetainedSurfaceFrame> lastReferenceAnchorFrame_{};
+    int legacyIcpFailureCount_ = 0;
 };
 
 } // namespace aidite::slam::tracking_v3

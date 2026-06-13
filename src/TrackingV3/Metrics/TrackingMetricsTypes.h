@@ -1,11 +1,14 @@
 #pragma once
 
+#include "TrackingV3/Coarse/CoarseAlignmentTypes.h"
 #include "TrackingV3/Quality/FrameQualityTypes.h"
+#include "TrackingV3/Reference/ReferenceTypes.h"
 #include "TrackingV3/Source/FrameSourceDiagnostics.h"
 #include "TrackingV3/TrackingStatusCode.h"
 #include "TrackingV3/TrackingTypes.h"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -67,10 +70,34 @@ struct TrackingFrameSummary {
     bool pclGicpUsed = false;
     bool pclGicpRecoveryUsed = false;
     int pclGicpDecision = 0;
+    bool legacyIcpRelocEligible = false;
+    int legacyIcpFailureCount = 0;
+    bool legacyIcpRelocTriggered = false;
+    bool relocAttempted = false;
+    bool relocAccepted = false;
+    bool coarseAttempted = false;
+    bool coarseUsed = false;
+    CoarseAlignmentSource coarseSource = CoarseAlignmentSource::None;
+    double coarseResidual = 0.0;
+    int coarseCorrespondenceCount = 0;
+    ReferenceSource coarseReferenceSource = ReferenceSource::None;
+    int coarseReferenceFrameId = -1;
+    double coarseInitialToRefinedMm = 0.0;
+    double coarseInitialToRefinedRad = 0.0;
     int referenceValidCount = 0;
     double referenceOverlap = 0.0;
     bool referenceSupportsLargeUpdateRecovery = false;
     bool selectedFromGuideFrame = false;
+    ReferenceSource referenceRequestedSource = ReferenceSource::None;
+    ReferenceSelectionKind referenceSelectionKind =
+        ReferenceSelectionKind::Unknown;
+    bool referenceProvenanceAdoptionDisabled = false;
+    bool referenceProvenanceRiskRejected = false;
+    bool referenceProvenanceQualityRejected = false;
+    int referenceProvenanceContributingFrames = 0;
+    int referenceProvenanceGroundedFrames = 0;
+    int referenceProvenanceProvisionalFrames = 0;
+    std::size_t referenceProvenancePointCount = 0;
     TrackingRiskReason decisionReason = TrackingRiskReason::None;
     TrackingDecisionType preRelocDecisionType = TrackingDecisionType::Dropped;
     TrackingRiskReason preRelocDecisionReason = TrackingRiskReason::None;

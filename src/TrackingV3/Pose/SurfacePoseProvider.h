@@ -4,6 +4,8 @@
 #include "TrackingV3/TrackingResult.h"
 #include "TrackingV3/TrackingTypes.h"
 
+#include <vector>
+
 namespace aidite::slam::tracking_v3 {
 
 struct SurfacePoseRequest {
@@ -23,6 +25,7 @@ struct SurfacePoseResult {
     int correspondenceCount = 0;
     int lkTrackedCount = 0;
     int lkInlierCount = 0;
+    bool trackingOnlyChain = false;
 };
 
 class SurfacePoseProvider {
@@ -30,6 +33,21 @@ public:
     virtual ~SurfacePoseProvider() = default;
 
     virtual TrackingResult<SurfacePoseResult> estimate(const SurfacePoseRequest& request) = 0;
+    virtual TrackingResult<std::vector<SurfacePoseResult>> estimateCandidates(
+        const SurfacePoseRequest& request)
+    {
+        auto result = estimate(request);
+        if (!result) {
+            auto failure =
+                TrackingResult<std::vector<SurfacePoseResult>>::failure(result.code,
+                                                                        result.error.module,
+                                                                        result.error.reason,
+                                                                        result.error.legacyCode);
+            failure.value = {};
+            return failure;
+        }
+        return TrackingResult<std::vector<SurfacePoseResult>>::success({result.value});
+    }
     virtual TrackingStatusCode notifyFrameAccepted(const SurfaceFrame& frame,
                                                    const Eigen::Matrix4f& frameToMapPose)
     {

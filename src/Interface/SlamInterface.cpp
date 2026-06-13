@@ -17,6 +17,7 @@
 #include "ReturnDataFusionTeeth.h"
 #include "Log.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
+#include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
 #include "TrackingV3/Commit/HistoryStateCommitStage.h"
 #include "TrackingV3/Init/HighestConfidencePoseInitializer.h"
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
@@ -39,6 +40,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstdint>
+#include <cstddef>
 #include <iomanip>
 #include <memory>
 #include <mutex>
@@ -417,9 +419,13 @@ void ApplyTrackingV3FallbackPolicy(
         options.retryRecoverableWithTsdfRaycastReference = true;
         return;
     case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
+        options.preferTsdfRaycastReference = true;
         options.retryRecoverableWithTsdfRaycastReference = true;
+        options.retryRecoverableWithLegacyIcpReference = true;
         options.retryParticlePriorBeforeReferenceRescue = true;
         options.arbitrateAcceptedUngroundedReference = true;
+        options.diagnoseLegacyIcpReferenceForRelocTrigger = true;
+        options.triggerRelocOnSustainedLegacyIcpFailure = true;
         return;
     }
 }
@@ -431,6 +437,7 @@ void ApplyTrackingV3FallbackPolicy(
     if (policy == TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue) {
         options.enableLegacyParticleFallback = true;
         options.largeLkStepParticleFallbackThresholdMm = 2.0;
+        options.enableTrackingOnlyPriorChain = true;
     }
 }
 
@@ -900,6 +907,11 @@ LoadTrackingV3MotionPriorOptions(const std::string& jsonConfig)
         options.legacyParticleSampleY =
             std::max(motionPrior["legacyParticleSampleY"].get<int>(), 1);
     }
+    if (motionPrior.contains("enableTrackingOnlyPriorChain") &&
+        motionPrior["enableTrackingOnlyPriorChain"].is_boolean()) {
+        options.enableTrackingOnlyPriorChain =
+            motionPrior["enableTrackingOnlyPriorChain"].get<bool>();
+    }
     if (motionPrior.contains("advanceTransientStateOnEstimate") &&
         motionPrior["advanceTransientStateOnEstimate"].is_boolean()) {
         options.advanceTransientStateOnEstimate =
@@ -1140,11 +1152,6 @@ LoadTrackingV3FineAlignerOptions(const std::string& jsonConfig)
         options.legacyIcpUseBoxDepth =
             fineAligner["legacyIcpUseBoxDepth"].get<bool>();
     }
-    if (fineAligner.contains("enableLegacyParticleReferenceInitialization") &&
-        fineAligner["enableLegacyParticleReferenceInitialization"].is_boolean()) {
-        options.enableLegacyParticleReferenceInitialization =
-            fineAligner["enableLegacyParticleReferenceInitialization"].get<bool>();
-    }
     if (fineAligner.contains("legacyParticleReferencePointSampleCount") &&
         fineAligner["legacyParticleReferencePointSampleCount"].is_number_integer()) {
         options.legacyParticleReferencePointSampleCount = std::max(
@@ -1328,6 +1335,7 @@ struct TrackingV3OwnedFrame {
     cv::Mat mask;
     std::vector<unsigned char> validity;
     std::vector<unsigned char> colorsRgb;
+    std::shared_ptr<PointImage> legacyPointImage;
     aidite::slam::tracking_v3::SurfaceFrame surfaceFrame;
 };
 
@@ -1335,6 +1343,80 @@ bool IsValidXyz(const cv::Vec3f& xyz)
 {
     return std::isfinite(xyz[0]) && std::isfinite(xyz[1]) &&
         std::isfinite(xyz[2]) && xyz[2] > 0.0f;
+}
+
+std::shared_ptr<PointImage> BuildTrackingV3LegacyPointImageSnapshot(
+    const cv::Mat& depth,
+    const cv::Mat& normal,
+    const std::vector<unsigned char>& validity,
+    const std::vector<unsigned char>& colorsRgb,
+    int frameId,
+    const aidite::slam::tracking_v3::SurfaceCameraModel& cameraModel)
+{
+    if (depth.empty() || normal.empty() || depth.type() != CV_32FC3 ||
+        normal.type() != CV_32FC3 || depth.rows != normal.rows ||
+        depth.cols != normal.cols || !cameraModel.valid) {
+        return nullptr;
+    }
+    const int rows = depth.rows;
+    const int cols = depth.cols;
+    const std::size_t pixelCount =
+        static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
+    if (validity.size() < pixelCount) {
+        return nullptr;
+    }
+
+    auto pointImage = std::make_shared<PointImage>();
+    pointImage->ini(cols, rows,
+        CameraInParam(cameraModel.fx, cameraModel.fy,
+            cameraModel.cx, cameraModel.cy),
+        1, 1, Eigen::Vector2f(-0.5F, -0.5F));
+    pointImage->enable_vFlag();
+    pointImage->enable_vWeight();
+    pointImage->enable_vNormal();
+    pointImage->enable_vColor();
+    pointImage->set_id(frameId);
+
+    int validPointCount = 0;
+    const bool hasColor = colorsRgb.size() >= pixelCount * 3U;
+    for (int v = 0; v < rows; ++v) {
+        const auto* depthRow = depth.ptr<cv::Vec3f>(v);
+        const auto* normalRow = normal.ptr<cv::Vec3f>(v);
+        for (int u = 0; u < cols; ++u) {
+            const std::size_t pixelIndex =
+                static_cast<std::size_t>(v) * static_cast<std::size_t>(cols) +
+                static_cast<std::size_t>(u);
+            if (validity[pixelIndex] == 0U) {
+                continue;
+            }
+            const cv::Vec3f& xyz = depthRow[u];
+            const cv::Vec3f& n = normalRow[u];
+            const Eigen::Vector3f point(xyz[0], xyz[1], xyz[2]);
+            const Eigen::Vector3f normalVec(n[0], n[1], n[2]);
+            if (!std::isfinite(point.x()) || !std::isfinite(point.y()) ||
+                !std::isfinite(point.z()) || !std::isfinite(normalVec.x()) ||
+                !std::isfinite(normalVec.y()) ||
+                !std::isfinite(normalVec.z()) || point.z() <= 0.0F ||
+                normalVec.squaredNorm() < 1.0e-8F) {
+                continue;
+            }
+            const int pointId = static_cast<int>(pixelIndex);
+            pointImage->set_vCoord(pointId, point);
+            pointImage->set_vNrv(pointId, normalVec);
+            pointImage->set_vWeight(pointId, 1.0F);
+            if (hasColor) {
+                const std::size_t colorBase = pixelIndex * 3U;
+                pointImage->set_vColor(pointId,
+                    Eigen::Vector3f(
+                        static_cast<float>(colorsRgb[colorBase]),
+                        static_cast<float>(colorsRgb[colorBase + 1U]),
+                        static_cast<float>(colorsRgb[colorBase + 2U])));
+            }
+            ++validPointCount;
+        }
+    }
+
+    return validPointCount > 0 ? pointImage : nullptr;
 }
 
 bool BuildTrackingV3Frame(TrackingV3OwnedFrame& frame,
@@ -1415,17 +1497,27 @@ bool BuildTrackingV3Frame(TrackingV3OwnedFrame& frame,
         return false;
     }
 
+    const SurfaceCameraModel cameraModel = CameraModelFromCommon(common);
+    frame.legacyPointImage = BuildTrackingV3LegacyPointImageSnapshot(
+        frame.depth, frame.normal, frame.validity, frame.colorsRgb, id,
+        cameraModel);
+    if (!frame.legacyPointImage) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=legacy_point_image_snapshot_failed", id);
+        return false;
+    }
+
     SurfaceFrameDescriptor descriptor;
     descriptor.frameId = id;
     descriptor.timestampNs = static_cast<int64_t>(id) * static_cast<int64_t>(1000000);
     descriptor.extent.width = cols;
     descriptor.extent.height = rows;
     descriptor.extent.packedCount = rows * cols;
-    descriptor.camera = CameraModelFromCommon(common);
+    descriptor.camera = cameraModel;
     descriptor.residency = FrameResidency::HostOnly;
     descriptor.source.kind = SurfaceSourceKind::LegacyPointImage;
     descriptor.source.sourceFrame = frame.depth.data;
     descriptor.source.legacyFrame = frame.depth.data;
+    descriptor.source.legacyPointImageFrame = frame.legacyPointImage.get();
     descriptor.source.ownerToken = &frame;
 
     SurfaceFrame surfaceFrame(descriptor);
@@ -1801,6 +1893,8 @@ struct SlamInterfaceTrackingV3Session {
     tracking_v3::SequentialMotionPriorEstimator motionPrior;
     tracking_v3::HighestConfidencePoseInitializer poseInitializer;
     tracking_v3::PriorPoseFineAlignerOptions fineAlignerOptions;
+    tracking_v3::LegacyRaycastParticleCoarseAlignerOptions coarseAlignerOptions;
+    tracking_v3::LegacyRaycastParticleCoarseAligner coarseAligner;
     tracking_v3::PriorPoseFineAligner fineAligner;
     tracking_v3::SurfacePoseValidator poseValidator;
     tracking_v3::NullReLOCAdapter relocAdapter;
@@ -1835,12 +1929,15 @@ struct SlamInterfaceTrackingV3Session {
         , poseProvider(poseProviderOptions)
         , motionPrior(poseProvider)
         , fineAlignerOptions(MakeFineAlignerOptions(jsonConfig))
+        , coarseAlignerOptions(MakeCoarseAlignerOptions(fineAlignerOptions))
+        , coarseAligner(coarseAlignerOptions)
         , fineAligner(fineAlignerOptions)
         , poseValidator(MakePoseValidatorOptions())
         , stateCommit(facade.defaultComponents().history())
         , pipeline(preprocessStage,
             qualityEvaluator,
             referenceProvider,
+            coarseAligner,
             motionPrior,
             poseInitializer,
             fineAligner,
@@ -1870,12 +1967,29 @@ struct SlamInterfaceTrackingV3Session {
             referenceOptions.mapProjectiveReferenceEnabled,
             referenceOptions.adoptMapProjectiveReference,
             referenceOptions.allowMapProjectiveReferenceRescue);
-        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={}",
+        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={}",
+            pipeline.options().preferTsdfRaycastReference,
             pipeline.options().retryRecoverableWithTsdfRaycastReference,
+            pipeline.options().retryRecoverableWithLegacyIcpReference,
             pipeline.options().retryRecoverableWithParticlePrior,
             pipeline.options().retryParticlePriorBeforeReferenceRescue,
-            pipeline.options().arbitrateAcceptedUngroundedReference);
-        LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpRecovery={} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} enableLegacyParticleReferenceInitialization={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
+            pipeline.options().arbitrateAcceptedUngroundedReference,
+            pipeline.options().diagnoseLegacyIcpReferenceForRelocTrigger,
+            pipeline.options().triggerRelocOnSustainedLegacyIcpFailure,
+            pipeline.options().legacyIcpFailureRelocThreshold,
+            pipeline.options().legacyIcpFailureRelocMinValidPoints,
+            pipeline.options().dropAcceptedPoseOnRelocFailure);
+        LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
+            coarseAlignerOptions.pointSampleCount,
+            coarseAlignerOptions.interDistanceMm,
+            coarseAlignerOptions.interNum,
+            coarseAlignerOptions.codeNum,
+            coarseAlignerOptions.corrRatio,
+            coarseAlignerOptions.corrDeleteRatio,
+            coarseAlignerOptions.sampleX,
+            coarseAlignerOptions.sampleY,
+            coarseAlignerOptions.residualConfidenceScaleMm);
+        LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpRecovery={} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
             fineAlignerOptions.enablePclGicp,
             fineAlignerOptions.adoptPclGicp,
             fineAlignerOptions.pclGicpRequireGroundedReference,
@@ -1889,7 +2003,6 @@ struct SlamInterfaceTrackingV3Session {
             fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap,
             fineAlignerOptions.enableLegacyIcpReferenceAlignment,
             fineAlignerOptions.adoptLegacyIcpReferenceAlignment,
-            fineAlignerOptions.enableLegacyParticleReferenceInitialization,
             fineAlignerOptions.maxIterations,
             fineAlignerOptions.maxSourcePoints,
             fineAlignerOptions.maxCorrespondenceDistanceMm,
@@ -1898,9 +2011,11 @@ struct SlamInterfaceTrackingV3Session {
             fineAlignerOptions.legacyParticleReferenceMaxResidualMm,
             fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateTranslationMm,
             fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateRotationRad);
-        LogInfo("TRACKING_V3_INTERFACE_MOTION_PRIOR_OPTIONS enableLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} minCorrespondences={} legacyParticlePointSampleCount={}",
+        LogInfo("TRACKING_V3_INTERFACE_MOTION_PRIOR_OPTIONS enableLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} enableTrackingOnlyPriorChain={} advanceTransientStateOnEstimate={} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} minCorrespondences={} legacyParticlePointSampleCount={}",
             poseProviderOptions.enableLegacyParticleFallback,
             poseProviderOptions.largeLkStepParticleFallbackThresholdMm,
+            poseProviderOptions.enableTrackingOnlyPriorChain,
+            poseProviderOptions.advanceTransientStateOnEstimate,
             poseProviderOptions.maxAcceptedStepTranslationMm,
             poseProviderOptions.maxAcceptedStepRotationRad,
             poseProviderOptions.forcedParticleRecoveryMaxStepTranslationMm,
@@ -1933,11 +2048,99 @@ struct SlamInterfaceTrackingV3Session {
         return options;
     }
 
+    static tracking_v3::LegacyRaycastParticleCoarseAlignerOptions MakeCoarseAlignerOptions(
+        const tracking_v3::PriorPoseFineAlignerOptions& fineAlignerOptions)
+    {
+        tracking_v3::LegacyRaycastParticleCoarseAlignerOptions options;
+        options.pointSampleCount =
+            fineAlignerOptions.legacyParticleReferencePointSampleCount;
+        options.interDistanceMm =
+            fineAlignerOptions.legacyParticleReferenceInterDistanceMm;
+        options.interNum =
+            fineAlignerOptions.legacyParticleReferenceInterNum;
+        options.codeNum =
+            fineAlignerOptions.legacyParticleReferenceCodeNum;
+        options.corrRatio =
+            fineAlignerOptions.legacyParticleReferenceCorrRatio;
+        options.corrDeleteRatio =
+            fineAlignerOptions.legacyParticleReferenceCorrDeleteRatio;
+        options.sampleX =
+            fineAlignerOptions.legacyParticleReferenceSampleX;
+        options.sampleY =
+            fineAlignerOptions.legacyParticleReferenceSampleY;
+        options.residualConfidenceScaleMm =
+            fineAlignerOptions.legacyParticleReferenceMaxResidualMm;
+        return options;
+    }
+
     static tracking_v3::BasicTrackingPipelineOptions MakePipelineOptions(
         const std::string& jsonConfig)
     {
         tracking_v3::BasicTrackingPipelineOptions options;
         ApplyTrackingV3FallbackPolicy(LoadTrackingV3FallbackPolicy(jsonConfig), options);
+        const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+        if (!root.is_discarded() &&
+            root.contains("trackingV3") &&
+            root["trackingV3"].is_object() &&
+            root["trackingV3"].contains("pipeline") &&
+            root["trackingV3"]["pipeline"].is_object()) {
+            const auto& pipeline = root["trackingV3"]["pipeline"];
+            if (pipeline.contains("preferTsdfRaycastReference") &&
+                pipeline["preferTsdfRaycastReference"].is_boolean()) {
+                options.preferTsdfRaycastReference =
+                    pipeline["preferTsdfRaycastReference"].get<bool>();
+            }
+            if (pipeline.contains("retryRecoverableWithTsdfRaycastReference") &&
+                pipeline["retryRecoverableWithTsdfRaycastReference"].is_boolean()) {
+                options.retryRecoverableWithTsdfRaycastReference =
+                    pipeline["retryRecoverableWithTsdfRaycastReference"].get<bool>();
+            }
+            if (pipeline.contains("retryRecoverableWithLegacyIcpReference") &&
+                pipeline["retryRecoverableWithLegacyIcpReference"].is_boolean()) {
+                options.retryRecoverableWithLegacyIcpReference =
+                    pipeline["retryRecoverableWithLegacyIcpReference"].get<bool>();
+            }
+            if (pipeline.contains("retryRecoverableWithParticlePrior") &&
+                pipeline["retryRecoverableWithParticlePrior"].is_boolean()) {
+                options.retryRecoverableWithParticlePrior =
+                    pipeline["retryRecoverableWithParticlePrior"].get<bool>();
+            }
+            if (pipeline.contains("retryParticlePriorBeforeReferenceRescue") &&
+                pipeline["retryParticlePriorBeforeReferenceRescue"].is_boolean()) {
+                options.retryParticlePriorBeforeReferenceRescue =
+                    pipeline["retryParticlePriorBeforeReferenceRescue"].get<bool>();
+            }
+            if (pipeline.contains("arbitrateAcceptedUngroundedReference") &&
+                pipeline["arbitrateAcceptedUngroundedReference"].is_boolean()) {
+                options.arbitrateAcceptedUngroundedReference =
+                    pipeline["arbitrateAcceptedUngroundedReference"].get<bool>();
+            }
+            if (pipeline.contains("diagnoseLegacyIcpReferenceForRelocTrigger") &&
+                pipeline["diagnoseLegacyIcpReferenceForRelocTrigger"].is_boolean()) {
+                options.diagnoseLegacyIcpReferenceForRelocTrigger =
+                    pipeline["diagnoseLegacyIcpReferenceForRelocTrigger"].get<bool>();
+            }
+            if (pipeline.contains("triggerRelocOnSustainedLegacyIcpFailure") &&
+                pipeline["triggerRelocOnSustainedLegacyIcpFailure"].is_boolean()) {
+                options.triggerRelocOnSustainedLegacyIcpFailure =
+                    pipeline["triggerRelocOnSustainedLegacyIcpFailure"].get<bool>();
+            }
+            if (pipeline.contains("dropAcceptedPoseOnRelocFailure") &&
+                pipeline["dropAcceptedPoseOnRelocFailure"].is_boolean()) {
+                options.dropAcceptedPoseOnRelocFailure =
+                    pipeline["dropAcceptedPoseOnRelocFailure"].get<bool>();
+            }
+            if (pipeline.contains("legacyIcpFailureRelocThreshold") &&
+                pipeline["legacyIcpFailureRelocThreshold"].is_number_integer()) {
+                options.legacyIcpFailureRelocThreshold =
+                    std::max(pipeline["legacyIcpFailureRelocThreshold"].get<int>(), 0);
+            }
+            if (pipeline.contains("legacyIcpFailureRelocMinValidPoints") &&
+                pipeline["legacyIcpFailureRelocMinValidPoints"].is_number_unsigned()) {
+                options.legacyIcpFailureRelocMinValidPoints =
+                    pipeline["legacyIcpFailureRelocMinValidPoints"].get<std::size_t>();
+            }
+        }
         return options;
     }
 
@@ -2491,6 +2694,20 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
         bool pclGicpUsed = false;
         bool pclGicpRecoveryUsed = false;
         int pclGicpDecision = 0;
+        bool legacyIcpRelocEligible = false;
+        int legacyIcpFailureCount = 0;
+        bool legacyIcpRelocTriggered = false;
+        bool relocAttempted = false;
+        bool relocAccepted = false;
+        bool coarseAttempted = false;
+        bool coarseUsed = false;
+        int coarseSource = 0;
+        double coarseResidual = 0.0;
+        int coarseCorrespondenceCount = 0;
+        int coarseReferenceSource = 0;
+        int coarseReferenceFrameId = -1;
+        double coarseInitialToRefinedMm = 0.0;
+        double coarseInitialToRefinedRad = 0.0;
         int referenceValidCount = 0;
         double referenceOverlap = 0.0;
         bool referenceSupportsLargeUpdateRecovery = false;
@@ -2596,6 +2813,25 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
                         pclGicpUsed = summary.pclGicpUsed;
                         pclGicpRecoveryUsed = summary.pclGicpRecoveryUsed;
                         pclGicpDecision = summary.pclGicpDecision;
+                        legacyIcpRelocEligible = summary.legacyIcpRelocEligible;
+                        legacyIcpFailureCount = summary.legacyIcpFailureCount;
+                        legacyIcpRelocTriggered = summary.legacyIcpRelocTriggered;
+                        relocAttempted = summary.relocAttempted;
+                        relocAccepted = summary.relocAccepted;
+                        coarseAttempted = summary.coarseAttempted;
+                        coarseUsed = summary.coarseUsed;
+                        coarseSource = static_cast<int>(summary.coarseSource);
+                        coarseResidual = summary.coarseResidual;
+                        coarseCorrespondenceCount =
+                            summary.coarseCorrespondenceCount;
+                        coarseReferenceSource =
+                            static_cast<int>(summary.coarseReferenceSource);
+                        coarseReferenceFrameId =
+                            summary.coarseReferenceFrameId;
+                        coarseInitialToRefinedMm =
+                            summary.coarseInitialToRefinedMm;
+                        coarseInitialToRefinedRad =
+                            summary.coarseInitialToRefinedRad;
                         referenceValidCount = summary.referenceValidCount;
                         referenceOverlap = summary.referenceOverlap;
                         referenceSupportsLargeUpdateRecovery =
@@ -2616,7 +2852,7 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
         }
 
         if (logFrameResult) {
-            LogInfo("TRACKING_V3_INTERFACE_FRAME frameId={} resultCode={} pipelineStatus={} completed={} accepted={} reason={} preType={} preReason={} residual={:.6f} overlap={:.6f} corr={} poseStepT={:.3f} poseStepR={:.6f} conf={:.3f} stable={} largeRec={} refValid={} refOverlap={:.6f} refLarge={} guide={} legacyProj={} legacyIcp={} legacyParticle={} gicp={} gicpRec={} gicpDecision={} validPoints={} validRatio={:.6f} lastAcceptedFrameId={} prior={} reference={} mapFrames={} mapVertices={}",
+            LogInfo("TRACKING_V3_INTERFACE_FRAME frameId={} resultCode={} pipelineStatus={} completed={} accepted={} reason={} preType={} preReason={} residual={:.6f} overlap={:.6f} corr={} poseStepT={:.3f} poseStepR={:.6f} conf={:.3f} stable={} largeRec={} refValid={} refOverlap={:.6f} refLarge={} guide={} legacyProj={} legacyIcp={} legacyParticle={} gicp={} gicpRec={} gicpDecision={} legacyIcpRelocEligible={} legacyIcpFailureCount={} legacyIcpRelocTriggered={} relocAttempted={} relocAccepted={} coarseAttempted={} coarseUsed={} coarseSource={} coarseResidual={:.6f} coarseCorr={} coarseReferenceSource={} coarseReferenceFrameId={} coarseInitialToRefinedMm={:.6f} coarseInitialToRefinedRad={:.6f} validPoints={} validRatio={:.6f} lastAcceptedFrameId={} prior={} reference={} mapFrames={} mapVertices={}",
                 id,
                 resultCode,
                 pipelineStatus,
@@ -2643,6 +2879,20 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
                 pclGicpUsed,
                 pclGicpRecoveryUsed,
                 pclGicpDecision,
+                legacyIcpRelocEligible,
+                legacyIcpFailureCount,
+                legacyIcpRelocTriggered,
+                relocAttempted,
+                relocAccepted,
+                coarseAttempted,
+                coarseUsed,
+                coarseSource,
+                coarseResidual,
+                coarseCorrespondenceCount,
+                coarseReferenceSource,
+                coarseReferenceFrameId,
+                coarseInitialToRefinedMm,
+                coarseInitialToRefinedRad,
                 frameValidPointCount,
                 frameValidRatio,
                 lastAcceptedFrameId,

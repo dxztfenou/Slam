@@ -28,6 +28,7 @@ struct MotionPriorCandidate {
     double roughResidual = 0.0;
     double overlap = 0.0;
     int correspondenceCount = 0;
+    bool trackingOnlyChain = false;
 
     bool usable() const noexcept
     {

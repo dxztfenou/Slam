@@ -1,7 +1,7 @@
 #include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
 
-#include "DataStructures/PointImage.h"
 #include "Tracking/ParticleTrack.h"
+#include "TrackingV3/Surface/LegacyPointImageTensorBuilder.h"
 
 #include <opencv2/imgproc.hpp>
 #include <opencv2/video/tracking.hpp>
@@ -43,20 +43,9 @@ struct RigidPoseEstimate {
     int candidateCount = 0;
 };
 
-struct LegacyParticlePointImageBuild {
-    PointImage pointImage;
-    int validPointCount = 0;
-};
-
 bool isFinitePoint(const Eigen::Vector3f& value) noexcept
 {
     return std::isfinite(value.x()) && std::isfinite(value.y()) && std::isfinite(value.z());
-}
-
-CameraInParam cameraForLegacyParticle(const SurfaceFrame& frame)
-{
-    const SurfaceCameraModel& camera = frame.camera();
-    return CameraInParam(camera.fx, camera.fy, camera.cx, camera.cy);
 }
 
 TrackingResult<const SurfaceTensor*> tensorFor(const SurfaceFrame& frame,
@@ -114,140 +103,16 @@ Eigen::Vector3f pointAt(const ImageSurfaceAccess& access, int x, int y)
     return Eigen::Vector3f(values[index], values[index + 1U], values[index + 2U]);
 }
 
-TrackingResult<LegacyParticlePointImageBuild> buildLegacyParticlePointImage(
-    const SurfaceFrame& frame,
+LegacyPointImageTensorBuildOptions legacyParticlePointImageBuildOptions(
     const SequentialSurfacePoseProviderOptions& options)
 {
-    LegacyParticlePointImageBuild output;
-    auto positions = tensorFor(frame,
-                               SurfaceAttributeKey::Positions,
-                               "positions tensor is required for legacy particle fallback");
-    if (!positions || positions.value->scalarType() != SurfaceScalarType::Float32 ||
-        positions.value->rank() != 3 || positions.value->dim(2) < 3 ||
-        positions.value->data() == nullptr) {
-        return TrackingResult<LegacyParticlePointImageBuild>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "legacy particle fallback requires ordered Float32 positions");
-    }
-
-    auto normals = tensorFor(frame,
-                             SurfaceAttributeKey::Normals,
-                             "normals tensor is required for legacy particle fallback");
-    if (!normals || normals.value->scalarType() != SurfaceScalarType::Float32 ||
-        normals.value->rank() != 3 || normals.value->dim(0) != positions.value->dim(0) ||
-        normals.value->dim(1) != positions.value->dim(1) ||
-        normals.value->dim(2) < 3 || normals.value->data() == nullptr) {
-        return TrackingResult<LegacyParticlePointImageBuild>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "legacy particle fallback requires ordered Float32 normals");
-    }
-
-    const int height = static_cast<int>(positions.value->dim(0));
-    const int width = static_cast<int>(positions.value->dim(1));
-    const int positionChannels = static_cast<int>(positions.value->dim(2));
-    const int normalChannels = static_cast<int>(normals.value->dim(2));
-    if (width <= 0 || height <= 0 || !frame.camera().valid) {
-        return TrackingResult<LegacyParticlePointImageBuild>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "legacy particle fallback requires image extent and camera intrinsics");
-    }
-
-    const SurfaceTensor* validity = nullptr;
-    int validityChannels = 0;
-    const auto validityResult = frame.storage().tensor(SurfaceAttributeKey::Validity);
-    if (validityResult && validityResult.value != nullptr &&
-        validityResult.value->scalarType() == SurfaceScalarType::UInt8 &&
-        validityResult.value->rank() == 3 &&
-        validityResult.value->dim(0) == height &&
-        validityResult.value->dim(1) == width &&
-        validityResult.value->dim(2) >= 1 &&
-        validityResult.value->data() != nullptr) {
-        validity = validityResult.value;
-        validityChannels = static_cast<int>(validityResult.value->dim(2));
-    }
-
-    const SurfaceTensor* colors = nullptr;
-    int colorChannels = 0;
-    const auto colorResult = frame.storage().tensor(SurfaceAttributeKey::Colors);
-    if (colorResult && colorResult.value != nullptr &&
-        colorResult.value->scalarType() == SurfaceScalarType::UInt8 &&
-        colorResult.value->rank() == 3 &&
-        colorResult.value->dim(0) == height &&
-        colorResult.value->dim(1) == width &&
-        colorResult.value->dim(2) >= 3 &&
-        colorResult.value->data() != nullptr) {
-        colors = colorResult.value;
-        colorChannels = static_cast<int>(colorResult.value->dim(2));
-    }
-
-    output.pointImage.ini(width,
-                          height,
-                          cameraForLegacyParticle(frame),
-                          std::max(options.legacyParticleSampleX, 1),
-                          std::max(options.legacyParticleSampleY, 1),
-                          options.legacyParticleLeftUpCoor);
-    output.pointImage.enable_vFlag();
-    output.pointImage.enable_vWeight();
-    output.pointImage.enable_vNormal();
-    output.pointImage.enable_vColor();
-    output.pointImage.set_id(frame.frameId());
-
-    const auto* pointValues = static_cast<const float*>(positions.value->data());
-    const auto* normalValues = static_cast<const float*>(normals.value->data());
-    const auto* colorValues =
-        colors != nullptr ? static_cast<const unsigned char*>(colors->data()) : nullptr;
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            if (!validityAt(validity, validityChannels, width, x, y)) {
-                continue;
-            }
-            const std::size_t pixelIndex =
-                static_cast<std::size_t>(y) * static_cast<std::size_t>(width) +
-                static_cast<std::size_t>(x);
-            const std::size_t pointBase =
-                pixelIndex * static_cast<std::size_t>(positionChannels);
-            const std::size_t normalBase =
-                pixelIndex * static_cast<std::size_t>(normalChannels);
-            const Eigen::Vector3f point(pointValues[pointBase],
-                                        pointValues[pointBase + 1U],
-                                        pointValues[pointBase + 2U]);
-            const Eigen::Vector3f normal(normalValues[normalBase],
-                                         normalValues[normalBase + 1U],
-                                         normalValues[normalBase + 2U]);
-            if (!isFinitePoint(point) || !isFinitePoint(normal) ||
-                std::abs(point.z()) < 1.0e-6F ||
-                std::abs(normal.z()) < 1.0e-6F ||
-                normal.squaredNorm() < 1.0e-8F) {
-                continue;
-            }
-
-            output.pointImage.set_vCoord(static_cast<int>(pixelIndex), point);
-            output.pointImage.set_vNrv(static_cast<int>(pixelIndex), normal);
-            output.pointImage.set_vWeight(static_cast<int>(pixelIndex), 1.0F);
-            if (colorValues != nullptr && colorChannels >= 3) {
-                const std::size_t colorBase =
-                    pixelIndex * static_cast<std::size_t>(colorChannels);
-                output.pointImage.set_vColor(
-                    static_cast<int>(pixelIndex),
-                    Eigen::Vector3f(static_cast<float>(colorValues[colorBase]),
-                                    static_cast<float>(colorValues[colorBase + 1U]),
-                                    static_cast<float>(colorValues[colorBase + 2U])));
-            }
-            ++output.validPointCount;
-        }
-    }
-
-    if (output.validPointCount <= 0) {
-        return TrackingResult<LegacyParticlePointImageBuild>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "legacy particle fallback frame has no valid points");
-    }
-
-    return TrackingResult<LegacyParticlePointImageBuild>::success(std::move(output));
+    LegacyPointImageTensorBuildOptions buildOptions;
+    buildOptions.sampleX = options.legacyParticleSampleX;
+    buildOptions.sampleY = options.legacyParticleSampleY;
+    buildOptions.leftUpCoor = options.legacyParticleLeftUpCoor;
+    buildOptions.noValidPointsReason =
+        "legacy particle fallback frame has no valid points";
+    return buildOptions;
 }
 
 std::unique_ptr<ParticleTrack> makeLegacyParticleTrack(
@@ -515,6 +380,17 @@ bool isMotionWithinBounds(const Eigen::Matrix4f& currentToPrevious,
     const double rotationRad =
         rotationAngleRad(currentToPrevious.block<3, 3>(0, 0));
     return translationMm <= maxTranslationMm && rotationRad <= maxRotationRad;
+}
+
+bool posesNearlyEqual(const Eigen::Matrix4f& lhs,
+                      const Eigen::Matrix4f& rhs) noexcept
+{
+    const Eigen::Matrix4f delta = lhs.inverse() * rhs;
+    const double translationMm = static_cast<double>(
+        delta.block<3, 1>(0, 3).norm());
+    const double rotationRad =
+        rotationAngleRad(delta.block<3, 3>(0, 0));
+    return translationMm < 1.0e-4 && rotationRad < 1.0e-6;
 }
 
 std::string motionBoundsFailureReason(const char* prefix,
@@ -846,7 +722,79 @@ SequentialSurfacePoseProvider::~SequentialSurfacePoseProvider() = default;
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimate(
     const SurfacePoseRequest& request)
 {
-    ++summary_.processedFrameCount;
+    return estimatePrimary(request, true);
+}
+
+TrackingResult<std::vector<SurfacePoseResult>> SequentialSurfacePoseProvider::estimateCandidates(
+    const SurfacePoseRequest& request)
+{
+    auto primaryResult = estimatePrimary(request, true);
+    std::vector<SurfacePoseResult> candidates;
+    if (primaryResult) {
+        candidates.push_back(primaryResult.value);
+    }
+
+    bool trackingOnlySucceeded = false;
+    SurfacePoseResult trackingOnlyPose;
+    const bool canUseTrackingOnly =
+        options_.enableTrackingOnlyPriorChain &&
+        request.frame != nullptr &&
+        !request.forceParticleFallback &&
+        hasTrackingOnlyPreviousFrame_;
+    if (canUseTrackingOnly) {
+        const Eigen::Vector3f* trackingOnlyCentroid =
+            hasTrackingOnlyPreviousCentroid_ ? &trackingOnlyPreviousCentroid_
+                                             : nullptr;
+        auto trackingOnlyResult = estimateFromAnchor(*request.frame,
+                                                     trackingOnlyPreviousFrame_,
+                                                     trackingOnlyPreviousFrameToMapPose_,
+                                                     trackingOnlyCentroid,
+                                                     false);
+        if (trackingOnlyResult) {
+            trackingOnlyResult.value.trackingOnlyChain = true;
+            trackingOnlyPose = trackingOnlyResult.value;
+            trackingOnlySucceeded = true;
+            const bool duplicate = primaryResult &&
+                posesNearlyEqual(primaryResult.value.frameToMapPose,
+                                 trackingOnlyResult.value.frameToMapPose);
+            if (!duplicate) {
+                candidates.push_back(trackingOnlyResult.value);
+                ++summary_.trackingOnlyPriorChainFrameCount;
+            }
+        }
+    }
+
+    if (options_.enableTrackingOnlyPriorChain) {
+        if (trackingOnlySucceeded) {
+            advanceTrackingOnlyFrame(*request.frame,
+                                     trackingOnlyPose.frameToMapPose);
+        } else if (primaryResult && primaryResult.value.poseValid) {
+            advanceTrackingOnlyFrame(*request.frame,
+                                     primaryResult.value.frameToMapPose);
+        }
+    }
+
+    if (!candidates.empty()) {
+        return TrackingResult<std::vector<SurfacePoseResult>>::success(
+            std::move(candidates));
+    }
+
+    auto failure = TrackingResult<std::vector<SurfacePoseResult>>::failure(
+        primaryResult.code,
+        primaryResult.error.module,
+        primaryResult.error.reason,
+        primaryResult.error.legacyCode);
+    failure.value = {};
+    return failure;
+}
+
+TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimatePrimary(
+    const SurfacePoseRequest& request,
+    bool countProcessed)
+{
+    if (countProcessed) {
+        ++summary_.processedFrameCount;
+    }
     if (request.frame == nullptr) {
         recordFailure();
         return TrackingResult<SurfacePoseResult>::failure(TrackingStatusCode::InvalidInput,
@@ -906,6 +854,11 @@ void SequentialSurfacePoseProvider::reset() noexcept
     hasLastAcceptedRelativeMotion_ = false;
     hasAcceptedFrame_ = false;
     previousCentroid_ = Eigen::Vector3f::Zero();
+    hasTrackingOnlyPreviousFrame_ = false;
+    hasTrackingOnlyPreviousCentroid_ = false;
+    trackingOnlyPreviousFrame_ = SurfaceFrame{};
+    trackingOnlyPreviousFrameToMapPose_ = Eigen::Matrix4f::Identity();
+    trackingOnlyPreviousCentroid_ = Eigen::Vector3f::Zero();
     legacyParticleTrack_.reset();
 }
 
@@ -930,7 +883,23 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFirstFr
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPrevious(
     const SurfaceFrame& frame)
 {
-    auto lkEstimate = estimateLkRigidMotion(previousFrame_, frame, options_);
+    const Eigen::Vector3f* centroid =
+        hasPreviousCentroid_ ? &previousCentroid_ : nullptr;
+    return estimateFromAnchor(frame,
+                              previousFrame_,
+                              previousFrameToMapPose_,
+                              centroid,
+                              true);
+}
+
+TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnchor(
+    const SurfaceFrame& frame,
+    const SurfaceFrame& previousFrame,
+    const Eigen::Matrix4f& previousFrameToMapPose,
+    const Eigen::Vector3f* previousCentroid,
+    bool recordSummary)
+{
+    auto lkEstimate = estimateLkRigidMotion(previousFrame, frame, options_);
     if (lkEstimate) {
         const double confidence = confidenceFor(lkEstimate.value, options_);
         if (confidence >= options_.minAcceptedConfidence &&
@@ -942,15 +911,18 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPre
                 lkStepMm > options_.largeLkStepParticleFallbackThresholdMm) {
                 auto particleFallback = estimateLegacyParticleFallback(
                     frame,
+                    previousFrame,
+                    previousFrameToMapPose,
                     "LK accepted but exceeded large-step particle arbitration threshold",
-                    false);
+                    false,
+                    recordSummary);
                 if (particleFallback) {
                     return particleFallback;
                 }
             }
             SurfacePoseResult result;
             result.frameId = frame.frameId();
-            result.frameToMapPose = previousFrameToMapPose_ * lkEstimate.value.currentToPrevious;
+            result.frameToMapPose = previousFrameToMapPose * lkEstimate.value.currentToPrevious;
             result.poseValid = true;
             result.priorSource = MotionPriorSource::Lk;
             result.referenceSource = ReferenceSource::Cached;
@@ -964,17 +936,22 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPre
             result.lkTrackedCount = lkEstimate.value.trackedCount;
             result.lkInlierCount = lkEstimate.value.inlierCount;
 
-            ++summary_.lkAcceptedFrameCount;
-            recordEstimateResult(frame, result);
+            if (recordSummary) {
+                ++summary_.lkAcceptedFrameCount;
+                recordEstimateResult(frame, result);
+            }
             return TrackingResult<SurfacePoseResult>::success(result);
         }
-        if (!isAcceptedRelativeMotion(lkEstimate.value.currentToPrevious)) {
+        if (recordSummary && !isAcceptedRelativeMotion(lkEstimate.value.currentToPrevious)) {
             ++summary_.rejectedMotionFrameCount;
         }
     }
 
     if (options_.enableOrderedRigidFallback) {
-        auto orderedFallback = estimateOrderedRigidFallback(frame);
+        auto orderedFallback = estimateOrderedRigidFallback(frame,
+                                                            previousFrame,
+                                                            previousFrameToMapPose,
+                                                            recordSummary);
         if (orderedFallback) {
             return orderedFallback;
         }
@@ -983,24 +960,60 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPre
     const char* reason = lkEstimate ? "LK confidence below threshold"
                                     : lkEstimate.error.reason.c_str();
     if (options_.enableLegacyParticleFallback) {
-        auto particleFallback = estimateLegacyParticleFallback(frame, reason, false);
+        auto particleFallback = estimateLegacyParticleFallback(frame,
+                                                              previousFrame,
+                                                              previousFrameToMapPose,
+                                                              reason,
+                                                              false,
+                                                              recordSummary);
         if (particleFallback) {
             return particleFallback;
         }
     }
 
-    auto constantVelocity = estimateConstantVelocityFallback(frame, reason);
+    auto constantVelocity = estimateConstantVelocityFallback(frame,
+                                                            previousFrameToMapPose,
+                                                            reason,
+                                                            recordSummary);
     if (constantVelocity) {
         return constantVelocity;
     }
 
-    return estimateCentroidFallback(frame, reason);
+    if (previousCentroid != nullptr) {
+        return estimateCentroidFallback(frame,
+                                        *previousCentroid,
+                                        previousFrameToMapPose,
+                                        reason,
+                                        recordSummary);
+    }
+    if (recordSummary) {
+        return estimateCentroidFallback(frame, reason);
+    }
+
+    auto failure = TrackingResult<SurfacePoseResult>::failure(
+        TrackingStatusCode::ComputeFailed,
+        kModule,
+        "tracking-only prior chain has no previous centroid");
+    failure.value.frameId = frame.frameId();
+    return failure;
 }
 
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrderedRigidFallback(
     const SurfaceFrame& frame)
 {
-    auto rigidEstimate = estimateOrderedRigidMotion(previousFrame_, frame, options_);
+    return estimateOrderedRigidFallback(frame,
+                                        previousFrame_,
+                                        previousFrameToMapPose_,
+                                        true);
+}
+
+TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrderedRigidFallback(
+    const SurfaceFrame& frame,
+    const SurfaceFrame& previousFrame,
+    const Eigen::Matrix4f& previousFrameToMapPose,
+    bool recordSummary)
+{
+    auto rigidEstimate = estimateOrderedRigidMotion(previousFrame, frame, options_);
     if (!rigidEstimate) {
         auto failure = TrackingResult<SurfacePoseResult>::failure(rigidEstimate.code,
                                                                   kModule,
@@ -1019,7 +1032,9 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrdered
         return failure;
     }
     if (!isAcceptedRelativeMotion(rigidEstimate.value.currentToPrevious)) {
-        ++summary_.rejectedMotionFrameCount;
+        if (recordSummary) {
+            ++summary_.rejectedMotionFrameCount;
+        }
         auto failure = TrackingResult<SurfacePoseResult>::failure(
             TrackingStatusCode::ComputeFailed,
             kModule,
@@ -1030,7 +1045,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrdered
 
     SurfacePoseResult result;
     result.frameId = frame.frameId();
-    result.frameToMapPose = previousFrameToMapPose_ * rigidEstimate.value.currentToPrevious;
+    result.frameToMapPose = previousFrameToMapPose * rigidEstimate.value.currentToPrevious;
     result.poseValid = true;
     result.priorSource = MotionPriorSource::SurfaceCorrespondence;
     result.referenceSource = ReferenceSource::Cached;
@@ -1044,8 +1059,10 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrdered
     result.lkTrackedCount = 0;
     result.lkInlierCount = rigidEstimate.value.inlierCount;
 
-    ++summary_.orderedRigidFallbackFrameCount;
-    recordEstimateResult(frame, result);
+    if (recordSummary) {
+        ++summary_.orderedRigidFallbackFrameCount;
+        recordEstimateResult(frame, result);
+    }
     return TrackingResult<SurfacePoseResult>::success(result);
 }
 
@@ -1054,8 +1071,24 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
     const char* reason,
     bool forcedRecovery)
 {
+    return estimateLegacyParticleFallback(frame,
+                                          previousFrame_,
+                                          previousFrameToMapPose_,
+                                          reason,
+                                          forcedRecovery,
+                                          true);
+}
+
+TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyParticleFallback(
+    const SurfaceFrame& frame,
+    const SurfaceFrame& previousFrame,
+    const Eigen::Matrix4f& previousFrameToMapPose,
+    const char* reason,
+    bool forcedRecovery,
+    bool recordSummary)
+{
     (void)reason;
-    if (!hasPreviousFrame_) {
+    if (previousFrame.frameId() < 0) {
         auto failure = TrackingResult<SurfacePoseResult>::failure(
             TrackingStatusCode::ComputeFailed,
             kModule,
@@ -1064,7 +1097,9 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
         return failure;
     }
 
-    auto fixedPointImage = buildLegacyParticlePointImage(previousFrame_, options_);
+    auto fixedPointImage = buildLegacyPointImageFromSurfaceTensor(
+        previousFrame,
+        legacyParticlePointImageBuildOptions(options_));
     if (!fixedPointImage) {
         auto failure = TrackingResult<SurfacePoseResult>::failure(
             fixedPointImage.code,
@@ -1074,7 +1109,9 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
         failure.value.frameId = frame.frameId();
         return failure;
     }
-    auto movingPointImage = buildLegacyParticlePointImage(frame, options_);
+    auto movingPointImage = buildLegacyPointImageFromSurfaceTensor(
+        frame,
+        legacyParticlePointImageBuildOptions(options_));
     if (!movingPointImage) {
         auto failure = TrackingResult<SurfacePoseResult>::failure(
             movingPointImage.code,
@@ -1113,7 +1150,9 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
                                options_.forcedParticleRecoveryMaxStepRotationRad)
         : isAcceptedRelativeMotion(currentToPrevious);
     if (!acceptedMotion) {
-        ++summary_.rejectedMotionFrameCount;
+        if (recordSummary) {
+            ++summary_.rejectedMotionFrameCount;
+        }
         const char* failurePrefix = forcedRecovery
             ? "forced legacy particle fallback motion exceeds recovery bounds"
             : "legacy particle fallback motion exceeds frame-to-frame prior bounds";
@@ -1140,7 +1179,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
 
     SurfacePoseResult result;
     result.frameId = frame.frameId();
-    result.frameToMapPose = previousFrameToMapPose_ * currentToPrevious;
+    result.frameToMapPose = previousFrameToMapPose * currentToPrevious;
     result.poseValid = true;
     result.priorSource = MotionPriorSource::ParticleFallback;
     result.referenceSource = ReferenceSource::Cached;
@@ -1152,9 +1191,11 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
     result.lkTrackedCount = 0;
     result.lkInlierCount = 0;
 
-    ++summary_.legacyParticleFallbackFrameCount;
-    summary_.lastParticleResidual = residual;
-    recordEstimateResult(frame, result);
+    if (recordSummary) {
+        ++summary_.legacyParticleFallbackFrameCount;
+        summary_.lastParticleResidual = residual;
+        recordEstimateResult(frame, result);
+    }
     return TrackingResult<SurfacePoseResult>::success(result);
 }
 
@@ -1162,12 +1203,26 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateConstan
     const SurfaceFrame& frame,
     const char* reason)
 {
+    return estimateConstantVelocityFallback(frame,
+                                            previousFrameToMapPose_,
+                                            reason,
+                                            true);
+}
+
+TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateConstantVelocityFallback(
+    const SurfaceFrame& frame,
+    const Eigen::Matrix4f& previousFrameToMapPose,
+    const char* reason,
+    bool recordSummary)
+{
     (void)reason;
     const Eigen::Matrix4f currentToPrevious = hasLastAcceptedRelativeMotion_
         ? lastAcceptedCurrentToPrevious_
         : Eigen::Matrix4f::Identity();
     if (!isAcceptedRelativeMotion(currentToPrevious)) {
-        recordFailure();
+        if (recordSummary) {
+            recordFailure();
+        }
         auto failure = TrackingResult<SurfacePoseResult>::failure(
             TrackingStatusCode::ComputeFailed,
             kModule,
@@ -1178,7 +1233,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateConstan
 
     SurfacePoseResult result;
     result.frameId = frame.frameId();
-    result.frameToMapPose = previousFrameToMapPose_ * currentToPrevious;
+    result.frameToMapPose = previousFrameToMapPose * currentToPrevious;
     result.poseValid = true;
     result.priorSource = MotionPriorSource::ConstantVelocity;
     result.referenceSource = ReferenceSource::Cached;
@@ -1187,8 +1242,10 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateConstan
     result.overlap = 0.0;
     result.correspondenceCount = 0;
 
-    ++summary_.constantVelocityFallbackFrameCount;
-    recordEstimateResult(frame, result);
+    if (recordSummary) {
+        ++summary_.constantVelocityFallbackFrameCount;
+        recordEstimateResult(frame, result);
+    }
     return TrackingResult<SurfacePoseResult>::success(result);
 }
 
@@ -1196,10 +1253,35 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateCentroi
     const SurfaceFrame& frame,
     const char* reason)
 {
+    if (!hasPreviousCentroid_) {
+        recordFailure();
+        auto failure = TrackingResult<SurfacePoseResult>::failure(
+            TrackingStatusCode::ComputeFailed,
+            kModule,
+            "centroid fallback has no previous centroid");
+        failure.value.frameId = frame.frameId();
+        return failure;
+    }
+    return estimateCentroidFallback(frame,
+                                    previousCentroid_,
+                                    previousFrameToMapPose_,
+                                    reason,
+                                    true);
+}
+
+TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateCentroidFallback(
+    const SurfaceFrame& frame,
+    const Eigen::Vector3f& previousCentroid,
+    const Eigen::Matrix4f& previousFrameToMapPose,
+    const char* reason,
+    bool recordSummary)
+{
     (void)reason;
     auto currentCentroid = computeCentroid(frame);
-    if (!currentCentroid || !hasPreviousCentroid_) {
-        recordFailure();
+    if (!currentCentroid) {
+        if (recordSummary) {
+            recordFailure();
+        }
         auto failure = TrackingResult<SurfacePoseResult>::failure(
             currentCentroid ? TrackingStatusCode::ComputeFailed : currentCentroid.code,
             kModule,
@@ -1209,21 +1291,23 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateCentroi
     }
 
     Eigen::Matrix4f currentToPrevious = Eigen::Matrix4f::Identity();
-    currentToPrevious.block<3, 1>(0, 3) = previousCentroid_ - currentCentroid.value;
+    currentToPrevious.block<3, 1>(0, 3) = previousCentroid - currentCentroid.value;
 
     SurfacePoseResult result;
     result.frameId = frame.frameId();
-    result.frameToMapPose = previousFrameToMapPose_ * currentToPrevious;
+    result.frameToMapPose = previousFrameToMapPose * currentToPrevious;
     result.poseValid = true;
     result.priorSource = MotionPriorSource::SurfaceCentroid;
     result.referenceSource = ReferenceSource::Cached;
     result.confidence = 0.10;
-    result.residual = static_cast<double>((previousCentroid_ - currentCentroid.value).norm());
+    result.residual = static_cast<double>((previousCentroid - currentCentroid.value).norm());
     result.overlap = 0.0;
     result.correspondenceCount = 1;
 
-    ++summary_.centroidFallbackFrameCount;
-    recordEstimateResult(frame, result);
+    if (recordSummary) {
+        ++summary_.centroidFallbackFrameCount;
+        recordEstimateResult(frame, result);
+    }
     return TrackingResult<SurfacePoseResult>::success(result);
 }
 
@@ -1264,6 +1348,20 @@ void SequentialSurfacePoseProvider::advanceTransientFrame(
     hasPreviousFrame_ = true;
 }
 
+void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
+    const SurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    trackingOnlyPreviousFrame_ = frame;
+    trackingOnlyPreviousFrameToMapPose_ = frameToMapPose;
+    auto centroid = computeCentroid(frame);
+    hasTrackingOnlyPreviousCentroid_ = static_cast<bool>(centroid);
+    if (centroid) {
+        trackingOnlyPreviousCentroid_ = centroid.value;
+    }
+    hasTrackingOnlyPreviousFrame_ = true;
+}
+
 void SequentialSurfacePoseProvider::commitAcceptedFrame(
     const SurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
@@ -1279,6 +1377,9 @@ void SequentialSurfacePoseProvider::commitAcceptedFrame(
     lastAcceptedFrameToMapPose_ = frameToMapPose;
     hasAcceptedFrame_ = true;
     advanceTransientFrame(frame, frameToMapPose);
+    if (options_.enableTrackingOnlyPriorChain) {
+        advanceTrackingOnlyFrame(frame, frameToMapPose);
+    }
 }
 
 void SequentialSurfacePoseProvider::recordFailure() noexcept

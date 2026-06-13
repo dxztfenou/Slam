@@ -3,6 +3,7 @@
 #include "TrackingV3/Pose/SurfacePoseProvider.h"
 
 #include <memory>
+#include <vector>
 
 class ParticleTrack;
 
@@ -41,6 +42,7 @@ struct SequentialSurfacePoseProviderOptions {
     int legacyParticleSampleX = 2;
     int legacyParticleSampleY = 2;
     Eigen::Vector2f legacyParticleLeftUpCoor = Eigen::Vector2f(-0.5F, -0.5F);
+    bool enableTrackingOnlyPriorChain = false;
     bool advanceTransientStateOnEstimate = false;
 };
 
@@ -50,6 +52,7 @@ struct SequentialSurfacePoseProviderSummary {
     int lkAcceptedFrameCount = 0;
     int orderedRigidFallbackFrameCount = 0;
     int legacyParticleFallbackFrameCount = 0;
+    int trackingOnlyPriorChainFrameCount = 0;
     int constantVelocityFallbackFrameCount = 0;
     int centroidFallbackFrameCount = 0;
     int failedFrameCount = 0;
@@ -70,6 +73,8 @@ public:
     ~SequentialSurfacePoseProvider() override;
 
     TrackingResult<SurfacePoseResult> estimate(const SurfacePoseRequest& request) override;
+    TrackingResult<std::vector<SurfacePoseResult>> estimateCandidates(
+        const SurfacePoseRequest& request) override;
     TrackingStatusCode notifyFrameAccepted(const SurfaceFrame& frame,
                                            const Eigen::Matrix4f& frameToMapPose) override;
     const char* modeName() const noexcept override;
@@ -78,21 +83,54 @@ public:
     void reset() noexcept;
 
 private:
+    TrackingResult<SurfacePoseResult> estimatePrimary(const SurfacePoseRequest& request,
+                                                      bool countProcessed);
     TrackingResult<SurfacePoseResult> estimateFirstFrame(const SurfaceFrame& frame);
     TrackingResult<SurfacePoseResult> estimateFromPrevious(const SurfaceFrame& frame);
+    TrackingResult<SurfacePoseResult> estimateFromAnchor(
+        const SurfaceFrame& frame,
+        const SurfaceFrame& previousFrame,
+        const Eigen::Matrix4f& previousFrameToMapPose,
+        const Eigen::Vector3f* previousCentroid,
+        bool recordSummary);
     TrackingResult<SurfacePoseResult> estimateOrderedRigidFallback(const SurfaceFrame& frame);
+    TrackingResult<SurfacePoseResult> estimateOrderedRigidFallback(
+        const SurfaceFrame& frame,
+        const SurfaceFrame& previousFrame,
+        const Eigen::Matrix4f& previousFrameToMapPose,
+        bool recordSummary);
     TrackingResult<SurfacePoseResult> estimateLegacyParticleFallback(const SurfaceFrame& frame,
                                                                      const char* reason,
                                                                      bool forcedRecovery);
+    TrackingResult<SurfacePoseResult> estimateLegacyParticleFallback(
+        const SurfaceFrame& frame,
+        const SurfaceFrame& previousFrame,
+        const Eigen::Matrix4f& previousFrameToMapPose,
+        const char* reason,
+        bool forcedRecovery,
+        bool recordSummary);
     TrackingResult<SurfacePoseResult> estimateConstantVelocityFallback(const SurfaceFrame& frame,
                                                                        const char* reason);
+    TrackingResult<SurfacePoseResult> estimateConstantVelocityFallback(
+        const SurfaceFrame& frame,
+        const Eigen::Matrix4f& previousFrameToMapPose,
+        const char* reason,
+        bool recordSummary);
     TrackingResult<SurfacePoseResult> estimateCentroidFallback(const SurfaceFrame& frame,
                                                                const char* reason);
+    TrackingResult<SurfacePoseResult> estimateCentroidFallback(
+        const SurfaceFrame& frame,
+        const Eigen::Vector3f& previousCentroid,
+        const Eigen::Matrix4f& previousFrameToMapPose,
+        const char* reason,
+        bool recordSummary);
     bool isAcceptedRelativeMotion(const Eigen::Matrix4f& currentToPrevious) const noexcept;
     void recordEstimateResult(const SurfaceFrame& frame,
                               const SurfacePoseResult& result);
     void advanceTransientFrame(const SurfaceFrame& frame,
                                const Eigen::Matrix4f& frameToMapPose);
+    void advanceTrackingOnlyFrame(const SurfaceFrame& frame,
+                                  const Eigen::Matrix4f& frameToMapPose);
     void commitAcceptedFrame(const SurfaceFrame& frame,
                              const Eigen::Matrix4f& frameToMapPose);
     void recordFailure() noexcept;
@@ -108,6 +146,11 @@ private:
     bool hasLastAcceptedRelativeMotion_ = false;
     bool hasAcceptedFrame_ = false;
     Eigen::Vector3f previousCentroid_ = Eigen::Vector3f::Zero();
+    bool hasTrackingOnlyPreviousFrame_ = false;
+    bool hasTrackingOnlyPreviousCentroid_ = false;
+    SurfaceFrame trackingOnlyPreviousFrame_{};
+    Eigen::Matrix4f trackingOnlyPreviousFrameToMapPose_ = Eigen::Matrix4f::Identity();
+    Eigen::Vector3f trackingOnlyPreviousCentroid_ = Eigen::Vector3f::Zero();
     std::unique_ptr<ParticleTrack> legacyParticleTrack_;
 };
 

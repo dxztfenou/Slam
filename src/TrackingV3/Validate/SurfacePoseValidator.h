@@ -32,6 +32,7 @@ struct SurfacePoseValidatorOptions {
     double minFrameValidRatio = 0.001;
     bool allowBootstrapWithoutGeometry = true;
     bool requireStableAlignment = true;
+    bool acceptStableLegacyIcpTrackingPose = true;
 };
 
 struct SurfacePoseValidatorSummary {
@@ -52,6 +53,7 @@ struct SurfacePoseValidatorSummary {
     int lowFrameQualityCount = 0;
     int lowFramePointCount = 0;
     int unstableAlignmentCount = 0;
+    int legacyIcpTrackingAcceptedCount = 0;
     TrackingDecisionType lastDecisionType = TrackingDecisionType::Dropped;
     TrackingRiskReason lastReason = TrackingRiskReason::None;
     double lastResidual = 0.0;

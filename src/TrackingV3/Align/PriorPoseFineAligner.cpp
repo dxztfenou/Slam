@@ -2,9 +2,9 @@
 
 #include "DataStructures/PointImage.h"
 #include "Tracking/IcpBaseOnCam.h"
-#include "Tracking/ParticleTrack.h"
 #include "TrackingV3/Map/SurfaceCorrespondenceMap.h"
 #include "TrackingV3/Map/SurfacePointSetMap.h"
+#include "TrackingV3/Surface/LegacyPointImageTensorBuilder.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
@@ -86,6 +86,10 @@ struct IcpRefinement {
     double legacyIcpCandidateResidual = 0.0;
     double legacyIcpCandidateOverlap = 0.0;
     int legacyIcpCandidateCorrespondenceCount = 0;
+    int legacyIcpFixedValidCount = 0;
+    int legacyIcpMovingValidCount = 0;
+    double legacyIcpInitialStepTranslationMm = 0.0;
+    double legacyIcpInitialStepRotationRad = 0.0;
     int legacyIcpRetVal = 0;
     bool legacyIcpStable = false;
     double legacyIcpPoseUpdateTranslationMm = 0.0;
@@ -301,84 +305,39 @@ Eigen::Vector3f orderedNormalAt(const OrderedSurfaceAccess& access, int x, int y
     return Eigen::Vector3f(values[base], values[base + 1U], values[base + 2U]);
 }
 
-struct LegacyParticlePointImageBuild {
-    PointImage pointImage;
-    int validPointCount = 0;
-};
-
-struct LegacyParticleReferenceInitialization {
-    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
-    bool poseValid = false;
-    double residual = 0.0;
-    double confidence = 0.0;
-    int correspondenceCount = 0;
-    double poseUpdateTranslationMm = 0.0;
-    double poseUpdateRotationRad = 0.0;
-};
-
-CameraInParam cameraForLegacyParticle(const SurfaceFrame& frame)
+LegacyPointImageTensorBuildOptions legacyPointImageBuildOptions(
+    int sampleX,
+    int sampleY,
+    const Eigen::Vector2f& leftUpCoor,
+    const char* noValidPointsReason)
 {
-    const SurfaceCameraModel& camera = frame.camera();
-    return CameraInParam(camera.fx, camera.fy, camera.cx, camera.cy);
+    LegacyPointImageTensorBuildOptions buildOptions;
+    buildOptions.sampleX = sampleX;
+    buildOptions.sampleY = sampleY;
+    buildOptions.leftUpCoor = leftUpCoor;
+    buildOptions.noValidPointsReason = noValidPointsReason;
+    return buildOptions;
 }
 
-TrackingResult<LegacyParticlePointImageBuild> buildLegacyParticlePointImage(
-    const SurfaceFrame& frame,
+LegacyPointImageTensorBuildOptions legacyFineIcpPointImageBuildOptions(
     const PriorPoseFineAlignerOptions& options)
 {
-    auto access = buildOrderedSurfaceAccess(frame, true);
-    if (!access) {
-        return TrackingResult<LegacyParticlePointImageBuild>::failure(
-            access.code,
-            kModule,
-            access.error.reason,
-            access.error.legacyCode);
+    return legacyPointImageBuildOptions(
+        1,
+        1,
+        options.legacyParticleReferenceLeftUpCoor,
+        "legacy ICP reference frame has no valid points");
+}
+
+const PointImage* nativeLegacyPointImageReference(
+    const ReferenceResult& reference) noexcept
+{
+    if (reference.nativeReferenceViewKind !=
+            ReferenceNativeViewKind::LegacyPointImage ||
+        reference.nativeReferenceView == nullptr) {
+        return nullptr;
     }
-
-    LegacyParticlePointImageBuild output;
-    output.pointImage.ini(access.value.width,
-                          access.value.height,
-                          cameraForLegacyParticle(frame),
-                          std::max(options.legacyParticleReferenceSampleX, 1),
-                          std::max(options.legacyParticleReferenceSampleY, 1),
-                          options.legacyParticleReferenceLeftUpCoor);
-    output.pointImage.enable_vFlag();
-    output.pointImage.enable_vWeight();
-    output.pointImage.enable_vNormal();
-    output.pointImage.set_id(frame.frameId());
-
-    for (int y = 0; y < access.value.height; ++y) {
-        for (int x = 0; x < access.value.width; ++x) {
-            if (!orderedValidityAt(access.value, x, y)) {
-                continue;
-            }
-            const Eigen::Vector3f point = orderedPointAt(access.value, x, y);
-            const Eigen::Vector3f normal = orderedNormalAt(access.value, x, y);
-            if (!isFinitePoint(point) || !isFinitePoint(normal) ||
-                std::abs(point.z()) < 1.0e-6F ||
-                std::abs(normal.z()) < 1.0e-6F ||
-                normal.squaredNorm() < 1.0e-8F) {
-                continue;
-            }
-
-            const int pixelIndex = static_cast<int>(
-                orderedPointIndex(access.value, x, y));
-            output.pointImage.set_vCoord(pixelIndex, point);
-            output.pointImage.set_vNrv(pixelIndex, normal);
-            output.pointImage.set_vWeight(pixelIndex, 1.0F);
-            ++output.validPointCount;
-        }
-    }
-
-    if (output.validPointCount <= 0) {
-        return TrackingResult<LegacyParticlePointImageBuild>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "legacy particle reference frame has no valid points");
-    }
-
-    return TrackingResult<LegacyParticlePointImageBuild>::success(
-        std::move(output));
+    return static_cast<const PointImage*>(reference.nativeReferenceView);
 }
 
 bool projectToOrderedPixel(const OrderedSurfaceAccess& reference,
@@ -1554,145 +1513,10 @@ std::unique_ptr<IcpBaseOnCam> makeLegacyIcpReferenceAligner(
         options.legacyIcpRataRayMax);
 }
 
-std::unique_ptr<ParticleTrack> makeLegacyParticleReferenceTrack(
-    const PriorPoseFineAlignerOptions& options)
-{
-    const int codeNum = options.legacyParticleReferenceCodeNum > 0
-        ? options.legacyParticleReferenceCodeNum
-        : static_cast<int>(std::max(1U, std::thread::hardware_concurrency()));
-    return std::make_unique<ParticleTrack>(
-        options.legacyParticleReferenceInterDistanceMm,
-        std::max(options.legacyParticleReferenceInterNum, 1),
-        std::string{},
-        std::max(options.legacyParticleReferencePointSampleCount, 1),
-        Eigen::Vector3i(7, 7, 3),
-        Eigen::Vector3f(2.0F, 2.0F, 0.1F),
-        options.legacyParticleReferenceCorrRatio,
-        options.legacyParticleReferenceCorrDeleteRatio,
-        codeNum,
-        false);
-}
-
-TrackingResult<LegacyParticleReferenceInitialization>
-estimateLegacyParticleReferenceInitialization(
-    const AlignmentRequest& request,
-    const OrderedProjectiveReferenceContext& referenceContext,
-    const PriorPoseFineAlignerOptions& options,
-    ParticleTrack& particleTrack)
-{
-    LegacyParticleReferenceInitialization initialization;
-    if (!options.enableLegacyParticleReferenceInitialization ||
-        request.frame == nullptr ||
-        referenceContext.frame == nullptr ||
-        !referenceContext.poseValid ||
-        !request.initialPoseValid) {
-        auto failure =
-            TrackingResult<LegacyParticleReferenceInitialization>::failure(
-                TrackingStatusCode::InvalidInput,
-                kModule,
-                "legacy particle reference initialization requires current, reference, and initial poses");
-        failure.value = initialization;
-        return failure;
-    }
-
-    auto fixedPointImage = buildLegacyParticlePointImage(*referenceContext.frame,
-                                                         options);
-    if (!fixedPointImage) {
-        auto failure =
-            TrackingResult<LegacyParticleReferenceInitialization>::failure(
-                fixedPointImage.code,
-                kModule,
-                fixedPointImage.error.reason,
-                fixedPointImage.error.legacyCode);
-        failure.value = initialization;
-        return failure;
-    }
-    auto movingPointImage = buildLegacyParticlePointImage(*request.frame,
-                                                          options);
-    if (!movingPointImage) {
-        auto failure =
-            TrackingResult<LegacyParticleReferenceInitialization>::failure(
-                movingPointImage.code,
-                kModule,
-                movingPointImage.error.reason,
-                movingPointImage.error.legacyCode);
-        failure.value = initialization;
-        return failure;
-    }
-
-    RigidMatrix currentToReferenceRt;
-    currentToReferenceRt.set_identity();
-    particleTrack.partical_track_teeth(fixedPointImage.value.pointImage,
-                                       movingPointImage.value.pointImage,
-                                       currentToReferenceRt,
-                                       request.frameId);
-
-    const Eigen::Matrix4f currentToReference =
-        currentToReferenceRt.matrixf();
-    const double residual =
-        static_cast<double>(particleTrack.get_the_min_residual());
-    if (!std::isfinite(residual) ||
-        (residual <= 0.0 &&
-         currentToReference.isApprox(Eigen::Matrix4f::Identity(), 1.0e-6F))) {
-        auto failure =
-            TrackingResult<LegacyParticleReferenceInitialization>::failure(
-                TrackingStatusCode::ComputeFailed,
-                kModule,
-                "legacy particle reference initialization did not produce a valid pose");
-        failure.value = initialization;
-        return failure;
-    }
-    if (residual > options.legacyParticleReferenceMaxResidualMm) {
-        initialization.residual = residual;
-        auto failure =
-            TrackingResult<LegacyParticleReferenceInitialization>::failure(
-                TrackingStatusCode::ComputeFailed,
-                kModule,
-                "legacy particle reference initialization residual exceeds gate");
-        failure.value = initialization;
-        return failure;
-    }
-
-    initialization.pose = referenceContext.pose * currentToReference;
-    initialization.poseValid = true;
-    initialization.residual = residual;
-    initialization.correspondenceCount =
-        std::min(fixedPointImage.value.validPointCount,
-                 movingPointImage.value.validPointCount);
-    const PoseUpdateMetrics update =
-        poseUpdateMetricsFromInitial(initialization.pose, request.initialPose);
-    initialization.poseUpdateTranslationMm = update.translationMm;
-    initialization.poseUpdateRotationRad = update.rotationRad;
-    if (update.translationMm >
-            options.legacyParticleReferenceMaxPoseUpdateTranslationMm ||
-        update.rotationRad >
-            options.legacyParticleReferenceMaxPoseUpdateRotationRad) {
-        auto failure =
-            TrackingResult<LegacyParticleReferenceInitialization>::failure(
-                TrackingStatusCode::ComputeFailed,
-                kModule,
-                "legacy particle reference initialization update exceeds gate");
-        failure.value = initialization;
-        return failure;
-    }
-
-    const double residualScore =
-        std::clamp(1.0 - residual /
-                             std::max(options.legacyParticleReferenceMaxResidualMm,
-                                      1.0e-6),
-                   0.0,
-                   1.0);
-    initialization.confidence =
-        std::clamp(std::max(request.initialConfidence, residualScore),
-                   0.0,
-                   1.0);
-    return TrackingResult<LegacyParticleReferenceInitialization>::success(
-        initialization);
-}
-
 TrackingResult<IcpRefinement> refinePoseWithLegacyIcpReference(
     const AlignmentRequest& request,
     const OrderedProjectiveReferenceContext& referenceContext,
+    const PointImage* nativeFixedReference,
     const PriorPoseFineAlignerOptions& options,
     IcpBaseOnCam& legacyIcp)
 {
@@ -1714,38 +1538,73 @@ TrackingResult<IcpRefinement> refinePoseWithLegacyIcpReference(
         return failure;
     }
 
-    auto fixedPointImage = buildLegacyParticlePointImage(*referenceContext.frame,
-                                                         options);
-    if (!fixedPointImage) {
+    LegacyPointImageTensorBuild fixedPointImage;
+    if (nativeFixedReference != nullptr) {
+        fixedPointImage.pointImage = *nativeFixedReference;
+        fixedPointImage.validPointCount =
+            std::max(nativeFixedReference->count_vaildNum(), 0);
+        if (fixedPointImage.validPointCount <= 0) {
+            refinement.legacyIcpFailed = true;
+            auto failure = TrackingResult<IcpRefinement>::failure(
+                TrackingStatusCode::InvalidInput,
+                kModule,
+                "native legacy ICP reference frame has no valid points");
+            failure.value = refinement;
+            return failure;
+        }
+    } else {
+        auto builtFixedPointImage =
+            buildLegacyPointImageFromSurfaceTensor(
+                *referenceContext.frame,
+                legacyFineIcpPointImageBuildOptions(options));
+        if (!builtFixedPointImage) {
+            refinement.legacyIcpFailed = true;
+            auto failure = TrackingResult<IcpRefinement>::failure(
+                builtFixedPointImage.code,
+                kModule,
+                builtFixedPointImage.error.reason,
+                builtFixedPointImage.error.legacyCode);
+            failure.value = refinement;
+            return failure;
+        }
+        fixedPointImage = std::move(builtFixedPointImage.value);
+    }
+
+    auto builtMovingPointImage =
+        buildLegacyPointImageFromSurfaceTensor(
+            *request.frame,
+            legacyFineIcpPointImageBuildOptions(options));
+    if (!builtMovingPointImage) {
         refinement.legacyIcpFailed = true;
         auto failure = TrackingResult<IcpRefinement>::failure(
-            fixedPointImage.code,
+            builtMovingPointImage.code,
             kModule,
-            fixedPointImage.error.reason,
-            fixedPointImage.error.legacyCode);
+            builtMovingPointImage.error.reason,
+            builtMovingPointImage.error.legacyCode);
         failure.value = refinement;
         return failure;
     }
-    auto movingPointImage = buildLegacyParticlePointImage(*request.frame,
-                                                          options);
-    if (!movingPointImage) {
-        refinement.legacyIcpFailed = true;
-        auto failure = TrackingResult<IcpRefinement>::failure(
-            movingPointImage.code,
-            kModule,
-            movingPointImage.error.reason,
-            movingPointImage.error.legacyCode);
-        failure.value = refinement;
-        return failure;
-    }
+    LegacyPointImageTensorBuild movingPointImage =
+        std::move(builtMovingPointImage.value);
 
     RigidMatrix initialCurrentToReference =
         rigidFromEigen(referenceContext.pose.inverse() * request.initialPose);
+    const Eigen::Matrix4f initialCurrentToReferencePose =
+        initialCurrentToReference.matrixf();
+    refinement.legacyIcpFixedValidCount =
+        fixedPointImage.validPointCount;
+    refinement.legacyIcpMovingValidCount =
+        movingPointImage.validPointCount;
+    refinement.legacyIcpInitialStepTranslationMm =
+        static_cast<double>(
+            initialCurrentToReferencePose.block<3, 1>(0, 3).norm());
+    refinement.legacyIcpInitialStepRotationRad =
+        rotationAngleRad(initialCurrentToReferencePose.block<3, 3>(0, 0));
     RigidMatrix refinedCurrentToReference;
     refinedCurrentToReference.set_identity();
     const RetVal ret = legacyIcp.realTime_icp_and_check_teeth(
-        fixedPointImage.value.pointImage,
-        movingPointImage.value.pointImage,
+        fixedPointImage.pointImage,
+        movingPointImage.pointImage,
         refinedCurrentToReference,
         initialCurrentToReference,
         request.frameId,
@@ -1761,9 +1620,9 @@ TrackingResult<IcpRefinement> refinePoseWithLegacyIcpReference(
     refinement.pose = referenceContext.pose * refinedCurrentToReference.matrixf();
     refinement.residual = std::isfinite(residual) ? residual : 1.0e6;
     refinement.correspondenceCount = corrCount;
-    refinement.overlap = movingPointImage.value.validPointCount > 0
+    refinement.overlap = movingPointImage.validPointCount > 0
         ? static_cast<double>(corrCount) /
-              static_cast<double>(movingPointImage.value.validPointCount)
+              static_cast<double>(movingPointImage.validPointCount)
         : 0.0;
     refinement.iterationCount = std::max(options.legacyIcpIterations, 1);
     refinement.evaluatedPointToPlane = true;
@@ -2089,6 +1948,12 @@ void copyCandidateMetricsToResult(AlignmentResult& result,
     result.legacyIcpCandidateOverlap = refinement.legacyIcpCandidateOverlap;
     result.legacyIcpCandidateCorrespondenceCount =
         refinement.legacyIcpCandidateCorrespondenceCount;
+    result.legacyIcpFixedValidCount = refinement.legacyIcpFixedValidCount;
+    result.legacyIcpMovingValidCount = refinement.legacyIcpMovingValidCount;
+    result.legacyIcpInitialStepTranslationMm =
+        refinement.legacyIcpInitialStepTranslationMm;
+    result.legacyIcpInitialStepRotationRad =
+        refinement.legacyIcpInitialStepRotationRad;
     result.legacyIcpRetVal = refinement.legacyIcpRetVal;
     result.legacyIcpStable = refinement.legacyIcpStable;
     result.legacyIcpPoseUpdateTranslationMm =
@@ -2109,7 +1974,8 @@ void copyCandidateMetricsToResult(AlignmentResult& result,
         refinement.legacyParticleReferencePoseUpdateRotationRad;
     result.pclGicpDecision = refinement.pclGicpDecision;
     result.pclGicpRecoveryUsed = refinement.usedPclGicpRecovery;
-    result.largeUpdateRecoveryUsed = refinement.usedLargeUpdateRecovery;
+    result.largeUpdateRecoveryUsed =
+        result.largeUpdateRecoveryUsed || refinement.usedLargeUpdateRecovery;
     result.internalIcpValid = refinement.internalIcpValid;
     result.internalIcpResidual = refinement.internalIcpResidual;
     result.internalIcpOverlap = refinement.internalIcpOverlap;
@@ -2635,6 +2501,15 @@ AlignmentResult makePassThroughResult(const AlignmentRequest& request)
     result.poseUpdateTranslationMm = 0.0;
     result.poseUpdateRotationRad = 0.0;
     result.stable = request.initialPoseValid;
+    result.initialFromCoarseAlignment = request.initialFromCoarseAlignment;
+    result.initialCoarseSource = request.initialCoarseSource;
+    result.initialCoarseReferenceSource = request.initialCoarseReferenceSource;
+    result.initialCoarseReferenceFrameId = request.initialCoarseReferenceFrameId;
+    if (request.initialFromCoarseAlignment) {
+        result.initialCoarseResidual = request.initialResidual;
+        result.initialCoarseCorrespondenceCount =
+            request.initialCorrespondenceCount;
+    }
     return result;
 }
 
@@ -2665,6 +2540,16 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
     diagnostic.confidence = result.confidence;
     diagnostic.poseUpdateTranslationMm = result.poseUpdateTranslationMm;
     diagnostic.poseUpdateRotationRad = result.poseUpdateRotationRad;
+    diagnostic.initialFromCoarseAlignment =
+        result.initialFromCoarseAlignment;
+    diagnostic.initialCoarseSource = result.initialCoarseSource;
+    diagnostic.initialCoarseReferenceSource =
+        result.initialCoarseReferenceSource;
+    diagnostic.initialCoarseReferenceFrameId =
+        result.initialCoarseReferenceFrameId;
+    diagnostic.initialCoarseResidual = result.initialCoarseResidual;
+    diagnostic.initialCoarseCorrespondenceCount =
+        result.initialCoarseCorrespondenceCount;
     diagnostic.pointToPlaneUsed = result.pointToPlaneUsed;
     diagnostic.pointToPointFallbackUsed = result.pointToPointFallbackUsed;
     diagnostic.legacyProjectiveAttempted = result.legacyProjectiveAttempted;
@@ -2694,6 +2579,12 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
     diagnostic.legacyIcpCandidateOverlap = result.legacyIcpCandidateOverlap;
     diagnostic.legacyIcpCandidateCorrespondenceCount =
         result.legacyIcpCandidateCorrespondenceCount;
+    diagnostic.legacyIcpFixedValidCount = result.legacyIcpFixedValidCount;
+    diagnostic.legacyIcpMovingValidCount = result.legacyIcpMovingValidCount;
+    diagnostic.legacyIcpInitialStepTranslationMm =
+        result.legacyIcpInitialStepTranslationMm;
+    diagnostic.legacyIcpInitialStepRotationRad =
+        result.legacyIcpInitialStepRotationRad;
     diagnostic.legacyIcpRetVal = result.legacyIcpRetVal;
     diagnostic.legacyIcpStable = result.legacyIcpStable;
     diagnostic.legacyIcpPoseUpdateTranslationMm =
@@ -2808,52 +2699,12 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
 
     const OrderedProjectiveReferenceContext orderedProjectiveReference =
         selectOrderedProjectiveReference(workingRequest);
-    const bool weakPriorForReferenceParticle =
-        workingRequest.priorSource == MotionPriorSource::ConstantVelocity ||
-        workingRequest.priorSource == MotionPriorSource::None;
     bool legacyParticleReferenceAttempted = false;
     bool legacyParticleReferenceUsed = false;
     bool legacyParticleReferenceFailed = false;
     double legacyParticleReferenceResidual = 0.0;
     double legacyParticleReferenceUpdateTranslationMm = 0.0;
     double legacyParticleReferenceUpdateRotationRad = 0.0;
-    if (options_.enableLegacyParticleReferenceInitialization &&
-        weakPriorForReferenceParticle &&
-        orderedProjectiveReference.poseValid &&
-        orderedProjectiveReference.frame != nullptr) {
-        legacyParticleReferenceAttempted = true;
-        if (!legacyParticleReferenceTrack_) {
-            legacyParticleReferenceTrack_ =
-                makeLegacyParticleReferenceTrack(options_);
-        }
-        auto particleInitialization =
-            estimateLegacyParticleReferenceInitialization(
-                workingRequest,
-                orderedProjectiveReference,
-                options_,
-                *legacyParticleReferenceTrack_);
-        legacyParticleReferenceResidual =
-            particleInitialization.value.residual;
-        legacyParticleReferenceUpdateTranslationMm =
-            particleInitialization.value.poseUpdateTranslationMm;
-        legacyParticleReferenceUpdateRotationRad =
-            particleInitialization.value.poseUpdateRotationRad;
-        if (particleInitialization) {
-            legacyParticleReferenceUsed = true;
-            workingRequest.initialPose = particleInitialization.value.pose;
-            workingRequest.initialPoseValid = true;
-            workingRequest.priorSource = MotionPriorSource::ParticleFallback;
-            workingRequest.initialConfidence =
-                particleInitialization.value.confidence;
-            workingRequest.initialResidual =
-                particleInitialization.value.residual;
-            workingRequest.initialOverlap = 0.0;
-            workingRequest.initialCorrespondenceCount =
-                particleInitialization.value.correspondenceCount;
-        } else {
-            legacyParticleReferenceFailed = true;
-        }
-    }
 
     const PoseGeometryEvaluation initialGeometry =
         evaluatePoseGeometry(sourcePoints.value, *surfaceMap, workingRequest.initialPose, options_);
@@ -2893,8 +2744,13 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             TrackingStatusCode::NotImplemented,
             kModule,
             "legacy ICP reference alignment was not evaluated");
-    if (orderedReferenceCandidateAvailable &&
-        options_.enableLegacyIcpReferenceAlignment) {
+    const bool legacyIcpReferenceEvaluationEnabled =
+        orderedReferenceCandidateAvailable &&
+        options_.enableLegacyIcpReferenceAlignment &&
+        (options_.adoptLegacyIcpReferenceAlignment ||
+         workingRequest.allowLegacyIcpReferenceRescue ||
+         workingRequest.diagnoseLegacyIcpReferenceAlignment);
+    if (legacyIcpReferenceEvaluationEnabled) {
         if (!legacyIcpReferenceAligner_) {
             legacyIcpReferenceAligner_ =
                 makeLegacyIcpReferenceAligner(options_);
@@ -2902,6 +2758,8 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         legacyIcpRefinement =
             refinePoseWithLegacyIcpReference(workingRequest,
                                              orderedProjectiveReference,
+                                             nativeLegacyPointImageReference(
+                                                 workingRequest.reference),
                                              options_,
                                              *legacyIcpReferenceAligner_);
         legacyIcpRefinement.value.legacyParticleReferenceAttempted =
@@ -2968,8 +2826,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             TrackingStatusCode::NotImplemented,
             kModule,
             "fine alignment produced no candidate");
-    if (orderedReferenceCandidateAvailable &&
-        legacyIcpRefinement &&
+    if (legacyIcpReferenceEvaluationEnabled &&
         options_.adoptLegacyIcpReferenceAlignment) {
         refinement = legacyIcpRefinement;
     } else {
@@ -3026,8 +2883,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         copyLegacyProjectiveCandidateMetrics(refinement.value,
                                              projectiveRefinement.value);
     }
-    if (orderedReferenceCandidateAvailable &&
-        options_.enableLegacyIcpReferenceAlignment &&
+    if (legacyIcpReferenceEvaluationEnabled &&
         (!refinement || !refinement.value.usedLegacyIcp)) {
         refinement.value.legacyIcpAttempted = true;
         refinement.value.legacyIcpFailed = !legacyIcpRefinement;
@@ -3039,6 +2895,14 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             legacyIcpRefinement.value.legacyIcpCandidateOverlap;
         refinement.value.legacyIcpCandidateCorrespondenceCount =
             legacyIcpRefinement.value.legacyIcpCandidateCorrespondenceCount;
+        refinement.value.legacyIcpFixedValidCount =
+            legacyIcpRefinement.value.legacyIcpFixedValidCount;
+        refinement.value.legacyIcpMovingValidCount =
+            legacyIcpRefinement.value.legacyIcpMovingValidCount;
+        refinement.value.legacyIcpInitialStepTranslationMm =
+            legacyIcpRefinement.value.legacyIcpInitialStepTranslationMm;
+        refinement.value.legacyIcpInitialStepRotationRad =
+            legacyIcpRefinement.value.legacyIcpInitialStepRotationRad;
         refinement.value.legacyIcpRetVal =
             legacyIcpRefinement.value.legacyIcpRetVal;
         refinement.value.legacyIcpStable =

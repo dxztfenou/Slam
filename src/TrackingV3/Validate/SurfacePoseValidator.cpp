@@ -46,6 +46,20 @@ bool hasGeometryForParticleRecovery(const ValidationInput& input,
            input.alignment.residual <= options.maxResidualMm;
 }
 
+bool hasStableLegacyIcpTrackingPose(const ValidationInput& input,
+                                    const SurfacePoseValidatorOptions& options) noexcept
+{
+    return options.acceptStableLegacyIcpTrackingPose &&
+           input.alignment.legacyIcpUsed &&
+           input.alignment.legacyIcpCandidateValid &&
+           input.alignment.legacyIcpStable &&
+           input.alignment.poseValid &&
+           input.alignment.status == TrackingStatusCode::Ok &&
+           input.alignment.confidence >= options.minConfidence &&
+           input.alignment.correspondenceCount >= options.minCorrespondenceCount &&
+           input.alignment.residual <= options.maxResidualMm;
+}
+
 double poseStepTranslationMm(const Eigen::Matrix4f& from,
                              const Eigen::Matrix4f& to) noexcept
 {
@@ -170,7 +184,12 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                                   "alignment did not report a stable geometry solution");
     }
 
-    if (!bootstrap && input.alignment.overlap < options_.minOverlap) {
+    const bool stableLegacyIcpTrackingPose =
+        hasStableLegacyIcpTrackingPose(input, options_);
+
+    if (!bootstrap &&
+        !stableLegacyIcpTrackingPose &&
+        input.alignment.overlap < options_.minOverlap) {
         ++summary_.rejectedCount;
         ++summary_.lowOverlapCount;
         summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
@@ -397,6 +416,9 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
     }
     if (!bootstrap && pclGicpLargeUpdateRecovery) {
         ++summary_.pclGicpRecoveryLargeUpdateCount;
+    }
+    if (!bootstrap && stableLegacyIcpTrackingPose) {
+        ++summary_.legacyIcpTrackingAcceptedCount;
     }
 
     decision.type = TrackingDecisionType::Accepted;

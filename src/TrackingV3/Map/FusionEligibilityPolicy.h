@@ -34,6 +34,8 @@ struct FusionEligibilityOptions {
     bool allowLargePoseUpdateRecovery = true;
     double maxLargePoseUpdateRecoveryStepFromLastFusionMm = 32.0;
     double maxStepFromLastFusionMm = 0.0;
+    bool gateFusionMapIntegration = true;
+    bool bypassFusionMapGateForInsufficientPoints = false;
 };
 
 struct FusionEligibilityDecision {

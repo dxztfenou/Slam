@@ -55,6 +55,7 @@ struct SurfaceSource {
     SurfaceSourceKind kind = SurfaceSourceKind::Unknown;
     const void* sourceFrame = nullptr;
     const void* legacyFrame = nullptr;
+    const void* legacyPointImageFrame = nullptr;
     const void* ownerToken = nullptr;
 };
 

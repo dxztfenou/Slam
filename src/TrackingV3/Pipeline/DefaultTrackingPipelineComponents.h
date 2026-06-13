@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrackingV3/Align/NullFineAligner.h"
+#include "TrackingV3/Coarse/NullCoarseAligner.h"
 #include "TrackingV3/Commit/HistoryStateCommitStage.h"
 #include "TrackingV3/History/InMemoryFrameHistory.h"
 #include "TrackingV3/Init/NullPoseInitializer.h"
@@ -49,6 +50,7 @@ private:
     NullPreprocessStage preprocessStage_;
     NullFrameQualityEvaluator qualityEvaluator_;
     NullReferenceProvider referenceProvider_;
+    NullCoarseAligner coarseAligner_;
     NullMotionPriorEstimator motionPrior_;
     NullPoseInitializer poseInitializer_;
     NullFineAligner fineAligner_;

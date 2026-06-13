@@ -5,7 +5,6 @@
 #include <memory>
 #include <vector>
 
-class ParticleTrack;
 class IcpBaseOnCam;
 
 namespace aidite::slam::tracking_v3 {
@@ -52,7 +51,6 @@ struct PriorPoseFineAlignerOptions {
     Eigen::Vector2f legacyIcpCorrDeleteRatio = Eigen::Vector2f(0.85F, 0.85F);
     Eigen::Vector2f legacyIcpViewBoxMm = Eigen::Vector2f(90.0F, 115.0F);
     bool legacyIcpUseBoxDepth = true;
-    bool enableLegacyParticleReferenceInitialization = false;
     int legacyParticleReferencePointSampleCount = 1500;
     float legacyParticleReferenceInterDistanceMm = 200.0F;
     int legacyParticleReferenceInterNum = 4;
@@ -156,6 +154,12 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     double confidence = 0.0;
     double poseUpdateTranslationMm = 0.0;
     double poseUpdateRotationRad = 0.0;
+    bool initialFromCoarseAlignment = false;
+    CoarseAlignmentSource initialCoarseSource = CoarseAlignmentSource::None;
+    ReferenceSource initialCoarseReferenceSource = ReferenceSource::None;
+    int initialCoarseReferenceFrameId = -1;
+    double initialCoarseResidual = 0.0;
+    int initialCoarseCorrespondenceCount = 0;
     bool pointToPlaneUsed = false;
     bool pointToPointFallbackUsed = false;
     bool legacyProjectiveAttempted = false;
@@ -176,6 +180,10 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     double legacyIcpCandidateResidual = 0.0;
     double legacyIcpCandidateOverlap = 0.0;
     int legacyIcpCandidateCorrespondenceCount = 0;
+    int legacyIcpFixedValidCount = 0;
+    int legacyIcpMovingValidCount = 0;
+    double legacyIcpInitialStepTranslationMm = 0.0;
+    double legacyIcpInitialStepRotationRad = 0.0;
     int legacyIcpRetVal = 0;
     bool legacyIcpStable = false;
     double legacyIcpPoseUpdateTranslationMm = 0.0;
@@ -233,7 +241,6 @@ private:
     PriorPoseFineAlignerOptions options_{};
     PriorPoseFineAlignerSummary summary_{};
     std::vector<PriorPoseFineAlignerFrameDiagnostic> frameDiagnostics_{};
-    std::unique_ptr<ParticleTrack> legacyParticleReferenceTrack_{};
     std::unique_ptr<IcpBaseOnCam> legacyIcpReferenceAligner_{};
 };
 

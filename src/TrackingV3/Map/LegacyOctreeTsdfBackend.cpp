@@ -31,6 +31,17 @@ bool isRaycastReferenceCoordinateValid(const Eigen::Vector3f& point) noexcept
            point.norm() > 1.0e-5F;
 }
 
+bool isRaycastReferenceParticlePointValid(
+    const Eigen::Vector3f& point,
+    const Eigen::Vector3f& normal) noexcept
+{
+    return isRaycastReferenceCoordinateValid(point) &&
+           std::isfinite(normal.x()) &&
+           std::isfinite(normal.y()) &&
+           std::isfinite(normal.z()) &&
+           normal.norm() > 1.0e-6F;
+}
+
 Eigen::Vector3f normalizedRaycastReferenceNormalOrFallback(
     const Eigen::Vector3f& normal) noexcept
 {
@@ -43,6 +54,29 @@ Eigen::Vector3f normalizedRaycastReferenceNormalOrFallback(
         }
     }
     return Eigen::Vector3f(0.0F, 0.0F, 1.0F);
+}
+
+bool legacyProjectGuidPixelIndex(const Eigen::Vector2f& projectedPixel,
+                                 int width,
+                                 int height,
+                                 int& pixelIndex) noexcept
+{
+    const int u = static_cast<int>(projectedPixel.x());
+    const int v = static_cast<int>(projectedPixel.y());
+    if (u < 0 || v < 0 || u >= width || v >= height) {
+        pixelIndex = -1;
+        return false;
+    }
+    pixelIndex = v * width + u;
+    return true;
+}
+
+bool legacyProjectGuidSourcePointValid(const Eigen::Vector3f& point) noexcept
+{
+    return std::isfinite(point.x()) &&
+           std::isfinite(point.y()) &&
+           std::isfinite(point.z()) &&
+           point.z() >= 1.0e-5F;
 }
 
 } // namespace legacy_octree_tsdf_backend_detail
@@ -93,6 +127,12 @@ struct OwnedOrderedSurfaceFrame {
 bool isFiniteVector(const Eigen::Vector3f& value) noexcept
 {
     return std::isfinite(value.x()) && std::isfinite(value.y()) && std::isfinite(value.z());
+}
+
+bool poseAlmostEqual(const Eigen::Matrix4f& lhs,
+                     const Eigen::Matrix4f& rhs) noexcept
+{
+    return lhs.isApprox(rhs, 1.0e-5F);
 }
 
 bool hasFiniteDepthRange(const LegacyOctreeTsdfBackendOptions& options) noexcept
@@ -369,13 +409,9 @@ TrackingResult<PointImage> buildPointImage(const SurfaceMapIntegrationRequest& r
 
 bool isValidLegacyPoint(const PointImage& frame, int pointId) noexcept
 {
-    const Eigen::Vector3f& point = frame.get_vCoord(pointId);
-    const Eigen::Vector3f& normal = frame.get_vNrv(pointId);
-    return legacy_octree_tsdf_backend_detail::isRaycastReferenceCoordinateValid(point) &&
-           std::isfinite(normal.x()) &&
-           std::isfinite(normal.y()) &&
-           std::isfinite(normal.z()) &&
-           normal.norm() > 1.0e-6F;
+    return legacy_octree_tsdf_backend_detail::
+        isRaycastReferenceParticlePointValid(frame.get_vCoord(pointId),
+                                             frame.get_vNrv(pointId));
 }
 
 bool isCoordinateValidLegacyPoint(const PointImage& frame, int pointId) noexcept
@@ -519,17 +555,16 @@ int projectGuideFrameFromSource(const PointImage& sourceFrame,
     const Eigen::Matrix3f sourceNormalToCurrent =
         sourceToCurrent.block<3, 3>(0, 0);
     const CameraInParam& camera = sourceFrame.get_camPar();
-    const float viewOffsetX = currentTemplate.get_viewRadialX();
-    const float viewOffsetY = currentTemplate.get_viewRadialY();
     const int width = currentTemplate.get_image_width();
     const int height = currentTemplate.get_image_height();
 
     for (int pointId = 0; pointId < static_cast<int>(sourceFrame.get_vn()); ++pointId) {
-        if (!isCoordinateValidLegacyPoint(sourceFrame, pointId)) {
+        const Eigen::Vector3f& sourcePoint = sourceFrame.get_vCoord(pointId);
+        if (!legacy_octree_tsdf_backend_detail::
+                legacyProjectGuidSourcePointValid(sourcePoint)) {
             continue;
         }
 
-        const Eigen::Vector3f& sourcePoint = sourceFrame.get_vCoord(pointId);
         const Eigen::Vector4f sourceHomogeneous(sourcePoint.x(),
                                                 sourcePoint.y(),
                                                 sourcePoint.z(),
@@ -542,13 +577,15 @@ int projectGuideFrameFromSource(const PointImage& sourceFrame,
 
         Eigen::Vector2f projectedPixel;
         camera.point_to_image(currentPoint, projectedPixel);
-        const int u = static_cast<int>(projectedPixel.x() + 0.5F - viewOffsetX);
-        const int v = static_cast<int>(projectedPixel.y() + 0.5F - viewOffsetY);
-        if (u < 0 || v < 0 || u >= width || v >= height) {
+        int targetPointId = -1;
+        if (!legacy_octree_tsdf_backend_detail::legacyProjectGuidPixelIndex(
+                projectedPixel,
+                width,
+                height,
+                targetPointId)) {
             continue;
         }
 
-        const int targetPointId = v * width + u;
         if (guideFrame.get_vCoord(targetPointId).norm() > 1.0e-5F) {
             continue;
         }
@@ -577,12 +614,18 @@ ProjectedGuideFrameResult populateProjectedGuideFrame(
 
     if (raycastReferenceHistoryFrame != nullptr &&
         raycastReferenceHistoryPose != nullptr) {
-        result.guidePointCount =
-            projectGuideFrameFromSource(*raycastReferenceHistoryFrame,
-                                        *raycastReferenceHistoryPose,
-                                        targetFrameToMapPose,
-                                        currentTemplate,
-                                        guideFrame);
+        if (poseAlmostEqual(*raycastReferenceHistoryPose,
+                            targetFrameToMapPose)) {
+            guideFrame = *raycastReferenceHistoryFrame;
+            result.guidePointCount = guideFrame.count_vaildNum();
+        } else {
+            result.guidePointCount =
+                projectGuideFrameFromSource(*raycastReferenceHistoryFrame,
+                                            *raycastReferenceHistoryPose,
+                                            targetFrameToMapPose,
+                                            currentTemplate,
+                                            guideFrame);
+        }
         if (result.guidePointCount > 0) {
             result.source = RaycastGuideSource::RaycastReferenceHistory;
             return result;
@@ -669,18 +712,12 @@ int populateOrderedSurfaceFrameFromRaycast(const PointImage& frame,
 
     const int legacyPointCount = std::min<int>(pointCount, static_cast<int>(frame.get_vn()));
     for (int pointId = 0; pointId < legacyPointCount; ++pointId) {
-        if (!isCoordinateValidLegacyPoint(frame, pointId)) {
+        if (!isValidLegacyPoint(frame, pointId)) {
             continue;
         }
 
         const Eigen::Vector3f& point = frame.get_vCoord(pointId);
-        if (!isFiniteVector(point)) {
-            continue;
-        }
-        const Eigen::Vector3f normal =
-            legacy_octree_tsdf_backend_detail::
-                normalizedRaycastReferenceNormalOrFallback(
-                    frame.get_vNrv(pointId));
+        const Eigen::Vector3f& normal = frame.get_vNrv(pointId);
 
         const std::size_t base = static_cast<std::size_t>(pointId) * 3U;
         output.positions[base] = point.x();
@@ -750,6 +787,7 @@ struct LegacyOctreeTsdfBackend::Impl {
     RealtimeMarchingCubes<LeafTSDFTeeth> marchingCubes;
     PointCloudSurfaceMap raycastReferenceMap;
     OwnedOrderedSurfaceFrame raycastReferenceFrame;
+    PointImage raycastReferenceNativeFrame;
     PointImage lastRaycastReferenceGuideFrame;
     Eigen::Matrix4f lastRaycastReferenceGuidePose = Eigen::Matrix4f::Identity();
     bool hasLastRaycastReferenceGuideFrame = false;
@@ -837,6 +875,46 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
 
     if (request.integrationMode ==
         SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
+        const TrackingStatusCode initStatus = ensureInitialized();
+        if (!isFailure(initStatus) &&
+            request.frame != nullptr &&
+            request.orderedReferenceFrame != nullptr &&
+            request.orderedReferencePoseValid &&
+            impl_ != nullptr) {
+            BuildPointImageResult currentPointImageBuild;
+            auto currentPointImage =
+                buildPointImage(request, options_, currentPointImageBuild);
+
+            SurfaceMapIntegrationRequest referencePointImageRequest;
+            referencePointImageRequest.frame = request.orderedReferenceFrame;
+            referencePointImageRequest.frameToMapPose =
+                request.orderedReferencePose;
+            referencePointImageRequest.poseValid = true;
+            BuildPointImageResult referencePointImageBuild;
+            auto referencePointImage =
+                buildPointImage(referencePointImageRequest,
+                                options_,
+                                referencePointImageBuild);
+
+            if (currentPointImage && referencePointImage) {
+                PointImage projectedGuideFrame;
+                const int projectedGuideCount =
+                    projectGuideFrameFromSource(referencePointImage.value,
+                                                request.orderedReferencePose,
+                                                request.frameToMapPose,
+                                                currentPointImage.value,
+                                                projectedGuideFrame);
+                if (projectedGuideCount > 0) {
+                    impl_->lastRaycastReferenceGuideFrame =
+                        projectedGuideFrame;
+                    impl_->lastRaycastReferenceGuidePose =
+                        request.frameToMapPose;
+                    impl_->hasLastRaycastReferenceGuideFrame = true;
+                    impl_->hasPendingRaycastReferenceGuideFrame = false;
+                    impl_->pendingRaycastReferenceFrameId = -1;
+                }
+            }
+        }
         update.status = TrackingStatusCode::Ok;
         update.integrated = false;
         update.integratedPointCount = 0;
@@ -998,6 +1076,13 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
     reference.reference.frameId = request.frameId;
     reference.reference.source = ReferenceSource::TsdfRaycast;
     ++stats_.raycastReferenceRequestCount;
+    stats_.raycastReferenceGuidePointCount = 0;
+    stats_.raycastReferenceValidPointCount = 0;
+    stats_.raycastReferenceTemplateValidPointCount = 0;
+    stats_.raycastReferenceNativeValidPointCount = 0;
+    stats_.raycastReferenceGuideSource =
+        static_cast<int>(RaycastGuideSource::None);
+    stats_.raycastReferenceOverlap = 0.0;
 
     if (request.frame == nullptr || !request.predictedPoseValid) {
         ++stats_.raycastReferenceFailureCount;
@@ -1062,6 +1147,8 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         failure.value = reference;
         return failure;
     }
+    stats_.raycastReferenceTemplateValidPointCount =
+        static_cast<int>(raycastTemplateBuild.acceptedPointCount);
 
     PointImage guideFrame;
     const PointImage* historyGuideFrame =
@@ -1081,6 +1168,8 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
                                     historyGuidePose,
                                     guideFrame);
     stats_.raycastReferenceGuidePointCount = guideProjection.guidePointCount;
+    stats_.raycastReferenceGuideSource =
+        static_cast<int>(guideProjection.source);
     if (guideProjection.source == RaycastGuideSource::RaycastReferenceHistory) {
         ++stats_.raycastReferenceHistoryGuideCount;
     } else if (guideProjection.source == RaycastGuideSource::LastAcceptedFrame) {
@@ -1163,6 +1252,13 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
 
     PointImage localRaycastFrame = resultFrame;
     localRaycastFrame.to_ori_coor();
+    impl_->raycastReferenceNativeFrame = localRaycastFrame;
+    stats_.raycastReferenceNativeValidPointCount =
+        std::max(localRaycastFrame.count_vaildNum(), 0);
+    reference.reference.nativeReferenceView =
+        &impl_->raycastReferenceNativeFrame;
+    reference.reference.nativeReferenceViewKind =
+        ReferenceNativeViewKind::LegacyPointImage;
     impl_->pendingRaycastReferenceGuideFrame = localRaycastFrame;
     impl_->pendingRaycastReferenceGuidePose = raycastViewPose;
     impl_->pendingRaycastReferenceFrameId =

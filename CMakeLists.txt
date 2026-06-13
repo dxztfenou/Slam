@@ -383,6 +383,12 @@ set(SOURCE_FILES
     src/TrackingV3/Backend/NullDeviceFrameCache.h
     src/TrackingV3/Backend/NullGpuResourceManager.cpp
     src/TrackingV3/Backend/NullGpuResourceManager.h
+    src/TrackingV3/Coarse/CoarseAligner.h
+    src/TrackingV3/Coarse/CoarseAlignmentTypes.h
+    src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
+    src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h
+    src/TrackingV3/Coarse/NullCoarseAligner.cpp
+    src/TrackingV3/Coarse/NullCoarseAligner.h
     src/TrackingV3/Commit/HistoryStateCommitStage.cpp
     src/TrackingV3/Commit/HistoryStateCommitStage.h
     src/TrackingV3/Commit/NullStateCommitStage.cpp
@@ -489,6 +495,8 @@ set(SOURCE_FILES
     src/TrackingV3/Source/SyntheticSurfaceFrameSource.h
     src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.h
+    src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
+    src/TrackingV3/Surface/LegacyPointImageTensorBuilder.h
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.h
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
@@ -724,6 +732,8 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Backend/CudaBackend.cpp
         src/TrackingV3/Backend/NullDeviceFrameCache.cpp
         src/TrackingV3/Backend/NullGpuResourceManager.cpp
+        src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
+        src/TrackingV3/Coarse/NullCoarseAligner.cpp
         src/TrackingV3/Commit/HistoryStateCommitStage.cpp
         src/TrackingV3/Commit/NullStateCommitStage.cpp
         src/TrackingV3/FrameIngressStage.cpp
@@ -762,6 +772,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
         src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
         src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
+        src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
         src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
         src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
         src/TrackingV3/Surface/SurfaceFrame.cpp

@@ -131,6 +131,10 @@ struct TrackingFusionReferenceFrameDiagnostic {
     TrackingStatusCode tsdfRaycastStatus = TrackingStatusCode::NotImplemented;
     int tsdfRaycastValidCount = 0;
     int tsdfRaycastSourceValidCount = 0;
+    int tsdfRaycastTemplateValidCount = 0;
+    int tsdfRaycastNativeValidCount = 0;
+    int tsdfRaycastGuidePointCount = 0;
+    int tsdfRaycastGuideSource = 0;
     double tsdfRaycastOverlap = 0.0;
     TrackingFusionReferenceDecision tsdfRaycastDecision =
         TrackingFusionReferenceDecision::NotEvaluated;

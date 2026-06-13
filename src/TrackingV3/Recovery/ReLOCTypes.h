@@ -34,6 +34,14 @@ struct ReLOCRequest {
     bool lastAcceptedPoseValid = false;
     Eigen::Matrix4f rejectedPose = Eigen::Matrix4f::Identity();
     bool rejectedPoseValid = false;
+    bool triggeredBySustainedLegacyIcpFailure = false;
+    int legacyIcpFailureCount = 0;
+    int legacyIcpRetVal = 0;
+    double legacyIcpCandidateResidual = 0.0;
+    double legacyIcpCandidateOverlap = 0.0;
+    int legacyIcpCandidateCorrespondenceCount = 0;
+    int legacyIcpFixedValidCount = 0;
+    int legacyIcpMovingValidCount = 0;
 };
 
 struct ReLOCLogRecord {

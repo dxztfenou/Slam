@@ -116,7 +116,14 @@
 	},
 	"trackingV3": {
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
-		"pipeline": {},
+		"pipeline": {
+			"retryRecoverableWithLegacyIcpReference": true,
+			"diagnoseLegacyIcpReferenceForRelocTrigger": true,
+			"triggerRelocOnSustainedLegacyIcpFailure": true,
+			"legacyIcpFailureRelocThreshold": 2,
+			"legacyIcpFailureRelocMinValidPoints": 10000,
+			"dropAcceptedPoseOnRelocFailure": false
+		},
 		"reference": {
 			"allowGuideFrameStaleRestartRecovery": false,
 			"maxGuideFramePredictedStepMm": 4.5,
@@ -132,6 +139,7 @@
 			"largeLkStepParticleFallbackThresholdMm": 2.0,
 			"forcedParticleRecoveryMaxStepTranslationMm": 35.0,
 			"forcedParticleRecoveryMaxStepRotationRad": 0.75,
+			"enableTrackingOnlyPriorChain": true,
 			"advanceTransientStateOnEstimate": false,
 			"legacyParticlePointSampleCount": 1500,
 			"legacyParticleInterDistanceMm": 200.0,
@@ -140,7 +148,8 @@
 			"legacyParticleCorrDeleteRatio": 0.5
 		},
 		"fineAligner": {
-			"enableLegacyParticleReferenceInitialization": false,
+			"enableLegacyIcpReferenceAlignment": true,
+			"adoptLegacyIcpReferenceAlignment": true,
 			"enablePclGicp": true,
 			"adoptPclGicp": false,
 			"pclGicpRequireGroundedReference": true,

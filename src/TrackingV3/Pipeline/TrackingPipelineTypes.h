@@ -14,6 +14,7 @@ enum class TrackingPipelineStage : uint8_t {
     Preprocess,
     FrameQuality,
     Reference,
+    CoarseAlign,
     MotionPrior,
     PoseInitializer,
     FineAlign,

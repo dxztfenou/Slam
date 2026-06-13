@@ -12,8 +12,15 @@ namespace aidite::slam::tracking_v3 {
 namespace legacy_octree_tsdf_backend_detail {
 
 bool isRaycastReferenceCoordinateValid(const Eigen::Vector3f& point) noexcept;
+bool isRaycastReferenceParticlePointValid(
+    const Eigen::Vector3f& point,
+    const Eigen::Vector3f& normal) noexcept;
 Eigen::Vector3f normalizedRaycastReferenceNormalOrFallback(
     const Eigen::Vector3f& normal) noexcept;
+bool legacyProjectGuidPixelIndex(const Eigen::Vector2f& projectedPixel,
+                                 int width,
+                                 int height,
+                                 int& pixelIndex) noexcept;
 
 } // namespace legacy_octree_tsdf_backend_detail
 
@@ -35,7 +42,7 @@ struct LegacyOctreeTsdfBackendOptions {
     int spaceContributionThreshold = 300;
     int raycastNormalRange = 3;
     float raycastNormalDistanceMm = 1.4F;
-    float raycastGuideDistanceVoxels = 20.0F;
+    float raycastGuideDistanceVoxels = 3.5F;
     int minRaycastReferenceValidCount = 1;
 };
 
@@ -65,6 +72,9 @@ struct LegacyOctreeTsdfBackendStats {
     int raycastReferenceLastAcceptedGuideCount = 0;
     int raycastReferenceNoGuideCount = 0;
     int raycastReferenceValidPointCount = 0;
+    int raycastReferenceTemplateValidPointCount = 0;
+    int raycastReferenceNativeValidPointCount = 0;
+    int raycastReferenceGuideSource = 0;
     double raycastReferenceOverlap = 0.0;
 };
 

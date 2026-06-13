@@ -12,6 +12,7 @@ DefaultTrackingPipelineComponents::DefaultTrackingPipelineComponents(Optimizatio
     , pipeline_(preprocessStage_,
                 qualityEvaluator_,
                 referenceProvider_,
+                coarseAligner_,
                 motionPrior_,
                 poseInitializer_,
                 fineAligner_,

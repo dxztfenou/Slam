@@ -19,6 +19,7 @@ TrackingResult<SurfaceFrame> LegacyPointImageSurfaceAdapter::adapt(const LegacyS
     descriptor.source.kind = SurfaceSourceKind::LegacyPointImage;
     descriptor.source.sourceFrame = request.legacyFrame;
     descriptor.source.legacyFrame = request.legacyFrame;
+    descriptor.source.legacyPointImageFrame = request.legacyFrame;
     return TrackingResult<SurfaceFrame>::success(SurfaceFrame(descriptor));
 }
 

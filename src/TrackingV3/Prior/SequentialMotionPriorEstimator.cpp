@@ -1,5 +1,7 @@
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
 
+#include <utility>
+
 namespace aidite::slam::tracking_v3 {
 
 SequentialMotionPriorEstimator::SequentialMotionPriorEstimator(SurfacePoseProvider& poseProvider)
@@ -21,30 +23,36 @@ TrackingResult<MotionPriorCandidateSet> SequentialMotionPriorEstimator::estimate
     SurfacePoseRequest poseRequest;
     poseRequest.frame = request.frame;
     poseRequest.forceParticleFallback = request.forceParticleFallback;
-    auto poseResult = poseProvider_.estimate(poseRequest);
-    if (!poseResult) {
-        auto failure = TrackingResult<MotionPriorCandidateSet>::failure(poseResult.code,
+    auto poseResults = poseProvider_.estimateCandidates(poseRequest);
+    if (!poseResults) {
+        auto failure = TrackingResult<MotionPriorCandidateSet>::failure(poseResults.code,
                                                                         "SequentialMotionPriorEstimator",
-                                                                        poseResult.error.reason,
-                                                                        poseResult.error.legacyCode);
+                                                                        poseResults.error.reason,
+                                                                        poseResults.error.legacyCode);
         failure.value = {};
         return failure;
     }
 
-    MotionPriorCandidate candidate;
-    candidate.source = poseResult.value.priorSource;
-    candidate.pose = poseResult.value.frameToMapPose;
-    candidate.poseValid = poseResult.value.poseValid;
-    candidate.confidence = poseResult.value.confidence;
-    candidate.roughResidual = poseResult.value.residual;
-    candidate.overlap = poseResult.value.overlap;
-    candidate.correspondenceCount = poseResult.value.correspondenceCount;
-    candidate.inlierRatio = poseResult.value.lkTrackedCount > 0
-        ? static_cast<double>(poseResult.value.lkInlierCount) /
-              static_cast<double>(poseResult.value.lkTrackedCount)
-        : poseResult.value.overlap;
+    MotionPriorCandidateSet candidates;
+    candidates.reserve(poseResults.value.size());
+    for (const auto& poseResult : poseResults.value) {
+        MotionPriorCandidate candidate;
+        candidate.source = poseResult.priorSource;
+        candidate.pose = poseResult.frameToMapPose;
+        candidate.poseValid = poseResult.poseValid;
+        candidate.confidence = poseResult.confidence;
+        candidate.roughResidual = poseResult.residual;
+        candidate.overlap = poseResult.overlap;
+        candidate.correspondenceCount = poseResult.correspondenceCount;
+        candidate.trackingOnlyChain = poseResult.trackingOnlyChain;
+        candidate.inlierRatio = poseResult.lkTrackedCount > 0
+            ? static_cast<double>(poseResult.lkInlierCount) /
+                  static_cast<double>(poseResult.lkTrackedCount)
+            : poseResult.overlap;
+        candidates.push_back(candidate);
+    }
 
-    return TrackingResult<MotionPriorCandidateSet>::success({candidate});
+    return TrackingResult<MotionPriorCandidateSet>::success(std::move(candidates));
 }
 
 TrackingStatusCode SequentialMotionPriorEstimator::notifyFrameAccepted(

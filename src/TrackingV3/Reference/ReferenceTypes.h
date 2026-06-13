@@ -4,6 +4,9 @@
 
 #include <Eigen/Core>
 
+#include <cstddef>
+#include <cstdint>
+
 namespace aidite::slam::tracking_v3 {
 
 class SurfaceMap;
@@ -38,11 +41,39 @@ struct ReferenceQuality {
     }
 };
 
+enum class ReferenceSelectionKind : uint8_t {
+    Unknown,
+    Requested,
+    Rescue,
+    Fallback,
+};
+
+enum class ReferenceNativeViewKind : uint8_t {
+    None,
+    LegacyPointImage,
+};
+
+struct ReferenceProvenance {
+    ReferenceSource requestedSource = ReferenceSource::None;
+    ReferenceSelectionKind selectionKind = ReferenceSelectionKind::Unknown;
+    bool adoptionDisabled = false;
+    bool riskRejected = false;
+    bool qualityRejected = false;
+    int contributingFrameCount = 0;
+    int groundedFrameCount = 0;
+    int provisionalFrameCount = 0;
+    std::size_t pointCount = 0;
+};
+
 struct ReferenceResult {
     int frameId = -1;
     ReferenceSource source = ReferenceSource::None;
     ReferenceQuality quality{};
+    ReferenceProvenance provenance{};
     const void* referenceView = nullptr;
+    const void* nativeReferenceView = nullptr;
+    ReferenceNativeViewKind nativeReferenceViewKind =
+        ReferenceNativeViewKind::None;
     const SurfaceMap* surfaceMap = nullptr;
     const SurfaceFrame* orderedReferenceFrame = nullptr;
     Eigen::Matrix4f orderedReferencePose = Eigen::Matrix4f::Identity();

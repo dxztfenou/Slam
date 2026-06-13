@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TrackingV3/Coarse/CoarseAlignmentTypes.h"
 #include "TrackingV3/Reference/ReferenceTypes.h"
 #include "TrackingV3/TrackingTypes.h"
 #include "TrackingV3/TrackingStatusCode.h"
@@ -36,10 +37,16 @@ struct AlignmentRequest {
     const SurfaceFrame* lastAcceptedFrame = nullptr;
     MotionPriorSource priorSource = MotionPriorSource::None;
     ReferenceSource referenceSource = ReferenceSource::None;
+    bool allowLegacyIcpReferenceRescue = false;
+    bool diagnoseLegacyIcpReferenceAlignment = false;
     double initialConfidence = 0.0;
     double initialResidual = 0.0;
     double initialOverlap = 0.0;
     int initialCorrespondenceCount = 0;
+    bool initialFromCoarseAlignment = false;
+    CoarseAlignmentSource initialCoarseSource = CoarseAlignmentSource::None;
+    ReferenceSource initialCoarseReferenceSource = ReferenceSource::None;
+    int initialCoarseReferenceFrameId = -1;
 };
 
 struct AlignmentResult {
@@ -55,6 +62,12 @@ struct AlignmentResult {
     double poseUpdateTranslationMm = 0.0;
     double poseUpdateRotationRad = 0.0;
     bool stable = false;
+    bool initialFromCoarseAlignment = false;
+    CoarseAlignmentSource initialCoarseSource = CoarseAlignmentSource::None;
+    ReferenceSource initialCoarseReferenceSource = ReferenceSource::None;
+    int initialCoarseReferenceFrameId = -1;
+    double initialCoarseResidual = 0.0;
+    int initialCoarseCorrespondenceCount = 0;
     bool pointToPlaneUsed = false;
     bool pointToPointFallbackUsed = false;
     bool legacyProjectiveAttempted = false;
@@ -75,6 +88,10 @@ struct AlignmentResult {
     double legacyIcpCandidateResidual = 0.0;
     double legacyIcpCandidateOverlap = 0.0;
     int legacyIcpCandidateCorrespondenceCount = 0;
+    int legacyIcpFixedValidCount = 0;
+    int legacyIcpMovingValidCount = 0;
+    double legacyIcpInitialStepTranslationMm = 0.0;
+    double legacyIcpInitialStepRotationRad = 0.0;
     int legacyIcpRetVal = 0;
     bool legacyIcpStable = false;
     double legacyIcpPoseUpdateTranslationMm = 0.0;
