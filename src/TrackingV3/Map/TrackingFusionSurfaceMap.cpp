@@ -391,6 +391,15 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
         fusionUpdateRequest.refreshReferenceGuide = false;
         ++referenceSummary_.integratedGuideUpdateSuppressedInsufficientPointCount;
     }
+    if (fusionUpdateRequest.refreshReferenceGuide &&
+        referenceOptions_
+            .suppressFinalFusionGuideRefreshWhenTrackingReferenceReady &&
+        hasDedicatedTrackingReferenceMap() &&
+        trackingReferenceMapReady_) {
+        fusionUpdateRequest.refreshReferenceGuide = false;
+        ++referenceSummary_
+              .finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount;
+    }
     TrackingResult<SurfaceMapUpdateResult> fusionUpdate;
     const bool queuedFusionMapIntegration = shouldQueueFusionMapIntegration();
     ++referenceSummary_.finalFusionMapAttemptCount;

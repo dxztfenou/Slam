@@ -139,6 +139,8 @@ struct TrackingFrameSummary {
     double primaryCoarseArbiterPriorStepRad = 0.0;
     double primaryCoarseArbiterReferenceCoverage = 0.0;
     bool primaryCoarseArbiterReferenceLowObservable = false;
+    bool nativePrimaryInitializerBypassed = false;
+    bool nativePrimaryInitializerRejectedLargeUpdate = false;
     TrackingDecisionType primaryAttemptDecisionType = TrackingDecisionType::Dropped;
     TrackingRiskReason primaryAttemptDecisionReason = TrackingRiskReason::None;
     bool tsdfRetryAttempted = false;

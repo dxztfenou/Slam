@@ -100,6 +100,7 @@ struct TrackingFusionReferenceSummary {
     int finalFusionMapBeforeTrackingReferenceReadyCount = 0;
     int finalFusionMapAfterTrackingReferenceReadyCount = 0;
     int finalFusionMapWithReferenceGuideRefreshCount = 0;
+    int finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount = 0;
     int finalFusionMapWithFusionAlignedTrackingReferenceUpdateCount = 0;
     int deferredFinalFusionVolumeQueuedCount = 0;
     int deferredFinalFusionVolumeFlushedCount = 0;
@@ -269,6 +270,7 @@ struct TrackingFusionReferenceOptions {
     bool enableTrackingReferenceTsdfConsistencyFilter = true;
     bool integrateRoutineCadenceTrackingReferenceMap = true;
     bool suppressRoutineCadenceTrackingReferenceGuideRefresh = false;
+    bool suppressFinalFusionGuideRefreshWhenTrackingReferenceReady = false;
     bool useTrackingReferenceMapForFinalMesh = false;
     bool useTrackingReferenceMapForDeferredFinalMesh = false;
     bool asyncFusionMapIntegration = false;

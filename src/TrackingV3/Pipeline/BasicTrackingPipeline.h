@@ -40,6 +40,7 @@ struct BasicTrackingPipelineOptions {
     bool deferPrimaryCoarseAlignment = false;
     bool suppressLkWhenPrimaryCoarseAlignment = false;
     bool enablePrimaryCoarseArbiter = false;
+    bool enableNativePrimaryInitializerArbiter = false;
     bool confirmLowObservableParticleAfterArbiterBypass = false;
     bool probeAcceptedLocalBasinWithCoarseAlignment = false;
     bool probeLowObservableLegacyIcpWithCoarseAlignment = false;
@@ -75,6 +76,14 @@ struct BasicTrackingPipelineRuntimeSummary {
     int primaryCoarseArbiterBypassAfter32AcceptedCount = 0;
     int primaryCoarseArbiterPriorHypothesisSuppressedCount = 0;
     int primaryCoarseArbiterLowObservableParticlePendingCount = 0;
+    int nativePrimaryInitializerConsideredCount = 0;
+    int nativePrimaryInitializerBypassCount = 0;
+    int nativePrimaryInitializerNoPriorCount = 0;
+    int nativePrimaryInitializerLowReferenceRejectCount = 0;
+    int nativePrimaryInitializerLargeUpdateRejectCount = 0;
+    int nativePrimaryInitializerAcceptedCount = 0;
+    int nativePrimaryInitializerRecoverableCount = 0;
+    int nativePrimaryInitializerDroppedCount = 0;
     int primaryCoarseSelectedOrderedIcpUsedCount = 0;
     int primaryCoarseSelectedLegacyIcpUsedCount = 0;
     int primaryCoarseSelectedLegacyIcpFailedCount = 0;

@@ -1019,6 +1019,21 @@ LoadTrackingV3ReferenceOptions(const std::string &jsonConfig) {
         reference["suppressRoutineCadenceTrackingReferenceGuideRefresh"]
             .get<bool>();
   }
+  if (reference.contains(
+          "suppressFinalFusionGuideRefreshWhenTrackingReferenceReady") &&
+      reference["suppressFinalFusionGuideRefreshWhenTrackingReferenceReady"]
+          .is_boolean()) {
+    options.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady =
+        reference["suppressFinalFusionGuideRefreshWhenTrackingReferenceReady"]
+            .get<bool>();
+  }
+  if (reference.contains("suppressFinalFusionGuideAfterTrackingReferenceReady") &&
+      reference["suppressFinalFusionGuideAfterTrackingReferenceReady"]
+          .is_boolean()) {
+    options.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady =
+        reference["suppressFinalFusionGuideAfterTrackingReferenceReady"]
+            .get<bool>();
+  }
   if (reference.contains("useTrackingReferenceMapForFinalMesh") &&
       reference["useTrackingReferenceMapForFinalMesh"].is_boolean()) {
     options.useTrackingReferenceMapForFinalMesh =
@@ -1133,6 +1148,11 @@ LoadTrackingV3PipelineOptions(const std::string &jsonConfig) {
       pipeline["enablePrimaryCoarseArbiter"].is_boolean()) {
     options.enablePrimaryCoarseArbiter =
         pipeline["enablePrimaryCoarseArbiter"].get<bool>();
+  }
+  if (pipeline.contains("enableNativePrimaryInitializerArbiter") &&
+      pipeline["enableNativePrimaryInitializerArbiter"].is_boolean()) {
+    options.enableNativePrimaryInitializerArbiter =
+        pipeline["enableNativePrimaryInitializerArbiter"].get<bool>();
   }
   if (pipeline.contains("confirmLowObservableParticleAfterArbiterBypass") &&
       pipeline["confirmLowObservableParticleAfterArbiterBypass"].is_boolean()) {
@@ -3260,6 +3280,8 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryPrimaryCoarseArbiterPriorStepRad,"
          "frameSummaryPrimaryCoarseArbiterReferenceCoverage,"
          "frameSummaryPrimaryCoarseArbiterReferenceLowObservable,"
+         "frameSummaryNativePrimaryInitializerBypassed,"
+         "frameSummaryNativePrimaryInitializerRejectedLargeUpdate,"
          "frameSummaryPrimaryAttemptDecisionType,"
          "frameSummaryPrimaryAttemptDecisionReason,"
          "frameSummaryTsdfRetryAttempted,"
@@ -3508,6 +3530,16 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << ','
         << ((frameSummary != nullptr &&
              frameSummary->primaryCoarseArbiterReferenceLowObservable)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->nativePrimaryInitializerBypassed)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->nativePrimaryInitializerRejectedLargeUpdate)
                 ? 1
                 : 0)
         << ','
@@ -4133,8 +4165,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           referenceOptions.asyncFusionMapIntegration,
           referenceOptions.deferFinalFusionVolumeAfterTrackingReferenceReady,
           referenceOptions.maxAsyncFusionMapQueueSize);
-  LogInfo("TRACKING_V3_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={}",
-          referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh);
+  LogInfo("TRACKING_V3_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={} suppressFinalFusionGuideRefreshWhenTrackingReferenceReady={}",
+          referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh,
+          referenceOptions.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady);
   LogInfo("TRACKING_V3_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} confirmLowObservableParticleAfterArbiterBypass={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
           pipelineOptions.preferTsdfRaycastReference,
           pipelineOptions.retryRecoverableWithTsdfRaycastReference,
@@ -4626,6 +4659,16 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineRuntimeSummary
               .primaryCoarseArbiterPriorHypothesisSuppressedCount,
           0.0075);
+  LogInfo("TRACKING_V3_NATIVE_PRIMARY_INITIALIZER_SUMMARY enabled={} considered={} bypassed={} noPrior={} lowReferenceRejected={} largeUpdateRejected={} bypassAccepted={} bypassRecoverable={} bypassDropped={}",
+          pipelineOptions.enableNativePrimaryInitializerArbiter,
+          pipelineRuntimeSummary.nativePrimaryInitializerConsideredCount,
+          pipelineRuntimeSummary.nativePrimaryInitializerBypassCount,
+          pipelineRuntimeSummary.nativePrimaryInitializerNoPriorCount,
+          pipelineRuntimeSummary.nativePrimaryInitializerLowReferenceRejectCount,
+          pipelineRuntimeSummary.nativePrimaryInitializerLargeUpdateRejectCount,
+          pipelineRuntimeSummary.nativePrimaryInitializerAcceptedCount,
+          pipelineRuntimeSummary.nativePrimaryInitializerRecoverableCount,
+          pipelineRuntimeSummary.nativePrimaryInitializerDroppedCount);
   constexpr std::size_t kConstantVelocityPriorIndex = 2;
   constexpr std::size_t kSurfaceCorrespondencePriorIndex = 3;
   constexpr std::size_t kSurfaceCentroidPriorIndex = 4;
@@ -5162,12 +5205,14 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.trackingReferenceMapOtherIntegrateCount,
           fusionReference.trackingReferenceMapRoutineGuideRefreshSuppressedCount,
           fusionReference.trackingReferenceMapSkippedCount);
-  LogInfo("TRACKING_V3_FINAL_FUSION_LIFECYCLE_SUMMARY attempts={} withDedicatedTrackingReference={} beforeTrackingReferenceReady={} afterTrackingReferenceReady={} withReferenceGuideRefresh={} withFusionAlignedTrackingReferenceUpdate={} deferredQueued={} deferredFlushed={} deferredFailed={} deferredPending={} deferredDiscardedForTrackingReferenceMesh={} deferredFlushSec={:.3f}",
+  LogInfo("TRACKING_V3_FINAL_FUSION_LIFECYCLE_SUMMARY attempts={} withDedicatedTrackingReference={} beforeTrackingReferenceReady={} afterTrackingReferenceReady={} withReferenceGuideRefresh={} guideRefreshSuppressedAfterTrackingReferenceReady={} withFusionAlignedTrackingReferenceUpdate={} deferredQueued={} deferredFlushed={} deferredFailed={} deferredPending={} deferredDiscardedForTrackingReferenceMesh={} deferredFlushSec={:.3f}",
           fusionReference.finalFusionMapAttemptCount,
           fusionReference.finalFusionMapWithDedicatedTrackingReferenceCount,
           fusionReference.finalFusionMapBeforeTrackingReferenceReadyCount,
           fusionReference.finalFusionMapAfterTrackingReferenceReadyCount,
           fusionReference.finalFusionMapWithReferenceGuideRefreshCount,
+          fusionReference
+              .finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount,
           fusionReference.finalFusionMapWithFusionAlignedTrackingReferenceUpdateCount,
           fusionReference.deferredFinalFusionVolumeQueuedCount,
           fusionReference.deferredFinalFusionVolumeFlushedCount,

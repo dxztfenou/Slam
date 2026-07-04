@@ -481,6 +481,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         double primaryCoarseArbiterPriorStepRad = 0.0;
         double primaryCoarseArbiterReferenceCoverage = 0.0;
         bool primaryCoarseArbiterReferenceLowObservable = false;
+        bool nativePrimaryInitializerBypassed = false;
+        bool nativePrimaryInitializerRejectedLargeUpdate = false;
     };
 
     const auto attemptAccepted = [](const PoseAttempt& attempt) noexcept {
@@ -685,6 +687,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             lastAcceptedPoseValid_ &&
             lastAcceptedFrameId_ + 1 == input.frame->frameId();
         bool primaryCoarseArbiterBypassed = false;
+        bool nativePrimaryInitializerBypassed = false;
+        bool nativePrimaryInitializerRejectedLargeUpdate = false;
         MotionPriorSource primaryCoarseArbiterComparablePriorSource =
             MotionPriorSource::None;
         double primaryCoarseArbiterPriorStepMm = 0.0;
@@ -753,6 +757,58 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             ++runtimeSummary_.primaryCoarseArbiterBypassCount;
             return true;
         };
+        const auto shouldBypassPrimaryCoarseWithNativeInitializer =
+            [&]() noexcept {
+            if (!options_.enableNativePrimaryInitializerArbiter ||
+                attemptKind != kAttemptKindPrimaryReference ||
+                !previousFrameAccepted ||
+                !hasRaycastOrderedReference(attempt.referenceResult.value) ||
+                pendingRecoveryBranch_.has_value()) {
+                return false;
+            }
+            ++runtimeSummary_.nativePrimaryInitializerConsideredCount;
+            primaryCoarseArbiterReferenceCoverage =
+                referenceCoverageForPrimaryCoarseArbiter(
+                    attempt.referenceResult.value);
+            primaryCoarseArbiterReferenceLowObservable =
+                primaryCoarseArbiterReferenceCoverage <
+                kLowObservableRaycastReferenceCoverageRatio;
+            if (primaryCoarseArbiterReferenceLowObservable) {
+                ++runtimeSummary_
+                      .nativePrimaryInitializerLowReferenceRejectCount;
+                return false;
+            }
+
+            const MotionPriorCandidate* comparablePrior =
+                bestPrimaryCoarseReplacementPrior(priorCandidates);
+            if (comparablePrior == nullptr) {
+                ++runtimeSummary_.nativePrimaryInitializerNoPriorCount;
+                return false;
+            }
+            primaryCoarseArbiterComparablePriorSource =
+                comparablePrior->source;
+            const double priorStepMm =
+                poseStepTranslationMm(lastAcceptedPose_,
+                                      comparablePrior->pose);
+            const double priorStepRad =
+                poseStepRotationRad(lastAcceptedPose_,
+                                    comparablePrior->pose);
+            primaryCoarseArbiterPriorStepMm = priorStepMm;
+            primaryCoarseArbiterPriorStepRad = priorStepRad;
+
+            const bool largeUpdate =
+                priorStepMm > kPrimaryCoarseArbiterMaxCvStepMm ||
+                priorStepRad > kPrimaryCoarseArbiterMaxCvStepRad;
+            if (largeUpdate) {
+                nativePrimaryInitializerRejectedLargeUpdate = true;
+                ++runtimeSummary_
+                      .nativePrimaryInitializerLargeUpdateRejectCount;
+                return false;
+            }
+
+            ++runtimeSummary_.nativePrimaryInitializerBypassCount;
+            return true;
+        };
         const bool deferCoarseAlignment =
             options_.deferPrimaryCoarseAlignment &&
             attemptKind == kAttemptKindPrimaryReference &&
@@ -779,6 +835,14 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             deferredCoarse.status = TrackingStatusCode::NotImplemented;
             attempt.coarseResult =
                 TrackingResult<CoarseAlignmentResult>::success(deferredCoarse);
+        } else if (shouldBypassPrimaryCoarseWithNativeInitializer()) {
+            primaryCoarseArbiterBypassed = true;
+            nativePrimaryInitializerBypassed = true;
+            CoarseAlignmentResult bypassedCoarse;
+            bypassedCoarse.frameId = input.frame->frameId();
+            bypassedCoarse.status = TrackingStatusCode::NotImplemented;
+            attempt.coarseResult =
+                TrackingResult<CoarseAlignmentResult>::success(bypassedCoarse);
         } else if (shouldBypassPrimaryCoarseWithArbiter()) {
             primaryCoarseArbiterBypassed = true;
             CoarseAlignmentResult bypassedCoarse;
@@ -1382,6 +1446,10 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             primaryCoarseArbiterReferenceCoverage;
         selectedAttempt.primaryCoarseArbiterReferenceLowObservable =
             primaryCoarseArbiterReferenceLowObservable;
+        selectedAttempt.nativePrimaryInitializerBypassed =
+            nativePrimaryInitializerBypassed;
+        selectedAttempt.nativePrimaryInitializerRejectedLargeUpdate =
+            nativePrimaryInitializerRejectedLargeUpdate;
         if (selectedAttempt.primaryCoarseArbiterBypassed) {
             if (attemptAccepted(selectedAttempt)) {
                 ++runtimeSummary_.primaryCoarseArbiterAcceptedCount;
@@ -1389,6 +1457,15 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 ++runtimeSummary_.primaryCoarseArbiterRecoverableCount;
             } else {
                 ++runtimeSummary_.primaryCoarseArbiterDroppedCount;
+            }
+        }
+        if (selectedAttempt.nativePrimaryInitializerBypassed) {
+            if (attemptAccepted(selectedAttempt)) {
+                ++runtimeSummary_.nativePrimaryInitializerAcceptedCount;
+            } else if (selectedAttempt.validationReachedRecoverableDecision) {
+                ++runtimeSummary_.nativePrimaryInitializerRecoverableCount;
+            } else {
+                ++runtimeSummary_.nativePrimaryInitializerDroppedCount;
             }
         }
 
@@ -2274,6 +2351,10 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         primaryAttemptArbiterReferenceCoverage;
     summary.primaryCoarseArbiterReferenceLowObservable =
         primaryAttemptArbiterReferenceLowObservable;
+    summary.nativePrimaryInitializerBypassed =
+        finalAttempt.nativePrimaryInitializerBypassed;
+    summary.nativePrimaryInitializerRejectedLargeUpdate =
+        finalAttempt.nativePrimaryInitializerRejectedLargeUpdate;
     summary.primaryAttemptDecisionType = primaryAttemptDecision.type;
     summary.primaryAttemptDecisionReason = primaryAttemptDecision.reason;
     summary.tsdfRetryAttempted = tsdfRetryAttempted;
