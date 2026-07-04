@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
+#include "TrackingV3/Backend/CudaRuntimeProbe.h"
 #include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
 #include "TrackingV3/Commit/HistoryStateCommitStage.h"
 #include "TrackingV3/History/InMemoryFrameHistory.h"
@@ -690,6 +691,11 @@ LoadTrackingV3LegacyOctreeOptions(const std::string &jsonConfig) {
           legacyTsdf["enableRaycastReferenceMapQuality"].is_boolean()) {
         options.enableRaycastReferenceMapQuality =
             legacyTsdf["enableRaycastReferenceMapQuality"].get<bool>();
+      }
+      if (legacyTsdf.contains("enableCudaOrderedReferenceQuality") &&
+          legacyTsdf["enableCudaOrderedReferenceQuality"].is_boolean()) {
+        options.enableCudaOrderedReferenceQuality =
+            legacyTsdf["enableCudaOrderedReferenceQuality"].get<bool>();
       }
       if (legacyTsdf.contains("enableSpaceContributionStats") &&
           legacyTsdf["enableSpaceContributionStats"].is_boolean()) {
@@ -4122,13 +4128,24 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                                       trackingReferenceOctreeMap,
                                       fusionEligibilityOptions,
                                       referenceOptions);
+  const auto cudaProbe = aidite::slam::tracking_v3::probeCudaRuntime();
+  LogInfo("TRACKING_V3_CUDA_BACKEND_SUMMARY compiledWithCuda={} available={} deviceCount={} selectedDevice={} deviceName={} computeCapability={}.{} totalMemoryMb={} fallbackReason={}",
+          cudaProbe.compiledWithCuda,
+          cudaProbe.available,
+          cudaProbe.deviceCount,
+          cudaProbe.selectedDevice,
+          cudaProbe.deviceName.empty() ? "none" : cudaProbe.deviceName,
+          cudaProbe.computeCapabilityMajor,
+          cudaProbe.computeCapabilityMinor,
+          static_cast<unsigned long long>(cudaProbe.totalMemoryBytes / (1024ULL * 1024ULL)),
+          cudaProbe.failureReason.empty() ? "none" : cudaProbe.failureReason);
   LogInfo("TRACKING_V3_SURFACE_CAMERA_MODEL fx={:.9f} fy={:.9f} cx={:.9f} cy={:.9f} valid={}",
           legacyOctreeOptions.fallbackCamera.fx,
           legacyOctreeOptions.fallbackCamera.fy,
           legacyOctreeOptions.fallbackCamera.cx,
           legacyOctreeOptions.fallbackCamera.cy,
           legacyOctreeOptions.fallbackCamera.valid);
-  LogInfo("TRACKING_V3_LEGACY_OCTREE_OPTIONS codeNum={} treeDepth={} pointDisMm={:.3f} sampleX={} sampleY={} minDepthMm={:.3f} maxDepthMm={:.3f} depthFilter={} enableRaycastReferenceMapQuality={} enableSpaceContributionStats={}",
+  LogInfo("TRACKING_V3_LEGACY_OCTREE_OPTIONS codeNum={} treeDepth={} pointDisMm={:.3f} sampleX={} sampleY={} minDepthMm={:.3f} maxDepthMm={:.3f} depthFilter={} enableRaycastReferenceMapQuality={} enableCudaOrderedReferenceQuality={} enableSpaceContributionStats={}",
           legacyOctreeOptions.codeNum,
           legacyOctreeOptions.treeDepth,
           legacyOctreeOptions.pointDisMm,
@@ -4138,6 +4155,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyOctreeOptions.maxDepthMm,
           legacyOctreeOptions.enableDepthRangeFilter,
           legacyOctreeOptions.enableRaycastReferenceMapQuality,
+          legacyOctreeOptions.enableCudaOrderedReferenceQuality,
           legacyOctreeOptions.enableSpaceContributionStats);
   LogInfo("TRACKING_V3_FALLBACK_POLICY policy={} tsdfRaycastReferenceEnabled={} adoptTsdfRaycastReference={} allowTsdfRaycastReferenceRescue={} adoptMapProjectiveReference={} allowMapProjectiveReferenceRescue={} allowGuideFrameFusionRiskRescue={} allowGuideFramePointMapRescue={} backendMinRaycastReferenceValidCount={} referenceMinTsdfRaycastReferenceValidCount={} fusionLimitNumFeedsRaycastGate=false",
           TrackingV3FallbackPolicyName(fallbackPolicy),
@@ -5302,7 +5320,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyOctreeOptions.consistencyQueueSize,
           legacyOctreeOptions.consistencyDeleteDistanceMm,
           legacyOctreeOptions.consistencyCorrDistanceMm);
-  LogInfo("TRACKING_V3_LEGACY_OCTREE_TSDF_TIMING integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastReferenceMapSec={:.3f} raycastOrderedQualitySec={:.3f} raycastOrderedFrameBuildSec={:.3f} raycastReferenceMapSkipped={} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} finalFusionIntegrateSec={:.3f} finalFusionIntegrateCount={}",
+  LogInfo("TRACKING_V3_LEGACY_OCTREE_TSDF_TIMING integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastReferenceMapSec={:.3f} raycastOrderedQualitySec={:.3f} raycastCudaOrderedQualityKernelSec={:.3f} raycastCudaOrderedQualityTransferSec={:.3f} raycastCudaOrderedQualityAttempts={} raycastCudaOrderedQualitySuccess={} raycastCudaOrderedQualityFallback={} raycastOrderedFrameBuildSec={:.3f} raycastReferenceMapSkipped={} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} finalFusionIntegrateSec={:.3f} finalFusionIntegrateCount={}",
           legacyStats.integratePointImageBuildSeconds,
           legacyStats.integrateConsistencySeconds,
           legacyStats.integrateSpaceContributionSeconds,
@@ -5318,6 +5336,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyStats.raycastSnapshotSeconds,
           legacyStats.raycastReferenceMapSeconds,
           legacyStats.raycastOrderedQualitySeconds,
+          legacyStats.raycastCudaOrderedQualityKernelSeconds,
+          legacyStats.raycastCudaOrderedQualityTransferSeconds,
+          legacyStats.raycastCudaOrderedQualityAttemptCount,
+          legacyStats.raycastCudaOrderedQualitySuccessCount,
+          legacyStats.raycastCudaOrderedQualityFallbackCount,
           legacyStats.raycastOrderedFrameBuildSeconds,
           legacyStats.raycastReferenceMapSkippedCount,
           legacyStats.raycastGeometryCacheHitCount,
@@ -5329,7 +5352,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           ? static_cast<double>(trackingReferenceStats.spaceContributionPointCount) /
                 static_cast<double>(trackingReferenceStats.spaceContributionCheckedFrameCount)
           : 0.0;
-  LogInfo("TRACKING_V3_TRACKING_REFERENCE_TSDF_SUMMARY enabled={} frames={} deferredPrepared={} deferredFlushed={} deferredPending={} attemptedPoints={} acceptedInputPoints={} depthRangeRejected={} spaceContributionChecks={} spaceContributionTotal={} spaceContributionAvg={:.3f} spaceContributionMin={} spaceContributionMax={} spaceContributionBelowThreshold={} raycastRefRequests={} raycastRefSuccess={} raycastRefFailure={} raycastRefGuidePoints={} raycastRefValid={} raycastRefOverlap={:.3f} validLeaves={} integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastReferenceMapSec={:.3f} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} fusionAlignedIntegrateSec={:.3f} fusionAlignedIntegrateCount={} routineCadenceIntegrateSec={:.3f} routineCadenceIntegrateCount={} lowOverlapIntegrateSec={:.3f} lowOverlapIntegrateCount={} bootstrapIntegrateSec={:.3f} bootstrapIntegrateCount={} otherIntegrateSec={:.3f} otherIntegrateCount={}",
+  LogInfo("TRACKING_V3_TRACKING_REFERENCE_TSDF_SUMMARY enabled={} frames={} deferredPrepared={} deferredFlushed={} deferredPending={} attemptedPoints={} acceptedInputPoints={} depthRangeRejected={} spaceContributionChecks={} spaceContributionTotal={} spaceContributionAvg={:.3f} spaceContributionMin={} spaceContributionMax={} spaceContributionBelowThreshold={} raycastRefRequests={} raycastRefSuccess={} raycastRefFailure={} raycastRefGuidePoints={} raycastRefValid={} raycastRefOverlap={:.3f} validLeaves={} integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastReferenceMapSec={:.3f} raycastCudaOrderedQualityKernelSec={:.3f} raycastCudaOrderedQualityTransferSec={:.3f} raycastCudaOrderedQualityAttempts={} raycastCudaOrderedQualitySuccess={} raycastCudaOrderedQualityFallback={} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} fusionAlignedIntegrateSec={:.3f} fusionAlignedIntegrateCount={} routineCadenceIntegrateSec={:.3f} routineCadenceIntegrateCount={} lowOverlapIntegrateSec={:.3f} lowOverlapIntegrateCount={} bootstrapIntegrateSec={:.3f} bootstrapIntegrateCount={} otherIntegrateSec={:.3f} otherIntegrateCount={}",
           referenceOptions.useDedicatedTrackingReferenceTsdfMap,
           trackingReferenceStats.integratedFrameCount,
           trackingReferenceStats.deferredFusionPreparedCount,
@@ -5365,6 +5388,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           trackingReferenceStats.raycastCallSeconds,
           trackingReferenceStats.raycastSnapshotSeconds,
           trackingReferenceStats.raycastReferenceMapSeconds,
+          trackingReferenceStats.raycastCudaOrderedQualityKernelSeconds,
+          trackingReferenceStats.raycastCudaOrderedQualityTransferSeconds,
+          trackingReferenceStats.raycastCudaOrderedQualityAttemptCount,
+          trackingReferenceStats.raycastCudaOrderedQualitySuccessCount,
+          trackingReferenceStats.raycastCudaOrderedQualityFallbackCount,
           trackingReferenceStats.raycastGeometryCacheHitCount,
           trackingReferenceStats.raycastGeometryCacheMissCount,
           trackingReferenceStats.trackingReferenceFusionAlignedIntegrateSeconds,

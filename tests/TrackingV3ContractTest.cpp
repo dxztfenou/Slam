@@ -3,6 +3,9 @@
 #include "TrackingV3/Backend/ComputeBackend.h"
 #include "TrackingV3/Backend/CpuBackend.h"
 #include "TrackingV3/Backend/CudaBackend.h"
+#include "TrackingV3/Backend/CudaDeviceFrameCache.h"
+#include "TrackingV3/Backend/CudaOrderedReferenceQuality.h"
+#include "TrackingV3/Backend/CudaRuntimeProbe.h"
 #include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
 #include "TrackingV3/Coarse/NullCoarseAligner.h"
 #include "DataStructures/PointImage.h"
@@ -5438,6 +5441,86 @@ int main()
     assert(deviceCacheResult.value.frameId == 31);
     assert(deviceCacheResult.value.status == TrackingStatusCode::DeviceUnavailable);
     assert(deviceCacheResult.value.frame == nullptr);
+
+    auto cudaProbe = probeCudaRuntime();
+#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+    assert(cudaProbe.compiledWithCuda);
+    assert(cudaProbe.status == TrackingStatusCode::Ok ||
+           cudaProbe.status == TrackingStatusCode::DeviceUnavailable);
+#else
+    assert(!cudaProbe.compiledWithCuda);
+    assert(!cudaProbe.available);
+    assert(cudaProbe.status == TrackingStatusCode::DeviceUnavailable);
+#endif
+
+    CudaDeviceFrameCache cudaDeviceFrameCache;
+    DeviceFrameCacheRequest cudaCacheRequest;
+    cudaCacheRequest.frame = &coarseCurrentFrame.frame;
+    cudaCacheRequest.context = {FrameResidency::DevicePreferred, ComputeBackendKind::Cuda, true};
+    auto cudaCacheResult = cudaDeviceFrameCache.ensureDeviceFrame(cudaCacheRequest);
+#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+    if (cudaProbe.available) {
+        assert(cudaCacheResult);
+        assert(cudaCacheResult.value.frameId == coarseCurrentFrame.frame.frameId());
+        assert(cudaCacheResult.value.status == TrackingStatusCode::Ok);
+        assert(cudaCacheResult.value.frame == &coarseCurrentFrame.frame);
+        assert(!cudaCacheResult.value.cacheHit);
+        auto cudaCacheHit = cudaDeviceFrameCache.ensureDeviceFrame(cudaCacheRequest);
+        assert(cudaCacheHit);
+        assert(cudaCacheHit.value.cacheHit);
+        assert(cudaDeviceFrameCache.stats().ensureCalls >= 2);
+        assert(cudaDeviceFrameCache.stats().uploadCount == 1);
+        assert(cudaDeviceFrameCache.stats().cacheHitCount == 1);
+        assert(cudaDeviceFrameCache.releaseFrame(coarseCurrentFrame.frame.frameId()) ==
+               TrackingStatusCode::Ok);
+    } else {
+        assert(!cudaCacheResult);
+        assert(cudaCacheResult.code == TrackingStatusCode::DeviceUnavailable ||
+               cudaCacheResult.code == TrackingStatusCode::DeviceMemory);
+    }
+#else
+    assert(!cudaCacheResult);
+    assert(cudaCacheResult.code == TrackingStatusCode::DeviceUnavailable);
+    assert(cudaCacheResult.error.module == "CudaDeviceFrameCache");
+#endif
+
+    std::vector<float> cudaQualitySource = {
+        0.0F, 0.0F, 1.0F,
+        1.0F, 0.0F, 1.0F,
+        2.0F, 0.0F, 1.0F,
+        3.0F, 0.0F, 1.0F,
+    };
+    std::vector<float> cudaQualityRaycast = {
+        0.1F, 0.0F, 1.0F,
+        1.1F, 0.0F, 1.0F,
+        9.0F, 0.0F, 1.0F,
+        3.1F, 0.0F, 1.0F,
+    };
+    std::vector<unsigned char> cudaQualityValidity = {1U, 1U, 0U, 1U};
+    CudaOrderedReferenceQualityInput cudaQualityInput;
+    cudaQualityInput.sourcePositions = cudaQualitySource.data();
+    cudaQualityInput.sourceValidity = cudaQualityValidity.data();
+    cudaQualityInput.sourceChannels = 3;
+    cudaQualityInput.validityChannels = 1;
+    cudaQualityInput.raycastPositions = cudaQualityRaycast.data();
+    cudaQualityInput.raycastChannels = 3;
+    cudaQualityInput.comparablePointCount = 4;
+    cudaQualityInput.stride = 1;
+    cudaQualityInput.maxDistanceSquared = 0.25F;
+    auto cudaQuality = estimateOrderedReferenceQualityCuda(cudaQualityInput);
+#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+    if (cudaProbe.available) {
+        assert(cudaQuality.status == TrackingStatusCode::Ok);
+        assert(cudaQuality.sampledCount == 3);
+        assert(cudaQuality.matchedCount == 3);
+    } else {
+        assert(cudaQuality.status == TrackingStatusCode::DeviceUnavailable ||
+               cudaQuality.status == TrackingStatusCode::DeviceMemory ||
+               cudaQuality.status == TrackingStatusCode::ComputeFailed);
+    }
+#else
+    assert(cudaQuality.status == TrackingStatusCode::DeviceUnavailable);
+#endif
 
     NullFrameHistory nullFrameHistory;
     TrackingFrameRecord historyRecord;

@@ -6,6 +6,7 @@
 #include "Fusion/Volume.h"
 #include "IO/RawDataQueue.h"
 #include "Octree/LeafTSDFTeeth.h"
+#include "TrackingV3/Backend/CudaOrderedReferenceQuality.h"
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "Utils/RealtimeMarchingCubes.h"
 
@@ -923,7 +924,9 @@ PointCloudSurfaceMapSnapshot snapshotFromRaycastFrame(const PointImage& frame,
 
 RaycastReferenceQualityEstimate estimateOrderedRaycastReferenceQuality(
     const SurfaceMapReferenceRequest& request,
-    const PointImage& raycastFrame)
+    const PointImage& raycastFrame,
+    const LegacyOctreeTsdfBackendOptions& options,
+    LegacyOctreeTsdfBackendStats& stats)
 {
     RaycastReferenceQualityEstimate quality;
     if (request.frame == nullptr || !request.predictedPoseValid ||
@@ -976,6 +979,84 @@ RaycastReferenceQualityEstimate estimateOrderedRaycastReferenceQuality(
     const double maxDistanceSquared =
         kRaycastReferenceQualityMaxDistanceMm *
         kRaycastReferenceQualityMaxDistanceMm;
+
+    if (options.enableCudaOrderedReferenceQuality) {
+        ++stats.raycastCudaOrderedQualityAttemptCount;
+
+        const auto validityLayout =
+            validity != nullptr
+                ? describeTensor(*validity, SurfaceScalarType::UInt8, 1)
+                : TrackingResult<TensorPointLayout>::failure(TrackingStatusCode::InvalidInput);
+        const bool hasValidity = validity != nullptr && validityLayout;
+        const std::size_t cudaSampleCount =
+            (comparablePointCount + stride - 1U) / stride;
+        std::vector<float> sampledSourcePositions(cudaSampleCount * 3U, 0.0F);
+        std::vector<float> raycastPositions(cudaSampleCount * 3U, 0.0F);
+        std::vector<unsigned char> sampledValidity(
+            hasValidity ? cudaSampleCount : 0U,
+            1U);
+        std::size_t sampleOrdinal = 0U;
+        for (std::size_t pointIndex = 0;
+             pointIndex < comparablePointCount && sampleOrdinal < cudaSampleCount;
+             pointIndex += stride, ++sampleOrdinal) {
+            const std::size_t sampleBase = sampleOrdinal * 3U;
+            const Eigen::Vector3f sourcePoint =
+                readFloat3(*positions.value, positionLayout.value, pointIndex);
+            sampledSourcePositions[sampleBase] = sourcePoint.x();
+            sampledSourcePositions[sampleBase + 1U] = sourcePoint.y();
+            sampledSourcePositions[sampleBase + 2U] = sourcePoint.z();
+            if (hasValidity) {
+                sampledValidity[sampleOrdinal] =
+                    validityAt(validity, positionLayout.value, pointIndex) ? 1U : 0U;
+            }
+            const int pointId = static_cast<int>(pointIndex);
+            if (!isCoordinateValidLegacyPoint(raycastFrame, pointId)) {
+                continue;
+            }
+            const Eigen::Vector3f& point = raycastFrame.get_vCoord(pointId);
+            raycastPositions[sampleBase] = point.x();
+            raycastPositions[sampleBase + 1U] = point.y();
+            raycastPositions[sampleBase + 2U] = point.z();
+        }
+
+        CudaOrderedReferenceQualityInput cudaInput;
+        cudaInput.sourcePositions = sampledSourcePositions.data();
+        cudaInput.sourceChannels = 3;
+        cudaInput.raycastPositions = raycastPositions.data();
+        cudaInput.raycastChannels = 3;
+        cudaInput.comparablePointCount = sampleOrdinal;
+        cudaInput.stride = 1;
+        cudaInput.packedSamples = true;
+        cudaInput.maxDistanceSquared = static_cast<float>(maxDistanceSquared);
+        if (hasValidity) {
+            cudaInput.sourceValidity = sampledValidity.data();
+            cudaInput.validityChannels = 1;
+        }
+        for (int row = 0; row < 4; ++row) {
+            for (int col = 0; col < 4; ++col) {
+                cudaInput.predictedPose[row * 4 + col] = request.predictedPose(row, col);
+            }
+        }
+
+        const CudaOrderedReferenceQualityResult cudaResult =
+            estimateOrderedReferenceQualityCuda(cudaInput);
+        stats.raycastCudaOrderedQualityKernelSeconds += cudaResult.kernelSeconds;
+        stats.raycastCudaOrderedQualityTransferSeconds += cudaResult.transferSeconds;
+        if (cudaResult.status == TrackingStatusCode::Ok) {
+            ++stats.raycastCudaOrderedQualitySuccessCount;
+            quality.sampledCount = cudaResult.sampledCount;
+            quality.matchedCount = cudaResult.matchedCount;
+            if (quality.sampledCount > 0) {
+                quality.overlap =
+                    static_cast<double>(quality.matchedCount) /
+                    static_cast<double>(quality.sampledCount);
+            }
+            return quality;
+        }
+
+        ++stats.raycastCudaOrderedQualityFallbackCount;
+    }
+
     for (std::size_t pointIndex = 0; pointIndex < comparablePointCount;
          pointIndex += stride) {
         if (!validityAt(validity, positionLayout.value, pointIndex)) {
@@ -1955,7 +2036,9 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         const RaycastReferenceQualityEstimate quality = [&]() {
             ScopedBackendSeconds timer(stats_.raycastOrderedQualitySeconds);
             return estimateOrderedRaycastReferenceQuality(request,
-                                                          resultFrame);
+                                                          resultFrame,
+                                                          options_,
+                                                          stats_);
         }();
         SurfaceMapReferenceResult orderedQualityReference;
         orderedQualityReference.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;

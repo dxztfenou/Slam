@@ -1,7 +1,14 @@
 # CMake build script for the Slam project
 # 251220
 cmake_minimum_required(VERSION 3.15)
-project(Slam LANGUAGES CXX)
+
+option(SLAM_ENABLE_CUDA "Enable optional Tracking V3 CUDA backend experiments" OFF)
+
+if(SLAM_ENABLE_CUDA)
+    project(Slam LANGUAGES CXX CUDA)
+else()
+    project(Slam LANGUAGES CXX)
+endif()
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     if(DEFINED ENV{AIDITE_MAIN_THIRDPARTY})
@@ -22,25 +29,35 @@ endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+if(SLAM_ENABLE_CUDA)
+    set(CMAKE_CUDA_STANDARD 17)
+    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+    set(CMAKE_CUDA_EXTENSIONS OFF)
+    set(CMAKE_CUDA_RUNTIME_LIBRARY Shared)
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+        set(CMAKE_CUDA_ARCHITECTURES native CACHE STRING
+            "CUDA architectures for optional Tracking V3 CUDA kernels")
+    endif()
+endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
-add_compile_options(/wd4828)
-add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/source-charset:utf-8>")
-add_compile_options("$<$<CXX_COMPILER_ID:MSVC>:/execution-charset:utf-8>")
+add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/wd4828>")
+add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/source-charset:utf-8>")
+add_compile_options("$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CXX_COMPILER_ID:MSVC>>:/execution-charset:utf-8>")
 # Option: keep debug info in Release builds
 option(RELEASE_WITH_DEBUG "Generate debug info in Release builds (keeps symbols)" OFF)
 
 if(MSVC)
     # Enable multi-processor compilation for faster build times
-    add_compile_options(/MP)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/MP>")
     if(RELEASE_WITH_DEBUG)
         # ============================================
         # RELEASE with debug symbols
         # (optimized but debuggable)
         # ============================================
         add_compile_options(
-            "$<$<CONFIG:Release>:/Zi>"
-            "$<$<CONFIG:Release>:/Od>"
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/Zi>"
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/Od>"
         )
         add_link_options("$<$<CONFIG:Release>:/DEBUG:FULL>")
     else()
@@ -49,11 +66,11 @@ if(MSVC)
         # (tuned for SLAM, Eigen, numerical computation, and your CPU)
         # ============================================
         add_compile_options(
-            "$<$<CONFIG:Release>:/O2>"          # Optimize for speed (more stable than /Ox)
-            "$<$<CONFIG:Release>:/Ob2>"         # Aggressive function inlining
-            "$<$<CONFIG:Release>:/Ot>"          # Favor fast code over small code
-            "$<$<CONFIG:Release>:/fp:fast>"     # Fast-math: allows FP reordering for performance
-            "$<$<CONFIG:Release>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/O2>"          # Optimize for speed (more stable than /Ox)
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/Ob2>"         # Aggressive function inlining
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/Ot>"          # Favor fast code over small code
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/fp:fast>"     # Fast-math: allows FP reordering for performance
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Release>>:/arch:AVX2>"   # Enable AVX2 vector instructions (your CPU supports it)
         )
     endif()
 
@@ -66,9 +83,9 @@ if(MSVC)
     # DEBUG settings
     # ============================================
     add_compile_options(
-        "$<$<CONFIG:Debug>:/Od>"            # Disable optimizations
-        "$<$<CONFIG:Debug>:/RTC1>"          # Runtime error checks
-        "$<$<CONFIG:Debug>:/Zi>"            # Full debug information
+        "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Debug>>:/Od>"            # Disable optimizations
+        "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Debug>>:/RTC1>"          # Runtime error checks
+        "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Debug>>:/Zi>"            # Full debug information
     )
 endif()
 
@@ -134,7 +151,12 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
     IOPLY
 )
 find_package(PCL 1.14.1 REQUIRED COMPONENTS registration)
-add_definitions(${PCL_DEFINITIONS})
+if(SLAM_ENABLE_CUDA)
+    find_package(CUDAToolkit REQUIRED)
+endif()
+foreach(_slam_pcl_definition IN LISTS PCL_DEFINITIONS)
+    add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:${_slam_pcl_definition}>")
+endforeach()
 
 # --- Source File Listing (All sources now under src/) ---
 set(SOURCE_FILES
@@ -378,6 +400,12 @@ set(SOURCE_FILES
     src/TrackingV3/Backend/CpuBackend.h
     src/TrackingV3/Backend/CudaBackend.cpp
     src/TrackingV3/Backend/CudaBackend.h
+    src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
+    src/TrackingV3/Backend/CudaDeviceFrameCache.h
+    src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
+    src/TrackingV3/Backend/CudaOrderedReferenceQuality.h
+    src/TrackingV3/Backend/CudaRuntimeProbe.cpp
+    src/TrackingV3/Backend/CudaRuntimeProbe.h
     src/TrackingV3/Backend/DeviceFrameCache.h
     src/TrackingV3/Backend/GpuResourceManager.h
     src/TrackingV3/Backend/GpuResourceTypes.h
@@ -553,6 +581,30 @@ source_group(
     FILES ${SOURCE_FILES}
 )
 
+if(SLAM_ENABLE_CUDA)
+    add_library(TrackingV3CudaKernels STATIC
+        src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
+    )
+    target_include_directories(TrackingV3CudaKernels PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_compile_definitions(TrackingV3CudaKernels PRIVATE
+        AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+    )
+    target_link_libraries(TrackingV3CudaKernels PUBLIC CUDA::cudart)
+    set_target_properties(TrackingV3CudaKernels PROPERTIES
+        CUDA_STANDARD 17
+        CUDA_STANDARD_REQUIRED ON
+        CUDA_EXTENSIONS OFF
+        CUDA_RUNTIME_LIBRARY Shared
+        FOLDER "TrackingV3"
+    )
+    source_group(
+        TREE ${CMAKE_SOURCE_DIR}/src
+        FILES src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
+    )
+endif()
+
 # --- Library Target ---
 add_library(${PROJECT_NAME} SHARED ${SOURCE_FILES})
 
@@ -625,6 +677,14 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
     $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
     $<IF:$<CONFIG:Debug>,Log_d,Log>
 )
+
+if(SLAM_ENABLE_CUDA)
+    target_link_libraries(${PROJECT_NAME} PUBLIC CUDA::cudart)
+    target_link_libraries(${PROJECT_NAME} PRIVATE TrackingV3CudaKernels)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE
+        AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+    )
+endif()
 
 string(CONCAT COMMON_PATH
   "${THIRDPARTY}/oneapi-tbb-2022.0.0/redist/intel64/vc14;"
@@ -739,6 +799,9 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Backend/ComputeBackend.cpp
         src/TrackingV3/Backend/CpuBackend.cpp
         src/TrackingV3/Backend/CudaBackend.cpp
+        src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
+        src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
+        src/TrackingV3/Backend/CudaRuntimeProbe.cpp
         src/TrackingV3/Backend/NullDeviceFrameCache.cpp
         src/TrackingV3/Backend/NullGpuResourceManager.cpp
         src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
@@ -821,6 +884,11 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         _USE_MATH_DEFINES
         AIDITE_SLAM_TRACKING_V3_HAS_PCL=1
     )
+    if(SLAM_ENABLE_CUDA)
+        target_compile_definitions(TrackingV3ContractTest PRIVATE
+            AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+        )
+    endif()
     target_link_libraries(TrackingV3ContractTest PRIVATE
         ${OpenCV_LIBS}
         TBB::tbb
@@ -828,6 +896,9 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         OpenMeshTools
         ${PCL_LIBRARIES}
     )
+    if(SLAM_ENABLE_CUDA)
+        target_link_libraries(TrackingV3ContractTest PRIVATE CUDA::cudart TrackingV3CudaKernels)
+    endif()
 
     set_target_properties(TrackingV3ContractTest PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
@@ -963,6 +1034,12 @@ if(SLAMSAMPLE_SOURCES)
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
         $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
+    if(SLAM_ENABLE_CUDA)
+        target_link_libraries(SlamSample PRIVATE CUDA::cudart TrackingV3CudaKernels)
+        target_compile_definitions(SlamSample PRIVATE
+            AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+        )
+    endif()
 
     set_target_properties(SlamSample PROPERTIES
         VS_DEBUGGER_ENVIRONMENT "PATH=${COMMON_PATH}$ENV{PATH}"

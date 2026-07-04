@@ -47,6 +47,7 @@ struct LegacyOctreeTsdfBackendOptions {
     float raycastGuideDistanceVoxels = 3.5F;
     int minRaycastReferenceValidCount = 1;
     bool enableRaycastReferenceMapQuality = true;
+    bool enableCudaOrderedReferenceQuality = false;
     bool enableSpaceContributionStats = true;
 };
 
@@ -98,6 +99,11 @@ struct LegacyOctreeTsdfBackendStats {
     double raycastSnapshotSeconds = 0.0;
     double raycastReferenceMapSeconds = 0.0;
     double raycastOrderedQualitySeconds = 0.0;
+    double raycastCudaOrderedQualityKernelSeconds = 0.0;
+    double raycastCudaOrderedQualityTransferSeconds = 0.0;
+    int raycastCudaOrderedQualityAttemptCount = 0;
+    int raycastCudaOrderedQualitySuccessCount = 0;
+    int raycastCudaOrderedQualityFallbackCount = 0;
     double raycastOrderedFrameBuildSeconds = 0.0;
     int raycastReferenceMapSkippedCount = 0;
     int raycastGeometryCacheHitCount = 0;
