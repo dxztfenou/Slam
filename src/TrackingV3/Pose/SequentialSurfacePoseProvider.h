@@ -1,13 +1,15 @@
 #pragma once
 
 #include "TrackingV3/Pose/SurfacePoseProvider.h"
+#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 
 #include <memory>
+#include <optional>
 #include <vector>
 
-class ParticleTrack;
-
 namespace aidite::slam::tracking_v3 {
+
+class LegacyParticlePoseAdapter;
 
 struct SequentialSurfacePoseProviderOptions {
     int maxLkFeatures = 1600;
@@ -86,12 +88,19 @@ private:
     TrackingResult<SurfacePoseResult> estimatePrimary(const SurfacePoseRequest& request,
                                                       bool countProcessed);
     TrackingResult<SurfacePoseResult> estimateFirstFrame(const SurfaceFrame& frame);
-    TrackingResult<SurfacePoseResult> estimateFromPrevious(const SurfaceFrame& frame);
+    TrackingResult<SurfacePoseResult> estimateFromPrevious(
+        const SurfaceFrame& frame,
+        bool enableLkCandidate,
+        bool allowLargeStepParticleFallback,
+        bool allowLowConfidenceParticleFallback);
     TrackingResult<SurfacePoseResult> estimateFromAnchor(
         const SurfaceFrame& frame,
         const SurfaceFrame& previousFrame,
         const Eigen::Matrix4f& previousFrameToMapPose,
         const Eigen::Vector3f* previousCentroid,
+        bool enableLkCandidate,
+        bool allowLargeStepParticleFallback,
+        bool allowLowConfidenceParticleFallback,
         bool recordSummary);
     TrackingResult<SurfacePoseResult> estimateOrderedRigidFallback(const SurfaceFrame& frame);
     TrackingResult<SurfacePoseResult> estimateOrderedRigidFallback(
@@ -139,7 +148,7 @@ private:
     SequentialSurfacePoseProviderSummary summary_{};
     bool hasPreviousFrame_ = false;
     bool hasPreviousCentroid_ = false;
-    SurfaceFrame previousFrame_{};
+    std::optional<RetainedSurfaceFrame> previousFrame_{};
     Eigen::Matrix4f previousFrameToMapPose_ = Eigen::Matrix4f::Identity();
     Eigen::Matrix4f lastAcceptedFrameToMapPose_ = Eigen::Matrix4f::Identity();
     Eigen::Matrix4f lastAcceptedCurrentToPrevious_ = Eigen::Matrix4f::Identity();
@@ -148,10 +157,10 @@ private:
     Eigen::Vector3f previousCentroid_ = Eigen::Vector3f::Zero();
     bool hasTrackingOnlyPreviousFrame_ = false;
     bool hasTrackingOnlyPreviousCentroid_ = false;
-    SurfaceFrame trackingOnlyPreviousFrame_{};
+    std::optional<RetainedSurfaceFrame> trackingOnlyPreviousFrame_{};
     Eigen::Matrix4f trackingOnlyPreviousFrameToMapPose_ = Eigen::Matrix4f::Identity();
     Eigen::Vector3f trackingOnlyPreviousCentroid_ = Eigen::Vector3f::Zero();
-    std::unique_ptr<ParticleTrack> legacyParticleTrack_;
+    std::unique_ptr<LegacyParticlePoseAdapter> legacyParticleAdapter_;
 };
 
 } // namespace aidite::slam::tracking_v3

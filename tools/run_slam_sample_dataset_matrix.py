@@ -21,6 +21,7 @@ import csv
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -231,6 +232,54 @@ def parse_float(value: str) -> Optional[float]:
         return float(text)
     except ValueError:
         return None
+
+
+TIMING_VALUE_RE = re.compile(r"([A-Za-z][A-Za-z0-9]*)=([-+]?\d+(?:\.\d+)?)")
+
+
+def parse_slam_sample_timing(run_dir: Path, mode: str) -> Dict[str, object]:
+    marker = "TRACKING_V3_SMOKE_TIMING" if mode == "v3" else "SLAM_SAMPLE_LEGACY_TIMING"
+    empty: Dict[str, object] = {
+        "harnessTimingSource": "",
+        "harnessTotalSec": "",
+        "harnessRuntimeRunSec": "",
+        "harnessFinishSec": "",
+        "harnessMeshExtractSec": "",
+        "harnessMeshExportSec": "",
+        "harnessDiagnosticsSec": "",
+    }
+    timing_candidates = [
+        path for path in run_dir.glob("log_*") if path.is_file()
+    ]
+    for standard_name in ("stdout.txt", "stderr.txt"):
+        standard_path = run_dir / standard_name
+        if standard_path.is_file():
+            timing_candidates.append(standard_path)
+    for log_path in sorted(timing_candidates):
+        try:
+            lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            if marker not in line:
+                continue
+            values = {key: value for key, value in TIMING_VALUE_RE.findall(line)}
+            row = dict(empty)
+            row["harnessTimingSource"] = str(log_path)
+            mapping = {
+                "totalSec": "harnessTotalSec",
+                "runtimeRunSec": "harnessRuntimeRunSec",
+                "finishSec": "harnessFinishSec",
+                "meshExtractSec": "harnessMeshExtractSec",
+                "meshExportSec": "harnessMeshExportSec",
+                "diagnosticsSec": "harnessDiagnosticsSec",
+            }
+            for source_key, row_key in mapping.items():
+                parsed = parse_float(values.get(source_key, ""))
+                if parsed is not None:
+                    row[row_key] = f"{parsed:.3f}"
+            return row
+    return empty
 
 
 def pose_csv_stats(path: Path) -> Dict[str, object]:
@@ -499,6 +548,7 @@ def run_case(
         else run_dir / "LegacyWorldPoseDiagnostics.csv"
     )
     pose_stats = pose_csv_stats(pose_csv)
+    timing_stats = parse_slam_sample_timing(run_dir, case.mode)
     if case.mode == "v3":
         mesh = ply_stats(run_dir / "TrackingV3OctreeTsdfFusionMesh.ply")
         point_map = ply_stats(run_dir / "TrackingV3PointCloudSurfaceMap.ply")
@@ -521,6 +571,8 @@ def run_case(
         "timedOut": process["timedOut"],
         "elapsedSec": f"{elapsed_sec:.3f}",
         "secPerRequestedFrame": f"{elapsed_sec / requested_frames:.6f}",
+        "elapsedTimingSource": "process",
+        **timing_stats,
         "validWorldPoses": pose_stats["valid"],
         "missingWorldPoses": pose_stats["missing"],
         "poseRows": pose_stats["rows"],
@@ -713,9 +765,9 @@ def write_markdown(
     lines.append("## Run Efficiency")
     lines.append("")
     lines.append(
-        "| Dataset | Range | V3 status | V3 sec | V3 sec/frame | V3 valid | Legacy status | Legacy sec | Legacy sec/frame | Legacy valid |"
+        "| Dataset | Range | V3 status | V3 elapsed | V3 harness | V3 valid | Legacy status | Legacy elapsed | Legacy harness | Legacy valid | Harness ratio |"
     )
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for dataset in datasets:
         for range_case in ranges:
             v3 = get_row(run_rows, dataset.name, range_case.label, "v3") or {}
@@ -724,18 +776,30 @@ def write_markdown(
             legacy_status = (
                 "timeout" if legacy.get("timedOut") else legacy.get("returnCode", "")
             )
+            v3_harness = v3.get("harnessTotalSec", "")
+            legacy_harness = legacy.get("harnessTotalSec", "")
+            ratio = ""
+            v3_harness_value = parse_float(str(v3_harness))
+            legacy_harness_value = parse_float(str(legacy_harness))
+            if (
+                v3_harness_value is not None
+                and legacy_harness_value is not None
+                and legacy_harness_value > 0.0
+            ):
+                ratio = f"{v3_harness_value / legacy_harness_value:.3f}x"
             lines.append(
-                "| {dataset} | {range} | {v3_status} | {v3_sec} | {v3_spf} | {v3_valid} | {legacy_status} | {legacy_sec} | {legacy_spf} | {legacy_valid} |".format(
+                "| {dataset} | {range} | {v3_status} | {v3_sec} | {v3_harness} | {v3_valid} | {legacy_status} | {legacy_sec} | {legacy_harness} | {legacy_valid} | {ratio} |".format(
                     dataset=dataset.name,
                     range=range_case.label,
                     v3_status=v3_status,
                     v3_sec=v3.get("elapsedSec", ""),
-                    v3_spf=v3.get("secPerRequestedFrame", ""),
+                    v3_harness=v3_harness,
                     v3_valid=v3.get("validWorldPoses", ""),
                     legacy_status=legacy_status,
                     legacy_sec=legacy.get("elapsedSec", ""),
-                    legacy_spf=legacy.get("secPerRequestedFrame", ""),
+                    legacy_harness=legacy_harness,
                     legacy_valid=legacy.get("validWorldPoses", ""),
+                    ratio=ratio,
                 )
             )
     lines.append("")

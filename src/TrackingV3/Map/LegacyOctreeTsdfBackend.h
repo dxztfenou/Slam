@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <memory>
 
+class PointImage;
+
 namespace aidite::slam::tracking_v3 {
 
 namespace legacy_octree_tsdf_backend_detail {
@@ -44,11 +46,16 @@ struct LegacyOctreeTsdfBackendOptions {
     float raycastNormalDistanceMm = 1.4F;
     float raycastGuideDistanceVoxels = 3.5F;
     int minRaycastReferenceValidCount = 1;
+    bool enableRaycastReferenceMapQuality = true;
+    bool enableSpaceContributionStats = true;
 };
 
 struct LegacyOctreeTsdfBackendStats {
     bool initialized = false;
     int integratedFrameCount = 0;
+    int deferredFusionPreparedCount = 0;
+    int deferredFusionFlushedCount = 0;
+    int deferredFusionPendingCount = 0;
     std::size_t attemptedPointCount = 0;
     std::size_t acceptedInputPointCount = 0;
     std::size_t depthRangeRejectedPointCount = 0;
@@ -76,6 +83,37 @@ struct LegacyOctreeTsdfBackendStats {
     int raycastReferenceNativeValidPointCount = 0;
     int raycastReferenceGuideSource = 0;
     double raycastReferenceOverlap = 0.0;
+    double integratePointImageBuildSeconds = 0.0;
+    double integrateConsistencySeconds = 0.0;
+    double integrateSpaceContributionSeconds = 0.0;
+    double integrateFusionSeconds = 0.0;
+    double integrateGuideUpdateSeconds = 0.0;
+    double integrateGuideReferenceBuildSeconds = 0.0;
+    double integrateGuideProjectionSeconds = 0.0;
+    int integrateGuideUpdateAttemptCount = 0;
+    int integrateGuideUpdateSuccessCount = 0;
+    double raycastTemplateBuildSeconds = 0.0;
+    double raycastGuideBuildSeconds = 0.0;
+    double raycastCallSeconds = 0.0;
+    double raycastSnapshotSeconds = 0.0;
+    double raycastReferenceMapSeconds = 0.0;
+    double raycastOrderedQualitySeconds = 0.0;
+    double raycastOrderedFrameBuildSeconds = 0.0;
+    int raycastReferenceMapSkippedCount = 0;
+    int raycastGeometryCacheHitCount = 0;
+    int raycastGeometryCacheMissCount = 0;
+    double trackingReferenceFusionAlignedIntegrateSeconds = 0.0;
+    double trackingReferenceRoutineCadenceIntegrateSeconds = 0.0;
+    double trackingReferenceLowOverlapIntegrateSeconds = 0.0;
+    double trackingReferenceBootstrapIntegrateSeconds = 0.0;
+    double trackingReferenceOtherIntegrateSeconds = 0.0;
+    double finalFusionIntegrateSeconds = 0.0;
+    int trackingReferenceFusionAlignedIntegrateCount = 0;
+    int trackingReferenceRoutineCadenceIntegrateCount = 0;
+    int trackingReferenceLowOverlapIntegrateCount = 0;
+    int trackingReferenceBootstrapIntegrateCount = 0;
+    int trackingReferenceOtherIntegrateCount = 0;
+    int finalFusionIntegrateCount = 0;
 };
 
 class LegacyOctreeTsdfBackend final : public SurfaceMap {
@@ -94,6 +132,11 @@ public:
     TrackingResult<SurfaceMapUpdateResult> integrate(const SurfaceMapIntegrationRequest& request) override;
     TrackingResult<SurfaceMapReferenceResult> buildReference(const SurfaceMapReferenceRequest& request) override;
     TrackingResult<SurfaceMapMeshResult> extractMesh() override;
+    TrackingResult<SurfaceMapUpdateResult> prepareDeferredFusion(const SurfaceMapIntegrationRequest& request);
+    TrackingResult<SurfaceMapUpdateResult> flushDeferredFusion(
+        SurfaceMapIntegrationAttribution attribution =
+            SurfaceMapIntegrationAttribution::Generic);
+    bool hasDeferredFusion() const noexcept;
 
     void setLegacyHandle(void* legacyHandle) noexcept;
     void* legacyHandle() const noexcept;
@@ -102,6 +145,9 @@ public:
 private:
     struct Impl;
     TrackingStatusCode ensureInitialized();
+    bool updateRaycastGuideFromAcceptedReference(
+        const SurfaceMapIntegrationRequest& request,
+        const PointImage& currentPointImage);
 
     void* legacyHandle_ = nullptr;
     LegacyOctreeTsdfBackendOptions options_{};

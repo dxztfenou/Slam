@@ -20,11 +20,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-import matplotlib
-
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
+
+try:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+except ModuleNotFoundError:
+    plt = None
 
 
 @dataclass
@@ -252,6 +256,8 @@ def plot_direct(
     direct_translation_threshold_mm: float,
     direct_rotation_threshold_deg: float,
 ) -> None:
+    if plt is None:
+        return
     fig, axes = plt.subplots(2, 1, figsize=(13, 8), sharex=True)
     axes[0].plot(frame_ids, direct_trans, color="#1f77b4", linewidth=1.3)
     axes[0].axhline(direct_translation_threshold_mm, color="#555555", linestyle="--")
@@ -278,6 +284,8 @@ def plot_relative(
     relative_translation_threshold_mm: float,
     relative_rotation_threshold_deg: float,
 ) -> None:
+    if plt is None:
+        return
     fig, axes = plt.subplots(2, 1, figsize=(13, 8), sharex=True)
     axes[0].plot(pair_to, relative_trans, color="#2ca02c", linewidth=1.3)
     axes[0].axhline(relative_translation_threshold_mm, color="#555555", linestyle="--")
@@ -297,6 +305,8 @@ def plot_relative(
 
 
 def plot_trajectory(path: Path, legacy_xyz: np.ndarray, v3_xyz: np.ndarray) -> None:
+    if plt is None:
+        return
     fig = plt.figure(figsize=(11, 9))
     ax = fig.add_subplot(111, projection="3d")
     ax.plot(

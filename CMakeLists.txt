@@ -366,6 +366,8 @@ set(SOURCE_FILES
     src/Tracking/getIcpMat.h
     src/TrackingV3/Align/AlignmentTypes.h
     src/TrackingV3/Align/FineAligner.h
+    src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
+    src/TrackingV3/Align/LegacyIcpReferenceAligner.h
     src/TrackingV3/Align/NullFineAligner.cpp
     src/TrackingV3/Align/NullFineAligner.h
     src/TrackingV3/Align/PriorPoseFineAligner.cpp
@@ -440,6 +442,8 @@ set(SOURCE_FILES
     src/TrackingV3/Pipeline/NullTrackingPipeline.h
     src/TrackingV3/Pipeline/TrackingPipeline.h
     src/TrackingV3/Pipeline/TrackingPipelineTypes.h
+    src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
+    src/TrackingV3/Pose/LegacyParticlePoseAdapter.h
     src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
     src/TrackingV3/Pose/SequentialSurfacePoseProvider.h
     src/TrackingV3/Pose/SurfacePoseProvider.h
@@ -471,6 +475,8 @@ set(SOURCE_FILES
     src/TrackingV3/Quality/NullFrameQualityEvaluator.h
     src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
     src/TrackingV3/Quality/StaticFrameQualityEvaluator.h
+    src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
+    src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h
     src/TrackingV3/Recovery/NullReLOCAdapter.cpp
     src/TrackingV3/Recovery/NullReLOCAdapter.h
     src/TrackingV3/Recovery/ReLOCAdapter.h
@@ -499,6 +505,8 @@ set(SOURCE_FILES
     src/TrackingV3/Surface/LegacyPointImageTensorBuilder.h
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.h
+    src/TrackingV3/Surface/RetainedSurfaceFrame.cpp
+    src/TrackingV3/Surface/RetainedSurfaceFrame.h
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.h
     src/TrackingV3/Surface/SurfaceFrame.cpp
@@ -726,6 +734,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/Tracking/IcpBaseOnCam.cpp
         src/Tracking/ParticalTrack.cpp
         src/TrackingV3/Align/NullFineAligner.cpp
+        src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
         src/TrackingV3/Align/PriorPoseFineAligner.cpp
         src/TrackingV3/Backend/ComputeBackend.cpp
         src/TrackingV3/Backend/CpuBackend.cpp
@@ -752,6 +761,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
         src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
         src/TrackingV3/Pipeline/NullTrackingPipeline.cpp
+        src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
         src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
         src/TrackingV3/Preprocess/NullPreprocessStage.cpp
         src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
@@ -774,6 +784,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
         src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
         src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
+        src/TrackingV3/Surface/RetainedSurfaceFrame.cpp
         src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
         src/TrackingV3/Surface/SurfaceFrame.cpp
         src/TrackingV3/Surface/SurfaceStorage.cpp
@@ -973,6 +984,15 @@ if(SLAMSAMPLE_SOURCES)
     if(DEFINED TRACKING_V3_CONTRACT_SOURCES)
         target_sources(SlamSample PRIVATE ${TRACKING_V3_CONTRACT_SOURCES})
     endif()
+
+    target_sources(SlamSample PRIVATE
+        src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
+        src/ReLoc/ReLOC.cpp
+        src/ReLoc/ReLOC_Hough.cpp
+        src/ReLoc/ReLOC_LRF.cpp
+        src/ReLoc/ReLOC_RANSAC.cpp
+        src/ReLoc/ReLOC_utils.cpp
+    )
 
     # --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})

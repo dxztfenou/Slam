@@ -14,11 +14,13 @@
 #include "TrackingV3/Quality/FrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/ReLOCAdapter.h"
 #include "TrackingV3/Reference/ReferenceProvider.h"
+#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Validate/PoseValidator.h"
 
 #include <Eigen/Core>
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -35,8 +37,131 @@ struct BasicTrackingPipelineOptions {
     bool diagnoseLegacyIcpReferenceForRelocTrigger = false;
     bool triggerRelocOnSustainedLegacyIcpFailure = false;
     bool dropAcceptedPoseOnRelocFailure = false;
+    bool deferPrimaryCoarseAlignment = false;
+    bool suppressLkWhenPrimaryCoarseAlignment = false;
+    bool enablePrimaryCoarseArbiter = false;
+    bool confirmLowObservableParticleAfterArbiterBypass = false;
+    bool probeAcceptedLocalBasinWithCoarseAlignment = false;
+    bool probeLowObservableLegacyIcpWithCoarseAlignment = false;
     int legacyIcpFailureRelocThreshold = 2;
     std::size_t legacyIcpFailureRelocMinValidPoints = 10000;
+};
+
+struct BasicTrackingPipelineRuntimeSummary {
+    int processCount = 0;
+    int referenceBuildCount = 0;
+    int coarseAlignCount = 0;
+    int coarseDeferredCount = 0;
+    std::array<int, 6> coarseAttemptCountByKind{};
+    std::array<int, 6> coarseAttemptSuccessCountByKind{};
+    std::array<int, 6> coarseAttemptFailureCountByKind{};
+    std::array<double, 6> coarseAttemptSecondsByKind{};
+    int primaryCoarsePriorComparisonCount = 0;
+    int primaryCoarseNoComparablePriorCount = 0;
+    int primaryCoarseSelectedCount = 0;
+    int primaryCoarseSelectedAcceptedCount = 0;
+    int primaryCoarseSelectedRejectedCount = 0;
+    int primaryCoarseArbiterConsideredCount = 0;
+    int primaryCoarseArbiterBypassCount = 0;
+    int primaryCoarseArbiterNoComparablePriorCount = 0;
+    int primaryCoarseArbiterNonCvPriorCount = 0;
+    int primaryCoarseArbiterLargeStepRejectCount = 0;
+    int primaryCoarseArbiterLowReferenceRejectCount = 0;
+    int primaryCoarseArbiterAcceptedCount = 0;
+    int primaryCoarseArbiterRecoverableCount = 0;
+    int primaryCoarseArbiterDroppedCount = 0;
+    int primaryCoarseArbiterBypassBefore16AcceptedCount = 0;
+    int primaryCoarseArbiterBypassBefore32AcceptedCount = 0;
+    int primaryCoarseArbiterBypassAfter32AcceptedCount = 0;
+    int primaryCoarseArbiterPriorHypothesisSuppressedCount = 0;
+    int primaryCoarseArbiterLowObservableParticlePendingCount = 0;
+    int primaryCoarseSelectedOrderedIcpUsedCount = 0;
+    int primaryCoarseSelectedLegacyIcpUsedCount = 0;
+    int primaryCoarseSelectedLegacyIcpFailedCount = 0;
+    int primaryCoarseVsPriorWithinHalfMmOneDegCount = 0;
+    int primaryCoarseVsPriorWithinOneMmTwoDegCount = 0;
+    int primaryCoarseVsPriorOverTwoMmFiveDegCount = 0;
+    int primaryCoarseSelectedAcceptedComparisonCount = 0;
+    int primaryCoarseSelectedAcceptedWithinHalfMmOneDegCount = 0;
+    int primaryCoarseSelectedAcceptedWithinOneMmTwoDegCount = 0;
+    int primaryCoarseSelectedAcceptedOverTwoMmFiveDegCount = 0;
+    double primaryCoarseSelectedAcceptedTranslationSumMm = 0.0;
+    double primaryCoarseSelectedAcceptedTranslationMaxMm = 0.0;
+    double primaryCoarseSelectedAcceptedRotationSumRad = 0.0;
+    double primaryCoarseSelectedAcceptedRotationMaxRad = 0.0;
+    std::array<int, 7> primaryCoarseSelectedAcceptedCloseByPriorSource{};
+    std::array<int, 7> primaryCoarseSelectedAcceptedLargeByPriorSource{};
+    int primaryCoarseSelectedAcceptedCloseOrderedIcpUsedCount = 0;
+    int primaryCoarseSelectedAcceptedCloseLegacyIcpUsedCount = 0;
+    int primaryCoarseSelectedAcceptedCloseLegacyIcpFailedCount = 0;
+    int primaryCoarseSelectedAcceptedLargeOrderedIcpUsedCount = 0;
+    int primaryCoarseSelectedAcceptedLargeLegacyIcpUsedCount = 0;
+    int primaryCoarseSelectedAcceptedLargeLegacyIcpFailedCount = 0;
+    double primaryCoarseSelectedAcceptedClosePriorConfidenceSum = 0.0;
+    double primaryCoarseSelectedAcceptedLargePriorConfidenceSum = 0.0;
+    double primaryCoarseSelectedAcceptedClosePriorResidualSum = 0.0;
+    double primaryCoarseSelectedAcceptedLargePriorResidualSum = 0.0;
+    double primaryCoarseSelectedAcceptedClosePriorStepSumMm = 0.0;
+    double primaryCoarseSelectedAcceptedLargePriorStepSumMm = 0.0;
+    double primaryCoarseSelectedAcceptedClosePriorStepMaxMm = 0.0;
+    double primaryCoarseSelectedAcceptedLargePriorStepMaxMm = 0.0;
+    double primaryCoarseSelectedAcceptedClosePriorStepRotSumRad = 0.0;
+    double primaryCoarseSelectedAcceptedLargePriorStepRotSumRad = 0.0;
+    double primaryCoarseSelectedAcceptedClosePriorStepRotMaxRad = 0.0;
+    double primaryCoarseSelectedAcceptedLargePriorStepRotMaxRad = 0.0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedComparisonCount = 0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedWithinHalfMmOneDegCount = 0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedWithinOneMmTwoDegCount = 0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedOverTwoMmFiveDegCount = 0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedCloseOrderedIcpUsedCount = 0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedCloseLegacyIcpUsedCount = 0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedLargeOrderedIcpUsedCount = 0;
+    int primaryCoarseSelectedAcceptedPriorToRefinedLargeLegacyIcpUsedCount = 0;
+    double primaryCoarseSelectedAcceptedPriorToRefinedTranslationSumMm = 0.0;
+    double primaryCoarseSelectedAcceptedPriorToRefinedTranslationMaxMm = 0.0;
+    double primaryCoarseSelectedAcceptedPriorToRefinedRotationSumRad = 0.0;
+    double primaryCoarseSelectedAcceptedPriorToRefinedRotationMaxRad = 0.0;
+    int primaryCoarseSelectedAcceptedOrderedIcpUpdateComparisonCount = 0;
+    int primaryCoarseSelectedAcceptedOrderedIcpUpdateWithinHalfMmOneDegCount = 0;
+    int primaryCoarseSelectedAcceptedOrderedIcpUpdateWithinOneMmTwoDegCount = 0;
+    int primaryCoarseSelectedAcceptedOrderedIcpUpdateOverTwoMmFiveDegCount = 0;
+    double primaryCoarseSelectedAcceptedOrderedIcpUpdateTranslationSumMm = 0.0;
+    double primaryCoarseSelectedAcceptedOrderedIcpUpdateTranslationMaxMm = 0.0;
+    double primaryCoarseSelectedAcceptedOrderedIcpUpdateRotationSumRad = 0.0;
+    double primaryCoarseSelectedAcceptedOrderedIcpUpdateRotationMaxRad = 0.0;
+    int primaryCoarseSelectedAcceptedLegacyIcpUpdateComparisonCount = 0;
+    int primaryCoarseSelectedAcceptedLegacyIcpUpdateWithinHalfMmOneDegCount = 0;
+    int primaryCoarseSelectedAcceptedLegacyIcpUpdateWithinOneMmTwoDegCount = 0;
+    int primaryCoarseSelectedAcceptedLegacyIcpUpdateOverTwoMmFiveDegCount = 0;
+    double primaryCoarseSelectedAcceptedLegacyIcpUpdateTranslationSumMm = 0.0;
+    double primaryCoarseSelectedAcceptedLegacyIcpUpdateTranslationMaxMm = 0.0;
+    double primaryCoarseSelectedAcceptedLegacyIcpUpdateRotationSumRad = 0.0;
+    double primaryCoarseSelectedAcceptedLegacyIcpUpdateRotationMaxRad = 0.0;
+    double primaryCoarseVsPriorTranslationSumMm = 0.0;
+    double primaryCoarseVsPriorTranslationMaxMm = 0.0;
+    double primaryCoarseVsPriorRotationSumRad = 0.0;
+    double primaryCoarseVsPriorRotationMaxRad = 0.0;
+    int fineAlignCount = 0;
+    int validationCount = 0;
+    int mapUpdateCount = 0;
+    int retainedSnapshotCount = 0;
+    double totalProcessSeconds = 0.0;
+    double preprocessSeconds = 0.0;
+    double frameQualitySeconds = 0.0;
+    double motionPriorSeconds = 0.0;
+    double referenceSeconds = 0.0;
+    double coarseSeconds = 0.0;
+    double initializerSeconds = 0.0;
+    double fineAlignSeconds = 0.0;
+    double validationSeconds = 0.0;
+    double relocSeconds = 0.0;
+    double stateCommitSeconds = 0.0;
+    double mapUpdateSeconds = 0.0;
+    double retainSnapshotSeconds = 0.0;
+    double motionPriorNotifySeconds = 0.0;
+    double schedulerSeconds = 0.0;
+    double metricsSeconds = 0.0;
+    double publishSeconds = 0.0;
 };
 
 class BasicTrackingPipeline final : public TrackingPipeline {
@@ -59,6 +184,7 @@ public:
 
     TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override;
     const BasicTrackingPipelineOptions& options() const noexcept;
+    const BasicTrackingPipelineRuntimeSummary& runtimeSummary() const noexcept;
 
 private:
     PreprocessStage& preprocess_;
@@ -81,18 +207,24 @@ private:
     int lastAcceptedFrameId_ = -1;
     MotionPriorSource lastAcceptedPriorSource_ = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource_ = ReferenceSource::None;
-    struct RetainedSurfaceFrame {
-        SurfaceFrame frame;
-        std::shared_ptr<const void> storage;
-    };
-    static std::optional<RetainedSurfaceFrame> retainSurfaceFrame(const SurfaceFrame& frame);
-
     std::optional<RetainedSurfaceFrame> lastAcceptedFrame_{};
     Eigen::Matrix4f lastReferenceAnchorPose_ = Eigen::Matrix4f::Identity();
     bool lastReferenceAnchorPoseValid_ = false;
     int lastReferenceAnchorFrameId_ = -1;
     std::optional<RetainedSurfaceFrame> lastReferenceAnchorFrame_{};
+    int consecutivePrimaryCoarseArbiterBypassAcceptCount_ = 0;
+    int acceptedFrameCount_ = 0;
+    struct PendingRecoveryBranch {
+        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+        bool poseValid = false;
+        int frameId = -1;
+        MotionPriorSource priorSource = MotionPriorSource::None;
+        ReferenceSource referenceSource = ReferenceSource::None;
+        std::optional<RetainedSurfaceFrame> frame{};
+    };
+    std::optional<PendingRecoveryBranch> pendingRecoveryBranch_{};
     int legacyIcpFailureCount_ = 0;
+    BasicTrackingPipelineRuntimeSummary runtimeSummary_{};
 };
 
 } // namespace aidite::slam::tracking_v3

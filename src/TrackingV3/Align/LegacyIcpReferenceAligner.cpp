@@ -1,0 +1,231 @@
+#include "TrackingV3/Align/LegacyIcpReferenceAligner.h"
+
+#include "DataStructures/PointImage.h"
+#include "Tracking/IcpBaseOnCam.h"
+#include "TrackingV3/Surface/LegacyPointImageTensorBuilder.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
+
+#include <Eigen/Geometry>
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <thread>
+#include <utility>
+
+namespace aidite::slam::tracking_v3 {
+namespace {
+
+constexpr const char* kModule = "LegacyIcpReferenceAligner";
+
+double rotationAngleRad(const Eigen::Matrix3f& rotation)
+{
+    Eigen::AngleAxisf angleAxis(rotation);
+    return static_cast<double>(std::abs(angleAxis.angle()));
+}
+
+RigidMatrix rigidFromEigen(const Eigen::Matrix4f& pose)
+{
+    RigidMatrix rt;
+    rt.set_rotation(pose.block<3, 3>(0, 0).cast<double>());
+    rt.set_translation(pose.block<3, 1>(0, 3).cast<double>());
+    return rt;
+}
+
+struct PoseUpdateMetrics {
+    double translationMm = 0.0;
+    double rotationRad = 0.0;
+};
+
+PoseUpdateMetrics poseUpdateMetricsFromInitial(
+    const Eigen::Matrix4f& refinedPose,
+    const Eigen::Matrix4f& initialPose)
+{
+    PoseUpdateMetrics metrics;
+    const Eigen::Matrix4f update = refinedPose * initialPose.inverse();
+    metrics.translationMm =
+        static_cast<double>(update.block<3, 1>(0, 3).norm());
+    metrics.rotationRad = rotationAngleRad(update.block<3, 3>(0, 0));
+    return metrics;
+}
+
+LegacyPointImageTensorBuildOptions pointImageBuildOptions(
+    const LegacyIcpReferenceAlignerOptions& options)
+{
+    LegacyPointImageTensorBuildOptions buildOptions;
+    buildOptions.sampleX = 1;
+    buildOptions.sampleY = 1;
+    buildOptions.leftUpCoor = options.leftUpCoor;
+    buildOptions.noValidPointsReason =
+        "legacy ICP reference frame has no valid points";
+    return buildOptions;
+}
+
+const PointImage* nativeLegacyPointImageReference(
+    const LegacyIcpReferenceAlignmentRequest& request) noexcept
+{
+    if (request.nativeReferenceViewKind !=
+            ReferenceNativeViewKind::LegacyPointImage ||
+        request.nativeReferenceView == nullptr) {
+        return nullptr;
+    }
+    return static_cast<const PointImage*>(request.nativeReferenceView);
+}
+
+} // namespace
+
+LegacyIcpReferenceAligner::LegacyIcpReferenceAligner(
+    LegacyIcpReferenceAlignerOptions options)
+    : options_(options)
+{
+}
+
+LegacyIcpReferenceAligner::~LegacyIcpReferenceAligner() = default;
+
+TrackingResult<LegacyIcpReferenceAlignmentResult>
+LegacyIcpReferenceAligner::align(
+    const LegacyIcpReferenceAlignmentRequest& request)
+{
+    LegacyIcpReferenceAlignmentResult result;
+    result.pose = request.initialPose;
+
+    if (request.currentFrame == nullptr ||
+        request.referenceFrame == nullptr ||
+        !request.referencePoseValid ||
+        !request.initialPoseValid) {
+        auto failure =
+            TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                TrackingStatusCode::InvalidInput,
+                kModule,
+                "legacy ICP reference alignment requires current, reference, and initial poses");
+        failure.value = result;
+        return failure;
+    }
+
+    const LegacyPointImageTensorBuildOptions buildOptions =
+        pointImageBuildOptions(options_);
+    LegacyPointImageTensorBuild fixedPointImage;
+    if (const PointImage* nativeFixedReference =
+            nativeLegacyPointImageReference(request)) {
+        fixedPointImage.pointImage = *nativeFixedReference;
+        fixedPointImage.validPointCount =
+            std::max(nativeFixedReference->count_vaildNum(), 0);
+        if (fixedPointImage.validPointCount <= 0) {
+            auto failure =
+                TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                    TrackingStatusCode::InvalidInput,
+                    kModule,
+                    "native legacy ICP reference frame has no valid points");
+            failure.value = result;
+            return failure;
+        }
+    } else {
+        auto builtFixedPointImage =
+            buildLegacyPointImageFromSurfaceFrame(*request.referenceFrame,
+                                                  buildOptions);
+        if (!builtFixedPointImage) {
+            auto failure =
+                TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                    builtFixedPointImage.code,
+                    kModule,
+                    builtFixedPointImage.error.reason,
+                    builtFixedPointImage.error.legacyCode);
+            failure.value = result;
+            return failure;
+        }
+        fixedPointImage = std::move(builtFixedPointImage.value);
+    }
+
+    auto builtMovingPointImage =
+        buildLegacyPointImageFromSurfaceFrame(*request.currentFrame,
+                                              buildOptions);
+    if (!builtMovingPointImage) {
+        auto failure =
+            TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                builtMovingPointImage.code,
+                kModule,
+                builtMovingPointImage.error.reason,
+                builtMovingPointImage.error.legacyCode);
+        failure.value = result;
+        return failure;
+    }
+    LegacyPointImageTensorBuild movingPointImage =
+        std::move(builtMovingPointImage.value);
+
+    if (!icp_) {
+        const int codeNum = static_cast<int>(
+            std::max(1U, std::thread::hardware_concurrency() / 2U));
+        icp_ = std::make_unique<IcpBaseOnCam>(
+            std::max(options_.iterations, 1),
+            std::max(options_.fixedIterations, 0),
+            options_.distanceMm,
+            options_.residualThresholdMm,
+            options_.rataRay,
+            std::string{},
+            options_.corrDeleteRatio,
+            std::max(codeNum, 1),
+            options_.residualThresholdMaxMm,
+            options_.rataRayMax);
+    }
+
+    RigidMatrix initialCurrentToReference =
+        rigidFromEigen(request.referencePose.inverse() * request.initialPose);
+    const Eigen::Matrix4f initialCurrentToReferencePose =
+        initialCurrentToReference.matrixf();
+    result.fixedValidCount = fixedPointImage.validPointCount;
+    result.movingValidCount = movingPointImage.validPointCount;
+    result.initialStepTranslationMm =
+        static_cast<double>(
+            initialCurrentToReferencePose.block<3, 1>(0, 3).norm());
+    result.initialStepRotationRad =
+        rotationAngleRad(initialCurrentToReferencePose.block<3, 3>(0, 0));
+
+    RigidMatrix refinedCurrentToReference;
+    refinedCurrentToReference.set_identity();
+    const RetVal ret = icp_->realTime_icp_and_check_teeth(
+        fixedPointImage.pointImage,
+        movingPointImage.pointImage,
+        refinedCurrentToReference,
+        initialCurrentToReference,
+        request.frameId,
+        options_.viewBoxMm,
+        false,
+        options_.useBoxDepth,
+        false);
+
+    const Eigen::Vector3f corrPar = icp_->get_corr_par();
+    const int corrCount =
+        std::max(0, static_cast<int>(std::lround(corrPar[0])));
+    const double residual = static_cast<double>(icp_->get_residual());
+    const bool stable = icp_->get_isStable_icp();
+    result.pose = request.referencePose * refinedCurrentToReference.matrixf();
+    result.residual = std::isfinite(residual) ? residual : 1.0e6;
+    result.correspondenceCount = corrCount;
+    result.overlap = movingPointImage.validPointCount > 0
+        ? static_cast<double>(corrCount) /
+              static_cast<double>(movingPointImage.validPointCount)
+        : 0.0;
+    result.iterationCount = std::max(options_.iterations, 1);
+    result.candidateValid = ret == RetVal_OK && stable;
+    result.retVal = static_cast<int>(ret);
+    result.stable = stable;
+    const PoseUpdateMetrics update =
+        poseUpdateMetricsFromInitial(result.pose, request.initialPose);
+    result.poseUpdateTranslationMm = update.translationMm;
+    result.poseUpdateRotationRad = update.rotationRad;
+
+    if (ret != RetVal_OK || !stable) {
+        auto failure =
+            TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                TrackingStatusCode::ComputeFailed,
+                kModule,
+                "legacy ICP reference alignment failed legacy quality checks",
+                static_cast<int>(ret));
+        failure.value = result;
+        return failure;
+    }
+
+    return TrackingResult<LegacyIcpReferenceAlignmentResult>::success(result);
+}
+
+} // namespace aidite::slam::tracking_v3

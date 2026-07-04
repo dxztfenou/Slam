@@ -1,10 +1,8 @@
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 
-#include "DataStructures/PointImage.h"
-#include "Tracking/IcpBaseOnCam.h"
+#include "TrackingV3/Align/LegacyIcpReferenceAligner.h"
 #include "TrackingV3/Map/SurfaceCorrespondenceMap.h"
 #include "TrackingV3/Map/SurfacePointSetMap.h"
-#include "TrackingV3/Surface/LegacyPointImageTensorBuilder.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
@@ -19,18 +17,36 @@
 #include <Eigen/SVD>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <limits>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
 
 constexpr const char* kModule = "PriorPoseFineAligner";
+
+struct ScopedSeconds {
+    explicit ScopedSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
+};
 
 struct TensorPointLayout {
     std::size_t pointCount = 0;
@@ -58,6 +74,17 @@ struct IcpCorrespondence {
     double planeResidual = 0.0;
 };
 
+struct OrderedProjectiveSample {
+    Eigen::Vector3f point = Eigen::Vector3f::Zero();
+    Eigen::Vector3f normal = Eigen::Vector3f(0.0F, 0.0F, 1.0F);
+};
+
+struct OrderedReferencePixel {
+    Eigen::Vector3f point = Eigen::Vector3f::Zero();
+    Eigen::Vector3f normal = Eigen::Vector3f(0.0F, 0.0F, 1.0F);
+    bool valid = false;
+};
+
 struct IcpRefinement {
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     double residual = 0.0;
@@ -72,6 +99,20 @@ struct IcpRefinement {
     bool usedLegacyProjective = false;
     bool usedLegacyProjectiveFallback = false;
     bool legacyProjectiveFailed = false;
+    bool orderedReferenceIcpAttempted = false;
+    bool usedOrderedReferenceIcp = false;
+    bool orderedReferenceIcpFailed = false;
+    bool orderedReferenceIcpCandidateValid = false;
+    double orderedReferenceIcpCandidateResidual = 0.0;
+    double orderedReferenceIcpCandidateOverlap = 0.0;
+    int orderedReferenceIcpCandidateCorrespondenceCount = 0;
+    int orderedReferenceIcpFixedValidCount = 0;
+    int orderedReferenceIcpMovingValidCount = 0;
+    double orderedReferenceIcpInitialStepTranslationMm = 0.0;
+    double orderedReferenceIcpInitialStepRotationRad = 0.0;
+    double orderedReferenceIcpPoseUpdateTranslationMm = 0.0;
+    double orderedReferenceIcpPoseUpdateRotationRad = 0.0;
+    int orderedReferenceIcpFailureCode = 0;
     bool legacyProjectiveCandidateValid = false;
     double legacyProjectiveCandidateResidual = 0.0;
     double legacyProjectiveCandidateOverlap = 0.0;
@@ -305,39 +346,101 @@ Eigen::Vector3f orderedNormalAt(const OrderedSurfaceAccess& access, int x, int y
     return Eigen::Vector3f(values[base], values[base + 1U], values[base + 2U]);
 }
 
-LegacyPointImageTensorBuildOptions legacyPointImageBuildOptions(
-    int sampleX,
-    int sampleY,
-    const Eigen::Vector2f& leftUpCoor,
-    const char* noValidPointsReason)
+int validCandidateSamplingStride(std::size_t candidateCount, int maxSamples) noexcept
 {
-    LegacyPointImageTensorBuildOptions buildOptions;
-    buildOptions.sampleX = sampleX;
-    buildOptions.sampleY = sampleY;
-    buildOptions.leftUpCoor = leftUpCoor;
-    buildOptions.noValidPointsReason = noValidPointsReason;
-    return buildOptions;
+    if (maxSamples <= 0 ||
+        candidateCount <= static_cast<std::size_t>(maxSamples)) {
+        return 1;
+    }
+    return static_cast<int>(
+        std::max<std::size_t>(
+            1U,
+            (candidateCount + static_cast<std::size_t>(maxSamples) - 1U) /
+                static_cast<std::size_t>(maxSamples)));
 }
 
-LegacyPointImageTensorBuildOptions legacyFineIcpPointImageBuildOptions(
+std::vector<OrderedProjectiveSample> collectOrderedProjectiveSamples(
+    const OrderedSurfaceAccess& current,
     const PriorPoseFineAlignerOptions& options)
 {
-    return legacyPointImageBuildOptions(
-        1,
-        1,
-        options.legacyParticleReferenceLeftUpCoor,
-        "legacy ICP reference frame has no valid points");
+    const int pixelStride = std::max(options.legacyProjectiveStridePx, 1);
+    std::size_t candidateCount = 0;
+    for (int y = 0; y < current.height; y += pixelStride) {
+        for (int x = 0; x < current.width; x += pixelStride) {
+            if (!orderedValidityAt(current, x, y)) {
+                continue;
+            }
+            const Eigen::Vector3f point = orderedPointAt(current, x, y);
+            const Eigen::Vector3f normal = orderedNormalAt(current, x, y);
+            if (!isFinitePoint(point) || !isFinitePoint(normal)) {
+                continue;
+            }
+            ++candidateCount;
+        }
+    }
+
+    const int candidateStride =
+        validCandidateSamplingStride(candidateCount, options.maxSourcePoints);
+    const std::size_t reserveCount =
+        options.maxSourcePoints > 0
+            ? std::min(candidateCount,
+                       static_cast<std::size_t>(options.maxSourcePoints))
+            : candidateCount;
+    std::vector<OrderedProjectiveSample> samples;
+    samples.reserve(reserveCount);
+
+    std::size_t candidateIndex = 0;
+    for (int y = 0; y < current.height; y += pixelStride) {
+        for (int x = 0; x < current.width; x += pixelStride) {
+            if (!orderedValidityAt(current, x, y)) {
+                continue;
+            }
+            OrderedProjectiveSample sample;
+            sample.point = orderedPointAt(current, x, y);
+            sample.normal = orderedNormalAt(current, x, y);
+            if (!isFinitePoint(sample.point) || !isFinitePoint(sample.normal)) {
+                continue;
+            }
+            if (candidateIndex % static_cast<std::size_t>(candidateStride) != 0U) {
+                ++candidateIndex;
+                continue;
+            }
+            samples.push_back(sample);
+            ++candidateIndex;
+        }
+    }
+    return samples;
 }
 
-const PointImage* nativeLegacyPointImageReference(
-    const ReferenceResult& reference) noexcept
+std::vector<OrderedReferencePixel> buildOrderedReferencePixels(
+    const OrderedSurfaceAccess& reference)
 {
-    if (reference.nativeReferenceViewKind !=
-            ReferenceNativeViewKind::LegacyPointImage ||
-        reference.nativeReferenceView == nullptr) {
-        return nullptr;
+    std::vector<OrderedReferencePixel> pixels(
+        static_cast<std::size_t>(reference.width) *
+        static_cast<std::size_t>(reference.height));
+
+    for (int y = 0; y < reference.height; ++y) {
+        for (int x = 0; x < reference.width; ++x) {
+            if (!orderedValidityAt(reference, x, y)) {
+                continue;
+            }
+            OrderedReferencePixel pixel;
+            pixel.point = orderedPointAt(reference, x, y);
+            pixel.normal = orderedNormalAt(reference, x, y);
+            if (!isFinitePoint(pixel.point) || !isFinitePoint(pixel.normal)) {
+                continue;
+            }
+            const float normalNorm = pixel.normal.norm();
+            if (normalNorm <= 1.0e-6F) {
+                continue;
+            }
+            pixel.normal /= normalNorm;
+            pixel.valid = true;
+            pixels[orderedPointIndex(reference, x, y)] = pixel;
+        }
     }
-    return static_cast<const PointImage*>(reference.nativeReferenceView);
+
+    return pixels;
 }
 
 bool projectToOrderedPixel(const OrderedSurfaceAccess& reference,
@@ -846,39 +949,27 @@ OrderedProjectiveReferenceContext selectOrderedProjectiveReference(
 }
 
 std::vector<IcpCorrespondence> collectOrderedProjectiveCorrespondences(
-    const OrderedSurfaceAccess& current,
+    const std::vector<OrderedProjectiveSample>& samples,
     const OrderedSurfaceAccess& reference,
+    const std::vector<OrderedReferencePixel>& referencePixels,
     const Eigen::Matrix4f& currentToReference,
     const PriorPoseFineAlignerOptions& options,
     int& sampledCount)
 {
-    sampledCount = 0;
+    sampledCount = static_cast<int>(samples.size());
     std::vector<IcpCorrespondence> correspondences;
-    const int stride = std::max(options.legacyProjectiveStridePx, 1);
     const int radius = std::max(options.legacyProjectiveSearchRadiusPx, 0);
     const double maxDistance = std::max(options.legacyProjectiveMaxCorrespondenceDistanceMm,
                                         1.0e-6);
     const double maxSquaredDistance = maxDistance * maxDistance;
 
-    correspondences.reserve(static_cast<std::size_t>(
-        (current.width / stride + 1) * (current.height / stride + 1)));
+    correspondences.reserve(samples.size());
 
-    for (int y = 0; y < current.height; y += stride) {
-        for (int x = 0; x < current.width; x += stride) {
-            if (!orderedValidityAt(current, x, y)) {
-                continue;
-            }
-            const Eigen::Vector3f sourcePoint = orderedPointAt(current, x, y);
-            const Eigen::Vector3f sourceNormal = orderedNormalAt(current, x, y);
-            if (!isFinitePoint(sourcePoint) || !isFinitePoint(sourceNormal)) {
-                continue;
-            }
-            ++sampledCount;
-
-            const Eigen::Vector3f sourceInReference =
-                transformPoint(currentToReference, sourcePoint);
-            const Eigen::Vector3f normalInReference =
-                transformNormal(currentToReference, sourceNormal);
+    for (const OrderedProjectiveSample& sample : samples) {
+        const Eigen::Vector3f sourceInReference =
+            transformPoint(currentToReference, sample.point);
+        const Eigen::Vector3f normalInReference =
+            transformNormal(currentToReference, sample.normal);
             if (!isFinitePoint(sourceInReference) || !isFinitePoint(normalInReference)) {
                 continue;
             }
@@ -901,36 +992,30 @@ std::vector<IcpCorrespondence> collectOrderedProjectiveCorrespondences(
                 for (int dx = -radius; dx <= radius; ++dx) {
                     const int refX = centerX + dx;
                     const int refY = centerY + dy;
-                    if (!orderedValidityAt(reference, refX, refY)) {
+                    if (refX < 0 || refY < 0 ||
+                        refX >= reference.width || refY >= reference.height) {
                         continue;
                     }
-                    const Eigen::Vector3f targetPoint =
-                        orderedPointAt(reference, refX, refY);
-                    Eigen::Vector3f targetNormal =
-                        orderedNormalAt(reference, refX, refY);
-                    if (!isFinitePoint(targetPoint) || !isFinitePoint(targetNormal)) {
+                    const OrderedReferencePixel& target =
+                        referencePixels[orderedPointIndex(reference, refX, refY)];
+                    if (!target.valid) {
                         continue;
                     }
-                    const float targetNormalNorm = targetNormal.norm();
-                    if (targetNormalNorm <= 1.0e-6F) {
-                        continue;
-                    }
-                    targetNormal /= targetNormalNorm;
                     if (options.legacyProjectiveMinNormalDot > -1.0 &&
-                        normalInReference.dot(targetNormal) <
+                        normalInReference.dot(target.normal) <
                             static_cast<float>(options.legacyProjectiveMinNormalDot)) {
                         continue;
                     }
 
                     const Eigen::Vector3f residualVector =
-                        sourceInReference - targetPoint;
+                        sourceInReference - target.point;
                     const double squaredDistance =
                         static_cast<double>(residualVector.squaredNorm());
                     if (squaredDistance > maxSquaredDistance) {
                         continue;
                     }
                     const double planeResidual =
-                        static_cast<double>(targetNormal.dot(residualVector));
+                        static_cast<double>(target.normal.dot(residualVector));
                     const double score = std::abs(planeResidual) +
                                          0.05 * std::sqrt(squaredDistance);
                     if (score >= bestScore) {
@@ -939,8 +1024,8 @@ std::vector<IcpCorrespondence> collectOrderedProjectiveCorrespondences(
 
                     IcpCorrespondence candidate;
                     candidate.sourceMapPoint = sourceInReference;
-                    candidate.targetMapPoint = targetPoint;
-                    candidate.targetNormal = targetNormal;
+                    candidate.targetMapPoint = target.point;
+                    candidate.targetNormal = target.normal;
                     candidate.normalAvailable = true;
                     candidate.squaredResidual = squaredDistance;
                     candidate.planeResidual = planeResidual;
@@ -952,6 +1037,240 @@ std::vector<IcpCorrespondence> collectOrderedProjectiveCorrespondences(
             if (found) {
                 correspondences.push_back(best);
             }
+    }
+
+    return correspondences;
+}
+
+int countValidOrderedReferencePixels(
+    const std::vector<OrderedReferencePixel>& referencePixels) noexcept
+{
+    int count = 0;
+    for (const auto& pixel : referencePixels) {
+        if (pixel.valid) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool makeOrderedReferenceCorrespondence(
+    const Eigen::Vector3f& sourceInReference,
+    const Eigen::Vector3f& normalInReference,
+    const Eigen::Vector3f& targetPoint,
+    const Eigen::Vector3f& targetNormal,
+    double maxSquaredDistance,
+    const PriorPoseFineAlignerOptions& options,
+    IcpCorrespondence& correspondence)
+{
+    if (!isFinitePoint(targetPoint) || !isFinitePoint(targetNormal)) {
+        return false;
+    }
+    Eigen::Vector3f normalizedTargetNormal = targetNormal;
+    const float targetNormalNorm = normalizedTargetNormal.norm();
+    if (targetNormalNorm <= 1.0e-6F) {
+        return false;
+    }
+    normalizedTargetNormal /= targetNormalNorm;
+
+    Eigen::Vector3f normalizedSourceNormal = normalInReference;
+    const float sourceNormalNorm = normalizedSourceNormal.norm();
+    if (sourceNormalNorm > 1.0e-6F) {
+        normalizedSourceNormal /= sourceNormalNorm;
+        if (options.legacyProjectiveMinNormalDot > -1.0 &&
+            normalizedSourceNormal.dot(normalizedTargetNormal) <
+                static_cast<float>(options.legacyProjectiveMinNormalDot)) {
+            return false;
+        }
+    }
+
+    const Eigen::Vector3f residualVector = sourceInReference - targetPoint;
+    const double squaredDistance =
+        static_cast<double>(residualVector.squaredNorm());
+    if (!std::isfinite(squaredDistance) ||
+        squaredDistance > maxSquaredDistance) {
+        return false;
+    }
+
+    correspondence.sourceMapPoint = sourceInReference;
+    correspondence.targetMapPoint = targetPoint;
+    correspondence.targetNormal = normalizedTargetNormal;
+    correspondence.normalAvailable = true;
+    correspondence.squaredResidual = squaredDistance;
+    correspondence.planeResidual =
+        static_cast<double>(normalizedTargetNormal.dot(residualVector));
+    return true;
+}
+
+bool tryOrderedReferencePixelCorrespondence(
+    const OrderedSurfaceAccess& reference,
+    const std::vector<OrderedReferencePixel>& referencePixels,
+    int x,
+    int y,
+    const Eigen::Vector3f& sourceInReference,
+    const Eigen::Vector3f& normalInReference,
+    double maxSquaredDistance,
+    const PriorPoseFineAlignerOptions& options,
+    IcpCorrespondence& correspondence)
+{
+    if (x < 0 || y < 0 || x >= reference.width || y >= reference.height) {
+        return false;
+    }
+    const OrderedReferencePixel& target =
+        referencePixels[orderedPointIndex(reference, x, y)];
+    if (!target.valid) {
+        return false;
+    }
+    return makeOrderedReferenceCorrespondence(sourceInReference,
+                                             normalInReference,
+                                             target.point,
+                                             target.normal,
+                                             maxSquaredDistance,
+                                             options,
+                                             correspondence);
+}
+
+bool tryBilinearOrderedReferenceCorrespondence(
+    const OrderedSurfaceAccess& reference,
+    const std::vector<OrderedReferencePixel>& referencePixels,
+    double projectedX,
+    double projectedY,
+    const Eigen::Vector3f& sourceInReference,
+    const Eigen::Vector3f& normalInReference,
+    double maxSquaredDistance,
+    const PriorPoseFineAlignerOptions& options,
+    IcpCorrespondence& correspondence)
+{
+    const int x0 = static_cast<int>(std::floor(projectedX));
+    const int y0 = static_cast<int>(std::floor(projectedY));
+    const int x1 = x0 + 1;
+    const int y1 = y0 + 1;
+    if (x0 < 0 || y0 < 0 || x1 >= reference.width || y1 >= reference.height) {
+        return false;
+    }
+
+    const OrderedReferencePixel& p00 =
+        referencePixels[orderedPointIndex(reference, x0, y0)];
+    const OrderedReferencePixel& p10 =
+        referencePixels[orderedPointIndex(reference, x1, y0)];
+    const OrderedReferencePixel& p01 =
+        referencePixels[orderedPointIndex(reference, x0, y1)];
+    const OrderedReferencePixel& p11 =
+        referencePixels[orderedPointIndex(reference, x1, y1)];
+    if (!p00.valid || !p10.valid || !p01.valid || !p11.valid) {
+        return false;
+    }
+
+    const float tx = static_cast<float>(projectedX - static_cast<double>(x0));
+    const float ty = static_cast<float>(projectedY - static_cast<double>(y0));
+    const float w00 = (1.0F - tx) * (1.0F - ty);
+    const float w10 = tx * (1.0F - ty);
+    const float w01 = (1.0F - tx) * ty;
+    const float w11 = tx * ty;
+
+    const Eigen::Vector3f targetPoint =
+        w00 * p00.point + w10 * p10.point + w01 * p01.point + w11 * p11.point;
+    const Eigen::Vector3f targetNormal =
+        w00 * p00.normal + w10 * p10.normal + w01 * p01.normal + w11 * p11.normal;
+    return makeOrderedReferenceCorrespondence(sourceInReference,
+                                             normalInReference,
+                                             targetPoint,
+                                             targetNormal,
+                                             maxSquaredDistance,
+                                             options,
+                                             correspondence);
+}
+
+std::vector<IcpCorrespondence> collectOrderedReferenceIcpCorrespondences(
+    const std::vector<OrderedProjectiveSample>& samples,
+    const OrderedSurfaceAccess& reference,
+    const std::vector<OrderedReferencePixel>& referencePixels,
+    const Eigen::Matrix4f& currentToReference,
+    const PriorPoseFineAlignerOptions& options,
+    int& sampledCount)
+{
+    sampledCount = static_cast<int>(samples.size());
+    std::vector<IcpCorrespondence> correspondences;
+    correspondences.reserve(samples.size());
+
+    const double maxDistance = std::max(
+        options.legacyProjectiveMaxCorrespondenceDistanceMm, 1.0e-6);
+    const double maxSquaredDistance = maxDistance * maxDistance;
+    const int radius = std::max(options.legacyProjectiveSearchRadiusPx, 0);
+
+    for (const OrderedProjectiveSample& sample : samples) {
+        const Eigen::Vector3f sourceInReference =
+            transformPoint(currentToReference, sample.point);
+        const Eigen::Vector3f normalInReference =
+            transformNormal(currentToReference, sample.normal);
+        if (!isFinitePoint(sourceInReference) ||
+            !isFinitePoint(normalInReference)) {
+            continue;
+        }
+
+        double projectedX = 0.0;
+        double projectedY = 0.0;
+        if (!projectToOrderedPixel(reference,
+                                   sourceInReference,
+                                   projectedX,
+                                   projectedY)) {
+            continue;
+        }
+
+        IcpCorrespondence correspondence;
+        const int directX = static_cast<int>(std::lround(projectedX));
+        const int directY = static_cast<int>(std::lround(projectedY));
+        if (tryOrderedReferencePixelCorrespondence(reference,
+                                                   referencePixels,
+                                                   directX,
+                                                   directY,
+                                                   sourceInReference,
+                                                   normalInReference,
+                                                   maxSquaredDistance,
+                                                   options,
+                                                   correspondence) ||
+            tryBilinearOrderedReferenceCorrespondence(reference,
+                                                     referencePixels,
+                                                     projectedX,
+                                                     projectedY,
+                                                     sourceInReference,
+                                                     normalInReference,
+                                                     maxSquaredDistance,
+                                                     options,
+                                                     correspondence)) {
+            correspondences.push_back(correspondence);
+            continue;
+        }
+
+        bool found = false;
+        IcpCorrespondence best;
+        double bestScore = std::numeric_limits<double>::max();
+        for (int dy = -radius; dy <= radius; ++dy) {
+            for (int dx = -radius; dx <= radius; ++dx) {
+                IcpCorrespondence candidate;
+                if (!tryOrderedReferencePixelCorrespondence(reference,
+                                                            referencePixels,
+                                                            directX + dx,
+                                                            directY + dy,
+                                                            sourceInReference,
+                                                            normalInReference,
+                                                            maxSquaredDistance,
+                                                            options,
+                                                            candidate)) {
+                    continue;
+                }
+                const double score = std::abs(candidate.planeResidual) +
+                                     0.05 * std::sqrt(candidate.squaredResidual);
+                if (score >= bestScore) {
+                    continue;
+                }
+                best = candidate;
+                bestScore = score;
+                found = true;
+            }
+        }
+        if (found) {
+            correspondences.push_back(best);
         }
     }
 
@@ -1006,6 +1325,10 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
         return failure;
     }
 
+    const std::vector<OrderedProjectiveSample> currentSamples =
+        collectOrderedProjectiveSamples(currentAccess.value, options);
+    const std::vector<OrderedReferencePixel> referencePixels =
+        buildOrderedReferencePixels(referenceAccess.value);
     Eigen::Matrix4f currentToReference =
         referenceContext.pose.inverse() * request.initialPose;
 
@@ -1014,8 +1337,9 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
          ++iteration) {
         int sampledCount = 0;
         std::vector<IcpCorrespondence> correspondences =
-            collectOrderedProjectiveCorrespondences(currentAccess.value,
+            collectOrderedProjectiveCorrespondences(currentSamples,
                                                    referenceAccess.value,
+                                                   referencePixels,
                                                    currentToReference,
                                                    options,
                                                    sampledCount);
@@ -1120,6 +1444,237 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
         return failure;
     }
 
+    return TrackingResult<IcpRefinement>::success(refinement);
+}
+
+TrackingResult<IcpRefinement> refinePoseWithOrderedReferenceIcp(
+    const AlignmentRequest& request,
+    const OrderedProjectiveReferenceContext& referenceContext,
+    const PriorPoseFineAlignerOptions& options)
+{
+    IcpRefinement refinement;
+    refinement.pose = request.initialPose;
+    refinement.orderedReferenceIcpAttempted = true;
+
+    if (!options.enableOrderedReferenceIcp ||
+        request.frame == nullptr ||
+        referenceContext.frame == nullptr ||
+        !referenceContext.poseValid ||
+        !request.initialPoseValid) {
+        refinement.orderedReferenceIcpFailed = true;
+        refinement.orderedReferenceIcpFailureCode = 1;
+        auto failure = TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::InvalidInput,
+            kModule,
+            "ordered reference ICP requires current, reference, and initial poses");
+        failure.value = refinement;
+        return failure;
+    }
+
+    auto currentAccess = buildOrderedSurfaceAccess(*request.frame, true);
+    if (!currentAccess) {
+        refinement.orderedReferenceIcpFailed = true;
+        refinement.orderedReferenceIcpFailureCode = 2;
+        auto failure = TrackingResult<IcpRefinement>::failure(
+            currentAccess.code,
+            kModule,
+            currentAccess.error.reason);
+        failure.value = refinement;
+        return failure;
+    }
+
+    auto referenceAccess = buildOrderedSurfaceAccess(*referenceContext.frame, true);
+    if (!referenceAccess) {
+        refinement.orderedReferenceIcpFailed = true;
+        refinement.orderedReferenceIcpFailureCode = 3;
+        auto failure = TrackingResult<IcpRefinement>::failure(
+            referenceAccess.code,
+            kModule,
+            referenceAccess.error.reason);
+        failure.value = refinement;
+        return failure;
+    }
+
+    if (currentAccess.value.width != referenceAccess.value.width ||
+        currentAccess.value.height != referenceAccess.value.height) {
+        refinement.orderedReferenceIcpFailed = true;
+        refinement.orderedReferenceIcpFailureCode = 4;
+        auto failure = TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::InvalidInput,
+            kModule,
+            "ordered reference ICP requires matching image extents");
+        failure.value = refinement;
+        return failure;
+    }
+
+    const std::vector<OrderedProjectiveSample> currentSamples =
+        collectOrderedProjectiveSamples(currentAccess.value, options);
+    const std::vector<OrderedReferencePixel> referencePixels =
+        buildOrderedReferencePixels(referenceAccess.value);
+
+    refinement.orderedReferenceIcpFixedValidCount =
+        countValidOrderedReferencePixels(referencePixels);
+    refinement.orderedReferenceIcpMovingValidCount =
+        static_cast<int>(currentSamples.size());
+
+    Eigen::Matrix4f currentToReference =
+        referenceContext.pose.inverse() * request.initialPose;
+    refinement.orderedReferenceIcpInitialStepTranslationMm =
+        static_cast<double>(currentToReference.block<3, 1>(0, 3).norm());
+    refinement.orderedReferenceIcpInitialStepRotationRad =
+        rotationAngleRad(currentToReference.block<3, 3>(0, 0));
+
+    for (int iteration = 0;
+         iteration < std::max(options.maxIterations, 1);
+         ++iteration) {
+        int sampledCount = 0;
+        std::vector<IcpCorrespondence> correspondences =
+            collectOrderedReferenceIcpCorrespondences(currentSamples,
+                                                     referenceAccess.value,
+                                                     referencePixels,
+                                                     currentToReference,
+                                                     options,
+                                                     sampledCount);
+
+        if (correspondences.size() <
+            static_cast<std::size_t>(options.legacyProjectiveMinCorrespondences)) {
+            refinement.orderedReferenceIcpFailed = true;
+            refinement.orderedReferenceIcpFailureCode = 5;
+            refinement.correspondenceCount =
+                static_cast<int>(correspondences.size());
+            refinement.overlap = sampledCount > 0
+                ? static_cast<double>(correspondences.size()) /
+                      static_cast<double>(sampledCount)
+                : 0.0;
+            refinement.iterationCount = iteration;
+            refinement.orderedReferenceIcpCandidateResidual =
+                refinement.residual;
+            refinement.orderedReferenceIcpCandidateOverlap =
+                refinement.overlap;
+            refinement.orderedReferenceIcpCandidateCorrespondenceCount =
+                refinement.correspondenceCount;
+            auto failure = TrackingResult<IcpRefinement>::failure(
+                TrackingStatusCode::ComputeFailed,
+                kModule,
+                "ordered reference ICP found too few correspondences");
+            failure.value = refinement;
+            return failure;
+        }
+
+        std::vector<IcpCorrespondence> trimmed =
+            trimCorrespondences(correspondences,
+                                options.trimResidualPercentile,
+                                options.legacyProjectiveMinCorrespondences,
+                                true);
+        refinement.correspondenceCount = static_cast<int>(trimmed.size());
+        refinement.overlap = sampledCount > 0
+            ? static_cast<double>(trimmed.size()) /
+                  static_cast<double>(sampledCount)
+            : 0.0;
+        refinement.residual =
+            rmsPlaneResidual(trimmed, Eigen::Matrix4f::Identity());
+
+        TrackingResult<Eigen::Matrix4f> delta =
+            estimatePointToPlaneDelta(trimmed,
+                                      options.legacyProjectiveMinCorrespondences);
+        bool usedPointToPointFallback = false;
+        if (!delta && options.legacyProjectiveFallbackToPointToPoint) {
+            trimmed = trimCorrespondences(correspondences,
+                                          options.trimResidualPercentile,
+                                          options.legacyProjectiveMinCorrespondences,
+                                          false);
+            delta = estimateRigidDelta(trimmed);
+            usedPointToPointFallback = static_cast<bool>(delta);
+        }
+        if (!delta) {
+            refinement.orderedReferenceIcpFailed = true;
+            refinement.orderedReferenceIcpFailureCode = 6;
+            refinement.orderedReferenceIcpCandidateResidual =
+                refinement.residual;
+            refinement.orderedReferenceIcpCandidateOverlap =
+                refinement.overlap;
+            refinement.orderedReferenceIcpCandidateCorrespondenceCount =
+                refinement.correspondenceCount;
+            auto failure = TrackingResult<IcpRefinement>::failure(
+                delta.code,
+                kModule,
+                delta.error.reason);
+            failure.value = refinement;
+            return failure;
+        }
+
+        currentToReference = delta.value * currentToReference;
+        refinement.pose = referenceContext.pose * currentToReference;
+        refinement.residual = usedPointToPointFallback
+            ? rmsResidual(trimmed, delta.value)
+            : rmsPlaneResidual(trimmed, delta.value);
+        refinement.correspondenceCount = static_cast<int>(trimmed.size());
+        refinement.overlap = sampledCount > 0
+            ? static_cast<double>(trimmed.size()) /
+                  static_cast<double>(sampledCount)
+            : 0.0;
+        refinement.iterationCount = iteration + 1;
+        refinement.evaluatedPointToPlane = true;
+        refinement.usedPointToPlane =
+            refinement.usedPointToPlane || !usedPointToPointFallback;
+        refinement.usedPointToPointFallback =
+            refinement.usedPointToPointFallback || usedPointToPointFallback;
+        refinement.orderedReferenceIcpCandidateValid = true;
+        refinement.orderedReferenceIcpCandidateResidual =
+            refinement.residual;
+        refinement.orderedReferenceIcpCandidateOverlap =
+            refinement.overlap;
+        refinement.orderedReferenceIcpCandidateCorrespondenceCount =
+            refinement.correspondenceCount;
+
+        const double translationNorm =
+            static_cast<double>(delta.value.block<3, 1>(0, 3).norm());
+        const double rotationNorm =
+            rotationAngleRad(delta.value.block<3, 3>(0, 0));
+        if (translationNorm <= options.convergenceTranslationMm &&
+            rotationNorm <= options.convergenceRotationRad) {
+            refinement.converged = true;
+            break;
+        }
+    }
+
+    if (refinement.correspondenceCount <
+            options.legacyProjectiveMinCorrespondences ||
+        refinement.overlap < options.legacyProjectiveMinOverlap ||
+        refinement.residual > options.legacyProjectiveMaxResidualMm) {
+        refinement.orderedReferenceIcpFailed = true;
+        refinement.orderedReferenceIcpCandidateValid = false;
+        refinement.orderedReferenceIcpFailureCode = 7;
+        auto failure = TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::ComputeFailed,
+            kModule,
+            "ordered reference ICP failed quality gates");
+        failure.value = refinement;
+        return failure;
+    }
+
+    const Eigen::Matrix4f update = refinement.pose * request.initialPose.inverse();
+    refinement.orderedReferenceIcpPoseUpdateTranslationMm =
+        static_cast<double>(update.block<3, 1>(0, 3).norm());
+    refinement.orderedReferenceIcpPoseUpdateRotationRad =
+        rotationAngleRad(update.block<3, 3>(0, 0));
+    if (refinement.orderedReferenceIcpPoseUpdateTranslationMm >
+            options.maxPoseUpdateTranslationMm ||
+        refinement.orderedReferenceIcpPoseUpdateRotationRad >
+            options.maxPoseUpdateRotationRad) {
+        refinement.orderedReferenceIcpFailed = true;
+        refinement.orderedReferenceIcpCandidateValid = false;
+        refinement.orderedReferenceIcpFailureCode = 8;
+        auto failure = TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::ComputeFailed,
+            kModule,
+            "ordered reference ICP failed pose update gate");
+        failure.value = refinement;
+        return failure;
+    }
+
+    refinement.usedOrderedReferenceIcp = true;
+    refinement.orderedReferenceIcpFailureCode = 0;
     return TrackingResult<IcpRefinement>::success(refinement);
 }
 
@@ -1425,6 +1980,41 @@ bool legacyProjectiveNeedsArbitration(
     return false;
 }
 
+bool legacyIcpNeedsCoarseLocalBasinArbitration(
+    const IcpRefinement& refinement,
+    const AlignmentRequest& request,
+    const PriorPoseFineAlignerOptions& options)
+{
+    if (!refinement.usedLegacyIcp ||
+        !request.initialFromCoarseAlignment ||
+        request.initialCoarseSource !=
+            CoarseAlignmentSource::ReferenceParticle ||
+        request.initialCoarseReferenceSource != ReferenceSource::TsdfRaycast ||
+        !request.lastAcceptedPoseValid ||
+        options.legacyProjectiveMaxStepFromLastAcceptedRotationRad <= 0.0) {
+        return false;
+    }
+
+    const int lastAcceptedFrameId = lastAcceptedFrameIdFor(request);
+    const int frameGap =
+        lastAcceptedFrameId >= 0 ? request.frameId - lastAcceptedFrameId : 1;
+    if (frameGap < 0) {
+        return true;
+    }
+
+    const double maxRotationStep =
+        options.legacyProjectiveMaxStepFromLastAcceptedRotationRad *
+        static_cast<double>(std::max(frameGap, 1));
+    const PoseUpdateMetrics initialStep =
+        poseStepMetrics(request.lastAcceptedPose, request.initialPose);
+    const PoseUpdateMetrics refinedStep =
+        poseStepMetrics(request.lastAcceptedPose, refinement.pose);
+
+    return initialStep.rotationRad <= maxRotationStep &&
+           refinedStep.rotationRad > maxRotationStep &&
+           refinement.legacyIcpPoseUpdateRotationRad > maxRotationStep;
+}
+
 void markLegacyProjectiveArbitrationRejected(IcpRefinement& refinement)
 {
     refinement.legacyProjectiveAttempted = true;
@@ -1473,6 +2063,39 @@ void copyPclCandidateMetrics(IcpRefinement& target,
         source.pclGicpRecoveryStepFromLastAcceptedRotationRad;
 }
 
+void copyOrderedReferenceIcpCandidateMetrics(IcpRefinement& target,
+                                             const IcpRefinement& source)
+{
+    target.orderedReferenceIcpAttempted =
+        source.orderedReferenceIcpAttempted;
+    target.usedOrderedReferenceIcp =
+        source.usedOrderedReferenceIcp;
+    target.orderedReferenceIcpFailed =
+        source.orderedReferenceIcpFailed;
+    target.orderedReferenceIcpCandidateValid =
+        source.orderedReferenceIcpCandidateValid;
+    target.orderedReferenceIcpCandidateResidual =
+        source.orderedReferenceIcpCandidateResidual;
+    target.orderedReferenceIcpCandidateOverlap =
+        source.orderedReferenceIcpCandidateOverlap;
+    target.orderedReferenceIcpCandidateCorrespondenceCount =
+        source.orderedReferenceIcpCandidateCorrespondenceCount;
+    target.orderedReferenceIcpFixedValidCount =
+        source.orderedReferenceIcpFixedValidCount;
+    target.orderedReferenceIcpMovingValidCount =
+        source.orderedReferenceIcpMovingValidCount;
+    target.orderedReferenceIcpInitialStepTranslationMm =
+        source.orderedReferenceIcpInitialStepTranslationMm;
+    target.orderedReferenceIcpInitialStepRotationRad =
+        source.orderedReferenceIcpInitialStepRotationRad;
+    target.orderedReferenceIcpPoseUpdateTranslationMm =
+        source.orderedReferenceIcpPoseUpdateTranslationMm;
+    target.orderedReferenceIcpPoseUpdateRotationRad =
+        source.orderedReferenceIcpPoseUpdateRotationRad;
+    target.orderedReferenceIcpFailureCode =
+        source.orderedReferenceIcpFailureCode;
+}
+
 void copyCompetingCandidateMetrics(IcpRefinement& target,
                                    const TrackingResult<IcpRefinement>& source)
 {
@@ -1487,38 +2110,30 @@ void copyCompetingCandidateMetrics(IcpRefinement& target,
         source.value.competingCandidateStepFromLastAcceptedRotationRad;
 }
 
-RigidMatrix rigidFromEigen(const Eigen::Matrix4f& pose)
-{
-    RigidMatrix rt;
-    rt.set_rotation(pose.block<3, 3>(0, 0).cast<double>());
-    rt.set_translation(pose.block<3, 1>(0, 3).cast<double>());
-    return rt;
-}
-
-std::unique_ptr<IcpBaseOnCam> makeLegacyIcpReferenceAligner(
+LegacyIcpReferenceAlignerOptions legacyIcpReferenceOptions(
     const PriorPoseFineAlignerOptions& options)
 {
-    const int codeNum =
-        static_cast<int>(std::max(1U, std::thread::hardware_concurrency() / 2U));
-    return std::make_unique<IcpBaseOnCam>(
-        std::max(options.legacyIcpIterations, 1),
-        std::max(options.legacyIcpFixedIterations, 0),
-        options.legacyIcpDistanceMm,
-        options.legacyIcpResidualThresholdMm,
-        options.legacyIcpRataRay,
-        std::string{},
-        options.legacyIcpCorrDeleteRatio,
-        std::max(codeNum, 1),
-        options.legacyIcpResidualThresholdMaxMm,
-        options.legacyIcpRataRayMax);
+    LegacyIcpReferenceAlignerOptions adapterOptions;
+    adapterOptions.iterations = options.legacyIcpIterations;
+    adapterOptions.fixedIterations = options.legacyIcpFixedIterations;
+    adapterOptions.distanceMm = options.legacyIcpDistanceMm;
+    adapterOptions.residualThresholdMm = options.legacyIcpResidualThresholdMm;
+    adapterOptions.residualThresholdMaxMm =
+        options.legacyIcpResidualThresholdMaxMm;
+    adapterOptions.rataRay = options.legacyIcpRataRay;
+    adapterOptions.rataRayMax = options.legacyIcpRataRayMax;
+    adapterOptions.corrDeleteRatio = options.legacyIcpCorrDeleteRatio;
+    adapterOptions.viewBoxMm = options.legacyIcpViewBoxMm;
+    adapterOptions.useBoxDepth = options.legacyIcpUseBoxDepth;
+    adapterOptions.leftUpCoor = options.legacyParticleReferenceLeftUpCoor;
+    return adapterOptions;
 }
 
 TrackingResult<IcpRefinement> refinePoseWithLegacyIcpReference(
     const AlignmentRequest& request,
     const OrderedProjectiveReferenceContext& referenceContext,
-    const PointImage* nativeFixedReference,
     const PriorPoseFineAlignerOptions& options,
-    IcpBaseOnCam& legacyIcp)
+    LegacyIcpReferenceAligner& legacyIcp)
 {
     IcpRefinement refinement;
     refinement.pose = request.initialPose;
@@ -1538,116 +2153,77 @@ TrackingResult<IcpRefinement> refinePoseWithLegacyIcpReference(
         return failure;
     }
 
-    LegacyPointImageTensorBuild fixedPointImage;
-    if (nativeFixedReference != nullptr) {
-        fixedPointImage.pointImage = *nativeFixedReference;
-        fixedPointImage.validPointCount =
-            std::max(nativeFixedReference->count_vaildNum(), 0);
-        if (fixedPointImage.validPointCount <= 0) {
-            refinement.legacyIcpFailed = true;
-            auto failure = TrackingResult<IcpRefinement>::failure(
-                TrackingStatusCode::InvalidInput,
-                kModule,
-                "native legacy ICP reference frame has no valid points");
-            failure.value = refinement;
-            return failure;
-        }
-    } else {
-        auto builtFixedPointImage =
-            buildLegacyPointImageFromSurfaceTensor(
-                *referenceContext.frame,
-                legacyFineIcpPointImageBuildOptions(options));
-        if (!builtFixedPointImage) {
-            refinement.legacyIcpFailed = true;
-            auto failure = TrackingResult<IcpRefinement>::failure(
-                builtFixedPointImage.code,
-                kModule,
-                builtFixedPointImage.error.reason,
-                builtFixedPointImage.error.legacyCode);
-            failure.value = refinement;
-            return failure;
-        }
-        fixedPointImage = std::move(builtFixedPointImage.value);
-    }
-
-    auto builtMovingPointImage =
-        buildLegacyPointImageFromSurfaceTensor(
-            *request.frame,
-            legacyFineIcpPointImageBuildOptions(options));
-    if (!builtMovingPointImage) {
+    LegacyIcpReferenceAlignmentRequest adapterRequest;
+    adapterRequest.frameId = request.frameId;
+    adapterRequest.currentFrame = request.frame;
+    adapterRequest.referenceFrame = referenceContext.frame;
+    adapterRequest.referencePose = referenceContext.pose;
+    adapterRequest.referencePoseValid = referenceContext.poseValid;
+    adapterRequest.initialPose = request.initialPose;
+    adapterRequest.initialPoseValid = request.initialPoseValid;
+    adapterRequest.nativeReferenceView = request.reference.nativeReferenceView;
+    adapterRequest.nativeReferenceViewKind =
+        request.reference.nativeReferenceViewKind;
+    auto aligned = legacyIcp.align(adapterRequest);
+    if (!aligned) {
         refinement.legacyIcpFailed = true;
+        refinement.pose = aligned.value.pose;
+        refinement.residual = aligned.value.residual;
+        refinement.correspondenceCount = aligned.value.correspondenceCount;
+        refinement.overlap = aligned.value.overlap;
+        refinement.iterationCount = aligned.value.iterationCount;
+        refinement.evaluatedPointToPlane = true;
+        refinement.usedPointToPlane = true;
+        refinement.legacyIcpCandidateValid = aligned.value.candidateValid;
+        refinement.legacyIcpCandidateResidual = aligned.value.residual;
+        refinement.legacyIcpCandidateOverlap = aligned.value.overlap;
+        refinement.legacyIcpCandidateCorrespondenceCount =
+            aligned.value.correspondenceCount;
+        refinement.legacyIcpFixedValidCount = aligned.value.fixedValidCount;
+        refinement.legacyIcpMovingValidCount = aligned.value.movingValidCount;
+        refinement.legacyIcpInitialStepTranslationMm =
+            aligned.value.initialStepTranslationMm;
+        refinement.legacyIcpInitialStepRotationRad =
+            aligned.value.initialStepRotationRad;
+        refinement.legacyIcpRetVal = aligned.value.retVal;
+        refinement.legacyIcpStable = aligned.value.stable;
+        refinement.legacyIcpPoseUpdateTranslationMm =
+            aligned.value.poseUpdateTranslationMm;
+        refinement.legacyIcpPoseUpdateRotationRad =
+            aligned.value.poseUpdateRotationRad;
         auto failure = TrackingResult<IcpRefinement>::failure(
-            builtMovingPointImage.code,
+            aligned.code,
             kModule,
-            builtMovingPointImage.error.reason,
-            builtMovingPointImage.error.legacyCode);
+            aligned.error.reason,
+            aligned.error.legacyCode);
         failure.value = refinement;
         return failure;
     }
-    LegacyPointImageTensorBuild movingPointImage =
-        std::move(builtMovingPointImage.value);
 
-    RigidMatrix initialCurrentToReference =
-        rigidFromEigen(referenceContext.pose.inverse() * request.initialPose);
-    const Eigen::Matrix4f initialCurrentToReferencePose =
-        initialCurrentToReference.matrixf();
-    refinement.legacyIcpFixedValidCount =
-        fixedPointImage.validPointCount;
-    refinement.legacyIcpMovingValidCount =
-        movingPointImage.validPointCount;
-    refinement.legacyIcpInitialStepTranslationMm =
-        static_cast<double>(
-            initialCurrentToReferencePose.block<3, 1>(0, 3).norm());
-    refinement.legacyIcpInitialStepRotationRad =
-        rotationAngleRad(initialCurrentToReferencePose.block<3, 3>(0, 0));
-    RigidMatrix refinedCurrentToReference;
-    refinedCurrentToReference.set_identity();
-    const RetVal ret = legacyIcp.realTime_icp_and_check_teeth(
-        fixedPointImage.pointImage,
-        movingPointImage.pointImage,
-        refinedCurrentToReference,
-        initialCurrentToReference,
-        request.frameId,
-        options.legacyIcpViewBoxMm,
-        false,
-        options.legacyIcpUseBoxDepth,
-        false);
-
-    const Eigen::Vector3f corrPar = legacyIcp.get_corr_par();
-    const int corrCount = std::max(0, static_cast<int>(std::lround(corrPar[0])));
-    const double residual = static_cast<double>(legacyIcp.get_residual());
-    const bool stable = legacyIcp.get_isStable_icp();
-    refinement.pose = referenceContext.pose * refinedCurrentToReference.matrixf();
-    refinement.residual = std::isfinite(residual) ? residual : 1.0e6;
-    refinement.correspondenceCount = corrCount;
-    refinement.overlap = movingPointImage.validPointCount > 0
-        ? static_cast<double>(corrCount) /
-              static_cast<double>(movingPointImage.validPointCount)
-        : 0.0;
-    refinement.iterationCount = std::max(options.legacyIcpIterations, 1);
+    refinement.pose = aligned.value.pose;
+    refinement.residual = aligned.value.residual;
+    refinement.correspondenceCount = aligned.value.correspondenceCount;
+    refinement.overlap = aligned.value.overlap;
+    refinement.iterationCount = aligned.value.iterationCount;
     refinement.evaluatedPointToPlane = true;
     refinement.usedPointToPlane = true;
-    refinement.legacyIcpCandidateValid = ret == RetVal_OK && stable;
+    refinement.legacyIcpCandidateValid = aligned.value.candidateValid;
     refinement.legacyIcpCandidateResidual = refinement.residual;
     refinement.legacyIcpCandidateOverlap = refinement.overlap;
-    refinement.legacyIcpCandidateCorrespondenceCount = corrCount;
-    refinement.legacyIcpRetVal = static_cast<int>(ret);
-    refinement.legacyIcpStable = stable;
-    const PoseUpdateMetrics update =
-        poseUpdateMetricsFromInitial(refinement.pose, request.initialPose);
-    refinement.legacyIcpPoseUpdateTranslationMm = update.translationMm;
-    refinement.legacyIcpPoseUpdateRotationRad = update.rotationRad;
-
-    if (ret != RetVal_OK || !stable) {
-        refinement.legacyIcpFailed = true;
-        auto failure = TrackingResult<IcpRefinement>::failure(
-            TrackingStatusCode::ComputeFailed,
-            kModule,
-            "legacy ICP reference alignment failed legacy quality checks",
-            static_cast<int>(ret));
-        failure.value = refinement;
-        return failure;
-    }
+    refinement.legacyIcpCandidateCorrespondenceCount =
+        aligned.value.correspondenceCount;
+    refinement.legacyIcpFixedValidCount = aligned.value.fixedValidCount;
+    refinement.legacyIcpMovingValidCount = aligned.value.movingValidCount;
+    refinement.legacyIcpInitialStepTranslationMm =
+        aligned.value.initialStepTranslationMm;
+    refinement.legacyIcpInitialStepRotationRad =
+        aligned.value.initialStepRotationRad;
+    refinement.legacyIcpRetVal = aligned.value.retVal;
+    refinement.legacyIcpStable = aligned.value.stable;
+    refinement.legacyIcpPoseUpdateTranslationMm =
+        aligned.value.poseUpdateTranslationMm;
+    refinement.legacyIcpPoseUpdateRotationRad =
+        aligned.value.poseUpdateRotationRad;
 
     refinement.usedLegacyIcp = true;
     return TrackingResult<IcpRefinement>::success(refinement);
@@ -1900,6 +2476,21 @@ void accumulateLegacyIcpSummary(PriorPoseFineAlignerSummary& summary,
     }
 }
 
+void accumulateOrderedReferenceIcpSummary(
+    PriorPoseFineAlignerSummary& summary,
+    const IcpRefinement& refinement)
+{
+    if (refinement.orderedReferenceIcpAttempted) {
+        ++summary.orderedReferenceIcpCandidateCount;
+    }
+    if (refinement.usedOrderedReferenceIcp) {
+        ++summary.orderedReferenceIcpCount;
+    }
+    if (refinement.orderedReferenceIcpFailed) {
+        ++summary.orderedReferenceIcpFailedCount;
+    }
+}
+
 void accumulateLegacyParticleReferenceSummary(PriorPoseFineAlignerSummary& summary,
                                               const IcpRefinement& refinement)
 {
@@ -1921,6 +2512,34 @@ void accumulateLegacyParticleReferenceSummary(PriorPoseFineAlignerSummary& summa
 void copyCandidateMetricsToResult(AlignmentResult& result,
                                   const IcpRefinement& refinement)
 {
+    result.orderedReferenceIcpAttempted =
+        refinement.orderedReferenceIcpAttempted;
+    result.orderedReferenceIcpUsed =
+        refinement.usedOrderedReferenceIcp;
+    result.orderedReferenceIcpFailed =
+        refinement.orderedReferenceIcpFailed;
+    result.orderedReferenceIcpCandidateValid =
+        refinement.orderedReferenceIcpCandidateValid;
+    result.orderedReferenceIcpCandidateResidual =
+        refinement.orderedReferenceIcpCandidateResidual;
+    result.orderedReferenceIcpCandidateOverlap =
+        refinement.orderedReferenceIcpCandidateOverlap;
+    result.orderedReferenceIcpCandidateCorrespondenceCount =
+        refinement.orderedReferenceIcpCandidateCorrespondenceCount;
+    result.orderedReferenceIcpFixedValidCount =
+        refinement.orderedReferenceIcpFixedValidCount;
+    result.orderedReferenceIcpMovingValidCount =
+        refinement.orderedReferenceIcpMovingValidCount;
+    result.orderedReferenceIcpInitialStepTranslationMm =
+        refinement.orderedReferenceIcpInitialStepTranslationMm;
+    result.orderedReferenceIcpInitialStepRotationRad =
+        refinement.orderedReferenceIcpInitialStepRotationRad;
+    result.orderedReferenceIcpPoseUpdateTranslationMm =
+        refinement.orderedReferenceIcpPoseUpdateTranslationMm;
+    result.orderedReferenceIcpPoseUpdateRotationRad =
+        refinement.orderedReferenceIcpPoseUpdateRotationRad;
+    result.orderedReferenceIcpFailureCode =
+        refinement.orderedReferenceIcpFailureCode;
     result.legacyProjectiveAttempted = refinement.legacyProjectiveAttempted;
     result.legacyProjectiveUsed = refinement.usedLegacyProjective;
     result.legacyProjectiveFallbackUsed =
@@ -2552,6 +3171,34 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
         result.initialCoarseCorrespondenceCount;
     diagnostic.pointToPlaneUsed = result.pointToPlaneUsed;
     diagnostic.pointToPointFallbackUsed = result.pointToPointFallbackUsed;
+    diagnostic.orderedReferenceIcpAttempted =
+        result.orderedReferenceIcpAttempted;
+    diagnostic.orderedReferenceIcpUsed =
+        result.orderedReferenceIcpUsed;
+    diagnostic.orderedReferenceIcpFailed =
+        result.orderedReferenceIcpFailed;
+    diagnostic.orderedReferenceIcpCandidateValid =
+        result.orderedReferenceIcpCandidateValid;
+    diagnostic.orderedReferenceIcpCandidateResidual =
+        result.orderedReferenceIcpCandidateResidual;
+    diagnostic.orderedReferenceIcpCandidateOverlap =
+        result.orderedReferenceIcpCandidateOverlap;
+    diagnostic.orderedReferenceIcpCandidateCorrespondenceCount =
+        result.orderedReferenceIcpCandidateCorrespondenceCount;
+    diagnostic.orderedReferenceIcpFixedValidCount =
+        result.orderedReferenceIcpFixedValidCount;
+    diagnostic.orderedReferenceIcpMovingValidCount =
+        result.orderedReferenceIcpMovingValidCount;
+    diagnostic.orderedReferenceIcpInitialStepTranslationMm =
+        result.orderedReferenceIcpInitialStepTranslationMm;
+    diagnostic.orderedReferenceIcpInitialStepRotationRad =
+        result.orderedReferenceIcpInitialStepRotationRad;
+    diagnostic.orderedReferenceIcpPoseUpdateTranslationMm =
+        result.orderedReferenceIcpPoseUpdateTranslationMm;
+    diagnostic.orderedReferenceIcpPoseUpdateRotationRad =
+        result.orderedReferenceIcpPoseUpdateRotationRad;
+    diagnostic.orderedReferenceIcpFailureCode =
+        result.orderedReferenceIcpFailureCode;
     diagnostic.legacyProjectiveAttempted = result.legacyProjectiveAttempted;
     diagnostic.legacyProjectiveUsed = result.legacyProjectiveUsed;
     diagnostic.legacyProjectiveFallbackUsed =
@@ -2645,6 +3292,7 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
 
 TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentRequest& request)
 {
+    ScopedSeconds totalAlignTimer(summary_.totalAlignSeconds);
     ++summary_.alignmentCount;
     AlignmentResult result = makePassThroughResult(request);
 
@@ -2659,8 +3307,25 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         return failure;
     }
 
-    const auto* surfaceMap = dynamic_cast<const SurfaceCorrespondenceMap*>(request.reference.surfaceMap);
-    if (surfaceMap == nullptr || request.reference.quality.validCount <= 0) {
+    if (request.frame == nullptr) {
+        result.status = TrackingStatusCode::InvalidInput;
+        ++summary_.failedCount;
+        auto failure = TrackingResult<AlignmentResult>::failure(TrackingStatusCode::InvalidInput,
+                                                                kModule,
+                                                                "current surface frame is required for ICP alignment");
+        failure.value = result;
+        recordDiagnostic(request, result);
+        return failure;
+    }
+
+    const auto* surfaceMap = dynamic_cast<const SurfaceCorrespondenceMap*>(
+        request.reference.surfaceMap);
+    const bool surfaceMapAvailable =
+        surfaceMap != nullptr && request.reference.quality.validCount > 0;
+    const bool orderedNativeReferenceAvailable =
+        request.reference.orderedReferenceFrame != nullptr &&
+        request.reference.orderedReferencePoseValid;
+    if (!surfaceMapAvailable && !orderedNativeReferenceAvailable) {
         ++summary_.bootstrapCount;
         summary_.lastIterationCount = 0;
         summary_.lastCorrespondenceCount = result.correspondenceCount;
@@ -2673,19 +3338,13 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         return TrackingResult<AlignmentResult>::success(result);
     }
 
-    if (request.frame == nullptr) {
-        result.status = TrackingStatusCode::InvalidInput;
-        ++summary_.failedCount;
-        auto failure = TrackingResult<AlignmentResult>::failure(TrackingStatusCode::InvalidInput,
-                                                                kModule,
-                                                                "current surface frame is required for ICP alignment");
-        failure.value = result;
-        recordDiagnostic(request, result);
-        return failure;
-    }
-
     AlignmentRequest workingRequest = request;
-    auto sourcePoints = collectFramePoints(*workingRequest.frame, options_.maxSourcePoints);
+    TrackingResult<std::vector<Eigen::Vector3f>> sourcePoints;
+    {
+        ScopedSeconds timer(summary_.collectFramePointsSeconds);
+        sourcePoints =
+            collectFramePoints(*workingRequest.frame, options_.maxSourcePoints);
+    }
     if (!sourcePoints) {
         result.status = sourcePoints.code;
         ++summary_.failedCount;
@@ -2697,8 +3356,12 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         return failure;
     }
 
-    const OrderedProjectiveReferenceContext orderedProjectiveReference =
-        selectOrderedProjectiveReference(workingRequest);
+    OrderedProjectiveReferenceContext orderedProjectiveReference;
+    {
+        ScopedSeconds timer(summary_.orderedReferenceSelectionSeconds);
+        orderedProjectiveReference =
+            selectOrderedProjectiveReference(workingRequest);
+    }
     bool legacyParticleReferenceAttempted = false;
     bool legacyParticleReferenceUsed = false;
     bool legacyParticleReferenceFailed = false;
@@ -2706,8 +3369,121 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     double legacyParticleReferenceUpdateTranslationMm = 0.0;
     double legacyParticleReferenceUpdateRotationRad = 0.0;
 
-    const PoseGeometryEvaluation initialGeometry =
-        evaluatePoseGeometry(sourcePoints.value, *surfaceMap, workingRequest.initialPose, options_);
+    PoseGeometryEvaluation initialGeometry;
+    bool initialGeometryEvaluated = false;
+    auto evaluateInitialGeometry =
+        [&]() -> const PoseGeometryEvaluation& {
+        if (!initialGeometryEvaluated) {
+            ScopedSeconds timer(summary_.initialGeometrySeconds);
+            if (surfaceMapAvailable) {
+                initialGeometry =
+                    evaluatePoseGeometry(sourcePoints.value,
+                                         *surfaceMap,
+                                         workingRequest.initialPose,
+                                         options_);
+            } else {
+                initialGeometry = PoseGeometryEvaluation{};
+            }
+            initialGeometryEvaluated = true;
+        }
+        return initialGeometry;
+    };
+
+    const bool initialGeometryFastAcceptEligible =
+        options_.enableInitialGeometryFastAccept &&
+        !workingRequest.initialFromCoarseAlignment &&
+        !workingRequest.allowLegacyIcpReferenceRescue &&
+        workingRequest.priorSource != MotionPriorSource::ParticleFallback &&
+        workingRequest.reference.source == ReferenceSource::TsdfRaycast &&
+        workingRequest.reference.supportsLargeUpdateRecovery &&
+        surfaceMapAvailable;
+    if (initialGeometryFastAcceptEligible) {
+        ++summary_.initialGeometryFastAcceptCandidateCount;
+        const PoseGeometryEvaluation& geometry = evaluateInitialGeometry();
+        const bool geometryUsable =
+            geometry.correspondenceCount >= options_.minCorrespondences &&
+            geometry.residual <= options_.maxCorrespondenceDistanceMm;
+        if (geometryUsable) {
+            result.status = TrackingStatusCode::Ok;
+            result.pose = workingRequest.initialPose;
+            result.poseValid = true;
+            result.residual = geometry.residual;
+            result.overlap = geometry.overlap;
+            result.correspondenceCount = geometry.correspondenceCount;
+            result.iterationCount = 0;
+            result.confidence = confidenceForGeometry(
+                workingRequest,
+                geometry,
+                options_.maxCorrespondenceDistanceMm);
+            result.poseUpdateTranslationMm = 0.0;
+            result.poseUpdateRotationRad = 0.0;
+            result.stable =
+                geometry.correspondenceCount >= options_.minCorrespondences;
+            ++summary_.initialGeometryFastAcceptCount;
+            ++summary_.refinedCount;
+            summary_.lastIterationCount = result.iterationCount;
+            summary_.lastCorrespondenceCount = result.correspondenceCount;
+            summary_.lastResidual = result.residual;
+            summary_.lastOverlap = result.overlap;
+            summary_.lastConfidence = result.confidence;
+            summary_.lastPoseUpdateTranslationMm =
+                result.poseUpdateTranslationMm;
+            summary_.lastPoseUpdateRotationRad =
+                result.poseUpdateRotationRad;
+            recordDiagnostic(workingRequest, result);
+            return TrackingResult<AlignmentResult>::success(result);
+        }
+        ++summary_.initialGeometryFastAcceptRejectedCount;
+    }
+
+    const bool coarseInitialGeometryFastAcceptEligible =
+        options_.enableCoarseInitialGeometryFastAccept &&
+        workingRequest.initialFromCoarseAlignment &&
+        workingRequest.initialCoarseSource ==
+            CoarseAlignmentSource::ReferenceParticle &&
+        workingRequest.initialCoarseReferenceSource ==
+            ReferenceSource::TsdfRaycast &&
+        workingRequest.reference.source == ReferenceSource::TsdfRaycast &&
+        workingRequest.reference.supportsLargeUpdateRecovery &&
+        surfaceMapAvailable;
+    if (coarseInitialGeometryFastAcceptEligible) {
+        ++summary_.coarseInitialGeometryFastAcceptCandidateCount;
+        const PoseGeometryEvaluation& geometry = evaluateInitialGeometry();
+        const bool geometryUsable =
+            geometry.correspondenceCount >= options_.minCorrespondences &&
+            geometry.residual <= options_.maxCorrespondenceDistanceMm;
+        if (geometryUsable) {
+            result.status = TrackingStatusCode::Ok;
+            result.pose = workingRequest.initialPose;
+            result.poseValid = true;
+            result.residual = geometry.residual;
+            result.overlap = geometry.overlap;
+            result.correspondenceCount = geometry.correspondenceCount;
+            result.iterationCount = 0;
+            result.confidence = confidenceForGeometry(
+                workingRequest,
+                geometry,
+                options_.maxCorrespondenceDistanceMm);
+            result.poseUpdateTranslationMm = 0.0;
+            result.poseUpdateRotationRad = 0.0;
+            result.stable =
+                geometry.correspondenceCount >= options_.minCorrespondences;
+            ++summary_.coarseInitialGeometryFastAcceptCount;
+            ++summary_.refinedCount;
+            summary_.lastIterationCount = result.iterationCount;
+            summary_.lastCorrespondenceCount = result.correspondenceCount;
+            summary_.lastResidual = result.residual;
+            summary_.lastOverlap = result.overlap;
+            summary_.lastConfidence = result.confidence;
+            summary_.lastPoseUpdateTranslationMm =
+                result.poseUpdateTranslationMm;
+            summary_.lastPoseUpdateRotationRad =
+                result.poseUpdateRotationRad;
+            recordDiagnostic(workingRequest, result);
+            return TrackingResult<AlignmentResult>::success(result);
+        }
+        ++summary_.coarseInitialGeometryFastAcceptRejectedCount;
+    }
 
     const bool orderedReferenceCandidateAvailable =
         orderedProjectiveReference.poseValid &&
@@ -2720,61 +3496,118 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             TrackingStatusCode::NotImplemented,
             kModule,
             "ordered projective guide alignment was not evaluated");
-    if (projectiveGuideCandidateEnabled) {
-        projectiveRefinement =
-            refinePoseWithOrderedProjectiveGuide(workingRequest, options_);
-        annotateLegacyProjectiveCandidateStep(projectiveRefinement.value,
-                                              workingRequest);
-        projectiveRefinement.value.legacyParticleReferenceAttempted =
-            legacyParticleReferenceAttempted;
-        projectiveRefinement.value.usedLegacyParticleReference =
-            legacyParticleReferenceUsed;
-        projectiveRefinement.value.legacyParticleReferenceFailed =
-            legacyParticleReferenceFailed;
-        projectiveRefinement.value.legacyParticleReferenceResidual =
-            legacyParticleReferenceResidual;
-        projectiveRefinement.value.legacyParticleReferencePoseUpdateTranslationMm =
-            legacyParticleReferenceUpdateTranslationMm;
-        projectiveRefinement.value.legacyParticleReferencePoseUpdateRotationRad =
-            legacyParticleReferenceUpdateRotationRad;
-    }
+    bool projectiveRefinementEvaluated = false;
+    auto evaluateProjectiveRefinement =
+        [&]() -> TrackingResult<IcpRefinement>& {
+        if (!projectiveRefinementEvaluated && projectiveGuideCandidateEnabled) {
+            {
+                ScopedSeconds timer(summary_.legacyProjectiveSeconds);
+                projectiveRefinement =
+                    refinePoseWithOrderedProjectiveGuide(workingRequest,
+                                                         options_);
+            }
+            annotateLegacyProjectiveCandidateStep(projectiveRefinement.value,
+                                                  workingRequest);
+            projectiveRefinement.value.legacyParticleReferenceAttempted =
+                legacyParticleReferenceAttempted;
+            projectiveRefinement.value.usedLegacyParticleReference =
+                legacyParticleReferenceUsed;
+            projectiveRefinement.value.legacyParticleReferenceFailed =
+                legacyParticleReferenceFailed;
+            projectiveRefinement.value.legacyParticleReferenceResidual =
+                legacyParticleReferenceResidual;
+            projectiveRefinement.value.legacyParticleReferencePoseUpdateTranslationMm =
+                legacyParticleReferenceUpdateTranslationMm;
+            projectiveRefinement.value.legacyParticleReferencePoseUpdateRotationRad =
+                legacyParticleReferenceUpdateRotationRad;
+            projectiveRefinementEvaluated = true;
+        }
+        return projectiveRefinement;
+    };
 
-    TrackingResult<IcpRefinement> legacyIcpRefinement =
-        TrackingResult<IcpRefinement>::failure(
-            TrackingStatusCode::NotImplemented,
-            kModule,
-            "legacy ICP reference alignment was not evaluated");
     const bool legacyIcpReferenceEvaluationEnabled =
         orderedReferenceCandidateAvailable &&
         options_.enableLegacyIcpReferenceAlignment &&
         (options_.adoptLegacyIcpReferenceAlignment ||
          workingRequest.allowLegacyIcpReferenceRescue ||
          workingRequest.diagnoseLegacyIcpReferenceAlignment);
-    if (legacyIcpReferenceEvaluationEnabled) {
-        if (!legacyIcpReferenceAligner_) {
-            legacyIcpReferenceAligner_ =
-                makeLegacyIcpReferenceAligner(options_);
+    TrackingResult<IcpRefinement> orderedReferenceIcpRefinement =
+        TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::NotImplemented,
+            kModule,
+            "ordered reference ICP was not evaluated");
+    const bool orderedReferenceIcpEvaluationEnabled =
+        orderedReferenceCandidateAvailable &&
+        options_.enableOrderedReferenceIcp;
+    bool orderedReferenceIcpRefinementEvaluated = false;
+    auto evaluateOrderedReferenceIcpRefinement =
+        [&]() -> TrackingResult<IcpRefinement>& {
+        if (!orderedReferenceIcpRefinementEvaluated &&
+            orderedReferenceIcpEvaluationEnabled) {
+            {
+                ScopedSeconds timer(summary_.orderedReferenceIcpSeconds);
+                orderedReferenceIcpRefinement =
+                    refinePoseWithOrderedReferenceIcp(workingRequest,
+                                                      orderedProjectiveReference,
+                                                      options_);
+            }
+            orderedReferenceIcpRefinement.value.legacyParticleReferenceAttempted =
+                legacyParticleReferenceAttempted;
+            orderedReferenceIcpRefinement.value.usedLegacyParticleReference =
+                legacyParticleReferenceUsed;
+            orderedReferenceIcpRefinement.value.legacyParticleReferenceFailed =
+                legacyParticleReferenceFailed;
+            orderedReferenceIcpRefinement.value.legacyParticleReferenceResidual =
+                legacyParticleReferenceResidual;
+            orderedReferenceIcpRefinement.value.legacyParticleReferencePoseUpdateTranslationMm =
+                legacyParticleReferenceUpdateTranslationMm;
+            orderedReferenceIcpRefinement.value.legacyParticleReferencePoseUpdateRotationRad =
+                legacyParticleReferenceUpdateRotationRad;
+            orderedReferenceIcpRefinementEvaluated = true;
         }
-        legacyIcpRefinement =
-            refinePoseWithLegacyIcpReference(workingRequest,
-                                             orderedProjectiveReference,
-                                             nativeLegacyPointImageReference(
-                                                 workingRequest.reference),
-                                             options_,
-                                             *legacyIcpReferenceAligner_);
-        legacyIcpRefinement.value.legacyParticleReferenceAttempted =
-            legacyParticleReferenceAttempted;
-        legacyIcpRefinement.value.usedLegacyParticleReference =
-            legacyParticleReferenceUsed;
-        legacyIcpRefinement.value.legacyParticleReferenceFailed =
-            legacyParticleReferenceFailed;
-        legacyIcpRefinement.value.legacyParticleReferenceResidual =
-            legacyParticleReferenceResidual;
-        legacyIcpRefinement.value.legacyParticleReferencePoseUpdateTranslationMm =
-            legacyParticleReferenceUpdateTranslationMm;
-        legacyIcpRefinement.value.legacyParticleReferencePoseUpdateRotationRad =
-            legacyParticleReferenceUpdateRotationRad;
-    }
+        return orderedReferenceIcpRefinement;
+    };
+
+    TrackingResult<IcpRefinement> legacyIcpRefinement =
+        TrackingResult<IcpRefinement>::failure(
+            TrackingStatusCode::NotImplemented,
+            kModule,
+            "legacy ICP reference alignment was not evaluated");
+    bool legacyIcpRefinementEvaluated = false;
+    auto evaluateLegacyIcpRefinement =
+        [&]() -> TrackingResult<IcpRefinement>& {
+        if (!legacyIcpRefinementEvaluated &&
+            legacyIcpReferenceEvaluationEnabled) {
+            if (!legacyIcpReferenceAligner_) {
+                legacyIcpReferenceAligner_ =
+                    std::make_unique<LegacyIcpReferenceAligner>(
+                        legacyIcpReferenceOptions(options_));
+            }
+            {
+                ScopedSeconds timer(summary_.legacyIcpSeconds);
+                legacyIcpRefinement =
+                    refinePoseWithLegacyIcpReference(
+                        workingRequest,
+                        orderedProjectiveReference,
+                        options_,
+                        *legacyIcpReferenceAligner_);
+            }
+            legacyIcpRefinement.value.legacyParticleReferenceAttempted =
+                legacyParticleReferenceAttempted;
+            legacyIcpRefinement.value.usedLegacyParticleReference =
+                legacyParticleReferenceUsed;
+            legacyIcpRefinement.value.legacyParticleReferenceFailed =
+                legacyParticleReferenceFailed;
+            legacyIcpRefinement.value.legacyParticleReferenceResidual =
+                legacyParticleReferenceResidual;
+            legacyIcpRefinement.value.legacyParticleReferencePoseUpdateTranslationMm =
+                legacyParticleReferenceUpdateTranslationMm;
+            legacyIcpRefinement.value.legacyParticleReferencePoseUpdateRotationRad =
+                legacyParticleReferenceUpdateRotationRad;
+            legacyIcpRefinementEvaluated = true;
+        }
+        return legacyIcpRefinement;
+    };
 
     auto attachLegacyParticleReferenceMetrics =
         [&](TrackingResult<IcpRefinement>& candidate) {
@@ -2801,18 +3634,27 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     auto evaluateCompetingRefinement =
         [&]() -> TrackingResult<IcpRefinement>& {
             if (!competingRefinementEvaluated) {
-                competingRefinement =
-                    refinePoseWithCandidates(
-                        sourcePoints.value,
-                        *surfaceMap,
-                        workingRequest.initialPose,
-                        workingRequest,
-                        options_,
-                        options_.adoptPclGicpOnLargeInternalUpdate &&
-                            workingRequest.reference.supportsLargeUpdateRecovery &&
-                            initialPoseWithinLargeUpdateFallbackBounds(
-                                workingRequest,
-                                options_));
+                if (surfaceMapAvailable) {
+                    ScopedSeconds timer(summary_.competingRefinementSeconds);
+                    competingRefinement =
+                        refinePoseWithCandidates(
+                            sourcePoints.value,
+                            *surfaceMap,
+                            workingRequest.initialPose,
+                            workingRequest,
+                            options_,
+                            options_.adoptPclGicpOnLargeInternalUpdate &&
+                                workingRequest.reference.supportsLargeUpdateRecovery &&
+                                initialPoseWithinLargeUpdateFallbackBounds(
+                                    workingRequest,
+                                    options_));
+                } else {
+                    competingRefinement =
+                        TrackingResult<IcpRefinement>::failure(
+                            TrackingStatusCode::NotImplemented,
+                            kModule,
+                            "surface-map correspondence refinement was not available");
+                }
                 annotateCompetingCandidateStep(competingRefinement.value,
                                                workingRequest);
                 attachLegacyParticleReferenceMetrics(competingRefinement);
@@ -2826,35 +3668,74 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             TrackingStatusCode::NotImplemented,
             kModule,
             "fine alignment produced no candidate");
-    if (legacyIcpReferenceEvaluationEnabled &&
+    bool selectedCandidate = false;
+    const bool preferOrderedReferenceIcp =
+        options_.adoptOrderedReferenceIcp &&
+        !workingRequest.allowLegacyIcpReferenceRescue;
+    if (orderedReferenceIcpEvaluationEnabled &&
+        preferOrderedReferenceIcp) {
+        TrackingResult<IcpRefinement>& orderedIcp =
+            evaluateOrderedReferenceIcpRefinement();
+        if (orderedIcp) {
+            refinement = orderedIcp;
+            selectedCandidate = true;
+        }
+    }
+    if (orderedReferenceIcpEvaluationEnabled &&
+        !preferOrderedReferenceIcp &&
+        options_.evaluateNonPreferredOrderedReferenceIcp) {
+        (void)evaluateOrderedReferenceIcpRefinement();
+    } else if (orderedReferenceIcpEvaluationEnabled &&
+               !preferOrderedReferenceIcp) {
+        ++summary_.orderedReferenceIcpSkippedNonPreferredCount;
+    }
+    if (!selectedCandidate &&
+        legacyIcpReferenceEvaluationEnabled &&
         options_.adoptLegacyIcpReferenceAlignment) {
-        refinement = legacyIcpRefinement;
-    } else {
+        TrackingResult<IcpRefinement>& legacyIcp =
+            evaluateLegacyIcpRefinement();
+        const bool legacyIcpNeedsArbitration =
+            legacyIcp &&
+            legacyIcpNeedsCoarseLocalBasinArbitration(legacyIcp.value,
+                                                      workingRequest,
+                                                      options_);
+        if (legacyIcp && !legacyIcpNeedsArbitration) {
+            refinement = legacyIcp;
+            selectedCandidate = true;
+        } else if (!legacyIcp) {
+            refinement = legacyIcp;
+            selectedCandidate = true;
+            (void)evaluateProjectiveRefinement();
+        }
+    }
+    if (!selectedCandidate) {
+        TrackingResult<IcpRefinement>& evaluatedProjective =
+            evaluateProjectiveRefinement();
         const bool projectiveReady =
             projectiveGuideCandidateEnabled &&
-            projectiveRefinement &&
+            evaluatedProjective &&
             options_.adoptLegacyProjectiveGuideAlignment;
         const bool projectiveNeedsArbitration =
             projectiveReady &&
-            legacyProjectiveNeedsArbitration(projectiveRefinement.value,
+            legacyProjectiveNeedsArbitration(evaluatedProjective.value,
                                              workingRequest,
                                              options_);
         if (projectiveReady && !projectiveNeedsArbitration) {
-            refinement = projectiveRefinement;
+            refinement = evaluatedProjective;
         } else {
             TrackingResult<IcpRefinement>& competing =
                 evaluateCompetingRefinement();
             if (projectiveReady &&
-                shouldAdoptLegacyProjectiveCandidate(projectiveRefinement.value,
+                shouldAdoptLegacyProjectiveCandidate(evaluatedProjective.value,
                                                      competing,
                                                      workingRequest,
                                                      options_)) {
-                refinement = projectiveRefinement;
+                refinement = evaluatedProjective;
                 copyCompetingCandidateMetrics(refinement.value, competing);
             } else {
                 if (projectiveReady) {
                     markLegacyProjectiveArbitrationRejected(
-                        projectiveRefinement.value);
+                        evaluatedProjective.value);
                 }
                 refinement = competing;
             }
@@ -2875,6 +3756,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             legacyParticleReferenceUpdateRotationRad;
     }
     if (projectiveGuideCandidateEnabled &&
+        projectiveRefinementEvaluated &&
         (!refinement || !refinement.value.usedLegacyProjective)) {
         refinement.value.legacyProjectiveAttempted = true;
         refinement.value.legacyProjectiveFailed =
@@ -2883,7 +3765,15 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         copyLegacyProjectiveCandidateMetrics(refinement.value,
                                              projectiveRefinement.value);
     }
+    if (orderedReferenceIcpEvaluationEnabled &&
+        orderedReferenceIcpRefinementEvaluated &&
+        (!refinement || !refinement.value.usedOrderedReferenceIcp)) {
+        copyOrderedReferenceIcpCandidateMetrics(
+            refinement.value,
+            orderedReferenceIcpRefinement.value);
+    }
     if (legacyIcpReferenceEvaluationEnabled &&
+        legacyIcpRefinementEvaluated &&
         (!refinement || !refinement.value.usedLegacyIcp)) {
         refinement.value.legacyIcpAttempted = true;
         refinement.value.legacyIcpFailed = !legacyIcpRefinement;
@@ -2951,6 +3841,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             refinement.value.pclGicpExtraPoseUpdateRotationRad;
         ++summary_.failedCount;
         accumulateLegacyProjectiveSummary(summary_, refinement.value);
+        accumulateOrderedReferenceIcpSummary(summary_, refinement.value);
         accumulateLegacyIcpSummary(summary_, refinement.value);
         accumulateLegacyParticleReferenceSummary(summary_, refinement.value);
         if (refinement.value.pclGicpAttempted) {
@@ -2996,17 +3887,21 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         !groundedLargeUpdateRecovery &&
         !pclGicpLargeUpdateRecovery) {
         ++summary_.rejectedLargeUpdateCount;
+        const PoseGeometryEvaluation& largeUpdateInitialGeometry =
+            evaluateInitialGeometry();
         if (options_.fallbackToInitialPoseOnLargeUpdate &&
-            initialGeometry.correspondenceCount >= options_.minCorrespondences) {
+            largeUpdateInitialGeometry.correspondenceCount >=
+                options_.minCorrespondences) {
             result.status = TrackingStatusCode::Ok;
             result.pose = workingRequest.initialPose;
             result.poseValid = true;
-            result.residual = initialGeometry.residual;
-            result.overlap = initialGeometry.overlap;
-            result.correspondenceCount = initialGeometry.correspondenceCount;
+            result.residual = largeUpdateInitialGeometry.residual;
+            result.overlap = largeUpdateInitialGeometry.overlap;
+            result.correspondenceCount =
+                largeUpdateInitialGeometry.correspondenceCount;
             result.iterationCount = 0;
             result.confidence = confidenceForGeometry(workingRequest,
-                                                      initialGeometry,
+                                                      largeUpdateInitialGeometry,
                                                       options_.maxCorrespondenceDistanceMm);
             result.poseUpdateTranslationMm = 0.0;
             result.poseUpdateRotationRad = 0.0;
@@ -3031,6 +3926,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
                 ++summary_.pointToPointFallbackCount;
             }
             accumulateLegacyProjectiveSummary(summary_, refinement.value);
+            accumulateOrderedReferenceIcpSummary(summary_, refinement.value);
             accumulateLegacyIcpSummary(summary_, refinement.value);
             accumulateLegacyParticleReferenceSummary(summary_, refinement.value);
             if (refinement.value.pclGicpAttempted) {
@@ -3065,12 +3961,13 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         result.status = TrackingStatusCode::Ok;
         result.pose = workingRequest.initialPose;
         result.poseValid = workingRequest.initialPoseValid;
-        result.residual = initialGeometry.residual;
-        result.overlap = initialGeometry.overlap;
-        result.correspondenceCount = initialGeometry.correspondenceCount;
+        result.residual = largeUpdateInitialGeometry.residual;
+        result.overlap = largeUpdateInitialGeometry.overlap;
+        result.correspondenceCount =
+            largeUpdateInitialGeometry.correspondenceCount;
         result.iterationCount = 0;
         result.confidence = confidenceForGeometry(workingRequest,
-                                                  initialGeometry,
+                                                  largeUpdateInitialGeometry,
                                                   options_.maxCorrespondenceDistanceMm);
         result.poseUpdateTranslationMm = static_cast<double>(
             poseUpdate.block<3, 1>(0, 3).norm());
@@ -3096,6 +3993,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             ++summary_.pointToPointFallbackCount;
         }
         accumulateLegacyProjectiveSummary(summary_, refinement.value);
+        accumulateOrderedReferenceIcpSummary(summary_, refinement.value);
         accumulateLegacyIcpSummary(summary_, refinement.value);
         accumulateLegacyParticleReferenceSummary(summary_, refinement.value);
         if (refinement.value.pclGicpAttempted) {
@@ -3166,6 +4064,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         ++summary_.pointToPointFallbackCount;
     }
     accumulateLegacyProjectiveSummary(summary_, refinement.value);
+    accumulateOrderedReferenceIcpSummary(summary_, refinement.value);
     accumulateLegacyIcpSummary(summary_, refinement.value);
     accumulateLegacyParticleReferenceSummary(summary_, refinement.value);
     if (refinement.value.pclGicpAttempted) {

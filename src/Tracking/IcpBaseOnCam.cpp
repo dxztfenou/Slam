@@ -337,14 +337,44 @@ bool IcpBaseOnCam::get_corrPoint(Eigen::Vector3d& pointfixed, Eigen::Vector3d& n
 void IcpBaseOnCam::getmat_parallel(const float residualLimit)
 {
 	_covMat.setZero(); _covMatT.setZero();
-	getIcpMat getMattbb(this, residualLimit);
-	tbb::task_arena threadLimit(_codeNumSet);
+	const int corrCount = std::max(_correspondNum, 0);
+	if (corrCount <= 0)
+	{
+		return;
+	}
+	const int chunkCount = std::min(std::max(_codeNumSet, 1), corrCount);
+	std::vector<Eigen::Matrix<double, 6, 6>> covMatChunks(chunkCount);
+	std::vector<Eigen::Matrix<double, 6, 1>> covMatTChunks(chunkCount);
+	tbb::task_arena threadLimit(chunkCount);
 	threadLimit.execute([&]
 		{
-			tbb::parallel_reduce(tbb::blocked_range<size_t>(0, _correspondNum), getMattbb, tbb::auto_partitioner());
+			tbb::parallel_for(0, chunkCount, [&](int chunkId)
+				{
+					Eigen::Matrix<double, 6, 6> covMatLocal;
+					Eigen::Matrix<double, 6, 1> covMatTLocal;
+					covMatLocal.setZero();
+					covMatTLocal.setZero();
+					const int begin = (corrCount * chunkId) / chunkCount;
+					const int end = (corrCount * (chunkId + 1)) / chunkCount;
+					for (int pn = begin; pn < end; ++pn)
+					{
+						Eigen::Matrix<double, 6, 6> covMatPoint;
+						Eigen::Matrix<double, 6, 1> covMatTPoint;
+						covMatPoint.setZero();
+						covMatTPoint.setZero();
+						getmat_tbb(static_cast<size_t>(pn), residualLimit, covMatTPoint, covMatPoint);
+						covMatLocal += covMatPoint;
+						covMatTLocal += covMatTPoint;
+					}
+					covMatChunks[chunkId] = covMatLocal;
+					covMatTChunks[chunkId] = covMatTLocal;
+				});
 		});
-	_covMat = getMattbb.covMat;
-	_covMatT = getMattbb.covMatB;
+	for (int chunkId = 0; chunkId < chunkCount; ++chunkId)
+	{
+		_covMat += covMatChunks[chunkId];
+		_covMatT += covMatTChunks[chunkId];
+	}
 }
 
 void IcpBaseOnCam::getmat_with_penalty_parallel(const float residualLimit, const float disFactor)
@@ -353,14 +383,49 @@ void IcpBaseOnCam::getmat_with_penalty_parallel(const float residualLimit, const
 	bool isWithPenalty = true;
 	if (disFactor == 0)
 		isWithPenalty = false;
-	getIcpMat getMattbb(this, residualLimit, isWithPenalty, disFactor);
-	tbb::task_arena threadLimit(_codeNumSet);
+	if (!isWithPenalty)
+	{
+		getmat_parallel(residualLimit);
+		return;
+	}
+	const int corrCount = std::max(_correspondNum, 0);
+	if (corrCount <= 0)
+	{
+		return;
+	}
+	const int chunkCount = std::min(std::max(_codeNumSet, 1), corrCount);
+	std::vector<Eigen::Matrix<double, 6, 6>> covMatChunks(chunkCount);
+	std::vector<Eigen::Matrix<double, 6, 1>> covMatTChunks(chunkCount);
+	tbb::task_arena threadLimit(chunkCount);
 	threadLimit.execute([&]
 		{
-			tbb::parallel_reduce(tbb::blocked_range<size_t>(0, _correspondNum), getMattbb, tbb::auto_partitioner());
+			tbb::parallel_for(0, chunkCount, [&](int chunkId)
+				{
+					Eigen::Matrix<double, 6, 6> covMatLocal;
+					Eigen::Matrix<double, 6, 1> covMatTLocal;
+					covMatLocal.setZero();
+					covMatTLocal.setZero();
+					const int begin = (corrCount * chunkId) / chunkCount;
+					const int end = (corrCount * (chunkId + 1)) / chunkCount;
+					for (int pn = begin; pn < end; ++pn)
+					{
+						Eigen::Matrix<double, 6, 6> covMatPoint;
+						Eigen::Matrix<double, 6, 1> covMatTPoint;
+						covMatPoint.setZero();
+						covMatTPoint.setZero();
+						getmat_penalty_tbb(static_cast<size_t>(pn), residualLimit, disFactor, covMatTPoint, covMatPoint);
+						covMatLocal += covMatPoint;
+						covMatTLocal += covMatTPoint;
+					}
+					covMatChunks[chunkId] = covMatLocal;
+					covMatTChunks[chunkId] = covMatTLocal;
+				});
 		});
-	_covMat = getMattbb.covMat;
-	_covMatT = getMattbb.covMatB;
+	for (int chunkId = 0; chunkId < chunkCount; ++chunkId)
+	{
+		_covMat += covMatChunks[chunkId];
+		_covMatT += covMatTChunks[chunkId];
+	}
 }
 
 void IcpBaseOnCam::get_mat(const std::vector<Eigen::Vector2i>& corrRecord, RigidMatrix& rtResult, const std::vector<float>& disRecord, const std::vector<float>& pointWeight, const float corrDelRate)
@@ -3692,26 +3757,25 @@ void IcpBaseOnCam::find_correspond_sparse_parallel(
 	corrDisSet.assign(corrDisSet.size(), 0);
 	corrPtRecord.assign(corrDisSet.size(), Eigen::Vector4i::Zero());
 	corrPtCount = 0;///<对应点个数计数清零
-	int countNum = moveValidId.size() / sampleRate;
-	struct coorRepeatRemove
+	sampleRate = std::max(sampleRate, 1);
+	int countNum = static_cast<int>(moveValidId.size()) / sampleRate;
+	if (countNum <= 0)
 	{
-	public:
-		coorRepeatRemove()
-		{
-			minDid = 1e6;
-		}
+		disAvg = 1e6;
+		return;
+	}
 
-		~coorRepeatRemove()
-		{
-
-		}
-
-		float minDid = 1e6;
-		tbb::spin_mutex _poolLock;
+	struct SparseCorrespondenceCandidate
+	{
+		bool valid = false;
+		int fixPointId = -1;
+		int movePointId = -1;
+		float residual = 0.0F;
+		bool interpolated = true;
 	};
-	std::vector<coorRepeatRemove> repeatRecord(fixValid.size());
+	std::vector<SparseCorrespondenceCandidate> candidates(static_cast<size_t>(countNum));
 
-	auto find_corr_pt_sparse = [](const Cloud& fixCld, const std::vector<bool>& fixValid, std::vector<coorRepeatRemove>& fixRes,
+	auto find_corr_pt_sparse = [](const Cloud& fixCld, const std::vector<bool>& fixValid,
 		const Cloud& moveCld,
 		const CameraInParam& camPar, const RigidMatrix& currentRt, int ptId,
 		const Eigen::Vector2i& imgSize, const Eigen::Vector2f& viewRad, float corrDisT,
@@ -3780,17 +3844,8 @@ void IcpBaseOnCam::find_correspond_sparse_parallel(
 				}
 
 				res = fabs(subResult.dot(normalCorr));
-				coorRepeatRemove& remover = fixRes[fixPtId];
-				bool flag = false;
-				remover._poolLock.lock();
-				if (res < remover.minDid)
-				{
-					remover.minDid = res;
-					flag = true;
-				}
-				remover._poolLock.unlock();
 				isIntPlo = false;
-				return flag;
+				return true;
 			}
 
 			const Eigen::Vector3f& normalLeftUp = fixCld.get_vNrv(pointIdLeftUp);
@@ -3817,22 +3872,12 @@ void IcpBaseOnCam::find_correspond_sparse_parallel(
 			if (normalMove.dot(nrvIntePo) < 0.9)
 				return false;
 			res = fabs(subResult.dot(nrvIntePo));
-			coorRepeatRemove& remover = fixRes[fixPtId];
-			bool flag = false;
-			remover._poolLock.lock();
-			if (res < remover.minDid)
-			{
-				remover.minDid = res;
-				flag = true;
-			}
-			remover._poolLock.unlock();
-			return flag;
+			isIntPlo = true;
+			return true;
 
 		};
 
-	std::atomic<int> corrPtCountTbb; corrPtCountTbb = 0;
-	tbb::task_arena threadLimit(codeNum);
-	std::vector<Eigen::Vector2i> fixCorr(cloudFix.get_vn(), Eigen::Vector2i::Zero());
+	tbb::task_arena threadLimit(std::max(codeNum, 1));
 	threadLimit.execute([&]
 		{
 			tbb::parallel_for(size_t(0), size_t(countNum), [&](size_t pointIndex)
@@ -3843,30 +3888,70 @@ void IcpBaseOnCam::find_correspond_sparse_parallel(
 					int pixPointBelongTo;
 					float disTemp;
 					bool isInterPlo = true;
-					if (!find_corr_pt_sparse(cloudFix, fixValid, repeatRecord, cloudMove, fixCamPar, curretRt,
+					if (!find_corr_pt_sparse(cloudFix, fixValid, cloudMove, fixCamPar, curretRt,
 						cloudId, imgSize, viewRad, corrDisThreshold, pointMoveProjectOri, pixPointBelongTo, disTemp, isInterPlo))
 						return;
 					if (disTemp > corrDisThreshold)
 					{
 						return;
 					}
-					if (fixCorr[pixPointBelongTo][0] > 1)
+					if (pixPointBelongTo < 0 || pixPointBelongTo >= static_cast<int>(cloudFix.get_vn()))
 					{
-						corrPtRecord[fixCorr[pixPointBelongTo][1]] = Eigen::Vector4i(pixPointBelongTo, cloudId, int(isInterPlo), pixPointBelongTo);
-						corrDisSet[fixCorr[pixPointBelongTo][1]] = disTemp;
-						fixCorr[pixPointBelongTo][0] = cloudId;
 						return;
 					}
-
-					int pointId = corrPtCountTbb.fetch_add(1);
-					fixCorr[pixPointBelongTo][0] = cloudId;
-					fixCorr[pixPointBelongTo][1] = pointId;
-					corrDisSet[pointId] = disTemp;
-					corrPtRecord[pointId] = Eigen::Vector4i(pixPointBelongTo, cloudId, int(isInterPlo), pixPointBelongTo);
+					auto& candidate = candidates[pointIndex];
+					candidate.valid = true;
+					candidate.fixPointId = pixPointBelongTo;
+					candidate.movePointId = cloudId;
+					candidate.residual = disTemp;
+					candidate.interpolated = isInterPlo;
 
 				}, tbb::auto_partitioner());
 		});
-	corrPtCount = corrPtCountTbb;
+	std::vector<int> bestCandidateForFix(cloudFix.get_vn(), -1);
+	constexpr float residualTieEpsilon = 1.0e-7F;
+	for (int candidateId = 0; candidateId < countNum; ++candidateId)
+	{
+		const auto& candidate = candidates[static_cast<size_t>(candidateId)];
+		if (!candidate.valid)
+		{
+			continue;
+		}
+		int& currentBest = bestCandidateForFix[static_cast<size_t>(candidate.fixPointId)];
+		if (currentBest < 0)
+		{
+			currentBest = candidateId;
+			continue;
+		}
+		const auto& best = candidates[static_cast<size_t>(currentBest)];
+		if (candidate.residual < best.residual - residualTieEpsilon ||
+			(std::abs(candidate.residual - best.residual) <= residualTieEpsilon &&
+				candidate.movePointId < best.movePointId))
+		{
+			currentBest = candidateId;
+		}
+	}
+	for (int candidateId = 0; candidateId < countNum; ++candidateId)
+	{
+		const auto& candidate = candidates[static_cast<size_t>(candidateId)];
+		if (!candidate.valid ||
+			bestCandidateForFix[static_cast<size_t>(candidate.fixPointId)] != candidateId)
+		{
+			continue;
+		}
+		if (corrPtCount >= static_cast<int>(corrDisSet.size()) ||
+			corrPtCount >= static_cast<int>(corrPtRecord.size()))
+		{
+			break;
+		}
+		corrDisSet[static_cast<size_t>(corrPtCount)] = candidate.residual;
+		corrPtRecord[static_cast<size_t>(corrPtCount)] =
+			Eigen::Vector4i(candidate.fixPointId,
+				candidate.movePointId,
+				candidate.interpolated ? 1 : 0,
+				candidate.fixPointId);
+		++corrPtCount;
+	}
 	if (corrPtCount <= 0)
 	{
 		disAvg = 1e6;

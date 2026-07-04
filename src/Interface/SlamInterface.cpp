@@ -29,7 +29,7 @@
 #include "TrackingV3/Preprocess/SurfaceFrameIslandFilter.h"
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
 #include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
-#include "TrackingV3/Recovery/NullReLOCAdapter.h"
+#include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
@@ -455,13 +455,47 @@ aidite::slam::tracking_v3::SurfaceCameraModel CameraModelFromCommon(
 }
 
 aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions
-MakeLegacyOctreeOptions(const CommonParameter& common)
+MakeLegacyOctreeOptions(const CommonParameter& common,
+    const std::string& jsonConfig)
 {
     aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions options;
     options.sampleX = std::max(common.sampleRata, 1);
     options.sampleY = std::max(common.sampleRata, 1);
     options.leftUpCoor = common.leftUpCoor;
     options.fallbackCamera = CameraModelFromCommon(common);
+
+    const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+    if (!root.is_discarded() &&
+        root.contains("trackingV3") &&
+        root["trackingV3"].is_object() &&
+        root["trackingV3"].contains("legacyOctreeTsdf") &&
+        root["trackingV3"]["legacyOctreeTsdf"].is_object()) {
+        const auto& legacyTsdf = root["trackingV3"]["legacyOctreeTsdf"];
+        if (legacyTsdf.contains("minRaycastReferenceValidCount") &&
+            legacyTsdf["minRaycastReferenceValidCount"].is_number_integer()) {
+            options.minRaycastReferenceValidCount =
+                std::max(legacyTsdf["minRaycastReferenceValidCount"].get<int>(), 1);
+        }
+        if (legacyTsdf.contains("raycastGuideDistanceVoxels") &&
+            legacyTsdf["raycastGuideDistanceVoxels"].is_number()) {
+            options.raycastGuideDistanceVoxels =
+                legacyTsdf["raycastGuideDistanceVoxels"].get<float>();
+        }
+        if (legacyTsdf.contains("codeNum") &&
+            legacyTsdf["codeNum"].is_number_integer()) {
+            options.codeNum = std::max(legacyTsdf["codeNum"].get<int>(), 1);
+        }
+        if (legacyTsdf.contains("enableRaycastReferenceMapQuality") &&
+            legacyTsdf["enableRaycastReferenceMapQuality"].is_boolean()) {
+            options.enableRaycastReferenceMapQuality =
+                legacyTsdf["enableRaycastReferenceMapQuality"].get<bool>();
+        }
+        if (legacyTsdf.contains("enableSpaceContributionStats") &&
+            legacyTsdf["enableSpaceContributionStats"].is_boolean()) {
+            options.enableSpaceContributionStats =
+                legacyTsdf["enableSpaceContributionStats"].get<bool>();
+        }
+    }
     return options;
 }
 
@@ -553,6 +587,11 @@ LoadTrackingV3FusionEligibilityOptions(const std::string& jsonConfig)
         eligibility["maxStepFromLastFusionMm"].is_number()) {
         options.maxStepFromLastFusionMm =
             eligibility["maxStepFromLastFusionMm"].get<double>();
+    }
+    if (eligibility.contains("routineFusionFrameStride") &&
+        eligibility["routineFusionFrameStride"].is_number_integer()) {
+        options.routineFusionFrameStride =
+            std::max(eligibility["routineFusionFrameStride"].get<int>(), 1);
     }
     return options;
 }
@@ -707,6 +746,62 @@ LoadTrackingV3ReferenceOptions(const std::string& jsonConfig)
         reference["allowMapProjectiveReferenceRescue"].is_boolean()) {
         options.allowMapProjectiveReferenceRescue =
             reference["allowMapProjectiveReferenceRescue"].get<bool>();
+    }
+    if (reference.contains("maxPointMapRetainedFrames") &&
+        reference["maxPointMapRetainedFrames"].is_number_integer()) {
+        options.maxPointMapRetainedFrames =
+            std::max(reference["maxPointMapRetainedFrames"].get<int>(), 0);
+    }
+    if (reference.contains("maxPointMapRetainedPoints") &&
+        reference["maxPointMapRetainedPoints"].is_number_integer()) {
+        const auto value =
+            reference["maxPointMapRetainedPoints"].get<long long>();
+        options.maxPointMapRetainedPoints =
+            static_cast<std::size_t>(std::max<long long>(value, 0LL));
+    }
+    if (reference.contains("maxPointMapSpatialIndexPoints") &&
+        reference["maxPointMapSpatialIndexPoints"].is_number_integer()) {
+        const auto value =
+            reference["maxPointMapSpatialIndexPoints"].get<long long>();
+        options.maxPointMapSpatialIndexPoints =
+            static_cast<std::size_t>(std::max<long long>(value, 1LL));
+    }
+    if (reference.contains("maxPointMapSpatialIndexPointsPerVoxel") &&
+        reference["maxPointMapSpatialIndexPointsPerVoxel"].is_number_integer()) {
+        const auto value =
+            reference["maxPointMapSpatialIndexPointsPerVoxel"].get<long long>();
+        options.maxPointMapSpatialIndexPointsPerVoxel =
+            static_cast<std::size_t>(std::max<long long>(value, 0LL));
+    }
+    if (reference.contains("pointMapSpatialIndexVoxelSizeMm") &&
+        reference["pointMapSpatialIndexVoxelSizeMm"].is_number()) {
+        options.pointMapSpatialIndexVoxelSizeMm =
+            reference["pointMapSpatialIndexVoxelSizeMm"].get<double>();
+    }
+    if (reference.contains("pointMapUpdateFollowsFusionMap") &&
+        reference["pointMapUpdateFollowsFusionMap"].is_boolean()) {
+        options.pointMapUpdateFollowsFusionMap =
+            reference["pointMapUpdateFollowsFusionMap"].get<bool>();
+    }
+    if (reference.contains("useDedicatedTrackingReferenceTsdfMap") &&
+        reference["useDedicatedTrackingReferenceTsdfMap"].is_boolean()) {
+        options.useDedicatedTrackingReferenceTsdfMap =
+            reference["useDedicatedTrackingReferenceTsdfMap"].get<bool>();
+    }
+    if (reference.contains("enableTrackingReferenceTsdfConsistencyFilter") &&
+        reference["enableTrackingReferenceTsdfConsistencyFilter"].is_boolean()) {
+        options.enableTrackingReferenceTsdfConsistencyFilter =
+            reference["enableTrackingReferenceTsdfConsistencyFilter"].get<bool>();
+    }
+    if (reference.contains("integrateRoutineCadenceTrackingReferenceMap") &&
+        reference["integrateRoutineCadenceTrackingReferenceMap"].is_boolean()) {
+        options.integrateRoutineCadenceTrackingReferenceMap =
+            reference["integrateRoutineCadenceTrackingReferenceMap"].get<bool>();
+    }
+    if (reference.contains("suppressRoutineCadenceTrackingReferenceGuideRefresh") &&
+        reference["suppressRoutineCadenceTrackingReferenceGuideRefresh"].is_boolean()) {
+        options.suppressRoutineCadenceTrackingReferenceGuideRefresh =
+            reference["suppressRoutineCadenceTrackingReferenceGuideRefresh"].get<bool>();
     }
 
     return options;
@@ -919,6 +1014,41 @@ LoadTrackingV3MotionPriorOptions(const std::string& jsonConfig)
     }
 
     return options;
+}
+
+void ApplyTrackingV3MotionPriorExplicitOverrides(
+    const std::string& jsonConfig,
+    aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions& options)
+{
+    if (jsonConfig.empty()) {
+        return;
+    }
+
+    const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
+    if (root.is_discarded() || !root.contains("trackingV3") ||
+        !root["trackingV3"].is_object() ||
+        !root["trackingV3"].contains("motionPrior") ||
+        !root["trackingV3"]["motionPrior"].is_object()) {
+        return;
+    }
+
+    const auto& motionPrior = root["trackingV3"]["motionPrior"];
+    if (motionPrior.contains("enableLegacyParticleFallback") &&
+        motionPrior["enableLegacyParticleFallback"].is_boolean()) {
+        options.enableLegacyParticleFallback =
+            motionPrior["enableLegacyParticleFallback"].get<bool>();
+    }
+    if (motionPrior.contains("largeLkStepParticleFallbackThresholdMm") &&
+        motionPrior["largeLkStepParticleFallbackThresholdMm"].is_number()) {
+        options.largeLkStepParticleFallbackThresholdMm = std::max(
+            motionPrior["largeLkStepParticleFallbackThresholdMm"].get<double>(),
+            0.0);
+    }
+    if (motionPrior.contains("enableTrackingOnlyPriorChain") &&
+        motionPrior["enableTrackingOnlyPriorChain"].is_boolean()) {
+        options.enableTrackingOnlyPriorChain =
+            motionPrior["enableTrackingOnlyPriorChain"].get<bool>();
+    }
 }
 
 aidite::slam::tracking_v3::PriorPoseFineAlignerOptions
@@ -1335,7 +1465,6 @@ struct TrackingV3OwnedFrame {
     cv::Mat mask;
     std::vector<unsigned char> validity;
     std::vector<unsigned char> colorsRgb;
-    std::shared_ptr<PointImage> legacyPointImage;
     aidite::slam::tracking_v3::SurfaceFrame surfaceFrame;
 };
 
@@ -1343,80 +1472,6 @@ bool IsValidXyz(const cv::Vec3f& xyz)
 {
     return std::isfinite(xyz[0]) && std::isfinite(xyz[1]) &&
         std::isfinite(xyz[2]) && xyz[2] > 0.0f;
-}
-
-std::shared_ptr<PointImage> BuildTrackingV3LegacyPointImageSnapshot(
-    const cv::Mat& depth,
-    const cv::Mat& normal,
-    const std::vector<unsigned char>& validity,
-    const std::vector<unsigned char>& colorsRgb,
-    int frameId,
-    const aidite::slam::tracking_v3::SurfaceCameraModel& cameraModel)
-{
-    if (depth.empty() || normal.empty() || depth.type() != CV_32FC3 ||
-        normal.type() != CV_32FC3 || depth.rows != normal.rows ||
-        depth.cols != normal.cols || !cameraModel.valid) {
-        return nullptr;
-    }
-    const int rows = depth.rows;
-    const int cols = depth.cols;
-    const std::size_t pixelCount =
-        static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
-    if (validity.size() < pixelCount) {
-        return nullptr;
-    }
-
-    auto pointImage = std::make_shared<PointImage>();
-    pointImage->ini(cols, rows,
-        CameraInParam(cameraModel.fx, cameraModel.fy,
-            cameraModel.cx, cameraModel.cy),
-        1, 1, Eigen::Vector2f(-0.5F, -0.5F));
-    pointImage->enable_vFlag();
-    pointImage->enable_vWeight();
-    pointImage->enable_vNormal();
-    pointImage->enable_vColor();
-    pointImage->set_id(frameId);
-
-    int validPointCount = 0;
-    const bool hasColor = colorsRgb.size() >= pixelCount * 3U;
-    for (int v = 0; v < rows; ++v) {
-        const auto* depthRow = depth.ptr<cv::Vec3f>(v);
-        const auto* normalRow = normal.ptr<cv::Vec3f>(v);
-        for (int u = 0; u < cols; ++u) {
-            const std::size_t pixelIndex =
-                static_cast<std::size_t>(v) * static_cast<std::size_t>(cols) +
-                static_cast<std::size_t>(u);
-            if (validity[pixelIndex] == 0U) {
-                continue;
-            }
-            const cv::Vec3f& xyz = depthRow[u];
-            const cv::Vec3f& n = normalRow[u];
-            const Eigen::Vector3f point(xyz[0], xyz[1], xyz[2]);
-            const Eigen::Vector3f normalVec(n[0], n[1], n[2]);
-            if (!std::isfinite(point.x()) || !std::isfinite(point.y()) ||
-                !std::isfinite(point.z()) || !std::isfinite(normalVec.x()) ||
-                !std::isfinite(normalVec.y()) ||
-                !std::isfinite(normalVec.z()) || point.z() <= 0.0F ||
-                normalVec.squaredNorm() < 1.0e-8F) {
-                continue;
-            }
-            const int pointId = static_cast<int>(pixelIndex);
-            pointImage->set_vCoord(pointId, point);
-            pointImage->set_vNrv(pointId, normalVec);
-            pointImage->set_vWeight(pointId, 1.0F);
-            if (hasColor) {
-                const std::size_t colorBase = pixelIndex * 3U;
-                pointImage->set_vColor(pointId,
-                    Eigen::Vector3f(
-                        static_cast<float>(colorsRgb[colorBase]),
-                        static_cast<float>(colorsRgb[colorBase + 1U]),
-                        static_cast<float>(colorsRgb[colorBase + 2U])));
-            }
-            ++validPointCount;
-        }
-    }
-
-    return validPointCount > 0 ? pointImage : nullptr;
 }
 
 bool BuildTrackingV3Frame(TrackingV3OwnedFrame& frame,
@@ -1498,14 +1553,6 @@ bool BuildTrackingV3Frame(TrackingV3OwnedFrame& frame,
     }
 
     const SurfaceCameraModel cameraModel = CameraModelFromCommon(common);
-    frame.legacyPointImage = BuildTrackingV3LegacyPointImageSnapshot(
-        frame.depth, frame.normal, frame.validity, frame.colorsRgb, id,
-        cameraModel);
-    if (!frame.legacyPointImage) {
-        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=legacy_point_image_snapshot_failed", id);
-        return false;
-    }
-
     SurfaceFrameDescriptor descriptor;
     descriptor.frameId = id;
     descriptor.timestampNs = static_cast<int64_t>(id) * static_cast<int64_t>(1000000);
@@ -1514,10 +1561,10 @@ bool BuildTrackingV3Frame(TrackingV3OwnedFrame& frame,
     descriptor.extent.packedCount = rows * cols;
     descriptor.camera = cameraModel;
     descriptor.residency = FrameResidency::HostOnly;
-    descriptor.source.kind = SurfaceSourceKind::LegacyPointImage;
+    descriptor.source.kind = SurfaceSourceKind::SurfaceTensor;
     descriptor.source.sourceFrame = frame.depth.data;
     descriptor.source.legacyFrame = frame.depth.data;
-    descriptor.source.legacyPointImageFrame = frame.legacyPointImage.get();
+    descriptor.source.legacyPointImageFrame = nullptr;
     descriptor.source.ownerToken = &frame;
 
     SurfaceFrame surfaceFrame(descriptor);
@@ -1884,6 +1931,7 @@ struct SlamInterfaceTrackingV3Session {
     tracking_v3::TrackingFacade facade;
     tracking_v3::PointCloudSurfaceMap pointMap;
     tracking_v3::LegacyOctreeTsdfBackend legacyOctreeMap;
+    tracking_v3::LegacyOctreeTsdfBackend trackingReferenceOctreeMap;
     tracking_v3::TrackingFusionSurfaceMap surfaceMap;
     tracking_v3::PassThroughPreprocessStage preprocessStage;
     tracking_v3::StaticFrameQualityEvaluator qualityEvaluator;
@@ -1897,7 +1945,8 @@ struct SlamInterfaceTrackingV3Session {
     tracking_v3::LegacyRaycastParticleCoarseAligner coarseAligner;
     tracking_v3::PriorPoseFineAligner fineAligner;
     tracking_v3::SurfacePoseValidator poseValidator;
-    tracking_v3::NullReLOCAdapter relocAdapter;
+    tracking_v3::LegacyFeatureReLOCAdapterOptions relocAdapterOptions;
+    tracking_v3::LegacyFeatureReLOCAdapter relocAdapter;
     tracking_v3::HistoryStateCommitStage stateCommit;
     tracking_v3::BasicTrackingPipeline pipeline;
     tracking_v3::ComputeContext context;
@@ -1919,9 +1968,12 @@ struct SlamInterfaceTrackingV3Session {
 
     SlamInterfaceTrackingV3Session(const CommonParameter& common,
         const std::string& jsonConfig)
-        : legacyOctreeMap(MakeLegacyOctreeOptions(common))
+        : legacyOctreeMap(MakeLegacyOctreeOptions(common, jsonConfig))
+        , trackingReferenceOctreeMap(
+            MakeTrackingReferenceOctreeOptions(common, jsonConfig))
         , surfaceMap(pointMap,
             legacyOctreeMap,
+            trackingReferenceOctreeMap,
             LoadTrackingV3FusionEligibilityOptions(jsonConfig),
             MakeReferenceOptions(jsonConfig))
         , referenceProvider(surfaceMap)
@@ -1933,6 +1985,11 @@ struct SlamInterfaceTrackingV3Session {
         , coarseAligner(coarseAlignerOptions)
         , fineAligner(fineAlignerOptions)
         , poseValidator(MakePoseValidatorOptions())
+        , relocAdapterOptions(
+            tracking_v3::makeLegacyFeatureReLOCAdapterOptions(
+                coarseAlignerOptions,
+                fineAlignerOptions))
+        , relocAdapter(relocAdapterOptions)
         , stateCommit(facade.defaultComponents().history())
         , pipeline(preprocessStage,
             qualityEvaluator,
@@ -1967,7 +2024,19 @@ struct SlamInterfaceTrackingV3Session {
             referenceOptions.mapProjectiveReferenceEnabled,
             referenceOptions.adoptMapProjectiveReference,
             referenceOptions.allowMapProjectiveReferenceRescue);
-        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={}",
+        LogInfo("TRACKING_V3_INTERFACE_POINT_MAP_OPTIONS retainedFrames={} retainedPoints={} indexPoints={} indexPointsPerVoxel={} voxelSizeMm={:.3f} updateFollowsFusionMap={} dedicatedTrackingReferenceTsdfMap={} trackingReferenceTsdfConsistencyFilter={} integrateRoutineCadenceTrackingReferenceMap={}",
+            referenceOptions.maxPointMapRetainedFrames,
+            referenceOptions.maxPointMapRetainedPoints,
+            referenceOptions.maxPointMapSpatialIndexPoints,
+            referenceOptions.maxPointMapSpatialIndexPointsPerVoxel,
+            referenceOptions.pointMapSpatialIndexVoxelSizeMm,
+            referenceOptions.pointMapUpdateFollowsFusionMap,
+            referenceOptions.useDedicatedTrackingReferenceTsdfMap,
+            referenceOptions.enableTrackingReferenceTsdfConsistencyFilter,
+            referenceOptions.integrateRoutineCadenceTrackingReferenceMap);
+        LogInfo("TRACKING_V3_INTERFACE_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={}",
+            referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh);
+        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
             pipeline.options().preferTsdfRaycastReference,
             pipeline.options().retryRecoverableWithTsdfRaycastReference,
             pipeline.options().retryRecoverableWithLegacyIcpReference,
@@ -1978,7 +2047,12 @@ struct SlamInterfaceTrackingV3Session {
             pipeline.options().triggerRelocOnSustainedLegacyIcpFailure,
             pipeline.options().legacyIcpFailureRelocThreshold,
             pipeline.options().legacyIcpFailureRelocMinValidPoints,
-            pipeline.options().dropAcceptedPoseOnRelocFailure);
+            pipeline.options().dropAcceptedPoseOnRelocFailure,
+            pipeline.options().deferPrimaryCoarseAlignment,
+            pipeline.options().suppressLkWhenPrimaryCoarseAlignment,
+            pipeline.options().enablePrimaryCoarseArbiter,
+            pipeline.options().probeAcceptedLocalBasinWithCoarseAlignment,
+            pipeline.options().probeLowObservableLegacyIcpWithCoarseAlignment);
         LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
             coarseAlignerOptions.pointSampleCount,
             coarseAlignerOptions.interDistanceMm,
@@ -2032,11 +2106,23 @@ struct SlamInterfaceTrackingV3Session {
         return options;
     }
 
+    static tracking_v3::LegacyOctreeTsdfBackendOptions MakeTrackingReferenceOctreeOptions(
+        const CommonParameter& common,
+        const std::string& jsonConfig)
+    {
+        auto options = MakeLegacyOctreeOptions(common, jsonConfig);
+        const auto referenceOptions = MakeReferenceOptions(jsonConfig);
+        options.enableFrameConsistencyFilter =
+            referenceOptions.enableTrackingReferenceTsdfConsistencyFilter;
+        return options;
+    }
+
     static tracking_v3::SequentialSurfacePoseProviderOptions MakePoseProviderOptions(
         const std::string& jsonConfig)
     {
         auto options = LoadTrackingV3MotionPriorOptions(jsonConfig);
         ApplyTrackingV3FallbackPolicy(LoadTrackingV3FallbackPolicy(jsonConfig), options);
+        ApplyTrackingV3MotionPriorExplicitOverrides(jsonConfig, options);
         return options;
     }
 
@@ -2129,6 +2215,31 @@ struct SlamInterfaceTrackingV3Session {
                 pipeline["dropAcceptedPoseOnRelocFailure"].is_boolean()) {
                 options.dropAcceptedPoseOnRelocFailure =
                     pipeline["dropAcceptedPoseOnRelocFailure"].get<bool>();
+            }
+            if (pipeline.contains("deferPrimaryCoarseAlignment") &&
+                pipeline["deferPrimaryCoarseAlignment"].is_boolean()) {
+                options.deferPrimaryCoarseAlignment =
+                    pipeline["deferPrimaryCoarseAlignment"].get<bool>();
+            }
+            if (pipeline.contains("suppressLkWhenPrimaryCoarseAlignment") &&
+                pipeline["suppressLkWhenPrimaryCoarseAlignment"].is_boolean()) {
+                options.suppressLkWhenPrimaryCoarseAlignment =
+                    pipeline["suppressLkWhenPrimaryCoarseAlignment"].get<bool>();
+            }
+            if (pipeline.contains("enablePrimaryCoarseArbiter") &&
+                pipeline["enablePrimaryCoarseArbiter"].is_boolean()) {
+                options.enablePrimaryCoarseArbiter =
+                    pipeline["enablePrimaryCoarseArbiter"].get<bool>();
+            }
+            if (pipeline.contains("probeAcceptedLocalBasinWithCoarseAlignment") &&
+                pipeline["probeAcceptedLocalBasinWithCoarseAlignment"].is_boolean()) {
+                options.probeAcceptedLocalBasinWithCoarseAlignment =
+                    pipeline["probeAcceptedLocalBasinWithCoarseAlignment"].get<bool>();
+            }
+            if (pipeline.contains("probeLowObservableLegacyIcpWithCoarseAlignment") &&
+                pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].is_boolean()) {
+                options.probeLowObservableLegacyIcpWithCoarseAlignment =
+                    pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].get<bool>();
             }
             if (pipeline.contains("legacyIcpFailureRelocThreshold") &&
                 pipeline["legacyIcpFailureRelocThreshold"].is_number_integer()) {

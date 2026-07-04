@@ -2,11 +2,42 @@
 #include "Count_one_particle_tbb.h"
 #include <tbb/task_arena.h>
 #include <tbb/parallel_for.h>
+#include <chrono>
 
 int picNumDebug(-1);
 char t[512];
 std::string path;
 bool isDebug(0);
+
+namespace {
+class ScopedParticleSeconds
+{
+public:
+	explicit ScopedParticleSeconds(double& targetSeconds)
+		: targetSeconds_(targetSeconds),
+		  start_(std::chrono::steady_clock::now())
+	{
+	}
+
+	~ScopedParticleSeconds()
+	{
+		targetSeconds_ += std::chrono::duration<double>(
+			std::chrono::steady_clock::now() - start_).count();
+	}
+
+private:
+	double& targetSeconds_;
+	std::chrono::steady_clock::time_point start_;
+};
+
+Eigen::Vector3f transformPointCached(const Eigen::Matrix3d& rotation,
+	const Eigen::Vector3d& translation,
+	const Eigen::Vector3f& point)
+{
+	return (rotation * point.cast<double>() + translation).cast<float>();
+}
+
+}
 
 ParticleTrack::ParticleTrack(const float interDis, const int interNum, const std::string& outputPath
 	, const int pointNumAfterSample, const Eigen::Vector3i& particleCube, const Eigen::Vector3f& particleDis
@@ -286,9 +317,12 @@ void ParticleTrack::count_residual(const RigidMatrix& particleintput, int& corrN
 	const CameraInParam& fixCamPar = fixCloudCopy.get_camPar();
 	corrNum = 0;  residualAvg = 0;
 	Eigen::Vector3f pointTemp;///<变换到全局坐标系下的点
+	const Eigen::Matrix3d& rotation = particleintput.get_rotation();
+	const Eigen::Vector3d& translation = particleintput.get_translation();
 	for (int pointId = 0; pointId < pointNum; ++pointId)
 	{
-		pointTemp = particleintput * _cloudMoveSample.get_vCoord(pointId);
+		pointTemp = transformPointCached(rotation, translation,
+			_cloudMoveSample.get_vCoord(pointId));
 		fixCamPar.point_to_image(pointTemp, pointMoveProject);
 		pointMoveProjectInt(1) = int(pointMoveProject(1) + 0.5 - viewRadialY);
 		pointMoveProjectInt(0) = int(pointMoveProject(0) + 0.5 - viewRadialX);
@@ -323,10 +357,31 @@ void ParticleTrack::generate_supplementary_particle(const Eigen::Vector3i& parti
 void ParticleTrack::count_one_particle(const int interNum, const RigidMatrix& particleinput, RigidMatrix& particleoutput, float& avgDis, const int picNum,
 	const int particleId, const bool isDebug, const int corrThread, const std::string& pathName)
 {
+	ParticleTrackEvaluationBuffers buffers;
+	count_one_particle(interNum, particleinput, particleoutput, avgDis, picNum,
+		particleId, isDebug, corrThread, pathName, buffers);
+}
+
+void ParticleTrack::count_one_particle(const int interNum, const RigidMatrix& particleinput, RigidMatrix& particleoutput, float& avgDis, const int picNum,
+	const int particleId, const bool isDebug, const int corrThread, const std::string& pathName,
+	ParticleTrackEvaluationBuffers& buffers)
+{
 	int vaildNum = _cloudMoveSample.get_vn();
-	std::vector<Eigen::Vector2i> cloudCorr;  cloudCorr.reserve(vaildNum);///<记录对应点ID（0）为定点ID，（1）为动点ID
-	std::vector<float>disCorrespond; disCorrespond.reserve(vaildNum);
-	std::vector<float>pointWeight; pointWeight.reserve(vaildNum);
+	std::vector<Eigen::Vector2i>& cloudCorr = buffers.cloudCorr;///<记录对应点ID（0）为定点ID，（1）为动点ID
+	std::vector<float>& disCorrespond = buffers.disCorrespond;
+	std::vector<float>& pointWeight = buffers.pointWeight;
+	cloudCorr.clear();
+	disCorrespond.clear();
+	pointWeight.clear();
+	if (cloudCorr.capacity() < static_cast<size_t>(vaildNum)) {
+		cloudCorr.reserve(vaildNum);
+	}
+	if (disCorrespond.capacity() < static_cast<size_t>(vaildNum)) {
+		disCorrespond.reserve(vaildNum);
+	}
+	if (pointWeight.capacity() < static_cast<size_t>(vaildNum)) {
+		pointWeight.reserve(vaildNum);
+	}
 	particleoutput = particleinput;
 	int corrNum(0);
 
@@ -401,7 +456,8 @@ void ParticleTrack::count_one_particle(const int interNum, const RigidMatrix& pa
 			avgDis = 1e6;
 			return;
 		}
-		get_mat(cloudCorr, particleoutput, disCorrespond, pointWeight);
+		get_mat(cloudCorr, particleoutput, disCorrespond,
+			buffers.disCorrespondScratch, pointWeight);
 	}
 
 	//}
@@ -428,8 +484,6 @@ void ParticleTrack::count_one_particle(const int interNum, const RigidMatrix& pa
 		{
 			std::vector<Eigen::Vector2i> cloudCorrDebug;  cloudCorrDebug.reserve(vaildNum);///<记录对应点ID（0）为定点ID，（1）为动点ID
 			std::vector<float>disCorrespondDebug; disCorrespondDebug.reserve(vaildNum);
-			std::vector<float>pointWeightDebug; pointWeightDebug.reserve(vaildNum);
-
 			//find_correspond(particleoutput, disCorrespondDebug, cloudCorrDebug, pointWeightDebug);
 			output_corr_point(particleoutput, cloudCorr, picNum, particleId, _outputPath, disCorrespond);
 			//char t[512]; 
@@ -455,6 +509,7 @@ void ParticleTrack::find_correspond(const RigidMatrix& particleintput, const Clo
 	, std::vector<float>& disCorrespond, std::vector<Eigen::Vector2i>& corrRecord, std::vector<float>& pointWeight)
 {
 	corrRecord.clear();
+	pointWeight.clear();
 	const PointImage& fixCloudCopy = (*_fixCloudCopy);
 	//int pointNum = fixCloudCopy.get_vn();
 	int pointNum = moveCloud.get_vn();
@@ -467,10 +522,12 @@ void ParticleTrack::find_correspond(const RigidMatrix& particleintput, const Clo
 	int findId(0);
 	const CameraInParam& fixCamPar = (fixCloudCopy).get_camPar();
 	float corrDis(0); Eigen::Vector3f pointTemp;
+	const Eigen::Matrix3d& rotation = particleintput.get_rotation();
+	const Eigen::Vector3d& translation = particleintput.get_translation();
 	for (int pointId = 0; pointId < pointNum; ++pointId)
 	{
-		Eigen::Vector3f pointTemp111 = moveCloud.get_vCoord(pointId);
-		pointTemp = particleintput * moveCloud.get_vCoord(pointId);
+		pointTemp = transformPointCached(rotation, translation,
+			moveCloud.get_vCoord(pointId));
 		fixCamPar.point_to_image(pointTemp, pointMoveProject);
 
 		////原本需要进行补偿，20250902修改尝试去除补偿
@@ -512,19 +569,27 @@ void ParticleTrack::find_correspond(const RigidMatrix& particleintput, const Clo
 	}
 }
 
-void ParticleTrack::get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatrix& rtResult, std::vector<float>& disRecord, const std::vector<float>& pointWeight)
+void ParticleTrack::get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatrix& rtResult, std::vector<float>& disRecord)
+{
+	std::vector<float> disRecordScratch;
+	std::vector<float> pointWeight(disRecord.size(), 1.0F);
+	get_mat(corrRecord, rtResult, disRecord, disRecordScratch, pointWeight);
+}
+
+void ParticleTrack::get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatrix& rtResult, std::vector<float>& disRecord,
+	std::vector<float>& disRecordScratch,
+	const std::vector<float>& pointWeight)
 {
 	const PointImage& fixCloudCopy = (*_fixCloudCopy);
 	int corrNum = int(corrRecord.size());
-	std::vector<float>disCorrespondCopy = disRecord;
+	disRecordScratch.assign(disRecord.begin(), disRecord.end());
 	int nth = _corrDeleteRata * corrNum;
-	std::nth_element(&disCorrespondCopy[0], &disCorrespondCopy[0] + nth, &disCorrespondCopy[0] + corrNum);
-	float limit = disCorrespondCopy[nth];
+	std::nth_element(&disRecordScratch[0], &disRecordScratch[0] + nth, &disRecordScratch[0] + corrNum);
+	float limit = disRecordScratch[nth];
 	Eigen::Matrix<double, 6, 1> covMatT;///<求解rt的矩阵
 	Eigen::Matrix<double, 6, 6> covMat;///<求解rt的矩阵
 	covMat.setZero(); covMatT.setZero();
 	Eigen::Matrix<float, 7, 1> rowTemp; rowTemp.setZero();
-
 
 	float thisPointWeight;
 	Eigen::Vector3f pointFixed, normalFixed, pointMove;
@@ -533,6 +598,9 @@ void ParticleTrack::get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatri
 #ifdef BUILD_FOR_JETSON
 	Eigen::Matrix3f rot = rtResult.get_rotation().cast<float>();  ///< 旋转矩阵//快
 	Eigen::Vector3f trans = rtResult.get_translation().cast<float>(); ///< 平移向量//快
+#else
+	const Eigen::Matrix3d& rot = rtResult.get_rotation();
+	const Eigen::Vector3d& trans = rtResult.get_translation();
 #endif
 
 	for (int pointId = 0; pointId < corrNum; ++pointId)
@@ -551,11 +619,11 @@ void ParticleTrack::get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatri
 #ifdef BUILD_FOR_JETSON
 		pointMove = rot * _cloudMoveSample.get_vCoord(thisCorr(1)) + trans - _focuseFixCloud;//快
 #else
-		pointMove = rtResult * _cloudMoveSample.get_vCoord(thisCorr(1)) - _focuseFixCloud;//慢
+		pointMove = transformPointCached(rot, trans,
+			_cloudMoveSample.get_vCoord(thisCorr(1))) - _focuseFixCloud;
 #endif
 
 		thisPointWeight = pointWeight[pointId];
-
 		rowTemp.block<3, 1>(0, 0) = /*thisPointWeight**/(pointMove.cross(normalFixed));
 		rowTemp.block<3, 1>(3, 0) = /*thisPointWeight**/normalFixed;
 		rowTemp[6] = /*thisPointWeight**/(normalFixed.dot(pointFixed - pointMove));
@@ -626,23 +694,44 @@ void ParticleTrack::output_corr_point(const RigidMatrix& thisRt, const std::vect
 	output.close();
 }
 
-void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed, const PointImage& cloudMove, RigidMatrix& rtReslut, const int picNum, const std::vector<RigidMatrix>* forGuild)
+void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed,
+	const PointImage& cloudMove,
+	RigidMatrix& rtReslut,
+	const int picNum,
+	const std::vector<RigidMatrix>* forGuild,
+	const RigidMatrix* searchCenter)
 {
 
 	_fixCloudCopy = &cloudFixed;
-	data_prepare(cloudFixed, cloudMove);
-	///<加载输入的粒子
-	_particleSet = _particleSetOri;
-	if (forGuild != NULL)
+	_timingSummary = ParticleTrackTimingSummary{};
 	{
-		const std::vector<RigidMatrix>& forGuildTemp = *forGuild;
-		int addPosSize = forGuildTemp.size();
-		for (int addId = 0; addId < addPosSize; ++addId)
+		ScopedParticleSeconds timer(_timingSummary.dataPrepareSeconds);
+		data_prepare(cloudFixed, cloudMove);
+	}
+	_timingSummary.movingSampleCount = _cloudMoveSample.get_vn();
+	///<加载输入的粒子
+	{
+		ScopedParticleSeconds timer(_timingSummary.seedParticleSeconds);
+		if (searchCenter != NULL)
 		{
-			_particleSet.push_back(forGuildTemp[addId]);
+			generate_partical(_particleCube, _particleDis, _particleSet, *searchCenter, 1);
+		}
+		else
+		{
+			_particleSet = _particleSetOri;
+		}
+		if (forGuild != NULL)
+		{
+			const std::vector<RigidMatrix>& forGuildTemp = *forGuild;
+			int addPosSize = forGuildTemp.size();
+			for (int addId = 0; addId < addPosSize; ++addId)
+			{
+				_particleSet.push_back(forGuildTemp[addId]);
+			}
 		}
 	}
 	int particleNum = _particleSet.size();///<原始粒子个数
+	_timingSummary.initialParticleCount = particleNum;
 	RigidMatrix temp; temp.set_identity();
 	Eigen::Vector3f tranform(0, 0, 0);
 	_disAvgRecord.assign(particleNum, 0);
@@ -659,31 +748,39 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed, const Poi
 
 	Count_one_particle_tbb roughtPosition(this, 1, _particleSet, _particleResultSet, _disAvgRecord, picNum, isDebug, corrNumThread, "roughtPosition");
 	tbb::task_arena threadLimit(_codeNumSet);
-	threadLimit.execute([&]
-		{
-			tbb::parallel_for(tbb::blocked_range<size_t>(0, particleNum), roughtPosition, tbb::auto_partitioner());
-		});
+	{
+		ScopedParticleSeconds timer(_timingSummary.roughSearchSeconds);
+		threadLimit.execute([&]
+			{
+				tbb::parallel_for(tbb::blocked_range<size_t>(0, particleNum), roughtPosition, tbb::auto_partitioner());
+			});
+	}
 
 	///<跳出排名前4的粒子，以距离作为阈值
-	std::vector<float> disAvgRecordCopy = _disAvgRecord;
 	int newSize = 1;
-	if (particleNum >= _patricleSecondFlow)
+	float disThread = 0.0F;
 	{
-		newSize = _patricleSecondFlow;
-	}
-	_particleSet.clear();
-	_particleSet.reserve(newSize);
-	std::nth_element(&disAvgRecordCopy[0], &disAvgRecordCopy[0] + newSize, &disAvgRecordCopy[0] + particleNum);
-	float disThread = disAvgRecordCopy[newSize];
-	for (int particleId = 0; particleId < particleNum; ++particleId)
-	{
-		if (_disAvgRecord[particleId] - disThread > (-1e-5))
+		ScopedParticleSeconds timer(_timingSummary.roughSelectSeconds);
+		std::vector<float> disAvgRecordCopy = _disAvgRecord;
+		if (particleNum >= _patricleSecondFlow)
 		{
-			continue;
+			newSize = _patricleSecondFlow;
 		}
-		_particleSet.push_back(_particleResultSet[particleId]);
+		_particleSet.clear();
+		_particleSet.reserve(newSize);
+		std::nth_element(&disAvgRecordCopy[0], &disAvgRecordCopy[0] + newSize, &disAvgRecordCopy[0] + particleNum);
+		disThread = disAvgRecordCopy[newSize];
+		for (int particleId = 0; particleId < particleNum; ++particleId)
+		{
+			if (_disAvgRecord[particleId] - disThread > (-1e-5))
+			{
+				continue;
+			}
+			_particleSet.push_back(_particleResultSet[particleId]);
+		}
 	}
 	int vaildParticleSize = _particleSet.size();
+	_timingSummary.roughSelectedParticleCount = vaildParticleSize;
 	if (vaildParticleSize == 0)
 	{
 		rtReslut.set_identity();
@@ -698,39 +795,49 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed, const Poi
 	Eigen::Vector3i nextCube(3, 3, 1);
 	Eigen::Vector3f nextParticleDis = _particleDis * 0.2;
 	std::vector<RigidMatrix> nextParticleSet;
-	_particleNextSet.clear(); _particleNextSet.reserve(/*36*/vaildParticleSize * 9); //vaildParticleSize*9
-	for (size_t i = 0; i < vaildParticleSize; ++i)
 	{
-		nextParticleSet.clear();
-		generate_partical(nextCube, nextParticleDis, nextParticleSet, _particleSet[i], 0);
-		_particleNextSet.insert(_particleNextSet.end(), nextParticleSet.begin(), nextParticleSet.end());
+		ScopedParticleSeconds timer(_timingSummary.resampleGenerateSeconds);
+		_particleNextSet.clear(); _particleNextSet.reserve(/*36*/vaildParticleSize * 9); //vaildParticleSize*9
+		for (size_t i = 0; i < vaildParticleSize; ++i)
+		{
+			nextParticleSet.clear();
+			generate_partical(nextCube, nextParticleDis, nextParticleSet, _particleSet[i], 0);
+			_particleNextSet.insert(_particleNextSet.end(), nextParticleSet.begin(), nextParticleSet.end());
+		}
 	}
 
 	particleNum = _particleNextSet.size();
+	_timingSummary.resampleParticleCount = particleNum;
 	_particleResultNextSet.resize(particleNum);
 	_disAvgRecord.assign(particleNum, 0);
 
 	Count_one_particle_tbb resamplePosition(this, 1, _particleNextSet, _particleResultNextSet, _disAvgRecord, picNum, isDebug
 		, corrNumThread, "resamplePosition");
-	threadLimit.execute([&]
-		{
-			tbb::parallel_for(tbb::blocked_range<size_t>(0, particleNum), resamplePosition, tbb::auto_partitioner());
-		});
-
-	_particleNextSet.clear(); _particleNextSet.reserve(newSize);
-	disAvgRecordCopy.clear();
-	disAvgRecordCopy = _disAvgRecord;
-	std::nth_element(&disAvgRecordCopy[0], &disAvgRecordCopy[0] + newSize, &disAvgRecordCopy[0] + particleNum);
-	disThread = disAvgRecordCopy[newSize];
-
-	for (int particleId = 0; particleId < particleNum; ++particleId)
 	{
-		if (_disAvgRecord[particleId] - disThread > (-1e-5))
-		{
-			continue;
-		}
-		_particleNextSet.push_back(_particleResultNextSet[particleId]);
+		ScopedParticleSeconds timer(_timingSummary.resampleSearchSeconds);
+		threadLimit.execute([&]
+			{
+				tbb::parallel_for(tbb::blocked_range<size_t>(0, particleNum), resamplePosition, tbb::auto_partitioner());
+			});
 	}
+
+	{
+		ScopedParticleSeconds timer(_timingSummary.resampleSelectSeconds);
+		_particleNextSet.clear(); _particleNextSet.reserve(newSize);
+		std::vector<float> disAvgRecordCopy = _disAvgRecord;
+		std::nth_element(&disAvgRecordCopy[0], &disAvgRecordCopy[0] + newSize, &disAvgRecordCopy[0] + particleNum);
+		disThread = disAvgRecordCopy[newSize];
+
+		for (int particleId = 0; particleId < particleNum; ++particleId)
+		{
+			if (_disAvgRecord[particleId] - disThread > (-1e-5))
+			{
+				continue;
+			}
+			_particleNextSet.push_back(_particleResultNextSet[particleId]);
+		}
+	}
+	_timingSummary.resampleSelectedParticleCount = static_cast<int>(_particleNextSet.size());
 	/*LOG(trace) << " Second particle num = " << particleNum << ", select = " << _particleNextSet.size()
 				  << ", disThread = " << disThread;*/
 
@@ -741,13 +848,20 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed, const Poi
 		//, corrNumThread, "finePosition");
 	Count_one_particle_tbb finePosition(this, 1, _particleNextSet/*_particleSet*/, _particleResultNextSet, _disAvgRecord, picNum, isDebug
 		, corrNumThread, "finePosition");
-	threadLimit.execute([&]
-		{
-			tbb::parallel_for(tbb::blocked_range<size_t>(0, _particleNextSet.size()), finePosition, tbb::auto_partitioner());
-		});
+	_timingSummary.fineParticleCount = static_cast<int>(_particleNextSet.size());
+	{
+		ScopedParticleSeconds timer(_timingSummary.fineSearchSeconds);
+		threadLimit.execute([&]
+			{
+				tbb::parallel_for(tbb::blocked_range<size_t>(0, _particleNextSet.size()), finePosition, tbb::auto_partitioner());
+			});
+	}
 
 	int bestParticleId = 0;
-	get_result(_particleResultNextSet, rtReslut, picNum, _disAvgRecord, bestParticleId);
+	{
+		ScopedParticleSeconds timer(_timingSummary.finalSelectSeconds);
+		get_result(_particleResultNextSet, rtReslut, picNum, _disAvgRecord, bestParticleId);
+	}
 	if (bestParticleId < 0)
 	{
 		std::cout << "partcial filter fails because bestParticleId < 0" << std::endl;

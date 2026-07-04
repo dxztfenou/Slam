@@ -2,6 +2,7 @@
 
 #include "TrackingV3/Coarse/CoarseAlignmentTypes.h"
 #include "TrackingV3/Quality/FrameQualityTypes.h"
+#include "TrackingV3/Recovery/ReLOCTypes.h"
 #include "TrackingV3/Reference/ReferenceTypes.h"
 #include "TrackingV3/Source/FrameSourceDiagnostics.h"
 #include "TrackingV3/TrackingStatusCode.h"
@@ -75,6 +76,23 @@ struct TrackingFrameSummary {
     bool legacyIcpRelocTriggered = false;
     bool relocAttempted = false;
     bool relocAccepted = false;
+    ReLOCFailureStage relocFailureStage = ReLOCFailureStage::None;
+    int relocCandidateCount = 0;
+    double relocSelectedDelta = 0.0;
+    int relocMapMeshVertexCount = 0;
+    int relocMapMeshFaceCount = 0;
+    int relocFrameMeshVertexCount = 0;
+    int relocFrameMeshFaceCount = 0;
+    int relocReferenceValidCount = 0;
+    double relocReferenceOverlap = 0.0;
+    double relocCoarseResidual = 0.0;
+    int relocCoarseCorrespondenceCount = 0;
+    bool relocCoarsePoseValid = false;
+    double relocFineResidual = 0.0;
+    double relocFineOverlap = 0.0;
+    int relocFineCorrespondenceCount = 0;
+    bool relocFineCandidateValid = false;
+    int relocFineRetVal = 0;
     bool coarseAttempted = false;
     bool coarseUsed = false;
     CoarseAlignmentSource coarseSource = CoarseAlignmentSource::None;
@@ -85,6 +103,7 @@ struct TrackingFrameSummary {
     double coarseInitialToRefinedMm = 0.0;
     double coarseInitialToRefinedRad = 0.0;
     int referenceValidCount = 0;
+    int referenceSourceValidCount = 0;
     double referenceOverlap = 0.0;
     bool referenceSupportsLargeUpdateRecovery = false;
     bool selectedFromGuideFrame = false;
@@ -108,10 +127,18 @@ struct TrackingFrameSummary {
     double frameValidRatio = 0.0;
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
+    int acceptedFrameOrdinalBeforeFrame = 0;
     MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
     bool statePromotionSuppressed = false;
     int finalAttemptKind = 0;
+    bool primaryCoarseArbiterBypassed = false;
+    MotionPriorSource primaryCoarseArbiterComparablePriorSource =
+        MotionPriorSource::None;
+    double primaryCoarseArbiterPriorStepMm = 0.0;
+    double primaryCoarseArbiterPriorStepRad = 0.0;
+    double primaryCoarseArbiterReferenceCoverage = 0.0;
+    bool primaryCoarseArbiterReferenceLowObservable = false;
     TrackingDecisionType primaryAttemptDecisionType = TrackingDecisionType::Dropped;
     TrackingRiskReason primaryAttemptDecisionReason = TrackingRiskReason::None;
     bool tsdfRetryAttempted = false;
@@ -139,7 +166,7 @@ struct TrackingFrameSourceSummary {
     TrackingMetricsEvent event = TrackingMetricsEvent::FrameSourceSummary;
     FrameSourceDiagnostics diagnostics{};
 
-    std::array<FrameSourceDiagnosticValue, 7> values() const noexcept
+    std::array<FrameSourceDiagnosticValue, 8> values() const noexcept
     {
         return frameSourceDiagnosticValues(diagnostics);
     }

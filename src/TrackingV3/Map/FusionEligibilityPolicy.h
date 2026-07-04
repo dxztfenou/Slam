@@ -19,6 +19,7 @@ enum class FusionEligibilityReason : uint8_t {
     HighResidual,
     LargePoseUpdate,
     LargeStepFromLastFusion,
+    RoutineFusionCadence,
 };
 
 struct FusionEligibilityOptions {
@@ -34,6 +35,7 @@ struct FusionEligibilityOptions {
     bool allowLargePoseUpdateRecovery = true;
     double maxLargePoseUpdateRecoveryStepFromLastFusionMm = 32.0;
     double maxStepFromLastFusionMm = 0.0;
+    int routineFusionFrameStride = 1;
     bool gateFusionMapIntegration = true;
     bool bypassFusionMapGateForInsufficientPoints = false;
 };
@@ -60,6 +62,7 @@ struct FusionEligibilitySummary {
     int largePoseUpdateCount = 0;
     int largePoseUpdateRecoveryCount = 0;
     int largeStepFromLastFusionCount = 0;
+    int routineFusionCadenceCount = 0;
     int integratedFrameCount = 0;
     int lastFrameId = -1;
     FusionEligibilityReason lastReason = FusionEligibilityReason::InvalidInput;

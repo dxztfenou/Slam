@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <vector>
 
@@ -136,6 +137,17 @@ Eigen::Vector3f readColor(const SurfaceTensor* colorTensor,
     }
 
     return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
+}
+
+template <typename T>
+void erasePrefix(std::vector<T>& values, std::size_t count)
+{
+    const std::size_t eraseCount = std::min(count, values.size());
+    if (eraseCount == 0U) {
+        return;
+    }
+    values.erase(values.begin(),
+                 values.begin() + static_cast<std::ptrdiff_t>(eraseCount));
 }
 
 } // namespace
@@ -273,6 +285,10 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
     }
 
     const std::size_t inserted = vertices_.size() - oldSize;
+    if (inserted > 0U) {
+        retainedFrameSpans_.push_back({update.frameId, inserted});
+    }
+    trimRetainedFrames();
     update.status = TrackingStatusCode::Ok;
     update.integrated = true;
     update.integratedPointCount = inserted;
@@ -344,8 +360,7 @@ TrackingResult<SurfaceMapReferenceResult> PointCloudSurfaceMap::buildReference(
                     }
 
                     ++sampledCount;
-                    const auto nearest = findNearest(mapPoint, kReferenceQualityMaxDistanceMm);
-                    if (nearest.found) {
+                    if (hasNeighborWithin(mapPoint, kReferenceQualityMaxDistanceMm)) {
                         ++matchedCount;
                     }
                 }
@@ -360,6 +375,87 @@ TrackingResult<SurfaceMapReferenceResult> PointCloudSurfaceMap::buildReference(
         }
     }
     return TrackingResult<SurfaceMapReferenceResult>::success(reference);
+}
+
+bool PointCloudSurfaceMap::hasNeighborWithin(
+    const Eigen::Vector3f& point,
+    double maxDistanceMm) const
+{
+    ++nearestQueryCount_;
+
+    if (!isFiniteVector(point) || vertices_.empty() || maxDistanceMm <= 0.0) {
+        return false;
+    }
+
+    ensureSpatialIndex();
+    if (spatialIndex_.empty()) {
+        return false;
+    }
+
+    const double voxelSize = std::max(spatialIndexVoxelSizeMm_, 1.0e-6);
+    const int radius = static_cast<int>(std::ceil(maxDistanceMm / voxelSize));
+    const double maxSquaredDistance = maxDistanceMm * maxDistanceMm;
+    const VoxelKey center = voxelKeyFor(point);
+
+    const auto squaredDistanceToVoxel = [&](const VoxelKey& key) noexcept {
+        const auto axisDistance = [voxelSize](double value, int voxel) noexcept {
+            const double minValue = static_cast<double>(voxel) * voxelSize;
+            const double maxValue = minValue + voxelSize;
+            if (value < minValue) {
+                return minValue - value;
+            }
+            if (value > maxValue) {
+                return value - maxValue;
+            }
+            return 0.0;
+        };
+
+        const double dx = axisDistance(static_cast<double>(point.x()), key.x);
+        const double dy = axisDistance(static_cast<double>(point.y()), key.y);
+        const double dz = axisDistance(static_cast<double>(point.z()), key.z);
+        return dx * dx + dy * dy + dz * dz;
+    };
+
+    std::size_t candidateCount = 0U;
+    for (int dz = -radius; dz <= radius; ++dz) {
+        for (int dy = -radius; dy <= radius; ++dy) {
+            for (int dx = -radius; dx <= radius; ++dx) {
+                VoxelKey key;
+                key.x = center.x + dx;
+                key.y = center.y + dy;
+                key.z = center.z + dz;
+                if (squaredDistanceToVoxel(key) > maxSquaredDistance) {
+                    continue;
+                }
+
+                const auto bucket = spatialIndex_.find(key);
+                if (bucket == spatialIndex_.end()) {
+                    continue;
+                }
+
+                for (const std::size_t index : bucket->second) {
+                    if (index >= vertices_.size()) {
+                        continue;
+                    }
+                    const Eigen::Vector3f& candidate = vertices_[index];
+                    if (!isFiniteVector(candidate)) {
+                        continue;
+                    }
+                    ++candidateCount;
+                    const double squaredDistance =
+                        static_cast<double>((point - candidate).squaredNorm());
+                    if (squaredDistance <= maxSquaredDistance) {
+                        nearestCandidateCount_ += candidateCount;
+                        ++nearestHitCount_;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
+    nearestCandidateCount_ += candidateCount;
+    return false;
 }
 
 TrackingResult<SurfaceCorrespondence> PointCloudSurfaceMap::queryCorrespondence(
@@ -429,6 +525,39 @@ void PointCloudSurfaceMap::markSpatialIndexDirty() noexcept
     spatialIndexDirty_ = true;
 }
 
+void PointCloudSurfaceMap::trimRetainedFrames()
+{
+    if (retainedFrameSpans_.empty() ||
+        (maxRetainedFrameCount_ == 0U && maxRetainedPointCount_ == 0U)) {
+        return;
+    }
+
+    std::size_t removePointCount = 0;
+    while (maxRetainedFrameCount_ > 0U &&
+           retainedFrameSpans_.size() > maxRetainedFrameCount_) {
+        removePointCount += retainedFrameSpans_.front().pointCount;
+        retainedFrameSpans_.pop_front();
+    }
+
+    std::size_t retainedPointCount = vertices_.size() - removePointCount;
+    while (maxRetainedPointCount_ > 0U &&
+           retainedPointCount > maxRetainedPointCount_ &&
+           retainedFrameSpans_.size() > 1U) {
+        removePointCount += retainedFrameSpans_.front().pointCount;
+        retainedPointCount -= retainedFrameSpans_.front().pointCount;
+        retainedFrameSpans_.pop_front();
+    }
+
+    if (removePointCount == 0U) {
+        return;
+    }
+
+    erasePrefix(vertices_, removePointCount);
+    erasePrefix(colors_, removePointCount);
+    erasePrefix(normals_, removePointCount);
+    markSpatialIndexDirty();
+}
+
 void PointCloudSurfaceMap::ensureSpatialIndex() const
 {
     if (!spatialIndexDirty_ && spatialIndexSourcePointCount_ == vertices_.size()) {
@@ -448,7 +577,12 @@ void PointCloudSurfaceMap::ensureSpatialIndex() const
         if (!isFiniteVector(point)) {
             continue;
         }
-        spatialIndex_[voxelKeyFor(point)].push_back(index);
+        auto& bucket = spatialIndex_[voxelKeyFor(point)];
+        if (spatialIndexMaxPointsPerVoxel_ > 0U &&
+            bucket.size() >= spatialIndexMaxPointsPerVoxel_) {
+            continue;
+        }
+        bucket.push_back(index);
         ++indexedCount;
     }
     spatialIndexSourcePointCount_ = vertices_.size();
@@ -634,6 +768,23 @@ void PointCloudSurfaceMap::setSpatialIndexMaxPointCount(std::size_t maxPointCoun
     }
 }
 
+void PointCloudSurfaceMap::setSpatialIndexMaxPointsPerVoxel(
+    std::size_t maxPointsPerVoxel) noexcept
+{
+    if (maxPointsPerVoxel != spatialIndexMaxPointsPerVoxel_) {
+        spatialIndexMaxPointsPerVoxel_ = maxPointsPerVoxel;
+        markSpatialIndexDirty();
+    }
+}
+
+void PointCloudSurfaceMap::setRetentionLimits(std::size_t maxFrameCount,
+                                              std::size_t maxPointCount) noexcept
+{
+    maxRetainedFrameCount_ = maxFrameCount;
+    maxRetainedPointCount_ = maxPointCount;
+    trimRetainedFrames();
+}
+
 PointCloudSurfaceMapSnapshot PointCloudSurfaceMap::snapshot() const
 {
     PointCloudSurfaceMapSnapshot result;
@@ -650,6 +801,11 @@ void PointCloudSurfaceMap::replaceWithSnapshot(PointCloudSurfaceMapSnapshot snap
     colors_ = std::move(snapshot.colors);
     normals_ = std::move(snapshot.normals);
     integratedFrameCount_ = snapshot.integratedFrameCount;
+    retainedFrameSpans_.clear();
+    if (!vertices_.empty()) {
+        retainedFrameSpans_.push_back({-1, vertices_.size()});
+    }
+    trimRetainedFrames();
     markSpatialIndexDirty();
     spatialIndexSourcePointCount_ = 0;
     spatialIndexPointCount_ = 0;
@@ -663,6 +819,7 @@ void PointCloudSurfaceMap::clear() noexcept
     vertices_.clear();
     colors_.clear();
     normals_.clear();
+    retainedFrameSpans_.clear();
     integratedFrameCount_ = 0;
     spatialIndex_.clear();
     spatialIndexDirty_ = true;

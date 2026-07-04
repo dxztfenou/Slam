@@ -21,6 +21,7 @@ struct CoarseAlignmentRequest {
     MotionPriorSource predictedPoseSource = MotionPriorSource::None;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid = false;
+    int lastAcceptedFrameId = -1;
 };
 
 enum class CoarseAlignmentSource : uint8_t {

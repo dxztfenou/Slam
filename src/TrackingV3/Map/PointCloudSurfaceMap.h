@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <unordered_map>
 #include <vector>
@@ -65,6 +66,9 @@ public:
     PointCloudSurfaceMapIndexStats spatialIndexStats() const;
     void setSpatialIndexVoxelSizeMm(double voxelSizeMm) noexcept;
     void setSpatialIndexMaxPointCount(std::size_t maxPointCount) noexcept;
+    void setSpatialIndexMaxPointsPerVoxel(std::size_t maxPointsPerVoxel) noexcept;
+    void setRetentionLimits(std::size_t maxFrameCount,
+                            std::size_t maxPointCount) noexcept;
     SurfacePointSetSnapshot pointSetSnapshot(std::size_t maxPointCount) const override;
     PointCloudSurfaceMapSnapshot snapshot() const;
     void replaceWithSnapshot(PointCloudSurfaceMapSnapshot snapshot);
@@ -86,16 +90,28 @@ private:
         std::size_t operator()(const VoxelKey& key) const noexcept;
     };
 
+    struct RetainedFrameSpan {
+        int frameId = -1;
+        std::size_t pointCount = 0;
+    };
+
     VoxelKey voxelKeyFor(const Eigen::Vector3f& point) const noexcept;
     void markSpatialIndexDirty() noexcept;
+    void trimRetainedFrames();
     void ensureSpatialIndex() const;
+    bool hasNeighborWithin(const Eigen::Vector3f& point,
+                           double maxDistanceMm) const;
 
     std::vector<Eigen::Vector3f> vertices_;
     std::vector<Eigen::Vector3f> colors_;
     std::vector<Eigen::Vector3f> normals_;
+    std::deque<RetainedFrameSpan> retainedFrameSpans_;
     int integratedFrameCount_ = 0;
+    std::size_t maxRetainedFrameCount_ = 0;
+    std::size_t maxRetainedPointCount_ = 0;
     double spatialIndexVoxelSizeMm_ = 1.0;
     std::size_t spatialIndexMaxPointCount_ = 60000;
+    std::size_t spatialIndexMaxPointsPerVoxel_ = 0;
     mutable bool spatialIndexDirty_ = true;
     mutable std::size_t spatialIndexSourcePointCount_ = 0;
     mutable std::size_t spatialIndexPointCount_ = 0;

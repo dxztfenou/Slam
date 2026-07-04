@@ -5,9 +5,9 @@
 #include <memory>
 #include <vector>
 
-class IcpBaseOnCam;
-
 namespace aidite::slam::tracking_v3 {
+
+class LegacyIcpReferenceAligner;
 
 struct PriorPoseFineAlignerOptions {
     int maxIterations = 4;
@@ -24,6 +24,11 @@ struct PriorPoseFineAlignerOptions {
     bool preferPointToPlane = true;
     bool fallbackToPointToPoint = false;
     double pointToPlaneRequiredResidualRatio = 0.98;
+    bool enableInitialGeometryFastAccept = false;
+    bool enableCoarseInitialGeometryFastAccept = false;
+    bool enableOrderedReferenceIcp = false;
+    bool adoptOrderedReferenceIcp = false;
+    bool evaluateNonPreferredOrderedReferenceIcp = true;
     bool enableLegacyProjectiveGuideAlignment = true;
     bool adoptLegacyProjectiveGuideAlignment = true;
     bool legacyProjectiveFallbackToPointToPoint = true;
@@ -64,6 +69,11 @@ struct PriorPoseFineAlignerOptions {
     double legacyParticleReferenceMaxResidualMm = 12.0;
     double legacyParticleReferenceMaxPoseUpdateTranslationMm = 35.0;
     double legacyParticleReferenceMaxPoseUpdateRotationRad = 0.75;
+    bool legacyParticleReferenceUsePredictedPoseSearchCenter = false;
+    bool legacyParticleReferenceAllowParticleFallbackPredictedPoseSearchCenter =
+        true;
+    bool legacyParticleReferenceAllowNonContiguousParticleFallbackPredictedPoseSearchCenter =
+        true;
     bool enablePclGicp = false;
     bool adoptPclGicp = false;
     bool pclGicpRequireGroundedReference = true;
@@ -113,6 +123,16 @@ struct PriorPoseFineAlignerSummary {
     int pointToPlaneCandidateCount = 0;
     int pointToPlaneCount = 0;
     int pointToPointFallbackCount = 0;
+    int initialGeometryFastAcceptCandidateCount = 0;
+    int initialGeometryFastAcceptCount = 0;
+    int initialGeometryFastAcceptRejectedCount = 0;
+    int coarseInitialGeometryFastAcceptCandidateCount = 0;
+    int coarseInitialGeometryFastAcceptCount = 0;
+    int coarseInitialGeometryFastAcceptRejectedCount = 0;
+    int orderedReferenceIcpCandidateCount = 0;
+    int orderedReferenceIcpCount = 0;
+    int orderedReferenceIcpFailedCount = 0;
+    int orderedReferenceIcpSkippedNonPreferredCount = 0;
     int legacyProjectiveCandidateCount = 0;
     int legacyProjectiveCount = 0;
     int legacyProjectiveFallbackCount = 0;
@@ -137,6 +157,14 @@ struct PriorPoseFineAlignerSummary {
     int pclGicpRejectedCorrespondenceCount = 0;
     int pclGicpInternalUnavailableCount = 0;
     int pclGicpRejectedUngroundedCount = 0;
+    double totalAlignSeconds = 0.0;
+    double collectFramePointsSeconds = 0.0;
+    double orderedReferenceSelectionSeconds = 0.0;
+    double initialGeometrySeconds = 0.0;
+    double orderedReferenceIcpSeconds = 0.0;
+    double legacyProjectiveSeconds = 0.0;
+    double legacyIcpSeconds = 0.0;
+    double competingRefinementSeconds = 0.0;
 };
 
 struct PriorPoseFineAlignerFrameDiagnostic {
@@ -162,6 +190,20 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     int initialCoarseCorrespondenceCount = 0;
     bool pointToPlaneUsed = false;
     bool pointToPointFallbackUsed = false;
+    bool orderedReferenceIcpAttempted = false;
+    bool orderedReferenceIcpUsed = false;
+    bool orderedReferenceIcpFailed = false;
+    bool orderedReferenceIcpCandidateValid = false;
+    double orderedReferenceIcpCandidateResidual = 0.0;
+    double orderedReferenceIcpCandidateOverlap = 0.0;
+    int orderedReferenceIcpCandidateCorrespondenceCount = 0;
+    int orderedReferenceIcpFixedValidCount = 0;
+    int orderedReferenceIcpMovingValidCount = 0;
+    double orderedReferenceIcpInitialStepTranslationMm = 0.0;
+    double orderedReferenceIcpInitialStepRotationRad = 0.0;
+    double orderedReferenceIcpPoseUpdateTranslationMm = 0.0;
+    double orderedReferenceIcpPoseUpdateRotationRad = 0.0;
+    int orderedReferenceIcpFailureCode = 0;
     bool legacyProjectiveAttempted = false;
     bool legacyProjectiveUsed = false;
     bool legacyProjectiveFallbackUsed = false;
@@ -241,7 +283,7 @@ private:
     PriorPoseFineAlignerOptions options_{};
     PriorPoseFineAlignerSummary summary_{};
     std::vector<PriorPoseFineAlignerFrameDiagnostic> frameDiagnostics_{};
-    std::unique_ptr<IcpBaseOnCam> legacyIcpReferenceAligner_{};
+    std::unique_ptr<LegacyIcpReferenceAligner> legacyIcpReferenceAligner_{};
 };
 
 } // namespace aidite::slam::tracking_v3

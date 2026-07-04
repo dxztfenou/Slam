@@ -12,6 +12,7 @@ enum class FrameSourceDiagnosticField : uint8_t {
     Exhausted,
     Failures,
     Synthetic,
+    SurfaceTensor,
     LegacyPoint,
     LegacyRange,
     Unknown,
@@ -28,6 +29,7 @@ struct FrameSourceDiagnostics {
     std::size_t exhaustedCount = 0;
     std::size_t failureCount = 0;
     std::size_t syntheticCount = 0;
+    std::size_t surfaceTensorCount = 0;
     std::size_t legacyPointCount = 0;
     std::size_t legacyRangeCount = 0;
     std::size_t unknownCount = 0;
@@ -38,6 +40,9 @@ struct FrameSourceDiagnostics {
         switch (kind) {
         case SurfaceSourceKind::Synthetic:
             ++syntheticCount;
+            break;
+        case SurfaceSourceKind::SurfaceTensor:
+            ++surfaceTensorCount;
             break;
         case SurfaceSourceKind::LegacyPointImage:
             ++legacyPointCount;
@@ -67,6 +72,8 @@ struct FrameSourceDiagnostics {
         switch (kind) {
         case SurfaceSourceKind::Synthetic:
             return syntheticCount;
+        case SurfaceSourceKind::SurfaceTensor:
+            return surfaceTensorCount;
         case SurfaceSourceKind::LegacyPointImage:
             return legacyPointCount;
         case SurfaceSourceKind::LegacyRangeImage:
@@ -89,6 +96,8 @@ inline const char* frameSourceDiagnosticFieldName(FrameSourceDiagnosticField fie
         return "sourceFailures";
     case FrameSourceDiagnosticField::Synthetic:
         return "sourceSynthetic";
+    case FrameSourceDiagnosticField::SurfaceTensor:
+        return "sourceSurfaceTensor";
     case FrameSourceDiagnosticField::LegacyPoint:
         return "sourceLegacyPoint";
     case FrameSourceDiagnosticField::LegacyRange:
@@ -111,6 +120,8 @@ inline std::size_t frameSourceDiagnosticValue(const FrameSourceDiagnostics& diag
         return diagnostics.failureCount;
     case FrameSourceDiagnosticField::Synthetic:
         return diagnostics.syntheticCount;
+    case FrameSourceDiagnosticField::SurfaceTensor:
+        return diagnostics.surfaceTensorCount;
     case FrameSourceDiagnosticField::LegacyPoint:
         return diagnostics.legacyPointCount;
     case FrameSourceDiagnosticField::LegacyRange:
@@ -121,7 +132,7 @@ inline std::size_t frameSourceDiagnosticValue(const FrameSourceDiagnostics& diag
     }
 }
 
-inline std::array<FrameSourceDiagnosticValue, 7> frameSourceDiagnosticValues(
+inline std::array<FrameSourceDiagnosticValue, 8> frameSourceDiagnosticValues(
     const FrameSourceDiagnostics& diagnostics) noexcept
 {
     return {{{FrameSourceDiagnosticField::Frames,
@@ -136,6 +147,9 @@ inline std::array<FrameSourceDiagnosticValue, 7> frameSourceDiagnosticValues(
              {FrameSourceDiagnosticField::Synthetic,
               frameSourceDiagnosticFieldName(FrameSourceDiagnosticField::Synthetic),
               frameSourceDiagnosticValue(diagnostics, FrameSourceDiagnosticField::Synthetic)},
+             {FrameSourceDiagnosticField::SurfaceTensor,
+              frameSourceDiagnosticFieldName(FrameSourceDiagnosticField::SurfaceTensor),
+              frameSourceDiagnosticValue(diagnostics, FrameSourceDiagnosticField::SurfaceTensor)},
              {FrameSourceDiagnosticField::LegacyPoint,
               frameSourceDiagnosticFieldName(FrameSourceDiagnosticField::LegacyPoint),
               frameSourceDiagnosticValue(diagnostics, FrameSourceDiagnosticField::LegacyPoint)},

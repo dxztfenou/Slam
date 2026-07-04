@@ -3,9 +3,15 @@
 #include "TrackingV3/Map/FusionEligibilityPolicy.h"
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/SurfaceMap.h"
+#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 
+#include <condition_variable>
 #include <deque>
 #include <cstdint>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
@@ -74,6 +80,49 @@ struct TrackingFusionReferenceSummary {
     int lastGuideFrameConsecutiveCount = 0;
     int lastPointMapReferenceValidCount = 0;
     double lastPointMapReferenceOverlap = 0.0;
+    double totalBuildReferenceSeconds = 0.0;
+    double pointMapReferenceSeconds = 0.0;
+    double meshRefreshSeconds = 0.0;
+    double meshReferenceSeconds = 0.0;
+    double tsdfRaycastReferenceSeconds = 0.0;
+    double mapProjectiveReferenceSeconds = 0.0;
+    double guideFrameReferenceSeconds = 0.0;
+    double totalIntegrateSeconds = 0.0;
+    double referenceMapIntegrateSeconds = 0.0;
+    double fusionMapIntegrateSeconds = 0.0;
+    double trackingReferenceMapIntegrateSeconds = 0.0;
+    double finalFusionMapIntegrateSeconds = 0.0;
+    double fusionGuideUpdateSeconds = 0.0;
+    double asyncFusionMapEnqueueSeconds = 0.0;
+    double asyncFusionMapWorkerSeconds = 0.0;
+    int finalFusionMapAttemptCount = 0;
+    int finalFusionMapWithDedicatedTrackingReferenceCount = 0;
+    int finalFusionMapBeforeTrackingReferenceReadyCount = 0;
+    int finalFusionMapAfterTrackingReferenceReadyCount = 0;
+    int finalFusionMapWithReferenceGuideRefreshCount = 0;
+    int finalFusionMapWithFusionAlignedTrackingReferenceUpdateCount = 0;
+    int deferredFinalFusionVolumeQueuedCount = 0;
+    int deferredFinalFusionVolumeFlushedCount = 0;
+    int deferredFinalFusionVolumeFailedCount = 0;
+    int deferredFinalFusionVolumePendingCount = 0;
+    int deferredFinalFusionVolumeDiscardedForTrackingReferenceMeshCount = 0;
+    double deferredFinalFusionVolumeFlushSeconds = 0.0;
+    int trackingReferenceMapIntegrateCount = 0;
+    int trackingReferenceMapSupplementalIntegrateCount = 0;
+    int trackingReferenceMapFusionAlignedIntegrateCount = 0;
+    int trackingReferenceMapRoutineCadenceIntegrateCount = 0;
+    int trackingReferenceMapLowOverlapIntegrateCount = 0;
+    int trackingReferenceMapBootstrapIntegrateCount = 0;
+    int trackingReferenceMapOtherIntegrateCount = 0;
+    int trackingReferenceMapRoutineGuideRefreshSuppressedCount = 0;
+    int trackingReferenceMapSkippedCount = 0;
+    int asyncFusionMapQueuedCount = 0;
+    int asyncFusionMapIntegratedCount = 0;
+    int asyncFusionMapFailedCount = 0;
+    int skippedReferenceMapIntegrateCount = 0;
+    int skippedFusionGuideUpdateCount = 0;
+    int skippedFusionGuideUpdateSuppressedRoutineCount = 0;
+    int integratedGuideUpdateSuppressedInsufficientPointCount = 0;
 };
 
 enum class TrackingFusionReferenceCandidate : uint8_t {
@@ -210,6 +259,21 @@ struct TrackingFusionReferenceOptions {
     double maxGuideFrameStaleRestartStepMm = 8.0;
     double maxGuideFrameStaleRestartRotationRad = 0.15;
     int minGuideFrameStaleRestartFrameGap = 8;
+    int maxPointMapRetainedFrames = 8;
+    std::size_t maxPointMapRetainedPoints = 800000;
+    std::size_t maxPointMapSpatialIndexPoints = 30000;
+    std::size_t maxPointMapSpatialIndexPointsPerVoxel = 8;
+    double pointMapSpatialIndexVoxelSizeMm = 1.0;
+    bool pointMapUpdateFollowsFusionMap = false;
+    bool useDedicatedTrackingReferenceTsdfMap = false;
+    bool enableTrackingReferenceTsdfConsistencyFilter = true;
+    bool integrateRoutineCadenceTrackingReferenceMap = true;
+    bool suppressRoutineCadenceTrackingReferenceGuideRefresh = false;
+    bool useTrackingReferenceMapForFinalMesh = false;
+    bool useTrackingReferenceMapForDeferredFinalMesh = false;
+    bool asyncFusionMapIntegration = false;
+    bool deferFinalFusionVolumeAfterTrackingReferenceReady = false;
+    int maxAsyncFusionMapQueueSize = 3;
 };
 
 class TrackingFusionSurfaceMap final : public SurfaceMap {
@@ -219,6 +283,12 @@ public:
                              SurfaceMap& fusionMap,
                              FusionEligibilityOptions fusionEligibilityOptions,
                              TrackingFusionReferenceOptions referenceOptions = {});
+    TrackingFusionSurfaceMap(SurfaceMap& referenceMap,
+                             SurfaceMap& fusionMap,
+                             SurfaceMap& trackingReferenceMap,
+                             FusionEligibilityOptions fusionEligibilityOptions,
+                             TrackingFusionReferenceOptions referenceOptions = {});
+    ~TrackingFusionSurfaceMap() override;
 
     SurfaceMapBackendKind backendKind() const noexcept override;
     const char* name() const noexcept override;
@@ -247,6 +317,11 @@ private:
         bool fusionEligible = false;
         bool groundedReference = false;
         bool provisionalReference = false;
+    };
+    struct PendingFusionMapIntegration {
+        RetainedSurfaceFrame retainedFrame{};
+        SurfaceMapIntegrationRequest request{};
+        bool flushPreparedLegacyFusion = false;
     };
     enum class GuideFrameRiskGateResult : uint8_t {
         Accepted = 0,
@@ -303,11 +378,33 @@ private:
     bool guideFrameReferencePassesQualityGate(
         const SurfaceMapReferenceResult& guideFrameReference,
         const SurfaceMapReferenceResult* pointMapReference) noexcept;
+    bool hasDedicatedTrackingReferenceMap() const noexcept;
+    bool shouldQueueFusionMapIntegration() const noexcept;
+    bool shouldDeferFinalFusionVolumeIntegration(
+        const SurfaceMapIntegrationRequest& request) const noexcept;
+    TrackingResult<SurfaceMapUpdateResult> enqueueFusionMapIntegration(
+        const SurfaceMapIntegrationRequest& request,
+        const SurfaceMapUpdateResult& fallbackUpdate);
+    TrackingResult<SurfaceMapUpdateResult> deferFinalFusionVolumeIntegration(
+        const SurfaceMapIntegrationRequest& request,
+        const SurfaceMapUpdateResult& fallbackUpdate);
+    TrackingStatusCode flushDeferredFinalFusionVolumeIntegrations();
+    TrackingStatusCode drainAsyncFusionMapIntegrations();
+    void stopAsyncFusionWorker() noexcept;
+    void asyncFusionWorkerLoop();
+    bool dedicatedTrackingReferenceShouldIntegrate(
+        const SurfaceMapIntegrationRequest& request,
+        const FusionEligibilityDecision& eligibility,
+        bool willIntegrateFusionMap) const noexcept;
+    SurfaceMap& tsdfReferenceMap() noexcept;
+    const SurfaceMap& tsdfReferenceMap() const noexcept;
     void resetGuideFrameConsecutiveCount() noexcept;
     void recordGuideFrameAccepted() noexcept;
+    void configureReferencePointMap() noexcept;
 
     SurfaceMap& referenceMap_;
     SurfaceMap& fusionMap_;
+    SurfaceMap* trackingReferenceMap_ = nullptr;
     FusionEligibilityPolicy fusionEligibility_;
     TrackingFusionReferenceOptions referenceOptions_{};
     PointCloudSurfaceMap meshReferenceMap_;
@@ -318,11 +415,24 @@ private:
     std::vector<TrackingFusionReferenceFrameDiagnostic> referenceFrameDiagnostics_{};
     bool meshReferenceAvailable_ = false;
     bool meshReferenceDirty_ = false;
+    bool trackingReferenceMapReady_ = false;
+    int trackingReferenceMapIntegratedFrameCount_ = 0;
     int consecutiveGuideFrameReferenceCount_ = 0;
     int fusionIntegrationsSinceMeshRefresh_ = 0;
     int meshReferenceRefreshInterval_ = 1;
     int minMeshReferenceIntegratedFrames_ = 4;
     std::size_t minMeshReferenceVertices_ = 200;
+    std::mutex fusionMapMutex_;
+    mutable std::mutex asyncFusionMutex_;
+    std::condition_variable asyncFusionCv_;
+    std::deque<PendingFusionMapIntegration> asyncFusionQueue_;
+    std::deque<PendingFusionMapIntegration> deferredFinalFusionVolumeQueue_;
+    std::thread asyncFusionWorker_;
+    bool asyncFusionStopRequested_ = false;
+    bool asyncFusionWorkerActive_ = false;
+    bool asyncFusionFailed_ = false;
+    TrackingStatusCode asyncFusionFailureCode_ = TrackingStatusCode::Ok;
+    std::string asyncFusionFailureReason_{};
 };
 
 } // namespace aidite::slam::tracking_v3

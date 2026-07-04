@@ -24,11 +24,23 @@ enum class SurfaceMapIntegrationMode : uint8_t {
     ReferenceOnlyProvisional,
 };
 
+enum class SurfaceMapIntegrationAttribution : uint8_t {
+    Generic,
+    TrackingReferenceFusionAligned,
+    TrackingReferenceRoutineCadence,
+    TrackingReferenceLowOverlap,
+    TrackingReferenceBootstrap,
+    TrackingReferenceOther,
+    FinalFusion,
+};
+
 struct SurfaceMapIntegrationRequest {
     const SurfaceFrame* frame = nullptr;
     Eigen::Matrix4f frameToMapPose = Eigen::Matrix4f::Identity();
     bool poseValid = false;
     SurfaceMapIntegrationMode integrationMode = SurfaceMapIntegrationMode::Full;
+    SurfaceMapIntegrationAttribution attribution =
+        SurfaceMapIntegrationAttribution::Generic;
     std::size_t frameValidPointCount = 0;
     std::size_t frameTotalPointCount = 0;
     double frameValidRatio = 0.0;
@@ -44,6 +56,7 @@ struct SurfaceMapIntegrationRequest {
     bool alignmentLargeUpdateRecovery = false;
     bool alignmentStable = false;
     bool selectedFromGuideFrame = false;
+    bool refreshReferenceGuide = true;
     const SurfaceFrame* orderedReferenceFrame = nullptr;
     Eigen::Matrix4f orderedReferencePose = Eigen::Matrix4f::Identity();
     bool orderedReferencePoseValid = false;
@@ -71,6 +84,7 @@ struct SurfaceMapReferenceRequest {
     int lastAcceptedFrameId = -1;
     const SurfaceFrame* lastAcceptedFrame = nullptr;
     bool guideFrameAvailable = false;
+    bool forceUnguidedRaycast = false;
     bool allowReferenceRescue = true;
     ReferenceSource referenceSource = ReferenceSource::None;
 };

@@ -185,6 +185,14 @@ bool isLegacySnapshotValidPoint(const Eigen::Vector3f& point,
 
 } // namespace
 
+const PointImage* nativeLegacyPointImageFrame(const SurfaceFrame& frame) noexcept
+{
+    if (frame.source().legacyPointImageFrame == nullptr) {
+        return nullptr;
+    }
+    return static_cast<const PointImage*>(frame.source().legacyPointImageFrame);
+}
+
 TrackingResult<LegacyPointImageTensorBuild> buildLegacyPointImageFromSurfaceTensor(
     const SurfaceFrame& frame,
     const LegacyPointImageTensorBuildOptions& options)
@@ -205,6 +213,7 @@ TrackingResult<LegacyPointImageTensorBuild> buildLegacyPointImageFromSurfaceTens
                           std::max(options.sampleX, 1),
                           std::max(options.sampleY, 1),
                           options.leftUpCoor);
+    output.pointImage.setZero();
     output.pointImage.enable_vFlag();
     output.pointImage.enable_vWeight();
     output.pointImage.enable_vNormal();
@@ -255,6 +264,24 @@ TrackingResult<LegacyPointImageTensorBuild> buildLegacyPointImageFromSurfaceTens
 
     return TrackingResult<LegacyPointImageTensorBuild>::success(
         std::move(output));
+}
+
+TrackingResult<LegacyPointImageTensorBuild> buildLegacyPointImageFromSurfaceFrame(
+    const SurfaceFrame& frame,
+    const LegacyPointImageTensorBuildOptions& options)
+{
+    if (const PointImage* nativeFrame = nativeLegacyPointImageFrame(frame)) {
+        const int validPointCount = std::max(nativeFrame->count_vaildNum(), 0);
+        if (validPointCount > 0) {
+            LegacyPointImageTensorBuild output;
+            output.pointImage = *nativeFrame;
+            output.validPointCount = validPointCount;
+            return TrackingResult<LegacyPointImageTensorBuild>::success(
+                std::move(output));
+        }
+    }
+
+    return buildLegacyPointImageFromSurfaceTensor(frame, options);
 }
 
 } // namespace aidite::slam::tracking_v3

@@ -28,6 +28,7 @@ enum class SurfaceScalarType : uint8_t {
 enum class SurfaceSourceKind : uint8_t {
     Unknown,
     Synthetic,
+    SurfaceTensor,
     LegacyPointImage,
     LegacyRangeImage,
 };

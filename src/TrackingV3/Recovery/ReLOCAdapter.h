@@ -9,6 +9,11 @@ class ReLOCAdapter {
 public:
     virtual ~ReLOCAdapter() = default;
 
+    virtual bool available() const noexcept
+    {
+        return true;
+    }
+
     virtual TrackingResult<ReLOCResult> tryRecover(const ReLOCRequest& request) = 0;
 };
 

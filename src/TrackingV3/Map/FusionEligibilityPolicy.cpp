@@ -1,5 +1,6 @@
 #include "TrackingV3/Map/FusionEligibilityPolicy.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace aidite::slam::tracking_v3 {
@@ -127,6 +128,18 @@ FusionEligibilityDecision FusionEligibilityPolicy::decide(
         return {false, FusionEligibilityReason::LargeStepFromLastFusion, stepFromLastFusionMm};
     }
 
+    const int routineFusionFrameStride =
+        std::max(options_.routineFusionFrameStride, 1);
+    const int frameId = request.frame != nullptr ? request.frame->frameId() : -1;
+    if (!bootstrap && routineFusionFrameStride > 1 &&
+        !largePoseUpdateRecoveryAllowed && frameId >= 0 &&
+        frameId % routineFusionFrameStride != 0) {
+        recordSkipped(FusionEligibilityReason::RoutineFusionCadence,
+                      request,
+                      stepFromLastFusionMm);
+        return {false, FusionEligibilityReason::RoutineFusionCadence, stepFromLastFusionMm};
+    }
+
     return accept(request, stepFromLastFusionMm);
 }
 
@@ -202,6 +215,9 @@ void FusionEligibilityPolicy::recordSkipped(FusionEligibilityReason reason,
     case FusionEligibilityReason::LargeStepFromLastFusion:
         ++summary_.largeStepFromLastFusionCount;
         break;
+    case FusionEligibilityReason::RoutineFusionCadence:
+        ++summary_.routineFusionCadenceCount;
+        break;
     case FusionEligibilityReason::Eligible:
     default:
         break;
@@ -252,6 +268,8 @@ const char* fusionEligibilityReasonName(FusionEligibilityReason reason) noexcept
         return "largePoseUpdate";
     case FusionEligibilityReason::LargeStepFromLastFusion:
         return "largeStepFromLastFusion";
+    case FusionEligibilityReason::RoutineFusionCadence:
+        return "routineFusionCadence";
     default:
         return "unknown";
     }

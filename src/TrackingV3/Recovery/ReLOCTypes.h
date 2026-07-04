@@ -8,6 +8,7 @@
 namespace aidite::slam::tracking_v3 {
 
 class SurfaceFrame;
+class SurfaceMap;
 
 enum class ReLOCLogLevel : uint8_t {
     Info,
@@ -23,6 +24,18 @@ enum class ReLOCLogEvent : uint8_t {
     RecoveryRejected,
 };
 
+enum class ReLOCFailureStage : uint8_t {
+    None,
+    Input,
+    MapMesh,
+    FrameMesh,
+    FeatureReLOC,
+    RaycastReference,
+    CoarseAlignment,
+    FineAlignment,
+    Accepted,
+};
+
 struct ReLOCRequest {
     int frameId = -1;
     TrackingRiskReason triggerReason = TrackingRiskReason::None;
@@ -30,6 +43,7 @@ struct ReLOCRequest {
     ReferenceSource referenceSource = ReferenceSource::None;
     MotionPriorSource priorSource = MotionPriorSource::None;
     const SurfaceFrame* frame = nullptr;
+    SurfaceMap* surfaceMap = nullptr;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid = false;
     Eigen::Matrix4f rejectedPose = Eigen::Matrix4f::Identity();
@@ -65,6 +79,21 @@ struct ReLOCResult {
     int correspondenceCount = 0;
     int candidateCount = 0;
     double selectedDelta = 0.0;
+    ReLOCFailureStage failureStage = ReLOCFailureStage::None;
+    int mapMeshVertexCount = 0;
+    int mapMeshFaceCount = 0;
+    int frameMeshVertexCount = 0;
+    int frameMeshFaceCount = 0;
+    int referenceValidCount = 0;
+    double referenceOverlap = 0.0;
+    double coarseResidual = 0.0;
+    int coarseCorrespondenceCount = 0;
+    bool coarsePoseValid = false;
+    double fineResidual = 0.0;
+    double fineOverlap = 0.0;
+    int fineCorrespondenceCount = 0;
+    bool fineCandidateValid = false;
+    int fineRetVal = 0;
     ReLOCLogRecord log{};
 };
 

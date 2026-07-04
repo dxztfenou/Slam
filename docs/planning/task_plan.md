@@ -44,6 +44,42 @@ windows and keeping legacy data types out of V3 core.
 | 173 | complete | Added explicit ownership resolution/CSV owner diagnostics; rejected default tracking-only owner behavior; identified reference-anchor freeze caused by tying anchor promotion to TSDF fusion eligibility. |
 | 174 | complete | Negative result for reference-map / guide-anchor / TSDF split: retained diagnostic result fields, rejected all default anchor-promotion behavior experiments because they either regressed 301..600 controls or failed the 03_upper 201_500 target. |
 | 175 | pending | Move earlier than anchor promotion: explicit candidate selection and ownership before final pose commit, especially separating raw internal ICP from legacy-projective / TSDF / guide candidates under low-support frames. |
+| 230 | complete | Efficiency slimming negative result: removed the bad TSDF retry-rescue behavior, but full point-map removal was rejected because `bareEquip02_lower 000_300` coverage collapsed on repeat. |
+| 231 | complete | Point-map reference bounded to a local sliding window; retained strict adjacent close on `bareEquip02_lower 201_500` while reducing unbounded nearest-search cost. |
+| 238 | complete | V3 input boundary switched to `SurfaceTensor`; entrance-layer `PointImage` snapshot removed so legacy structures stay adapter-only. |
+| 239 | complete | Deduplicated explicit TSDF/raycast retry after the same attempt already requested TSDF; typical row improved to `4.55x` legacy without RT regression. |
+| 240 | rejected | Skipping direct particle-prior retry after reference-particle coarse collapsed `bareEquip02_lower 201_500` coverage to V3 `121/300`; behavior reverted. |
+| 241 | rejected | Keeping particle-prior estimate but skipping downstream reference/align still collapsed `bareEquip02_lower 201_500` coverage to V3 `120/300`; behavior reverted. |
+| 242 | complete | Reused V3-native ordered samples/reference pixels inside projective guide; typical row improved to `4.35x` legacy without adjacent RT regression. |
+| 243 | rejected | Removing color population from temporary legacy adapter `PointImage` inputs caused a hard adjacent RT regression; behavior reverted. |
+| 244 | rejected | Caching explicit TSDF raycast `ReferenceResult` treated stateful guide-history updates as pure query and regressed coverage/direct RT; behavior reverted. |
+| 245 | complete | Lazy projective evaluation when legacy ICP adoption succeeds; typical row improved to `3.94x` legacy while staying strict adjacent close. |
+| 246 | complete | Lazy initial-geometry evaluation in `PriorPoseFineAligner`: avoided the expensive surface-map geometry pass on successful legacy ICP main path. Repeat validation stayed strict adjacent close and improved the typical row to about `3.78x` legacy, but remaining cost is still TSDF raycast, TSDF integration, coarse particle, and legacy ICP. |
+| 247 | rejected | Fine-aligner ownership ablation: disabling legacy ICP reference adoption collapsed `bareEquip02_lower 201_500` coverage to V3 `119/300` and made runtime worse at `6.30x` legacy. Legacy ICP is currently a required convergence path, not a removable diagnostic. |
+| 248 | complete | Implement V3-native ordered raycast fine ICP as the replacement path for legacy `IcpBaseOnCam`: reuse `SurfaceTensor` ordered current/reference frames, camera projection correspondence, residual trimming, and stable/corr diagnostics without copying `PointImage` into V3 core. |
+| 249 | in_progress | Efficiency root-cause pass after native ordered ICP: expose the unaccounted runtime buckets, then attack duplicated particle/coarse and retained-frame/map-update costs without moving `PointImage` into V3 core or weakening adjacent stability. |
+| 250 | in_progress | Push typical-row runtime toward `<=1.5x legacy`: first promote contiguous-frame-only coarse defer as the current candidate, then attack TSDF raycast reference/map-update reuse without reducing adjacent stability or moving `PointImage` into V3 core. |
+| 251 | complete | Split tracking reference cadence from final TSDF fusion cadence and remove duplicated legacy-particle work from the tracking-only prior chain; retained the typical row at `2.16x` legacy without adjacent hit. |
+| 252 | rejected | Pipeline-level routine raycast reference cadence caused extra candidate competition, worsened runtime to `2.92x`, and introduced an adjacent rotation hit. |
+| 253 | rejected | Native-only fine ICP cut disabled legacy ICP too early; coverage collapsed into ordered/PCL fallback and runtime regressed to `3.70x`. |
+| 254 | rejected | Backend-local `PointImage` template cache produced only small savings and pulled optimization effort back toward legacy containers. |
+| 255 | complete | Event-driven map-reference coarse probe fixes a local-basin failure on `bareEquip02_lower 201_500`; retained as stability/root-cause baseline, not efficiency endpoint. |
+| 256 | rejected | Fusion stride=4, projective primary, and narrowed coarse-probe trigger are all rejected; next work must split raycast geometry / guide commit / final fusion instead of tuning cadence or copying `PointImage`. |
+| 257 | rejected | Directly committing the current accepted frame as raycast guide lowered guide-update timing but collapsed raycast reference quality and valid coverage; code reverted. |
+| 258 | complete | Low-observable legacy-ICP coarse probe retained: fixes a local low-support adjacent outlier without making particle/coarse every-frame again. |
+| 259-265 | complete | Retained tracking-only prior suppression, guide lifecycle split, and backend-private `buildPointImage` fast path; typical row reached about `2.19x` legacy while staying strict adjacent close. |
+| 266 | complete | Routine contiguous LK bypass retained: propagates `enableLkCandidate=false` into the pose provider, cuts `motionPriorSec` from `8.349s` to `0.666s`, and moves typical row to `44.750s / 23.719s = 1.89x` with no adjacent hit. |
+| 267 | rejected | SurfaceFrame island-filter half-neighborhood scan caused large direct drift on the typical row; reverted and must not be reused without identical-mask proof. |
+| 268 | complete | Prefetch input plus retained prior-frame snapshots remove V3-only upfront frame loading and fix shallow `SurfaceFrame` lifetime; typical row reached `33.610s / 23.657s = 1.42x` with no adjacent hit. |
+| 269 | rejected | Skipping ordered-reference ICP pre-evaluation before legacy ICP rescue/adoption regressed speed and valid coverage; code reverted. |
+| 270 | rejected | Replacing raycast map-quality with ordered-quality removed local `raycastReferenceMapSec` but destabilized reference arbitration and introduced an adjacent hit; code reverted. |
+| 271 | complete | Timing decomposition confirmed fine registration is not the single dominant gap: V3 fine+coarse is still above legacy rough+fine, but synchronous `referenceSec + mapUpdateSec` is the largest bucket. |
+| 272 | complete | Point-map/reference-map updates now optionally follow final fusion cadence; typical row reached `33.125s / 23.656s = 1.40x`, valid `293/273`, direct `0.513mm / 0.396deg`, adjacent max `1.184mm / 1.058deg`, no adjacent hit. |
+| 273 | rejected | Effective-sample-fill for native ordered ICP reduced legacy ICP usage but amplified coarse/reference/map-update work and worsened direct RT; code reverted. |
+| 274 | rejected | Backend-local raycast reference move/copy cleanup stayed adjacent-safe but slowed the typical row to `1.49x`; reverted as a `PointImage` micro-optimization dead end. |
+| 275-276 | complete | Accepted-frame coarse probes are disabled in `SlamSample/algPara.json`; this removes post-accepted coarse+fine amplification (`coarseCalls` about `120 -> 39`, `fineCalls` about `421 -> 331`) while keeping adjacent RT under threshold on `bareEquip02_lower 201_500`. Treat as typical-row evidence only because V3 valid dropped by `1-2` frames. |
+| 277 | complete | Full 12-pair recheck after accepted-probe slimming: current close count is loose `5/12`, strict adjacent `2/12`, and runtime `<=1.5x legacy` on `7/12`. The typical row remains good, but `bareEquip01_upper 201_500`, `bareEquip01_upper 301_600`, `bareEquip02_lower 000_300`, and `bareEquip04_upper 301_600` still have coverage collapse and slowdowns. |
+| 278-280 | rejected | Failure-only coarse rescue and low-overlap raycast rescue were tested on `bareEquip01_upper 201_500` and rejected. They increased coarse/reference/fine attempts but did not recover coverage; re-enabling the two accepted coarse probes also stayed collapsed, so the root cause is not the Stage 275-276 probe switch. |
 
 ## Fixed Output Directories
 
@@ -252,6 +288,288 @@ Next actions:
     First task is to add a `CoarseAligner` boundary after `ReferenceProvider`
     and before `PoseInitializer`, then implement a raycast-reference particle
     coarse adapter behind that boundary.
+19. Efficiency follow-up plan:
+    `docs/planning/2026-06-14-tracking-v3-efficiency-slimming-plan.md`.
+    Full point-map removal is rejected. The next speed cut should preserve the
+    continuity role of point-map reference while bounding it as a sliding/lazy
+    map, then verify only `bareEquip02_lower 000_300` before considering wider
+    runs.
+20. Current efficiency target is `<=1.5x legacy` without significant RT,
+    valid-pose, or adjacent-relative regression. Stage 240 proved that direct
+    particle-prior retry cannot be removed wholesale, and Stage 241 proved that
+    preserving only the prior estimate is not enough; those paths affect
+    recovery/reference cadence. Stage 242 kept the path and optimized inside
+    projective guide by reusing V3-native ordered samples/reference pixels,
+    improving the clean typical row from
+    `105.766s / 23.265s = 4.55x` to
+    `102.391s / 23.515s = 4.35x` while staying strict adjacent close. Remaining
+    cost is dominated by TSDF raycast reference, fusion integration, legacy
+    coarse particle, and legacy ICP. Next cuts should preserve behavior and
+    optimize structured data reuse; do not cache or propagate `PointImage`
+    through V3 core.
+21. Stage 247 proves legacy ICP is not removable yet: disabling it collapses
+    `bareEquip02_lower 201_500` coverage to `119/300` and pushes V3 into
+    expensive internal/PCL/point-map fallback. Stage 248 should therefore
+    replace the algorithmic principle, not the data structure: implement a
+    V3-native ordered fine ICP that projects current `SurfaceTensor` samples
+    into the raycast ordered reference, trims residuals, solves point-to-plane,
+    and reports the same residual/corr/stable signals. `PointImage` remains
+    adapter-only.
+22. Stage 248 first implementation is retained with guardrails:
+    `enableOrderedReferenceIcp=true`, `adoptOrderedReferenceIcp=true` in
+    `SlamSample/algPara.json`, primary native ordered ICP adoption, and forced
+    legacy ICP when `allowLegacyIcpReferenceRescue=true`. The native path must
+    stay `SurfaceTensor`/`SurfaceFrame` based; `PointImage` remains only inside
+    legacy adapters. Typical-row result:
+    `bareEquip02_lower 201_500` V3/legacy valid `268/274`, no adjacent hit,
+    V3 elapsed `83.593s` vs legacy `23.454s` (`3.56x`). Next work should not
+    tune ICP thresholds; it should attack the remaining structural costs:
+    TSDF raycast reference construction, TSDF integration, and legacy
+    reference-particle coarse registration.
+23. Stage 249 starts from the Stage 248 timing split. Fine ICP is no longer the
+    dominant bottleneck (`alignTotalSec=5.535`), while the visible heavy items
+    are TSDF raycast reference (`refTsdfRaycastSec=19.931`), TSDF/reference-map
+    integration (`integrateTotalSec=17.782`), and reference-particle coarse
+    (`totalSec=10.500`). The missing bucket is still large, so first add
+    timing for motion prior, retained-frame snapshot, state commit, map update,
+    and per-frame pipeline stages before making another broad behavior cut.
+24. Stage 249 candidate cuts must be structural and reversible:
+    - lazy coarse: try the existing best motion prior plus native ordered ICP
+      first, and run reference-particle coarse only when that candidate fails
+      validation;
+    - particle de-dup: separate motion-prior particle state maintenance from
+      expensive reference/coarse/fine attempts, preserving the Stage 240/241
+      recovery lesson;
+    - retained snapshot slimming/timing: retain only the ordered tensors used by
+      reference/raycast/coarse/fine lifetimes, with no `PointImage` retention.
+    Validate each cut only on the typical `bareEquip02_lower 201_500` row before
+    expanding.
+25. Stage 249 latest typical-row status:
+    - confirmed timing root cause after instrumentation;
+    - explicit motion-prior JSON overrides now work after fallback-policy
+      defaults;
+    - no-motion-particle ablation is stable on `bareEquip02_lower 201_500` and
+      improves ratio to `2.93x`;
+    - naive primary coarse defer is rejected because it creates an adjacent
+      outlier after a missing frame;
+    - continuous-frame-only primary coarse defer is retained as an experiment:
+      `291/274` valid, no adjacent hit, `61.672s / 23.500s = 2.62x`, coarse
+      calls `30`;
+    - do not promote the combination as a global default until more rows are
+      checked, because direct/relative means are higher than the no-motion
+      baseline.
+26. Next efficiency cut should target the remaining large buckets:
+    `referenceSec ~= 19.5s` and `mapUpdateSec ~= 20.8s`. Prefer structural
+    reuse in the TSDF/raycast/reference-map path. Do not re-expand
+    `PointImage` into V3 core; keep it adapter/backend-only.
+27. Stage 250 keeps the continuous-frame coarse defer and refines motion-prior
+    particle gating into two responsibilities. Full routine particle gating is
+    rejected after a rerun produced an adjacent hit at `10->11`; the retained
+    250E candidate keeps large-LK-step particle arbitration but skips
+    low-confidence/failed-LK routine particle search on continuous accepted
+    frames. Typical row `bareEquip02_lower 201_500` now runs at
+    `69.343s / 23.719s = 2.92x`, with V3/legacy valid `289/276`, common
+    `273`, and no adjacent threshold hit. `motionPriorSec=12.563s`, so it is
+    improved but no longer the only target; the next work item is TSDF
+    raycast/reference-map/update reuse: `referenceSec=19.900`,
+    `mapUpdateSec=18.489`, `raycastReferenceMapSec=10.701`,
+    `integrateFusionMapSec=14.777`. A direct raycast reference-map quality skip
+    is rejected because it produced an adjacent hit, so the fix must be
+    lazy/fallback quality rather than deleting the quality signal.
+28. Stage 250D source-support-only raycast quality is also rejected. It reduces
+    the typical row to `52.188s / 24.015s = 2.17x`, but creates an adjacent
+    hit at `202->203` / sourceIndex `403` (`2.883mm / 3.471deg`). The next
+    reference/update optimization must reuse or narrow the full quality path
+    instead of replacing it with a weaker global proxy.
+29. Stage 250F keeps full reference quality semantics but slims the query:
+    `PointCloudSurfaceMap::buildReference()` now uses a V3-native
+    `hasNeighborWithin()` existence query for quality sampling instead of
+    full nearest-point search with per-sample voxel sorting. This does not
+    change thresholds or expand `PointImage` beyond legacy adapter/backend
+    boundaries. Typical row `bareEquip02_lower 201_500` runs at
+    `61.219s / 23.469s = 2.61x`, with V3/legacy valid `289/270`, common `267`,
+    and no adjacent threshold hit. `raycastReferenceMapSec` drops to `1.228s`;
+    remaining dominant cost is now `mapUpdateSec=19.773s`, especially TSDF
+    integration / guide update.
+30. Stage 250G reuses the backend-owned raycast native frame inside
+    `LegacyOctreeTsdfBackend::integrate()` when the accepted
+    `orderedReferenceFrame` is exactly the backend's current raycast reference.
+    This avoids one internal legacy-frame rebuild without exposing `PointImage`
+    outside the backend. Typical row improves modestly to
+    `60.016s / 23.469s = 2.56x`, V3/legacy valid `291/275`, common `272`, and
+    no adjacent threshold hit. The remaining root cost is still
+    `mapUpdateSec=19.650s`; further progress likely requires replacing or
+    structurally splitting legacy TSDF integration, not adding more guards.
+31. Stage 251A splits routine TSDF fusion cadence from tracking reference
+    cadence with `routineFusionFrameStride=2`. On
+    `bareEquip02_lower 201_500`, ratio improves to
+    `55.218s / 23.750s = 2.32x`, V3/legacy valid `290/273`, common `270`,
+    and no adjacent threshold hit. `mapUpdateSec` drops to `13.917s`, but
+    adjacent max rises to `1.755mm / 1.653deg`; do not continue by simply
+    increasing stride.
+32. Stage 251B should remove duplicated legacy-particle work from the
+    tracking-only prior chain. The primary prior chain may still use legacy
+    particle as a rescue, but tracking-only must remain lightweight
+    V3-native LK/CV/centroid style. Do not add `PointImage` caching or move
+    legacy frame structures into V3 core.
+33. Stage 251B result is retained on the typical row:
+    `51.328s / 23.719s = 2.16x`, V3/legacy valid `290/276`, common `272`,
+    direct mean/p95/max `0.553/0.918/1.257mm` and
+    `0.423/0.646/1.435deg`, adjacent relative mean/p95/max
+    `0.228/0.576/1.407mm` and `0.156/0.484/1.062deg`, no adjacent hit.
+    `motionPriorSec` drops to `8.449s`, while `mapUpdateSec=13.800s` and
+    `referenceSec=10.367s` remain. Next work should reduce primary-chain
+    legacy-particle dependence through a V3-native rough prior / anomaly
+    fallback split, not by caching `PointImage`.
+34. Stage 252A reference cadence is rejected. It activated guide/cache
+    (`guideFrameReference=126`) but caused more candidate competition,
+    `referenceSec=20.123s`, `fineSec=10.998s`, total
+    `68.797s / 23.531s = 2.92x`, and an adjacent hit at
+    `202->203 @ sourceIndex 403 = 1.112mm / 2.122deg`. The experimental
+    `routineTsdfRaycastReferenceStride` code/config was removed. Record:
+    `docs/planning/2026-06-15-tracking-v3-stage252-reference-cadence-plan.md`.
+35. Stage 253A native-only fine ICP cut is rejected. Temporary config disabled
+    legacy fine ICP while keeping ordered-reference ICP enabled, but
+    `orderedReferenceIcpFailed=220` fell into PCL competition/fallback,
+    `fineSec=40.089s`, total `86.812s / 23.438s = 3.70x`, and first adjacent
+    hit `10->11 @ sourceIndex 211 = 3.610mm / 3.159deg`. Legacy ICP cannot
+    be removed until ordered-reference ICP failure causes are fixed. Record:
+    `docs/planning/2026-06-15-tracking-v3-stage253-native-fine-icp-cut-plan.md`.
+36. Stage 254A backend-local raycast template cache is rejected after direction
+    review. It produced cache hits and reduced `raycastTemplateBuildSec`, but
+    total speed stayed about `51.188s / 23.454s = 2.18x`, and the approach
+    keeps drawing optimization effort back to legacy `PointImage`. Borrow
+    legacy's map-to-frame raycast/reference principle, but do not make
+    `PointImage` a V3 core, pipeline, state, metrics, or optimization focus.
+    Next real path is not another local cache: either decouple synchronous full
+    TSDF fusion from tracking, or fix ordered-reference ICP enough to retire
+    legacy ICP safely.
+37. Stage 255A proves the map-reference coarse direction but rejects the
+    every-frame version. With `deferPrimaryCoarseAlignment=false` on
+    `bareEquip02_lower 201_500`, adjacent RT becomes clean
+    (`max=1.010mm / 0.743deg`), but runtime worsens to
+    `69.890s / 23.844s = 2.93x`, V3 valid drops to `269`, and
+    `coarseCalls=360`. Implement the next fix as an event-driven
+    map-reference coarse proposal behind V3 `CoarseAlignmentResult`, not as
+    another `PointImage` cache or a permanent every-frame legacy particle path.
+    Record:
+    `docs/planning/2026-06-15-tracking-v3-stage255-map-reference-coarse-plan.md`.
+38. Stage 255B implements the event-driven coarse proposal. On
+    `bareEquip02_lower 201_500`, V3/legacy becomes
+    `55.312s / 23.594s = 2.34x`, valid `292/277`, direct
+    `0.330/0.632/1.242mm`, adjacent `0.217/0.591/1.389mm`, no adjacent hit.
+    `coarseCalls=120`, much lower than every-frame coarse `360`, but the
+    runtime is still above the default `2.25x`. Treat this as a
+    stability/root-cause fix. The next efficiency step is not more threshold
+    layering: reduce synchronous `mapUpdateSec/referenceSec/motionPriorSec`
+    and replace legacy coarse internals with a V3-native `SurfaceTensor`
+    backend over time.
+39. Stage 256A/B/C are rejected. Fusion stride=4 barely improved speed and
+    worsened direct RT; point-map/projective primary both regressed speed and
+    created an adjacent hit; narrowed coarse-probe trigger missed the key
+    local-basin takeover at sourceIndex `218`. The code has been restored to
+    the Stage 255B broad probe condition.
+40. The `PointImage` boundary is non-negotiable for the next efficiency work:
+    it may remain inside legacy adapter/backend implementations required to
+    call old ICP / particle / TSDF APIs, but it must not become a V3 core data
+    structure, cache, pipeline state, metric, or optimization focus.
+41. Next structural direction: split raycast geometry, guide-history commit,
+    and final TSDF fusion so tracking no longer waits on full synchronous
+    fusion; in parallel, replace legacy coarse/fine internals with
+    `SurfaceTensor` ordered-reference implementations. Do not continue by
+    adding thresholds, broad validators, or dataset-specific probes.
+42. Stage 257A rejects the naive guide-history split. Direct current-frame
+    guide commit lowered `integrateGuideUpdateSec` but collapsed
+    `raycastRefValid` / `raycastRefOverlap`, dropped V3 valid to `220/300`,
+    and introduced an adjacent hit. The code is reverted. Future work must
+    preserve the raycast/reference-guide projection semantics while optimizing
+    the implementation, or replace it with a V3-native ordered equivalent.
+43. Stage 257B rejects guide-projection micro-optimization as a real path. The
+    backend-local pass-by-value/direct-projection version ran
+    `56.672s / 23.516s = 2.41x` on `bareEquip02_lower 201_500` and did not
+    reduce `integrateGuideUpdateSec`. After reverting, the same row exposed
+    the real low-observability issue at
+    `202->203 @ sourceIndex 403 = 2.255mm / 1.550deg`: legacy used particle
+    rough init then ICP (`roughResidual=0.066154`, `residual=0.044834`,
+    `corrCount=5235`, no ReLOC), while V3 entered legacy ICP from
+    constant-velocity prior (`residual=0.045112`, `corr=4658`) without coarse
+    proposal. Next implementation should be a V3-native map-reference coarse
+    proposal for weak ordered/raycast references, not more `PointImage`
+    projection/cache tuning.
+44. Stage 258 implements the first narrow version of that structural fix:
+    `probeLowObservableLegacyIcpWithCoarseAlignment` reuses accepted coarse
+    probe arbitration when TSDF raycast ordered reference has extremely low
+    coverage, ordered-reference ICP correspondence is low, and legacy ICP has
+    taken over from a non-particle prior. On `bareEquip02_lower 201_500`,
+    V3/legacy is `56.625s / 23.656s = 2.39x`, valid `290/276`, common `273`,
+    direct `0.626/1.077/1.494mm`, adjacent `0.228/0.648/1.496mm`, no
+    adjacent hit. The `sourceIndex 403` outlier is reduced to
+    `1.082mm / 0.547deg`; `coarseCalls` rises only from `127` to `133`.
+    Treat this as a stability/root-cause improvement, not an efficiency fix.
+45. Stage 266 implements routine LK bypass as a structural efficiency fix:
+    contiguous primary tracking now uses cheap constant velocity into the
+    TSDF raycast/reference-bound path while recovery and explicit retry keep
+    heavier prior paths. On `bareEquip02_lower 201_500`, elapsed improved to
+    `44.750s / 23.719s = 1.89x`, valid `293/274`, adjacent max
+    `1.192mm / 0.957deg`, no adjacent hit. The remaining costs moved to
+    `mapUpdateSec/referenceSec/fineSec/coarseSec`.
+46. Stage 267 rejects the island-filter half-scan shortcut. It looked like an
+    equivalent neighborhood optimization but caused major direct drift on the
+    typical row. Do not reapply that shortcut unless identical validity masks
+    are proven first.
+47. Stage 268 implements prefetch input plus retained prior-frame snapshots.
+    It removes V3-only upfront frame loading from the `SlamSample` harness and
+    fixes the shallow `SurfaceFrame` prior-frame lifetime bug exposed by
+    streaming input. On `bareEquip02_lower 201_500`, elapsed is now
+    `33.610s / 23.657s = 1.42x`, valid `293/270`, common `270`, direct
+    `0.789/1.193/1.680mm`, adjacent `0.262/0.686/1.259mm`, no adjacent hit.
+48. Stage 269 rejects the ordered-diagnostic skip. Skipping native ordered ICP
+    pre-evaluation before legacy ICP rescue/adoption did not improve the
+    typical row (`34.312s / 23.625s = 1.45x`), reduced V3 valid poses to
+    `290`, and was reverted. Do not repeat this as a shortcut; ordered/legacy
+    handoff needs a real native replacement path, not a diagnostic suppression.
+49. Stage 270 rejects replacing raycast map-quality with ordered-quality
+    estimation. It removed `raycastReferenceMapSec` locally, but destabilized
+    reference selection on `bareEquip02_lower 201_500`: elapsed regressed to
+    `36.219s / 23.672s = 1.53x`, V3 valid dropped to `289`, and adjacent RT
+    hit `71->72 @src272 = 4.308mm / 2.398deg`. The code was reverted. The
+    raycast map-quality path is currently part of stable TSDF reference
+    arbitration, not disposable logging.
+50. Next step: stop widening validators, thresholds, and coarse probes.
+    Efficiency pursuit should target synchronous
+    `referenceSec/mapUpdateSec/fineSec/coarseSec` and replacing legacy
+    ICP/coarse internals with V3-native ordered-reference implementations.
+    Keep `PointImage` confined to private legacy adapter/backend code.
+51. Stage 271 timing decomposition says the next root cause is reference/map
+    lifecycle, not another ICP threshold pass. On `bareEquip02_lower 201_500`,
+    V3 was `33.688s / 23.656s = 1.42x`; pipeline buckets were
+    `mapUpdateSec=10.699`, `referenceSec=9.796`, `fineSec=6.098`,
+    `coarseSec=3.836`, and `motionPriorSec=1.150`. Legacy rough+fine was
+    about `4.923s` total. V3 fine+coarse remains higher than legacy, but the
+    largest single cost is still synchronous TSDF/reference-map lifecycle.
+52. Stage 272 keeps a structural reference-map cadence cut:
+    `trackingV3.reference.pointMapUpdateFollowsFusionMap=true`. Non-fusion
+    frames no longer synchronously expand the point-map/reference-map path;
+    eligible fusion frames still update both maps. On the typical row it skipped
+    `133` reference-map integrations, reduced `integrateReferenceMapSec`
+    from `1.982s` to `1.058s`, and kept strict adjacent RT close:
+    elapsed `33.125s / 23.656s = 1.40x`, V3/legacy valid `293/273`,
+    common `273`, direct `0.513/1.020/1.896mm` and
+    `0.396/0.710/1.114deg`, adjacent `0.262/0.719/1.184mm` and
+    `0.126/0.455/1.058deg`, with no adjacent `2mm / 2deg` hit.
+53. Next structural efficiency target remains TSDF raycast/reference lifecycle
+    (`referenceSec` around `9.8s`) and native ordered-reference replacement
+    of legacy coarse/fine internals. Do not revive the rejected ordered-quality
+    shortcut, ordered-diagnostic skip, or dataset-specific validators.
+54. Stage 273 rejects simply increasing effective native ordered-ICP samples.
+    It reduced legacy ICP usage from `165` to `18` rows and fine time from
+    `6.327s` to `3.836s`, but shifted work into coarse/reference/map update:
+    coarse calls rose `120 -> 176`, elapsed regressed to
+    `34.015s / 23.828s = 1.43x`, and direct RT worsened to
+    `0.942mm / 0.596deg` mean. Adjacent stayed under threshold, but this is
+    not a replacement-quality or efficiency win. The code was reverted.
+    Native ordered ICP needs better correspondence semantics, not just more
+    sampled pixels.
 
 ## Downstream Realtime Replacement Slice
 

@@ -3,8 +3,36 @@
 
 #include <string>
 #include <thread>
+#include <vector>
 #include <Eigen/Core>
 #include <tbb/blocked_range.h>
+
+struct ParticleTrackEvaluationBuffers
+{
+	std::vector<Eigen::Vector2i> cloudCorr;
+	std::vector<float> disCorrespond;
+	std::vector<float> disCorrespondScratch;
+	std::vector<float> pointWeight;
+};
+
+struct ParticleTrackTimingSummary
+{
+	double dataPrepareSeconds = 0.0;
+	double seedParticleSeconds = 0.0;
+	double roughSearchSeconds = 0.0;
+	double roughSelectSeconds = 0.0;
+	double resampleGenerateSeconds = 0.0;
+	double resampleSearchSeconds = 0.0;
+	double resampleSelectSeconds = 0.0;
+	double fineSearchSeconds = 0.0;
+	double finalSelectSeconds = 0.0;
+	int movingSampleCount = 0;
+	int initialParticleCount = 0;
+	int roughSelectedParticleCount = 0;
+	int resampleParticleCount = 0;
+	int resampleSelectedParticleCount = 0;
+	int fineParticleCount = 0;
+};
 
 class ParticleTrack
 {
@@ -13,9 +41,16 @@ public:
 		const Eigen::Vector3i& particleCube, const Eigen::Vector3f& particleDis, const float corrRata, const float corrDeleteRata,
 		int codeNumSet = std::thread::hardware_concurrency(), bool sowEllipsoid = false);
 
-	void partical_track_teeth(const PointImage& cloudFixed, const PointImage& cloudMove, RigidMatrix& rtResult, const int picNum = 0, const std::vector<RigidMatrix>* forGuild = NULL);
+	void partical_track_teeth(const PointImage& cloudFixed,
+		const PointImage& cloudMove,
+		RigidMatrix& rtResult,
+		const int picNum = 0,
+		const std::vector<RigidMatrix>* forGuild = NULL,
+		const RigidMatrix* searchCenter = NULL);
 
 	float get_the_min_residual();
+
+	const ParticleTrackTimingSummary& timing_summary() const noexcept { return _timingSummary; }
 
 	void reset_particleSize(const float particleSize);
 
@@ -25,6 +60,9 @@ public:
 	//	const int particleId, const bool isDebug, const int corrThread, const std::string&pathName, std::shared_ptr<AVXImp::Algorithmavx> functor);
 	void count_one_particle(const int interNum, const RigidMatrix& particleinput, RigidMatrix& particleoutput, float& avgDis, const int picNum,
 		const int particleId, const bool isDebug, const int corrThread, const std::string& pathName);
+	void count_one_particle(const int interNum, const RigidMatrix& particleinput, RigidMatrix& particleoutput, float& avgDis, const int picNum,
+		const int particleId, const bool isDebug, const int corrThread, const std::string& pathName,
+		ParticleTrackEvaluationBuffers& buffers);
 
 	void reset_code_Num(const int codeNum)
 	{
@@ -40,7 +78,10 @@ protected:
 
 	void output_corr_point(const RigidMatrix& thisRt, const std::vector<Eigen::Vector2i>& corrIdRecord, const int picNum, const int particleId, const std::string& outputPath, const std::vector<float>& disRecord);
 
-	void get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatrix& rtResult, std::vector<float>& disRecord, const std::vector<float>& pointWeight);
+	void get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatrix& rtResult, std::vector<float>& disRecord);
+	void get_mat(std::vector<Eigen::Vector2i>& corrRecord, RigidMatrix& rtResult, std::vector<float>& disRecord,
+		std::vector<float>& disRecordScratch,
+		const std::vector<float>& pointWeight);
 
 	void find_correspond(const RigidMatrix& particleintput, const Cloud& moveCloud, const std::vector<float>& weightRecord,
 		std::vector<float>& avgDis, std::vector<Eigen::Vector2i>& corrRecord, std::vector<float>& pointWeight);
@@ -144,4 +185,5 @@ protected:
 
 	std::unordered_map<std::string, std::vector<std::tuple<int, int, int>>> _particleTable;// 粒子播撒位置的记录表
 	bool _sowEllipsoid;		// 粒子播撒范围是否为椭球形。flase的话为立方体
+	ParticleTrackTimingSummary _timingSummary;
 };

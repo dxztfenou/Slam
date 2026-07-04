@@ -23,7 +23,13 @@ struct LegacyPointImageTensorBuild {
     int validPointCount = 0;
 };
 
+const PointImage* nativeLegacyPointImageFrame(const SurfaceFrame& frame) noexcept;
+
 TrackingResult<LegacyPointImageTensorBuild> buildLegacyPointImageFromSurfaceTensor(
+    const SurfaceFrame& frame,
+    const LegacyPointImageTensorBuildOptions& options);
+
+TrackingResult<LegacyPointImageTensorBuild> buildLegacyPointImageFromSurfaceFrame(
     const SurfaceFrame& frame,
     const LegacyPointImageTensorBuildOptions& options);
 

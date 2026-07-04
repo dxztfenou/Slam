@@ -3,13 +3,17 @@
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <memory>
 #include <utility>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
+
+constexpr int kTrackingReferenceBootstrapFrameCount = 16;
 
 double poseStepTranslationMm(const Eigen::Matrix4f& from,
                              const Eigen::Matrix4f& to) noexcept
@@ -40,6 +44,7 @@ bool guideFrameFusionRiskBlocksReference(FusionEligibilityReason reason) noexcep
     case FusionEligibilityReason::Eligible:
     case FusionEligibilityReason::InsufficientPoints:
     case FusionEligibilityReason::LowValidRatio:
+    case FusionEligibilityReason::RoutineFusionCadence:
         return false;
     case FusionEligibilityReason::InvalidInput:
     case FusionEligibilityReason::InitialOnlyAfterBootstrap:
@@ -54,6 +59,58 @@ bool guideFrameFusionRiskBlocksReference(FusionEligibilityReason reason) noexcep
 
     return true;
 }
+
+bool skippedFusionShouldRefreshLegacyGuide(FusionEligibilityReason reason) noexcept
+{
+    return reason != FusionEligibilityReason::RoutineFusionCadence;
+}
+
+bool canBootstrapTrackingReferenceFromSkippedFusion(
+    FusionEligibilityReason reason) noexcept
+{
+    return reason == FusionEligibilityReason::LowOverlap;
+}
+
+SurfaceMapIntegrationAttribution trackingReferenceAttribution(
+    const SurfaceMapIntegrationRequest& request,
+    const FusionEligibilityDecision& eligibility,
+    bool willIntegrateFusionMap,
+    int trackingReferenceIntegratedFrameCount) noexcept
+{
+    if (willIntegrateFusionMap) {
+        return SurfaceMapIntegrationAttribution::TrackingReferenceFusionAligned;
+    }
+    if (eligibility.reason == FusionEligibilityReason::RoutineFusionCadence) {
+        return SurfaceMapIntegrationAttribution::TrackingReferenceRoutineCadence;
+    }
+    if (eligibility.reason == FusionEligibilityReason::LowOverlap &&
+        request.referenceSource == ReferenceSource::TsdfRaycast) {
+        return SurfaceMapIntegrationAttribution::TrackingReferenceLowOverlap;
+    }
+    if (trackingReferenceIntegratedFrameCount <
+        kTrackingReferenceBootstrapFrameCount) {
+        return SurfaceMapIntegrationAttribution::TrackingReferenceBootstrap;
+    }
+    return SurfaceMapIntegrationAttribution::TrackingReferenceOther;
+}
+
+struct ScopedSeconds {
+    explicit ScopedSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
+};
 
 PointCloudSurfaceMapSnapshot downsampleSnapshot(PointCloudSurfaceMapSnapshot snapshot,
                                                 std::size_t maxPointCount)
@@ -92,6 +149,7 @@ TrackingFusionSurfaceMap::TrackingFusionSurfaceMap(SurfaceMap& referenceMap,
     : referenceMap_(referenceMap)
     , fusionMap_(fusionMap)
 {
+    configureReferencePointMap();
 }
 
 TrackingFusionSurfaceMap::TrackingFusionSurfaceMap(
@@ -104,6 +162,27 @@ TrackingFusionSurfaceMap::TrackingFusionSurfaceMap(
     , fusionEligibility_(fusionEligibilityOptions)
     , referenceOptions_(referenceOptions)
 {
+    configureReferencePointMap();
+}
+
+TrackingFusionSurfaceMap::TrackingFusionSurfaceMap(
+    SurfaceMap& referenceMap,
+    SurfaceMap& fusionMap,
+    SurfaceMap& trackingReferenceMap,
+    FusionEligibilityOptions fusionEligibilityOptions,
+    TrackingFusionReferenceOptions referenceOptions)
+    : referenceMap_(referenceMap)
+    , fusionMap_(fusionMap)
+    , trackingReferenceMap_(&trackingReferenceMap)
+    , fusionEligibility_(fusionEligibilityOptions)
+    , referenceOptions_(referenceOptions)
+{
+    configureReferencePointMap();
+}
+
+TrackingFusionSurfaceMap::~TrackingFusionSurfaceMap()
+{
+    stopAsyncFusionWorker();
 }
 
 SurfaceMapBackendKind TrackingFusionSurfaceMap::backendKind() const noexcept
@@ -119,6 +198,7 @@ const char* TrackingFusionSurfaceMap::name() const noexcept
 TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     const SurfaceMapIntegrationRequest& request)
 {
+    ScopedSeconds totalTimer(referenceSummary_.totalIntegrateSeconds);
     if (request.selectedFromGuideFrame) {
         recordGuideFrameAccepted();
     } else {
@@ -141,11 +221,6 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
         return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
     }
 
-    auto referenceUpdate = referenceMap_.integrate(request);
-    if (!referenceUpdate) {
-        return referenceUpdate;
-    }
-
     const FusionEligibilityDecision eligibility = fusionEligibility_.decide(request);
     const bool gateFusionMapIntegration =
         fusionEligibility_.options().gateFusionMapIntegration;
@@ -156,6 +231,99 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     const bool bypassFusionMapGate =
         !eligibility.eligible &&
         (!gateFusionMapIntegration || bypassGateForInsufficientPoints);
+    const bool willIntegrateFusionMap = eligibility.eligible ||
+                                        bypassFusionMapGate;
+    const bool integrateReferenceMap =
+        !referenceOptions_.pointMapUpdateFollowsFusionMap ||
+        willIntegrateFusionMap;
+    TrackingResult<SurfaceMapUpdateResult> referenceUpdate;
+    if (integrateReferenceMap) {
+        ScopedSeconds timer(referenceSummary_.referenceMapIntegrateSeconds);
+        referenceUpdate = referenceMap_.integrate(request);
+        if (!referenceUpdate) {
+            return referenceUpdate;
+        }
+    } else {
+        ++referenceSummary_.skippedReferenceMapIntegrateCount;
+        SurfaceMapUpdateResult skippedReferenceUpdate;
+        skippedReferenceUpdate.backendKind = referenceMap_.backendKind();
+        skippedReferenceUpdate.frameId =
+            request.frame != nullptr ? request.frame->frameId() : -1;
+        skippedReferenceUpdate.status = TrackingStatusCode::Ok;
+        skippedReferenceUpdate.integrated = false;
+        skippedReferenceUpdate.integratedPointCount = 0;
+        referenceUpdate =
+            TrackingResult<SurfaceMapUpdateResult>::success(
+                std::move(skippedReferenceUpdate));
+    }
+
+    const bool integrateTrackingReferenceMap =
+        dedicatedTrackingReferenceShouldIntegrate(request,
+                                                 eligibility,
+                                                 willIntegrateFusionMap);
+    TrackingResult<SurfaceMapUpdateResult> trackingReferenceUpdate =
+        TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::NotImplemented,
+            name(),
+            "dedicated tracking-reference map was not evaluated");
+    if (hasDedicatedTrackingReferenceMap() && integrateTrackingReferenceMap) {
+        SurfaceMapIntegrationRequest trackingReferenceRequest = request;
+        trackingReferenceRequest.integrationMode = SurfaceMapIntegrationMode::Full;
+        trackingReferenceRequest.attribution = trackingReferenceAttribution(
+            request,
+            eligibility,
+            willIntegrateFusionMap,
+            trackingReferenceMapIntegratedFrameCount_);
+        const bool routineSupplementalTrackingReferenceUpdate =
+            !willIntegrateFusionMap &&
+            eligibility.reason == FusionEligibilityReason::RoutineFusionCadence;
+        if (referenceOptions_
+                .suppressRoutineCadenceTrackingReferenceGuideRefresh &&
+            routineSupplementalTrackingReferenceUpdate) {
+            trackingReferenceRequest.refreshReferenceGuide = false;
+            ++referenceSummary_
+                  .trackingReferenceMapRoutineGuideRefreshSuppressedCount;
+        }
+        {
+            ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+            ScopedSeconds detailTimer(
+                referenceSummary_.trackingReferenceMapIntegrateSeconds);
+            trackingReferenceUpdate =
+                trackingReferenceMap_->integrate(trackingReferenceRequest);
+        }
+        if (trackingReferenceUpdate && trackingReferenceUpdate.value.integrated) {
+            ++trackingReferenceMapIntegratedFrameCount_;
+            ++referenceSummary_.trackingReferenceMapIntegrateCount;
+            if (willIntegrateFusionMap) {
+                ++referenceSummary_
+                      .trackingReferenceMapFusionAlignedIntegrateCount;
+            } else if (eligibility.reason ==
+                       FusionEligibilityReason::RoutineFusionCadence) {
+                ++referenceSummary_
+                      .trackingReferenceMapRoutineCadenceIntegrateCount;
+            } else if (eligibility.reason == FusionEligibilityReason::LowOverlap &&
+                       request.referenceSource == ReferenceSource::TsdfRaycast) {
+                ++referenceSummary_
+                      .trackingReferenceMapLowOverlapIntegrateCount;
+            } else if (trackingReferenceMapIntegratedFrameCount_ <=
+                       kTrackingReferenceBootstrapFrameCount) {
+                ++referenceSummary_.trackingReferenceMapBootstrapIntegrateCount;
+            } else {
+                ++referenceSummary_.trackingReferenceMapOtherIntegrateCount;
+            }
+            if (!willIntegrateFusionMap) {
+                ++referenceSummary_
+                      .trackingReferenceMapSupplementalIntegrateCount;
+            }
+            if (trackingReferenceMapIntegratedFrameCount_ >=
+                kTrackingReferenceBootstrapFrameCount) {
+                trackingReferenceMapReady_ = true;
+            }
+        }
+    } else if (hasDedicatedTrackingReferenceMap()) {
+        ++referenceSummary_.trackingReferenceMapSkippedCount;
+    }
+
     if (!eligibility.eligible) {
         rememberProjectiveReferenceFrame(request,
                                         false,
@@ -163,11 +331,24 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
                                         true);
     }
     if (!eligibility.eligible && !bypassFusionMapGate) {
-        if (fusionMap_.backendKind() == SurfaceMapBackendKind::LegacyOctreeTsdf) {
-            SurfaceMapIntegrationRequest guideUpdateRequest = request;
-            guideUpdateRequest.integrationMode =
-                SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
-            (void)fusionMap_.integrate(guideUpdateRequest);
+        if (!hasDedicatedTrackingReferenceMap() &&
+            fusionMap_.backendKind() == SurfaceMapBackendKind::LegacyOctreeTsdf) {
+            if (skippedFusionShouldRefreshLegacyGuide(eligibility.reason)) {
+                ++referenceSummary_.skippedFusionGuideUpdateCount;
+                SurfaceMapIntegrationRequest guideUpdateRequest = request;
+                guideUpdateRequest.integrationMode =
+                    SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
+                {
+                    ScopedSeconds totalTimer(
+                        referenceSummary_.fusionMapIntegrateSeconds);
+                    ScopedSeconds detailTimer(
+                        referenceSummary_.fusionGuideUpdateSeconds);
+                    std::lock_guard<std::mutex> lock(fusionMapMutex_);
+                    (void)fusionMap_.integrate(guideUpdateRequest);
+                }
+            } else {
+                ++referenceSummary_.skippedFusionGuideUpdateSuppressedRoutineCount;
+            }
         }
         SurfaceMapUpdateResult update = referenceUpdate.value;
         update.backendKind = fusionMap_.backendKind();
@@ -177,7 +358,101 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
         return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
     }
 
-    auto fusionUpdate = fusionMap_.integrate(request);
+    if (referenceOptions_.useTrackingReferenceMapForFinalMesh &&
+        hasDedicatedTrackingReferenceMap()) {
+        if (!trackingReferenceUpdate) {
+            SurfaceMapUpdateResult update = referenceUpdate.value;
+            update.backendKind = trackingReferenceMap_->backendKind();
+            update.status = trackingReferenceUpdate.code;
+            auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+                trackingReferenceUpdate.code,
+                name(),
+                trackingReferenceUpdate.error.reason,
+                trackingReferenceUpdate.error.legacyCode);
+            failure.value = std::move(update);
+            return failure;
+        }
+        fusionEligibility_.recordIntegrated(request);
+        if (eligibility.eligible) {
+            rememberProjectiveReferenceFrame(request, true, true, false);
+        }
+        meshReferenceDirty_ = true;
+        ++fusionIntegrationsSinceMeshRefresh_;
+        SurfaceMapUpdateResult update = trackingReferenceUpdate.value;
+        update.backendKind = trackingReferenceMap_->backendKind();
+        update.status = TrackingStatusCode::Ok;
+        return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
+    }
+
+    SurfaceMapIntegrationRequest fusionUpdateRequest = request;
+    fusionUpdateRequest.attribution =
+        SurfaceMapIntegrationAttribution::FinalFusion;
+    if (bypassGateForInsufficientPoints) {
+        fusionUpdateRequest.refreshReferenceGuide = false;
+        ++referenceSummary_.integratedGuideUpdateSuppressedInsufficientPointCount;
+    }
+    TrackingResult<SurfaceMapUpdateResult> fusionUpdate;
+    const bool queuedFusionMapIntegration = shouldQueueFusionMapIntegration();
+    ++referenceSummary_.finalFusionMapAttemptCount;
+    if (hasDedicatedTrackingReferenceMap()) {
+        ++referenceSummary_.finalFusionMapWithDedicatedTrackingReferenceCount;
+        if (trackingReferenceMapReady_) {
+            ++referenceSummary_.finalFusionMapAfterTrackingReferenceReadyCount;
+        } else {
+            ++referenceSummary_.finalFusionMapBeforeTrackingReferenceReadyCount;
+        }
+    }
+    if (fusionUpdateRequest.refreshReferenceGuide) {
+        ++referenceSummary_.finalFusionMapWithReferenceGuideRefreshCount;
+    }
+    if (hasDedicatedTrackingReferenceMap() &&
+        integrateTrackingReferenceMap &&
+        trackingReferenceUpdate &&
+        trackingReferenceUpdate.value.integrated) {
+        ++referenceSummary_
+              .finalFusionMapWithFusionAlignedTrackingReferenceUpdateCount;
+    }
+    const bool deferredFinalFusionVolumeIntegration =
+        shouldDeferFinalFusionVolumeIntegration(fusionUpdateRequest);
+    if (queuedFusionMapIntegration) {
+        if (fusionUpdateRequest.refreshReferenceGuide) {
+            SurfaceMapIntegrationRequest guideUpdateRequest = fusionUpdateRequest;
+            guideUpdateRequest.integrationMode =
+                SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
+            {
+                ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+                ScopedSeconds detailTimer(referenceSummary_.fusionGuideUpdateSeconds);
+                std::lock_guard<std::mutex> lock(fusionMapMutex_);
+                (void)fusionMap_.integrate(guideUpdateRequest);
+            }
+            fusionUpdateRequest.refreshReferenceGuide = false;
+        }
+        fusionUpdate =
+            enqueueFusionMapIntegration(fusionUpdateRequest, referenceUpdate.value);
+    } else if (deferredFinalFusionVolumeIntegration) {
+        if (fusionUpdateRequest.refreshReferenceGuide) {
+            SurfaceMapIntegrationRequest guideUpdateRequest = fusionUpdateRequest;
+            guideUpdateRequest.integrationMode =
+                SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
+            {
+                ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+                ScopedSeconds detailTimer(referenceSummary_.fusionGuideUpdateSeconds);
+                std::lock_guard<std::mutex> lock(fusionMapMutex_);
+                (void)fusionMap_.integrate(guideUpdateRequest);
+            }
+            fusionUpdateRequest.refreshReferenceGuide = false;
+        }
+        fusionUpdate = deferFinalFusionVolumeIntegration(fusionUpdateRequest,
+                                                        referenceUpdate.value);
+    } else {
+        {
+            ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+            ScopedSeconds detailTimer(
+                referenceSummary_.finalFusionMapIntegrateSeconds);
+            std::lock_guard<std::mutex> lock(fusionMapMutex_);
+            fusionUpdate = fusionMap_.integrate(fusionUpdateRequest);
+        }
+    }
     if (!fusionUpdate) {
         SurfaceMapUpdateResult update = referenceUpdate.value;
         update.backendKind = fusionMap_.backendKind();
@@ -197,13 +472,18 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     meshReferenceDirty_ = true;
     ++fusionIntegrationsSinceMeshRefresh_;
     SurfaceMapUpdateResult update = fusionUpdate.value;
-    update.integrated = referenceUpdate.value.integrated && fusionUpdate.value.integrated;
+    update.integrated = queuedFusionMapIntegration ||
+                        deferredFinalFusionVolumeIntegration ||
+                        (fusionUpdate.value.integrated &&
+                         (!integrateReferenceMap ||
+                          referenceUpdate.value.integrated));
     return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
 }
 
 TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReference(
     const SurfaceMapReferenceRequest& request)
 {
+    ScopedSeconds totalTimer(referenceSummary_.totalBuildReferenceSeconds);
     ++referenceSummary_.requestedCount;
     TrackingFusionReferenceFrameDiagnostic diagnostic;
     diagnostic.frameId = request.frameId;
@@ -313,7 +593,10 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     };
     auto getPointMapReference = [&]() -> TrackingResult<SurfaceMapReferenceResult>& {
         if (!pointMapEvaluated) {
-            pointMapReference = referenceMap_.buildReference(request);
+            {
+                ScopedSeconds timer(referenceSummary_.pointMapReferenceSeconds);
+                pointMapReference = referenceMap_.buildReference(request);
+            }
             recordPointMapReferenceQuality(pointMapReference);
             diagnostic.pointMapEvaluated = true;
             diagnostic.pointMapStatus = pointMapReference.code;
@@ -342,7 +625,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     };
     auto recordLegacyTsdfRaycastStats = [&]() {
         const auto* legacyTsdf =
-            dynamic_cast<const LegacyOctreeTsdfBackend*>(&fusionMap_);
+            dynamic_cast<const LegacyOctreeTsdfBackend*>(&tsdfReferenceMap());
         if (legacyTsdf == nullptr) {
             return;
         }
@@ -358,7 +641,10 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     };
 
     if (meshRequested) {
-        (void)refreshMeshReferenceIfNeeded();
+        {
+            ScopedSeconds timer(referenceSummary_.meshRefreshSeconds);
+            (void)refreshMeshReferenceIfNeeded();
+        }
         if (referenceOptions_.meshPatchReferenceEnabled && meshReferenceAvailable_) {
             ++referenceSummary_.meshCandidateCount;
             diagnostic.meshEvaluated = true;
@@ -368,7 +654,11 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
             } else {
                 SurfaceMapReferenceRequest meshRequest = request;
                 meshRequest.referenceSource = ReferenceSource::MeshPatch;
-                auto meshReference = meshReferenceMap_.buildReference(meshRequest);
+                TrackingResult<SurfaceMapReferenceResult> meshReference;
+                {
+                    ScopedSeconds timer(referenceSummary_.meshReferenceSeconds);
+                    meshReference = meshReferenceMap_.buildReference(meshRequest);
+                }
                 recordMeshReferenceQuality(meshReference);
                 diagnostic.meshStatus = meshReference.code;
                 if (meshReference) {
@@ -435,7 +725,12 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
         } else {
             SurfaceMapReferenceRequest raycastRequest = request;
             raycastRequest.referenceSource = ReferenceSource::TsdfRaycast;
-            auto raycastReference = fusionMap_.buildReference(raycastRequest);
+            TrackingResult<SurfaceMapReferenceResult> raycastReference;
+            {
+                ScopedSeconds timer(
+                    referenceSummary_.tsdfRaycastReferenceSeconds);
+                raycastReference = tsdfReferenceMap().buildReference(raycastRequest);
+            }
             recordLegacyTsdfRaycastStats();
             recordTsdfRaycastReferenceQuality(raycastReference);
             diagnostic.tsdfRaycastStatus = raycastReference.code;
@@ -577,7 +872,12 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                 referenceSummary_.lastMapProjectivePredictedRotationRad;
             // Risk gate counters are updated by mapProjectiveReferencePassesRiskGate().
         } else {
-            auto mapProjectiveReference = buildMapProjectiveReference(request);
+            TrackingResult<SurfaceMapReferenceResult> mapProjectiveReference;
+            {
+                ScopedSeconds timer(
+                    referenceSummary_.mapProjectiveReferenceSeconds);
+                mapProjectiveReference = buildMapProjectiveReference(request);
+            }
             recordMapProjectiveReferenceQuality(mapProjectiveReference);
             diagnostic.mapProjectiveStatus = mapProjectiveReference.code;
             diagnostic.mapProjectiveFrameCount =
@@ -714,7 +1014,12 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                     diagnostic.guideStaleRestartRecovery = true;
                     ++referenceSummary_.guideFrameStaleRestartBypassCount;
                 }
-                auto guideReference = buildGuideFrameReference(request);
+                TrackingResult<SurfaceMapReferenceResult> guideReference;
+                {
+                    ScopedSeconds timer(
+                        referenceSummary_.guideFrameReferenceSeconds);
+                    guideReference = buildGuideFrameReference(request);
+                }
                 recordGuideFrameReferenceQuality(guideReference);
                 diagnostic.guideStatus = guideReference.code;
                 diagnostic.guideStepMm =
@@ -805,6 +1110,54 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
 
 TrackingResult<SurfaceMapMeshResult> TrackingFusionSurfaceMap::extractMesh()
 {
+    if (referenceOptions_.useTrackingReferenceMapForDeferredFinalMesh &&
+        referenceOptions_.deferFinalFusionVolumeAfterTrackingReferenceReady &&
+        hasDedicatedTrackingReferenceMap() &&
+        trackingReferenceMapReady_) {
+        const int discardedPending =
+            static_cast<int>(deferredFinalFusionVolumeQueue_.size());
+        if (discardedPending > 0) {
+            referenceSummary_
+                .deferredFinalFusionVolumeDiscardedForTrackingReferenceMeshCount +=
+                discardedPending;
+            deferredFinalFusionVolumeQueue_.clear();
+            referenceSummary_.deferredFinalFusionVolumePendingCount = 0;
+        }
+        return trackingReferenceMap_->extractMesh();
+    }
+
+    const TrackingStatusCode deferredFlushStatus =
+        flushDeferredFinalFusionVolumeIntegrations();
+    if (deferredFlushStatus != TrackingStatusCode::Ok) {
+        SurfaceMapMeshResult mesh;
+        mesh.backendKind = fusionMap_.backendKind();
+        mesh.status = deferredFlushStatus;
+        auto failure = TrackingResult<SurfaceMapMeshResult>::failure(
+            deferredFlushStatus,
+            name(),
+            "deferred final-fusion volume integration failed");
+        failure.value = std::move(mesh);
+        return failure;
+    }
+    const TrackingStatusCode drainStatus = drainAsyncFusionMapIntegrations();
+    if (drainStatus != TrackingStatusCode::Ok) {
+        SurfaceMapMeshResult mesh;
+        mesh.backendKind = fusionMap_.backendKind();
+        mesh.status = drainStatus;
+        auto failure = TrackingResult<SurfaceMapMeshResult>::failure(
+            drainStatus,
+            name(),
+            asyncFusionFailureReason_.empty()
+                ? "async fusion map integration failed"
+                : asyncFusionFailureReason_);
+        failure.value = std::move(mesh);
+        return failure;
+    }
+    if (referenceOptions_.useTrackingReferenceMapForFinalMesh &&
+        hasDedicatedTrackingReferenceMap()) {
+        return trackingReferenceMap_->extractMesh();
+    }
+    std::lock_guard<std::mutex> lock(fusionMapMutex_);
     return fusionMap_.extractMesh();
 }
 
@@ -825,6 +1178,355 @@ SurfaceMap& TrackingFusionSurfaceMap::fusionMap() noexcept
 
 const SurfaceMap& TrackingFusionSurfaceMap::fusionMap() const noexcept
 {
+    return fusionMap_;
+}
+
+bool TrackingFusionSurfaceMap::hasDedicatedTrackingReferenceMap() const noexcept
+{
+    return referenceOptions_.useDedicatedTrackingReferenceTsdfMap &&
+           trackingReferenceMap_ != nullptr &&
+           trackingReferenceMap_ != &fusionMap_;
+}
+
+bool TrackingFusionSurfaceMap::shouldQueueFusionMapIntegration() const noexcept
+{
+    return referenceOptions_.asyncFusionMapIntegration &&
+           hasDedicatedTrackingReferenceMap() &&
+           trackingReferenceMapReady_;
+}
+
+bool TrackingFusionSurfaceMap::shouldDeferFinalFusionVolumeIntegration(
+    const SurfaceMapIntegrationRequest& request) const noexcept
+{
+    return referenceOptions_.deferFinalFusionVolumeAfterTrackingReferenceReady &&
+           !referenceOptions_.asyncFusionMapIntegration &&
+           !referenceOptions_.useTrackingReferenceMapForFinalMesh &&
+           hasDedicatedTrackingReferenceMap() &&
+           trackingReferenceMapReady_ &&
+           trackingReferenceMapIntegratedFrameCount_ >
+               kTrackingReferenceBootstrapFrameCount &&
+           request.frame != nullptr &&
+           request.integrationMode == SurfaceMapIntegrationMode::Full &&
+           request.poseValid;
+}
+
+TrackingResult<SurfaceMapUpdateResult>
+TrackingFusionSurfaceMap::enqueueFusionMapIntegration(
+    const SurfaceMapIntegrationRequest& request,
+    const SurfaceMapUpdateResult& fallbackUpdate)
+{
+    if (request.frame == nullptr) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "async fusion map integration requires a frame");
+        failure.value = fallbackUpdate;
+        return failure;
+    }
+
+    PendingFusionMapIntegration pending;
+    auto* legacyFusionBackend =
+        dynamic_cast<LegacyOctreeTsdfBackend*>(&fusionMap_);
+    if (legacyFusionBackend != nullptr) {
+        TrackingResult<SurfaceMapUpdateResult> preparedUpdate;
+        {
+            ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+            ScopedSeconds detailTimer(
+                referenceSummary_.finalFusionMapIntegrateSeconds);
+            std::lock_guard<std::mutex> lock(fusionMapMutex_);
+            preparedUpdate = legacyFusionBackend->prepareDeferredFusion(request);
+        }
+        if (!preparedUpdate) {
+            return preparedUpdate;
+        }
+        pending.flushPreparedLegacyFusion = true;
+        pending.request = request;
+        pending.request.frame = nullptr;
+        pending.request.orderedReferenceFrame = nullptr;
+        pending.request.orderedReferencePoseValid = false;
+        pending.request.refreshReferenceGuide = false;
+    } else {
+        auto retainedFrame = retainSurfaceFrame(*request.frame);
+        if (!retainedFrame.has_value()) {
+            TrackingResult<SurfaceMapUpdateResult> syncUpdate;
+            {
+                ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+                ScopedSeconds detailTimer(
+                    referenceSummary_.finalFusionMapIntegrateSeconds);
+                std::lock_guard<std::mutex> lock(fusionMapMutex_);
+                syncUpdate = fusionMap_.integrate(request);
+            }
+            return syncUpdate;
+        }
+
+        pending.retainedFrame = std::move(retainedFrame.value());
+        pending.request = request;
+        pending.request.frame = nullptr;
+        pending.request.orderedReferenceFrame = nullptr;
+        pending.request.orderedReferencePoseValid = false;
+        pending.request.refreshReferenceGuide = false;
+    }
+
+    {
+        ScopedSeconds timer(referenceSummary_.asyncFusionMapEnqueueSeconds);
+        std::unique_lock<std::mutex> lock(asyncFusionMutex_);
+        if (!asyncFusionWorker_.joinable()) {
+            asyncFusionStopRequested_ = false;
+            asyncFusionWorker_ =
+                std::thread(&TrackingFusionSurfaceMap::asyncFusionWorkerLoop,
+                            this);
+        }
+        const std::size_t maxQueueSize =
+            static_cast<std::size_t>(
+                std::max(referenceOptions_.maxAsyncFusionMapQueueSize, 1));
+        asyncFusionCv_.wait(lock, [&]() {
+            return asyncFusionQueue_.size() < maxQueueSize ||
+                   asyncFusionFailed_;
+        });
+        if (asyncFusionFailed_) {
+            auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+                asyncFusionFailureCode_,
+                name(),
+                asyncFusionFailureReason_.empty()
+                    ? "async fusion map integration failed"
+                    : asyncFusionFailureReason_);
+            failure.value = fallbackUpdate;
+            return failure;
+        }
+        asyncFusionQueue_.push_back(std::move(pending));
+        ++referenceSummary_.asyncFusionMapQueuedCount;
+    }
+    asyncFusionCv_.notify_all();
+
+    SurfaceMapUpdateResult queuedUpdate = fallbackUpdate;
+    queuedUpdate.backendKind = fusionMap_.backendKind();
+    queuedUpdate.status = TrackingStatusCode::Ok;
+    queuedUpdate.integrated = true;
+    queuedUpdate.integratedPointCount = request.frameValidPointCount;
+    return TrackingResult<SurfaceMapUpdateResult>::success(
+        std::move(queuedUpdate));
+}
+
+TrackingResult<SurfaceMapUpdateResult>
+TrackingFusionSurfaceMap::deferFinalFusionVolumeIntegration(
+    const SurfaceMapIntegrationRequest& request,
+    const SurfaceMapUpdateResult& fallbackUpdate)
+{
+    if (request.frame == nullptr) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "deferred final-fusion volume integration requires a frame");
+        failure.value = fallbackUpdate;
+        return failure;
+    }
+
+    auto retainedFrame = retainSurfaceFrame(*request.frame);
+    if (!retainedFrame.has_value()) {
+        TrackingResult<SurfaceMapUpdateResult> syncUpdate;
+        {
+            ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+            ScopedSeconds detailTimer(
+                referenceSummary_.finalFusionMapIntegrateSeconds);
+            std::lock_guard<std::mutex> lock(fusionMapMutex_);
+            syncUpdate = fusionMap_.integrate(request);
+        }
+        return syncUpdate;
+    }
+
+    PendingFusionMapIntegration pending;
+    pending.retainedFrame = std::move(retainedFrame.value());
+    pending.request = request;
+    pending.request.frame = nullptr;
+    pending.request.orderedReferenceFrame = nullptr;
+    pending.request.orderedReferencePoseValid = false;
+    pending.request.refreshReferenceGuide = false;
+    deferredFinalFusionVolumeQueue_.push_back(std::move(pending));
+    ++referenceSummary_.deferredFinalFusionVolumeQueuedCount;
+    referenceSummary_.deferredFinalFusionVolumePendingCount =
+        static_cast<int>(deferredFinalFusionVolumeQueue_.size());
+
+    SurfaceMapUpdateResult deferredUpdate = fallbackUpdate;
+    deferredUpdate.backendKind = fusionMap_.backendKind();
+    deferredUpdate.status = TrackingStatusCode::Ok;
+    deferredUpdate.integrated = true;
+    deferredUpdate.integratedPointCount = request.frameValidPointCount;
+    return TrackingResult<SurfaceMapUpdateResult>::success(
+        std::move(deferredUpdate));
+}
+
+TrackingStatusCode
+TrackingFusionSurfaceMap::flushDeferredFinalFusionVolumeIntegrations()
+{
+    while (!deferredFinalFusionVolumeQueue_.empty()) {
+        PendingFusionMapIntegration pending =
+            std::move(deferredFinalFusionVolumeQueue_.front());
+        deferredFinalFusionVolumeQueue_.pop_front();
+        referenceSummary_.deferredFinalFusionVolumePendingCount =
+            static_cast<int>(deferredFinalFusionVolumeQueue_.size());
+
+        auto* legacyFusionBackend =
+            dynamic_cast<LegacyOctreeTsdfBackend*>(&fusionMap_);
+        TrackingResult<SurfaceMapUpdateResult> update;
+        {
+            ScopedSeconds flushTimer(
+                referenceSummary_.deferredFinalFusionVolumeFlushSeconds);
+            ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
+            ScopedSeconds detailTimer(
+                referenceSummary_.finalFusionMapIntegrateSeconds);
+            std::lock_guard<std::mutex> lock(fusionMapMutex_);
+            if (pending.flushPreparedLegacyFusion) {
+                if (legacyFusionBackend == nullptr) {
+                    update = TrackingResult<SurfaceMapUpdateResult>::failure(
+                        TrackingStatusCode::InvalidInput,
+                        name(),
+                        "deferred legacy fusion backend is unavailable");
+                } else {
+                    update = legacyFusionBackend->flushDeferredFusion(
+                        SurfaceMapIntegrationAttribution::FinalFusion);
+                }
+            } else {
+                pending.request.frame = &pending.retainedFrame.frame;
+                update = fusionMap_.integrate(pending.request);
+            }
+        }
+        if (!update || !update.value.integrated) {
+            ++referenceSummary_.deferredFinalFusionVolumeFailedCount;
+            return update.code;
+        }
+        ++referenceSummary_.deferredFinalFusionVolumeFlushedCount;
+    }
+    return TrackingStatusCode::Ok;
+}
+
+TrackingStatusCode TrackingFusionSurfaceMap::drainAsyncFusionMapIntegrations()
+{
+    std::unique_lock<std::mutex> lock(asyncFusionMutex_);
+    asyncFusionCv_.wait(lock, [&]() {
+        return asyncFusionQueue_.empty() && !asyncFusionWorkerActive_;
+    });
+    return asyncFusionFailed_ ? asyncFusionFailureCode_ : TrackingStatusCode::Ok;
+}
+
+void TrackingFusionSurfaceMap::stopAsyncFusionWorker() noexcept
+{
+    (void)drainAsyncFusionMapIntegrations();
+    {
+        std::lock_guard<std::mutex> lock(asyncFusionMutex_);
+        asyncFusionStopRequested_ = true;
+    }
+    asyncFusionCv_.notify_all();
+    if (asyncFusionWorker_.joinable()) {
+        asyncFusionWorker_.join();
+    }
+}
+
+void TrackingFusionSurfaceMap::asyncFusionWorkerLoop()
+{
+    for (;;) {
+        PendingFusionMapIntegration pending;
+        {
+            std::unique_lock<std::mutex> lock(asyncFusionMutex_);
+            asyncFusionCv_.wait(lock, [&]() {
+                return asyncFusionStopRequested_ ||
+                       !asyncFusionQueue_.empty();
+            });
+            if (asyncFusionQueue_.empty()) {
+                if (asyncFusionStopRequested_) {
+                    return;
+                }
+                continue;
+            }
+            pending = std::move(asyncFusionQueue_.front());
+            asyncFusionQueue_.pop_front();
+            asyncFusionWorkerActive_ = true;
+        }
+        asyncFusionCv_.notify_all();
+
+        TrackingResult<SurfaceMapUpdateResult> update;
+        if (pending.flushPreparedLegacyFusion) {
+            ScopedSeconds detailTimer(
+                referenceSummary_.finalFusionMapIntegrateSeconds);
+            ScopedSeconds timer(referenceSummary_.asyncFusionMapWorkerSeconds);
+            std::lock_guard<std::mutex> lock(fusionMapMutex_);
+            auto* legacyFusionBackend =
+                dynamic_cast<LegacyOctreeTsdfBackend*>(&fusionMap_);
+            if (legacyFusionBackend == nullptr) {
+                update = TrackingResult<SurfaceMapUpdateResult>::failure(
+                    TrackingStatusCode::InvalidInput,
+                    name(),
+                    "async legacy deferred fusion backend is unavailable");
+            } else {
+                update = legacyFusionBackend->flushDeferredFusion(
+                    SurfaceMapIntegrationAttribution::FinalFusion);
+            }
+        } else {
+            pending.request.frame = &pending.retainedFrame.frame;
+            ScopedSeconds detailTimer(
+                referenceSummary_.finalFusionMapIntegrateSeconds);
+            ScopedSeconds timer(referenceSummary_.asyncFusionMapWorkerSeconds);
+            std::lock_guard<std::mutex> lock(fusionMapMutex_);
+            update = fusionMap_.integrate(pending.request);
+        }
+
+        {
+            std::lock_guard<std::mutex> lock(asyncFusionMutex_);
+            if (update && update.value.integrated) {
+                ++referenceSummary_.asyncFusionMapIntegratedCount;
+            } else {
+                ++referenceSummary_.asyncFusionMapFailedCount;
+                asyncFusionFailed_ = true;
+                asyncFusionFailureCode_ = update.code;
+                asyncFusionFailureReason_ = update.error.reason;
+            }
+            asyncFusionWorkerActive_ = false;
+        }
+        asyncFusionCv_.notify_all();
+    }
+}
+
+bool TrackingFusionSurfaceMap::dedicatedTrackingReferenceShouldIntegrate(
+    const SurfaceMapIntegrationRequest& request,
+    const FusionEligibilityDecision& eligibility,
+    bool willIntegrateFusionMap) const noexcept
+{
+    if (!hasDedicatedTrackingReferenceMap()) {
+        return false;
+    }
+    if (willIntegrateFusionMap) {
+        return true;
+    }
+    if (request.frame == nullptr || !request.poseValid ||
+        !request.alignmentStable) {
+        return false;
+    }
+    if (eligibility.reason == FusionEligibilityReason::RoutineFusionCadence) {
+        return referenceOptions_.integrateRoutineCadenceTrackingReferenceMap;
+    }
+    if (eligibility.reason == FusionEligibilityReason::LowOverlap &&
+        request.referenceSource == ReferenceSource::TsdfRaycast) {
+        return true;
+    }
+    if (trackingReferenceMapIntegratedFrameCount_ >=
+        kTrackingReferenceBootstrapFrameCount) {
+        return false;
+    }
+    return canBootstrapTrackingReferenceFromSkippedFusion(eligibility.reason);
+}
+
+SurfaceMap& TrackingFusionSurfaceMap::tsdfReferenceMap() noexcept
+{
+    if (hasDedicatedTrackingReferenceMap() && trackingReferenceMapReady_) {
+        return *trackingReferenceMap_;
+    }
+    return fusionMap_;
+}
+
+const SurfaceMap& TrackingFusionSurfaceMap::tsdfReferenceMap() const noexcept
+{
+    if (hasDedicatedTrackingReferenceMap() && trackingReferenceMapReady_) {
+        return *trackingReferenceMap_;
+    }
     return fusionMap_;
 }
 
@@ -1522,7 +2224,19 @@ bool TrackingFusionSurfaceMap::refreshMeshReferenceIfNeeded()
         return true;
     }
 
-    auto mesh = fusionMap_.extractMesh();
+    const TrackingStatusCode deferredFlushStatus =
+        flushDeferredFinalFusionVolumeIntegrations();
+    if (deferredFlushStatus != TrackingStatusCode::Ok) {
+        ++referenceSummary_.meshRefreshFailedCount;
+        referenceSummary_.lastMeshStatus = deferredFlushStatus;
+        return false;
+    }
+
+    TrackingResult<SurfaceMapMeshResult> mesh;
+    {
+        std::lock_guard<std::mutex> lock(fusionMapMutex_);
+        mesh = fusionMap_.extractMesh();
+    }
     referenceSummary_.lastMeshStatus = mesh.code;
     if (!mesh) {
         ++referenceSummary_.meshRefreshFailedCount;
@@ -1571,6 +2285,25 @@ void TrackingFusionSurfaceMap::recordGuideFrameAccepted() noexcept
     ++consecutiveGuideFrameReferenceCount_;
     referenceSummary_.lastGuideFrameConsecutiveCount =
         consecutiveGuideFrameReferenceCount_;
+}
+
+void TrackingFusionSurfaceMap::configureReferencePointMap() noexcept
+{
+    auto* pointMap = dynamic_cast<PointCloudSurfaceMap*>(&referenceMap_);
+    if (pointMap == nullptr) {
+        return;
+    }
+
+    pointMap->setRetentionLimits(
+        static_cast<std::size_t>(
+            std::max(referenceOptions_.maxPointMapRetainedFrames, 0)),
+        referenceOptions_.maxPointMapRetainedPoints);
+    pointMap->setSpatialIndexVoxelSizeMm(
+        referenceOptions_.pointMapSpatialIndexVoxelSizeMm);
+    pointMap->setSpatialIndexMaxPointCount(
+        referenceOptions_.maxPointMapSpatialIndexPoints);
+    pointMap->setSpatialIndexMaxPointsPerVoxel(
+        referenceOptions_.maxPointMapSpatialIndexPointsPerVoxel);
 }
 
 } // namespace aidite::slam::tracking_v3

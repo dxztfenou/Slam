@@ -10,8 +10,10 @@
 #include "Utils/RealtimeMarchingCubes.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <deque>
 #include <limits>
 #include <thread>
 #include <tuple>
@@ -84,6 +86,103 @@ bool legacyProjectGuidSourcePointValid(const Eigen::Vector3f& point) noexcept
 namespace {
 
 constexpr const char* kModuleName = "LegacyOctreeTsdfBackend";
+constexpr int kRaycastReferenceQualityMaxFrameSamples = 4000;
+constexpr double kRaycastReferenceQualityMaxDistanceMm = 3.0;
+constexpr bool kEnableRaycastGeometryCache = false;
+
+struct ScopedBackendSeconds {
+    explicit ScopedBackendSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedBackendSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
+};
+
+double* attributionSeconds(LegacyOctreeTsdfBackendStats& stats,
+                           SurfaceMapIntegrationAttribution attribution) noexcept
+{
+    switch (attribution) {
+    case SurfaceMapIntegrationAttribution::TrackingReferenceFusionAligned:
+        return &stats.trackingReferenceFusionAlignedIntegrateSeconds;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceRoutineCadence:
+        return &stats.trackingReferenceRoutineCadenceIntegrateSeconds;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceLowOverlap:
+        return &stats.trackingReferenceLowOverlapIntegrateSeconds;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceBootstrap:
+        return &stats.trackingReferenceBootstrapIntegrateSeconds;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceOther:
+        return &stats.trackingReferenceOtherIntegrateSeconds;
+    case SurfaceMapIntegrationAttribution::FinalFusion:
+        return &stats.finalFusionIntegrateSeconds;
+    case SurfaceMapIntegrationAttribution::Generic:
+        return nullptr;
+    }
+
+    return nullptr;
+}
+
+int* attributionCount(LegacyOctreeTsdfBackendStats& stats,
+                      SurfaceMapIntegrationAttribution attribution) noexcept;
+
+struct ScopedBackendAttribution {
+    ScopedBackendAttribution(LegacyOctreeTsdfBackendStats& stats,
+                             SurfaceMapIntegrationAttribution attribution)
+        : targetSeconds(attributionSeconds(stats, attribution))
+        , targetCount(attributionCount(stats, attribution))
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedBackendAttribution()
+    {
+        if (targetSeconds != nullptr) {
+            *targetSeconds +=
+                std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - start)
+                    .count();
+        }
+        if (targetCount != nullptr) {
+            ++(*targetCount);
+        }
+    }
+
+    double* targetSeconds = nullptr;
+    int* targetCount = nullptr;
+    std::chrono::steady_clock::time_point start;
+};
+
+int* attributionCount(LegacyOctreeTsdfBackendStats& stats,
+                      SurfaceMapIntegrationAttribution attribution) noexcept
+{
+    switch (attribution) {
+    case SurfaceMapIntegrationAttribution::TrackingReferenceFusionAligned:
+        return &stats.trackingReferenceFusionAlignedIntegrateCount;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceRoutineCadence:
+        return &stats.trackingReferenceRoutineCadenceIntegrateCount;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceLowOverlap:
+        return &stats.trackingReferenceLowOverlapIntegrateCount;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceBootstrap:
+        return &stats.trackingReferenceBootstrapIntegrateCount;
+    case SurfaceMapIntegrationAttribution::TrackingReferenceOther:
+        return &stats.trackingReferenceOtherIntegrateCount;
+    case SurfaceMapIntegrationAttribution::FinalFusion:
+        return &stats.finalFusionIntegrateCount;
+    case SurfaceMapIntegrationAttribution::Generic:
+        return nullptr;
+    }
+
+    return nullptr;
+}
 
 struct TensorPointLayout {
     std::size_t pointCount = 0;
@@ -91,6 +190,18 @@ struct TensorPointLayout {
     int width = 0;
     int height = 0;
     bool ordered = false;
+};
+
+struct UInt8TensorReader {
+    const unsigned char* values = nullptr;
+    std::size_t pointCount = 0;
+    int channels = 0;
+};
+
+struct Float32TensorReader {
+    const float* values = nullptr;
+    std::size_t pointCount = 0;
+    int channels = 0;
 };
 
 struct BuildPointImageResult {
@@ -114,6 +225,12 @@ enum class RaycastGuideSource : uint8_t {
 struct ProjectedGuideFrameResult {
     int guidePointCount = 0;
     RaycastGuideSource source = RaycastGuideSource::None;
+};
+
+struct RaycastReferenceQualityEstimate {
+    int sampledCount = 0;
+    int matchedCount = 0;
+    double overlap = 0.0;
 };
 
 struct OwnedOrderedSurfaceFrame {
@@ -194,6 +311,60 @@ Eigen::Vector3f readFloat3(const SurfaceTensor& tensor,
     const auto* values = static_cast<const float*>(tensor.data());
     const std::size_t base = pointIndex * static_cast<std::size_t>(layout.channels);
     return Eigen::Vector3f(values[base], values[base + 1U], values[base + 2U]);
+}
+
+UInt8TensorReader makeUInt8TensorReader(const SurfaceTensor* tensor,
+                                        int minimumChannels)
+{
+    UInt8TensorReader reader;
+    if (tensor == nullptr || tensor->data() == nullptr ||
+        tensor->scalarType() != SurfaceScalarType::UInt8) {
+        return reader;
+    }
+    const auto layout = describeTensor(*tensor,
+                                       SurfaceScalarType::UInt8,
+                                       minimumChannels);
+    if (!layout) {
+        return reader;
+    }
+    reader.values = static_cast<const unsigned char*>(tensor->data());
+    reader.pointCount = layout.value.pointCount;
+    reader.channels = layout.value.channels;
+    return reader;
+}
+
+Float32TensorReader makeFloat32TensorReader(const SurfaceTensor* tensor,
+                                            int minimumChannels)
+{
+    Float32TensorReader reader;
+    if (tensor == nullptr || tensor->data() == nullptr ||
+        tensor->scalarType() != SurfaceScalarType::Float32) {
+        return reader;
+    }
+    const auto layout = describeTensor(*tensor,
+                                       SurfaceScalarType::Float32,
+                                       minimumChannels);
+    if (!layout) {
+        return reader;
+    }
+    reader.values = static_cast<const float*>(tensor->data());
+    reader.pointCount = layout.value.pointCount;
+    reader.channels = layout.value.channels;
+    return reader;
+}
+
+bool hasUInt8ReaderValue(const UInt8TensorReader& reader,
+                         std::size_t pointIndex) noexcept
+{
+    return reader.values != nullptr && reader.pointCount > pointIndex &&
+           reader.channels > 0;
+}
+
+bool hasFloat32ReaderValue(const Float32TensorReader& reader,
+                           std::size_t pointIndex) noexcept
+{
+    return reader.values != nullptr && reader.pointCount > pointIndex &&
+           reader.channels >= 3;
 }
 
 bool validityAt(const SurfaceTensor* validity,
@@ -349,7 +520,8 @@ TrackingResult<PointImage> buildPointImage(const SurfaceMapIntegrationRequest& r
     }
 
     const SurfaceTensor* colors = nullptr;
-    const auto colorResult = request.frame->storage().tensor(SurfaceAttributeKey::Colors);
+    const auto colorResult =
+        request.frame->storage().tensor(SurfaceAttributeKey::Colors);
     if (colorResult) {
         colors = colorResult.value;
     }
@@ -363,6 +535,19 @@ TrackingResult<PointImage> buildPointImage(const SurfaceMapIntegrationRequest& r
     const int width = positionLayout.value.width;
     const int height = positionLayout.value.height;
     const CameraInParam camera = cameraForFrame(*request.frame, options, width, height);
+    const auto* positionValues = static_cast<const float*>(positions.value->data());
+    const auto* normalValues = static_cast<const float*>(normals.value->data());
+    const UInt8TensorReader validityReader =
+        makeUInt8TensorReader(validity, 1);
+    const UInt8TensorReader labelReader = makeUInt8TensorReader(labels, 1);
+    const UInt8TensorReader colorUInt8Reader =
+        colors != nullptr && colors->scalarType() == SurfaceScalarType::UInt8
+            ? makeUInt8TensorReader(colors, 3)
+            : UInt8TensorReader{};
+    const Float32TensorReader colorFloatReader =
+        colors != nullptr && colors->scalarType() == SurfaceScalarType::Float32
+            ? makeFloat32TensorReader(colors, 3)
+            : Float32TensorReader{};
 
     output.pointImage.ini(width,
                           height,
@@ -370,6 +555,7 @@ TrackingResult<PointImage> buildPointImage(const SurfaceMapIntegrationRequest& r
                           std::max(options.sampleX, 1),
                           std::max(options.sampleY, 1),
                           options.leftUpCoor);
+    output.pointImage.setZero();
     output.pointImage.enable_vFlag();
     output.pointImage.enable_vWeight();
     output.pointImage.enable_vNormal();
@@ -377,12 +563,23 @@ TrackingResult<PointImage> buildPointImage(const SurfaceMapIntegrationRequest& r
     output.pointImage.set_id(request.frame->frameId());
 
     for (std::size_t pointIndex = 0; pointIndex < positionLayout.value.pointCount; ++pointIndex) {
-        if (!validityAt(validity, positionLayout.value, pointIndex)) {
+        if (hasUInt8ReaderValue(validityReader, pointIndex) &&
+            validityReader.values[pointIndex *
+                                  static_cast<std::size_t>(
+                                      validityReader.channels)] == 0U) {
             continue;
         }
 
-        const Eigen::Vector3f point = readFloat3(*positions.value, positionLayout.value, pointIndex);
-        const Eigen::Vector3f normal = readFloat3(*normals.value, normalLayout.value, pointIndex);
+        const std::size_t pointBase =
+            pointIndex * static_cast<std::size_t>(positionLayout.value.channels);
+        const std::size_t normalBase =
+            pointIndex * static_cast<std::size_t>(normalLayout.value.channels);
+        const Eigen::Vector3f point(positionValues[pointBase],
+                                    positionValues[pointBase + 1U],
+                                    positionValues[pointBase + 2U]);
+        const Eigen::Vector3f normal(normalValues[normalBase],
+                                     normalValues[normalBase + 1U],
+                                     normalValues[normalBase + 2U]);
         if (!isFiniteVector(point) || !isFiniteVector(normal) ||
             std::abs(point.z()) < 1.0e-6F || std::abs(normal.z()) < 1.0e-6F ||
             normal.squaredNorm() < 1.0e-8F) {
@@ -395,9 +592,34 @@ TrackingResult<PointImage> buildPointImage(const SurfaceMapIntegrationRequest& r
 
         output.pointImage.set_vCoord(pointIndex, point);
         output.pointImage.set_vNrv(pointIndex, normal);
-        output.pointImage.set_vColor(pointIndex, readColor(colors, pointIndex));
+        Eigen::Vector3f color(0.8F, 0.8F, 0.8F);
+        if (hasUInt8ReaderValue(colorUInt8Reader, pointIndex)) {
+            const std::size_t colorBase =
+                pointIndex *
+                static_cast<std::size_t>(colorUInt8Reader.channels);
+            color = Eigen::Vector3f(
+                colorUInt8Reader.values[colorBase] / 255.0F,
+                colorUInt8Reader.values[colorBase + 1U] / 255.0F,
+                colorUInt8Reader.values[colorBase + 2U] / 255.0F);
+        } else if (hasFloat32ReaderValue(colorFloatReader, pointIndex)) {
+            const std::size_t colorBase =
+                pointIndex *
+                static_cast<std::size_t>(colorFloatReader.channels);
+            color = Eigen::Vector3f(
+                        colorFloatReader.values[colorBase],
+                        colorFloatReader.values[colorBase + 1U],
+                        colorFloatReader.values[colorBase + 2U])
+                        .cwiseMax(0.0F)
+                        .cwiseMin(1.0F);
+        }
+        output.pointImage.set_vColor(pointIndex, color);
         output.pointImage.set_vWeight(static_cast<int>(pointIndex), 1.0F);
-        const unsigned char label = labelAt(labels, pointIndex);
+        const unsigned char label =
+            hasUInt8ReaderValue(labelReader, pointIndex)
+                ? labelReader.values[pointIndex *
+                                     static_cast<std::size_t>(
+                                         labelReader.channels)]
+                : 0U;
         if (label != 0U) {
             output.pointImage.get_vFlag(pointIndex).set_ai_flag(label);
         }
@@ -462,7 +684,6 @@ FrameConsistencyFilterResult filterInconsistentDepth(PointImage& currentFrame,
         return result;
     }
 
-    std::vector<int> votes(static_cast<std::size_t>(currentFrame.get_vn()), 0);
     RawDataQueue::rawData& thisFrame = rawDataQueue.get_one_rawdata(currentFrameId);
     PointImage& thisData = thisFrame.rawFrame;
     const RigidMatrix& thisPose = thisFrame.rawPos;
@@ -476,6 +697,8 @@ FrameConsistencyFilterResult filterInconsistentDepth(PointImage& currentFrame,
             options.consistencyDeleteDistanceMm > 0.0F
         ? options.consistencyDeleteDistanceMm
         : 0.3F;
+
+    std::vector<int> votes(static_cast<std::size_t>(currentFrame.get_vn()), 0);
 
     for (int offset = 1; offset < rawDataQueue.containSize; ++offset) {
         int referenceFrameId = currentFrameId + offset;
@@ -612,6 +835,11 @@ ProjectedGuideFrameResult populateProjectedGuideFrame(
 {
     ProjectedGuideFrameResult result;
 
+    if (request.forceUnguidedRaycast) {
+        guideFrame = currentTemplate;
+        return result;
+    }
+
     if (raycastReferenceHistoryFrame != nullptr &&
         raycastReferenceHistoryPose != nullptr) {
         if (poseAlmostEqual(*raycastReferenceHistoryPose,
@@ -691,6 +919,99 @@ PointCloudSurfaceMapSnapshot snapshotFromRaycastFrame(const PointImage& frame,
     }
 
     return snapshot;
+}
+
+RaycastReferenceQualityEstimate estimateOrderedRaycastReferenceQuality(
+    const SurfaceMapReferenceRequest& request,
+    const PointImage& raycastFrame)
+{
+    RaycastReferenceQualityEstimate quality;
+    if (request.frame == nullptr || !request.predictedPoseValid ||
+        raycastFrame.get_image_width() <= 0 ||
+        raycastFrame.get_image_height() <= 0) {
+        return quality;
+    }
+
+    const auto positions =
+        request.frame->storage().tensor(SurfaceAttributeKey::Positions);
+    if (!positions) {
+        return quality;
+    }
+    const auto positionLayout =
+        describeTensor(*positions.value, SurfaceScalarType::Float32, 3);
+    if (!positionLayout || !positionLayout.value.ordered) {
+        return quality;
+    }
+
+    const int raycastPointCount =
+        raycastFrame.get_image_width() * raycastFrame.get_image_height();
+    const std::size_t comparablePointCount =
+        std::min<std::size_t>(
+            positionLayout.value.pointCount,
+            static_cast<std::size_t>(
+                std::min<int>(raycastPointCount,
+                              static_cast<int>(raycastFrame.get_vn()))));
+    if (comparablePointCount == 0U) {
+        return quality;
+    }
+
+    const SurfaceTensor* validity = nullptr;
+    const auto validityResult =
+        request.frame->storage().tensor(SurfaceAttributeKey::Validity);
+    if (validityResult) {
+        validity = validityResult.value;
+    }
+
+    const std::size_t stride =
+        comparablePointCount <=
+                static_cast<std::size_t>(
+                    kRaycastReferenceQualityMaxFrameSamples)
+            ? 1U
+            : (comparablePointCount +
+               static_cast<std::size_t>(
+                   kRaycastReferenceQualityMaxFrameSamples) -
+               1U) /
+                  static_cast<std::size_t>(
+                      kRaycastReferenceQualityMaxFrameSamples);
+    const double maxDistanceSquared =
+        kRaycastReferenceQualityMaxDistanceMm *
+        kRaycastReferenceQualityMaxDistanceMm;
+    for (std::size_t pointIndex = 0; pointIndex < comparablePointCount;
+         pointIndex += stride) {
+        if (!validityAt(validity, positionLayout.value, pointIndex)) {
+            continue;
+        }
+        const Eigen::Vector3f sourcePoint =
+            readFloat3(*positions.value, positionLayout.value, pointIndex);
+        if (!isFiniteVector(sourcePoint)) {
+            continue;
+        }
+        const int pointId = static_cast<int>(pointIndex);
+        if (!isCoordinateValidLegacyPoint(raycastFrame, pointId)) {
+            continue;
+        }
+        const Eigen::Vector4f homogeneous(sourcePoint.x(),
+                                          sourcePoint.y(),
+                                          sourcePoint.z(),
+                                          1.0F);
+        const Eigen::Vector3f mapPoint =
+            (request.predictedPose * homogeneous).head<3>();
+        if (!isFiniteVector(mapPoint)) {
+            continue;
+        }
+        ++quality.sampledCount;
+        const Eigen::Vector3f& raycastPoint = raycastFrame.get_vCoord(pointId);
+        if (static_cast<double>((mapPoint - raycastPoint).squaredNorm()) <=
+            maxDistanceSquared) {
+            ++quality.matchedCount;
+        }
+    }
+    if (quality.sampledCount > 0) {
+        quality.overlap =
+            static_cast<double>(quality.matchedCount) /
+            static_cast<double>(quality.sampledCount);
+    }
+    return quality;
 }
 
 int populateOrderedSurfaceFrameFromRaycast(const PointImage& frame,
@@ -788,6 +1109,23 @@ struct LegacyOctreeTsdfBackend::Impl {
     PointCloudSurfaceMap raycastReferenceMap;
     OwnedOrderedSurfaceFrame raycastReferenceFrame;
     PointImage raycastReferenceNativeFrame;
+    struct RaycastReferenceGeometryCache {
+        bool valid = false;
+        int requestFrameId = -1;
+        int lastAcceptedFrameId = -1;
+        int integratedFrameCount = -1;
+        bool forceUnguidedRaycast = false;
+        Eigen::Matrix4f raycastViewPose = Eigen::Matrix4f::Identity();
+        PointCloudSurfaceMapSnapshot snapshot{};
+        PointImage rawFrame;
+        PointImage nativeFrame;
+        int validPointCount = 0;
+        int templateValidPointCount = 0;
+        int nativeValidPointCount = 0;
+        int guidePointCount = 0;
+        int guideSource = static_cast<int>(RaycastGuideSource::None);
+    };
+    RaycastReferenceGeometryCache raycastGeometryCache;
     PointImage lastRaycastReferenceGuideFrame;
     Eigen::Matrix4f lastRaycastReferenceGuidePose = Eigen::Matrix4f::Identity();
     bool hasLastRaycastReferenceGuideFrame = false;
@@ -799,7 +1137,72 @@ struct LegacyOctreeTsdfBackend::Impl {
     RawDataQueue rawDataQueue;
     bool rawDataQueueInitialized = false;
     Eigen::Vector2i rawDataQueueImageSize = Eigen::Vector2i::Zero();
+    struct DeferredFusionIntegration {
+        int frameId = -1;
+        PointImage pointImage;
+        RigidMatrix frameToMap;
+        std::size_t finalPointCount = 0;
+        bool consistencyApplied = false;
+    };
+    std::deque<DeferredFusionIntegration> deferredFusionIntegrations;
 };
+
+bool LegacyOctreeTsdfBackend::updateRaycastGuideFromAcceptedReference(
+    const SurfaceMapIntegrationRequest& request,
+    const PointImage& currentPointImage)
+{
+    if (impl_ == nullptr) {
+        return false;
+    }
+    if (!request.refreshReferenceGuide ||
+        request.orderedReferenceFrame == nullptr ||
+        !request.orderedReferencePoseValid) {
+        return false;
+    }
+
+    ++stats_.integrateGuideUpdateAttemptCount;
+
+    SurfaceMapIntegrationRequest referencePointImageRequest;
+    referencePointImageRequest.frame = request.orderedReferenceFrame;
+    referencePointImageRequest.frameToMapPose = request.orderedReferencePose;
+    referencePointImageRequest.poseValid = true;
+
+    BuildPointImageResult referencePointImageBuild;
+    TrackingResult<PointImage> referencePointImage;
+    {
+        ScopedBackendSeconds totalTimer(stats_.integrateGuideUpdateSeconds);
+        ScopedBackendSeconds detailTimer(
+            stats_.integrateGuideReferenceBuildSeconds);
+        referencePointImage = buildPointImage(referencePointImageRequest,
+                                             options_,
+                                             referencePointImageBuild);
+    }
+    if (!referencePointImage) {
+        return false;
+    }
+
+    PointImage projectedGuideFrame;
+    const int projectedGuideCount = [&]() {
+        ScopedBackendSeconds totalTimer(stats_.integrateGuideUpdateSeconds);
+        ScopedBackendSeconds detailTimer(stats_.integrateGuideProjectionSeconds);
+        return projectGuideFrameFromSource(referencePointImage.value,
+                                           request.orderedReferencePose,
+                                           request.frameToMapPose,
+                                           currentPointImage,
+                                           projectedGuideFrame);
+    }();
+    if (projectedGuideCount <= 0) {
+        return false;
+    }
+
+    impl_->lastRaycastReferenceGuideFrame = projectedGuideFrame;
+    impl_->lastRaycastReferenceGuidePose = request.frameToMapPose;
+    impl_->hasLastRaycastReferenceGuideFrame = true;
+    impl_->hasPendingRaycastReferenceGuideFrame = false;
+    impl_->pendingRaycastReferenceFrameId = -1;
+    ++stats_.integrateGuideUpdateSuccessCount;
+    return true;
+}
 
 LegacyOctreeTsdfBackend::LegacyOctreeTsdfBackend()
     : impl_(std::make_unique<Impl>())
@@ -860,6 +1263,7 @@ TrackingStatusCode LegacyOctreeTsdfBackend::ensureInitialized()
 TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
     const SurfaceMapIntegrationRequest& request)
 {
+    ScopedBackendAttribution attributionTimer(stats_, request.attribution);
     SurfaceMapUpdateResult update;
     update.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
     update.frameId = request.frame != nullptr ? request.frame->frameId() : -1;
@@ -877,42 +1281,20 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
         const TrackingStatusCode initStatus = ensureInitialized();
         if (!isFailure(initStatus) &&
+            request.refreshReferenceGuide &&
             request.frame != nullptr &&
             request.orderedReferenceFrame != nullptr &&
             request.orderedReferencePoseValid &&
             impl_ != nullptr) {
             BuildPointImageResult currentPointImageBuild;
-            auto currentPointImage =
-                buildPointImage(request, options_, currentPointImageBuild);
+            auto currentPointImage = [&]() {
+                ScopedBackendSeconds timer(stats_.integrateGuideUpdateSeconds);
+                return buildPointImage(request, options_, currentPointImageBuild);
+            }();
 
-            SurfaceMapIntegrationRequest referencePointImageRequest;
-            referencePointImageRequest.frame = request.orderedReferenceFrame;
-            referencePointImageRequest.frameToMapPose =
-                request.orderedReferencePose;
-            referencePointImageRequest.poseValid = true;
-            BuildPointImageResult referencePointImageBuild;
-            auto referencePointImage =
-                buildPointImage(referencePointImageRequest,
-                                options_,
-                                referencePointImageBuild);
-
-            if (currentPointImage && referencePointImage) {
-                PointImage projectedGuideFrame;
-                const int projectedGuideCount =
-                    projectGuideFrameFromSource(referencePointImage.value,
-                                                request.orderedReferencePose,
-                                                request.frameToMapPose,
-                                                currentPointImage.value,
-                                                projectedGuideFrame);
-                if (projectedGuideCount > 0) {
-                    impl_->lastRaycastReferenceGuideFrame =
-                        projectedGuideFrame;
-                    impl_->lastRaycastReferenceGuidePose =
-                        request.frameToMapPose;
-                    impl_->hasLastRaycastReferenceGuideFrame = true;
-                    impl_->hasPendingRaycastReferenceGuideFrame = false;
-                    impl_->pendingRaycastReferenceFrameId = -1;
-                }
+            if (currentPointImage) {
+                (void)updateRaycastGuideFromAcceptedReference(request,
+                                                              currentPointImage.value);
             }
         }
         update.status = TrackingStatusCode::Ok;
@@ -932,7 +1314,10 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
     }
 
     BuildPointImageResult pointImageBuild;
-    auto pointImage = buildPointImage(request, options_, pointImageBuild);
+    auto pointImage = [&]() {
+        ScopedBackendSeconds timer(stats_.integratePointImageBuildSeconds);
+        return buildPointImage(request, options_, pointImageBuild);
+    }();
     if (!pointImage) {
         update.status = pointImage.code;
         auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(pointImage.code,
@@ -942,7 +1327,6 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         failure.value = update;
         return failure;
     }
-
     stats_.attemptedPointCount += pointImage.value.get_vn();
     stats_.depthRangeRejectedPointCount += pointImageBuild.depthRangeRejectedPointCount;
     if (pointImageBuild.acceptedPointCount == 0U) {
@@ -955,12 +1339,15 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
     }
 
     const RigidMatrix frameToMap = rigidFromEigen(request.frameToMapPose);
-    auto consistencyFilter = filterInconsistentDepth(pointImage.value,
-                                                    frameToMap,
-                                                    impl_->rawDataQueue,
-                                                    impl_->rawDataQueueInitialized,
-                                                    impl_->rawDataQueueImageSize,
-                                                    options_);
+    auto consistencyFilter = [&]() {
+        ScopedBackendSeconds timer(stats_.integrateConsistencySeconds);
+        return filterInconsistentDepth(pointImage.value,
+                                       frameToMap,
+                                       impl_->rawDataQueue,
+                                       impl_->rawDataQueueInitialized,
+                                       impl_->rawDataQueueImageSize,
+                                       options_);
+    }();
     ++stats_.consistencyQueuedFrameCount;
     if (consistencyFilter.ready) {
         ++stats_.consistencyReadyFrameCount;
@@ -981,29 +1368,37 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         return failure;
     }
 
-    const int spaceContribution =
-        impl_->volume->_pFusion->get_space_contribution(pointImage.value, frameToMap);
-    ++stats_.spaceContributionCheckedFrameCount;
-    stats_.spaceContributionPointCount +=
-        static_cast<std::size_t>(std::max(spaceContribution, 0));
-    if (stats_.spaceContributionCheckedFrameCount == 1 ||
-        spaceContribution < stats_.spaceContributionMinPointCount) {
-        stats_.spaceContributionMinPointCount = spaceContribution;
-    }
-    if (spaceContribution > stats_.spaceContributionMaxPointCount) {
-        stats_.spaceContributionMaxPointCount = spaceContribution;
-    }
-    if (spaceContribution <= std::max(options_.spaceContributionThreshold, 0)) {
-        ++stats_.spaceContributionBelowThresholdFrameCount;
+    if (options_.enableSpaceContributionStats) {
+        const int spaceContribution = [&]() {
+            ScopedBackendSeconds timer(stats_.integrateSpaceContributionSeconds);
+            return impl_->volume->_pFusion->get_space_contribution(pointImage.value,
+                                                                   frameToMap);
+        }();
+        ++stats_.spaceContributionCheckedFrameCount;
+        stats_.spaceContributionPointCount +=
+            static_cast<std::size_t>(std::max(spaceContribution, 0));
+        if (stats_.spaceContributionCheckedFrameCount == 1 ||
+            spaceContribution < stats_.spaceContributionMinPointCount) {
+            stats_.spaceContributionMinPointCount = spaceContribution;
+        }
+        if (spaceContribution > stats_.spaceContributionMaxPointCount) {
+            stats_.spaceContributionMaxPointCount = spaceContribution;
+        }
+        if (spaceContribution <= std::max(options_.spaceContributionThreshold, 0)) {
+            ++stats_.spaceContributionBelowThresholdFrameCount;
+        }
     }
 
     impl_->changedMiddleNodes.clear();
-    const bool fused = impl_->volume->_pFusion->fusion_one_frame_speckle_parallel_teeth(
-        pointImage.value,
-        frameToMap,
-        impl_->changedMiddleNodes,
-        true,
-        nullptr);
+    const bool fused = [&]() {
+        ScopedBackendSeconds timer(stats_.integrateFusionSeconds);
+        return impl_->volume->_pFusion->fusion_one_frame_speckle_parallel_teeth(
+            pointImage.value,
+            frameToMap,
+            impl_->changedMiddleNodes,
+            true,
+            nullptr);
+    }();
     if (!fused) {
         update.status = TrackingStatusCode::ComputeFailed;
         auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(TrackingStatusCode::ComputeFailed,
@@ -1013,37 +1408,9 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         return failure;
     }
 
-    bool updatedRaycastGuideFromAcceptedReference = false;
-    if (request.orderedReferenceFrame != nullptr &&
-        request.orderedReferencePoseValid) {
-        SurfaceMapIntegrationRequest referencePointImageRequest;
-        referencePointImageRequest.frame = request.orderedReferenceFrame;
-        referencePointImageRequest.frameToMapPose = request.orderedReferencePose;
-        referencePointImageRequest.poseValid = true;
-
-        BuildPointImageResult referencePointImageBuild;
-        auto referencePointImage =
-            buildPointImage(referencePointImageRequest,
-                            options_,
-                            referencePointImageBuild);
-        if (referencePointImage) {
-            PointImage projectedGuideFrame;
-            const int projectedGuideCount =
-                projectGuideFrameFromSource(referencePointImage.value,
-                                            request.orderedReferencePose,
-                                            request.frameToMapPose,
-                                            pointImage.value,
-                                            projectedGuideFrame);
-            if (projectedGuideCount > 0) {
-                impl_->lastRaycastReferenceGuideFrame = projectedGuideFrame;
-                impl_->lastRaycastReferenceGuidePose = request.frameToMapPose;
-                impl_->hasLastRaycastReferenceGuideFrame = true;
-                impl_->hasPendingRaycastReferenceGuideFrame = false;
-                impl_->pendingRaycastReferenceFrameId = -1;
-                updatedRaycastGuideFromAcceptedReference = true;
-            }
-        }
-    }
+    const bool updatedRaycastGuideFromAcceptedReference =
+        updateRaycastGuideFromAcceptedReference(request,
+                                                pointImage.value);
 
     if (impl_->hasPendingRaycastReferenceGuideFrame &&
         !updatedRaycastGuideFromAcceptedReference &&
@@ -1065,6 +1432,284 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
     update.integratedPointCount = finalPointCount;
     update.totalPointCount = stats_.validLeafCount;
     return TrackingResult<SurfaceMapUpdateResult>::success(update);
+}
+
+TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::prepareDeferredFusion(
+    const SurfaceMapIntegrationRequest& request)
+{
+    ScopedBackendAttribution attributionTimer(stats_, request.attribution);
+    SurfaceMapUpdateResult update;
+    update.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
+    update.frameId = request.frame != nullptr ? request.frame->frameId() : -1;
+    update.status = TrackingStatusCode::InvalidInput;
+
+    if (!request.poseValid) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "legacy TSDF deferred fusion requires a valid pose");
+        failure.value = update;
+        return failure;
+    }
+    if (request.integrationMode != SurfaceMapIntegrationMode::Full) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "legacy TSDF deferred fusion only supports full integration requests");
+        failure.value = update;
+        return failure;
+    }
+
+    const TrackingStatusCode initStatus = ensureInitialized();
+    if (isFailure(initStatus)) {
+        update.status = initStatus;
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            initStatus,
+            name(),
+            "legacy TSDF backend initialization failed");
+        failure.value = update;
+        return failure;
+    }
+
+    BuildPointImageResult pointImageBuild;
+    auto pointImage = [&]() {
+        ScopedBackendSeconds timer(stats_.integratePointImageBuildSeconds);
+        return buildPointImage(request, options_, pointImageBuild);
+    }();
+    if (!pointImage) {
+        update.status = pointImage.code;
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            pointImage.code,
+            name(),
+            pointImage.error.reason,
+            pointImage.error.legacyCode);
+        failure.value = update;
+        return failure;
+    }
+    stats_.attemptedPointCount += pointImage.value.get_vn();
+    stats_.depthRangeRejectedPointCount +=
+        pointImageBuild.depthRangeRejectedPointCount;
+    if (pointImageBuild.acceptedPointCount == 0U) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "legacy TSDF deferred fusion received no valid points");
+        failure.value = update;
+        return failure;
+    }
+
+    const RigidMatrix frameToMap = rigidFromEigen(request.frameToMapPose);
+    auto consistencyFilter = [&]() {
+        ScopedBackendSeconds timer(stats_.integrateConsistencySeconds);
+        return filterInconsistentDepth(pointImage.value,
+                                       frameToMap,
+                                       impl_->rawDataQueue,
+                                       impl_->rawDataQueueInitialized,
+                                       impl_->rawDataQueueImageSize,
+                                       options_);
+    }();
+    ++stats_.consistencyQueuedFrameCount;
+    if (consistencyFilter.ready) {
+        ++stats_.consistencyReadyFrameCount;
+    }
+    stats_.consistencyVoteCount += consistencyFilter.voteCount;
+    stats_.consistencyRemovedPointCount += consistencyFilter.removedPointCount;
+
+    const std::size_t finalPointCount =
+        static_cast<std::size_t>(
+            std::max(pointImage.value.count_vaildNum(), 0));
+    stats_.acceptedInputPointCount += finalPointCount;
+    if (finalPointCount == 0U) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "legacy TSDF deferred fusion received no valid points after frame consistency filtering");
+        failure.value = update;
+        return failure;
+    }
+
+    if (options_.enableSpaceContributionStats) {
+        const int spaceContribution = [&]() {
+            ScopedBackendSeconds timer(stats_.integrateSpaceContributionSeconds);
+            return impl_->volume->_pFusion->get_space_contribution(
+                pointImage.value,
+                frameToMap);
+        }();
+        ++stats_.spaceContributionCheckedFrameCount;
+        stats_.spaceContributionPointCount +=
+            static_cast<std::size_t>(std::max(spaceContribution, 0));
+        if (stats_.spaceContributionCheckedFrameCount == 1 ||
+            spaceContribution < stats_.spaceContributionMinPointCount) {
+            stats_.spaceContributionMinPointCount = spaceContribution;
+        }
+        if (spaceContribution > stats_.spaceContributionMaxPointCount) {
+            stats_.spaceContributionMaxPointCount = spaceContribution;
+        }
+        if (spaceContribution <=
+            std::max(options_.spaceContributionThreshold, 0)) {
+            ++stats_.spaceContributionBelowThresholdFrameCount;
+        }
+    }
+
+    const bool updatedRaycastGuideFromAcceptedReference =
+        updateRaycastGuideFromAcceptedReference(request,
+                                                pointImage.value);
+
+    if (impl_->hasPendingRaycastReferenceGuideFrame &&
+        !updatedRaycastGuideFromAcceptedReference &&
+        impl_->pendingRaycastReferenceFrameId == update.frameId) {
+        impl_->lastRaycastReferenceGuideFrame =
+            impl_->pendingRaycastReferenceGuideFrame;
+        impl_->lastRaycastReferenceGuidePose =
+            impl_->pendingRaycastReferenceGuidePose;
+        impl_->hasLastRaycastReferenceGuideFrame = true;
+        impl_->hasPendingRaycastReferenceGuideFrame = false;
+        impl_->pendingRaycastReferenceFrameId = -1;
+    }
+
+    Impl::DeferredFusionIntegration pending;
+    pending.frameId = update.frameId;
+    pending.frameToMap = frameToMap;
+    pending.finalPointCount = finalPointCount;
+    pending.consistencyApplied = true;
+    pending.pointImage = std::move(pointImage.value);
+    impl_->deferredFusionIntegrations.push_back(std::move(pending));
+    ++stats_.deferredFusionPreparedCount;
+    stats_.deferredFusionPendingCount =
+        static_cast<int>(impl_->deferredFusionIntegrations.size());
+
+    update.status = TrackingStatusCode::Ok;
+    update.integrated = false;
+    update.integratedPointCount = finalPointCount;
+    update.totalPointCount = stats_.validLeafCount;
+    return TrackingResult<SurfaceMapUpdateResult>::success(update);
+}
+
+TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::flushDeferredFusion(
+    SurfaceMapIntegrationAttribution attribution)
+{
+    ScopedBackendAttribution attributionTimer(stats_, attribution);
+    SurfaceMapUpdateResult update;
+    update.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
+    update.status = TrackingStatusCode::InvalidInput;
+
+    const TrackingStatusCode initStatus = ensureInitialized();
+    if (isFailure(initStatus)) {
+        update.status = initStatus;
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            initStatus,
+            name(),
+            "legacy TSDF backend initialization failed");
+        failure.value = update;
+        return failure;
+    }
+    if (impl_ == nullptr || impl_->deferredFusionIntegrations.empty()) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "legacy TSDF deferred fusion queue is empty");
+        failure.value = update;
+        return failure;
+    }
+
+    Impl::DeferredFusionIntegration pending =
+        std::move(impl_->deferredFusionIntegrations.front());
+    impl_->deferredFusionIntegrations.pop_front();
+    stats_.deferredFusionPendingCount =
+        static_cast<int>(impl_->deferredFusionIntegrations.size());
+    update.frameId = pending.frameId;
+
+    if (!pending.consistencyApplied) {
+        auto consistencyFilter = [&]() {
+            ScopedBackendSeconds timer(stats_.integrateConsistencySeconds);
+            return filterInconsistentDepth(pending.pointImage,
+                                           pending.frameToMap,
+                                           impl_->rawDataQueue,
+                                           impl_->rawDataQueueInitialized,
+                                           impl_->rawDataQueueImageSize,
+                                           options_);
+        }();
+        ++stats_.consistencyQueuedFrameCount;
+        if (consistencyFilter.ready) {
+            ++stats_.consistencyReadyFrameCount;
+        }
+        stats_.consistencyVoteCount += consistencyFilter.voteCount;
+        stats_.consistencyRemovedPointCount +=
+            consistencyFilter.removedPointCount;
+
+        pending.finalPointCount = static_cast<std::size_t>(
+            std::max(pending.pointImage.count_vaildNum(), 0));
+        stats_.acceptedInputPointCount += pending.finalPointCount;
+        if (pending.finalPointCount == 0U) {
+            update.status = TrackingStatusCode::InvalidInput;
+            auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+                TrackingStatusCode::InvalidInput,
+                name(),
+                "legacy TSDF deferred fusion received no valid points after frame consistency filtering");
+            failure.value = update;
+            return failure;
+        }
+
+        if (options_.enableSpaceContributionStats) {
+            const int spaceContribution = [&]() {
+                ScopedBackendSeconds timer(
+                    stats_.integrateSpaceContributionSeconds);
+                return impl_->volume->_pFusion->get_space_contribution(
+                    pending.pointImage,
+                    pending.frameToMap);
+            }();
+            ++stats_.spaceContributionCheckedFrameCount;
+            stats_.spaceContributionPointCount +=
+                static_cast<std::size_t>(std::max(spaceContribution, 0));
+            if (stats_.spaceContributionCheckedFrameCount == 1 ||
+                spaceContribution < stats_.spaceContributionMinPointCount) {
+                stats_.spaceContributionMinPointCount = spaceContribution;
+            }
+            if (spaceContribution > stats_.spaceContributionMaxPointCount) {
+                stats_.spaceContributionMaxPointCount = spaceContribution;
+            }
+            if (spaceContribution <=
+                std::max(options_.spaceContributionThreshold, 0)) {
+                ++stats_.spaceContributionBelowThresholdFrameCount;
+            }
+        }
+    }
+
+    impl_->changedMiddleNodes.clear();
+    const bool fused = [&]() {
+        ScopedBackendSeconds timer(stats_.integrateFusionSeconds);
+        return impl_->volume->_pFusion->fusion_one_frame_speckle_parallel_teeth(
+            pending.pointImage,
+            pending.frameToMap,
+            impl_->changedMiddleNodes,
+            true,
+            nullptr);
+    }();
+    if (!fused) {
+        update.status = TrackingStatusCode::ComputeFailed;
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::ComputeFailed,
+            name(),
+            "legacy FusionTsdf refused the deferred frame");
+        failure.value = update;
+        return failure;
+    }
+
+    ++stats_.integratedFrameCount;
+    ++stats_.deferredFusionFlushedCount;
+    stats_.validLeafCount = static_cast<std::size_t>(
+        impl_->volume->_pFusion->get_vaild_leaf_num());
+
+    update.status = TrackingStatusCode::Ok;
+    update.integrated = true;
+    update.integratedPointCount = pending.finalPointCount;
+    update.totalPointCount = stats_.validLeafCount;
+    return TrackingResult<SurfaceMapUpdateResult>::success(update);
+}
+
+bool LegacyOctreeTsdfBackend::hasDeferredFusion() const noexcept
+{
+    return impl_ != nullptr && !impl_->deferredFusionIntegrations.empty();
 }
 
 TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReference(
@@ -1123,90 +1768,141 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         request.lastAcceptedPoseValid ? request.lastAcceptedPose
                                       : request.predictedPose;
 
-    SurfaceMapIntegrationRequest raycastTemplateRequest;
-    if (request.lastAcceptedFrame != nullptr && request.lastAcceptedPoseValid) {
-        raycastTemplateRequest.frame = request.lastAcceptedFrame;
-        raycastTemplateRequest.frameToMapPose = request.lastAcceptedPose;
+    const auto& cachedGeometry = impl_->raycastGeometryCache;
+    const bool cacheHit =
+        kEnableRaycastGeometryCache &&
+        cachedGeometry.valid &&
+        cachedGeometry.requestFrameId == request.frameId &&
+        cachedGeometry.lastAcceptedFrameId == request.lastAcceptedFrameId &&
+        cachedGeometry.integratedFrameCount == stats_.integratedFrameCount &&
+        cachedGeometry.forceUnguidedRaycast == request.forceUnguidedRaycast &&
+        poseAlmostEqual(cachedGeometry.raycastViewPose, raycastViewPose);
+
+    PointCloudSurfaceMapSnapshot snapshot;
+    PointImage resultFrame;
+    PointImage localRaycastFrame;
+    if (cacheHit) {
+        ++stats_.raycastGeometryCacheHitCount;
+        snapshot = cachedGeometry.snapshot;
+        resultFrame = cachedGeometry.rawFrame;
+        localRaycastFrame = cachedGeometry.nativeFrame;
+        stats_.raycastReferenceValidPointCount =
+            cachedGeometry.validPointCount;
+        stats_.raycastReferenceTemplateValidPointCount =
+            cachedGeometry.templateValidPointCount;
+        stats_.raycastReferenceNativeValidPointCount =
+            cachedGeometry.nativeValidPointCount;
+        stats_.raycastReferenceGuidePointCount =
+            cachedGeometry.guidePointCount;
+        stats_.raycastReferenceGuideSource = cachedGeometry.guideSource;
     } else {
-        raycastTemplateRequest.frame = request.frame;
-        raycastTemplateRequest.frameToMapPose = request.predictedPose;
-    }
-    raycastTemplateRequest.poseValid = true;
+        ++stats_.raycastGeometryCacheMissCount;
+        SurfaceMapIntegrationRequest raycastTemplateRequest;
+        if (request.lastAcceptedFrame != nullptr &&
+            request.lastAcceptedPoseValid) {
+            raycastTemplateRequest.frame = request.lastAcceptedFrame;
+            raycastTemplateRequest.frameToMapPose = request.lastAcceptedPose;
+        } else {
+            raycastTemplateRequest.frame = request.frame;
+            raycastTemplateRequest.frameToMapPose = request.predictedPose;
+        }
+        raycastTemplateRequest.poseValid = true;
 
-    BuildPointImageResult raycastTemplateBuild;
-    auto raycastTemplatePointImage =
-        buildPointImage(raycastTemplateRequest, options_, raycastTemplateBuild);
-    if (!raycastTemplatePointImage) {
-        ++stats_.raycastReferenceFailureCount;
-        reference.status = raycastTemplatePointImage.code;
-        auto failure = TrackingResult<SurfaceMapReferenceResult>::failure(
-            raycastTemplatePointImage.code,
-            name(),
-            raycastTemplatePointImage.error.reason,
-            raycastTemplatePointImage.error.legacyCode);
-        failure.value = reference;
-        return failure;
-    }
-    stats_.raycastReferenceTemplateValidPointCount =
-        static_cast<int>(raycastTemplateBuild.acceptedPointCount);
+        BuildPointImageResult raycastTemplateBuild;
+        auto raycastTemplatePointImage = [&]() {
+            ScopedBackendSeconds timer(stats_.raycastTemplateBuildSeconds);
+            return buildPointImage(raycastTemplateRequest,
+                                   options_,
+                                   raycastTemplateBuild);
+        }();
+        if (!raycastTemplatePointImage) {
+            ++stats_.raycastReferenceFailureCount;
+            reference.status = raycastTemplatePointImage.code;
+            auto failure = TrackingResult<SurfaceMapReferenceResult>::failure(
+                raycastTemplatePointImage.code,
+                name(),
+                raycastTemplatePointImage.error.reason,
+                raycastTemplatePointImage.error.legacyCode);
+            failure.value = reference;
+            return failure;
+        }
+        stats_.raycastReferenceTemplateValidPointCount =
+            static_cast<int>(raycastTemplateBuild.acceptedPointCount);
 
-    PointImage guideFrame;
-    const PointImage* historyGuideFrame =
-        impl_->hasLastRaycastReferenceGuideFrame
-            ? &impl_->lastRaycastReferenceGuideFrame
-            : nullptr;
-    const Eigen::Matrix4f* historyGuidePose =
-        impl_->hasLastRaycastReferenceGuideFrame
-            ? &impl_->lastRaycastReferenceGuidePose
-            : nullptr;
-    const ProjectedGuideFrameResult guideProjection =
-        populateProjectedGuideFrame(request,
-                                    options_,
-                                    raycastViewPose,
-                                    raycastTemplatePointImage.value,
-                                    historyGuideFrame,
-                                    historyGuidePose,
-                                    guideFrame);
-    stats_.raycastReferenceGuidePointCount = guideProjection.guidePointCount;
-    stats_.raycastReferenceGuideSource =
-        static_cast<int>(guideProjection.source);
-    if (guideProjection.source == RaycastGuideSource::RaycastReferenceHistory) {
-        ++stats_.raycastReferenceHistoryGuideCount;
-    } else if (guideProjection.source == RaycastGuideSource::LastAcceptedFrame) {
-        ++stats_.raycastReferenceLastAcceptedGuideCount;
-    } else {
-        ++stats_.raycastReferenceNoGuideCount;
-    }
+        PointImage guideFrame;
+        const PointImage* historyGuideFrame =
+            impl_->hasLastRaycastReferenceGuideFrame
+                ? &impl_->lastRaycastReferenceGuideFrame
+                : nullptr;
+        const Eigen::Matrix4f* historyGuidePose =
+            impl_->hasLastRaycastReferenceGuideFrame
+                ? &impl_->lastRaycastReferenceGuidePose
+                : nullptr;
+        const ProjectedGuideFrameResult guideProjection = [&]() {
+            ScopedBackendSeconds timer(stats_.raycastGuideBuildSeconds);
+            return populateProjectedGuideFrame(request,
+                                               options_,
+                                               raycastViewPose,
+                                               raycastTemplatePointImage.value,
+                                               historyGuideFrame,
+                                               historyGuidePose,
+                                               guideFrame);
+        }();
+        stats_.raycastReferenceGuidePointCount =
+            guideProjection.guidePointCount;
+        stats_.raycastReferenceGuideSource =
+            static_cast<int>(guideProjection.source);
+        if (guideProjection.source ==
+            RaycastGuideSource::RaycastReferenceHistory) {
+            ++stats_.raycastReferenceHistoryGuideCount;
+        } else if (guideProjection.source ==
+                   RaycastGuideSource::LastAcceptedFrame) {
+            ++stats_.raycastReferenceLastAcceptedGuideCount;
+        } else {
+            ++stats_.raycastReferenceNoGuideCount;
+        }
 
-    PointImage resultFrame = raycastTemplatePointImage.value;
-    resultFrame.setZero();
-    const bool useGuide = guideProjection.guidePointCount > 0;
-    const RigidMatrix viewPose = rigidFromEigen(raycastViewPose);
-    const RetVal raycastResult = impl_->fusionAttach.raycast_teeth(
-        impl_->volume->_pFusion->get_fusion_tree(),
-        guideFrame,
-        viewPose,
-        resultFrame,
-        useGuide,
-        raycastViewBox(options_),
-        std::max(options_.raycastNormalRange, 1),
-        std::max(options_.raycastNormalDistanceMm, 1.0e-3F),
-        std::max(options_.raycastGuideDistanceVoxels, 1.0F),
-        false,
-        false);
-    if (raycastResult != RetVal_OK) {
-        ++stats_.raycastReferenceFailureCount;
-        reference.status = TrackingStatusCode::LegacyModuleFailed;
-        auto failure = TrackingResult<SurfaceMapReferenceResult>::failure(
-            TrackingStatusCode::LegacyModuleFailed,
-            name(),
-            "legacy FusionAttach::raycast_teeth failed",
-            static_cast<int>(raycastResult));
-        failure.value = reference;
-        return failure;
-    }
+        resultFrame = raycastTemplatePointImage.value;
+        resultFrame.setZero();
+        const bool useGuide = guideProjection.guidePointCount > 0;
+        const RigidMatrix viewPose = rigidFromEigen(raycastViewPose);
+        const RetVal raycastResult = [&]() {
+            ScopedBackendSeconds timer(stats_.raycastCallSeconds);
+            return impl_->fusionAttach.raycast_teeth(
+                impl_->volume->_pFusion->get_fusion_tree(),
+                guideFrame,
+                viewPose,
+                resultFrame,
+                useGuide,
+                raycastViewBox(options_),
+                std::max(options_.raycastNormalRange, 1),
+                std::max(options_.raycastNormalDistanceMm, 1.0e-3F),
+                std::max(options_.raycastGuideDistanceVoxels, 1.0F),
+                false,
+                false);
+        }();
+        if (raycastResult != RetVal_OK) {
+            ++stats_.raycastReferenceFailureCount;
+            reference.status = TrackingStatusCode::LegacyModuleFailed;
+            auto failure = TrackingResult<SurfaceMapReferenceResult>::failure(
+                TrackingStatusCode::LegacyModuleFailed,
+                name(),
+                "legacy FusionAttach::raycast_teeth failed",
+                static_cast<int>(raycastResult));
+            failure.value = reference;
+            return failure;
+        }
 
-    auto snapshot = snapshotFromRaycastFrame(resultFrame, stats_.integratedFrameCount);
+        snapshot = [&]() {
+            ScopedBackendSeconds timer(stats_.raycastSnapshotSeconds);
+            return snapshotFromRaycastFrame(resultFrame,
+                                            stats_.integratedFrameCount);
+        }();
+        localRaycastFrame = resultFrame;
+        localRaycastFrame.to_ori_coor();
+        stats_.raycastReferenceNativeValidPointCount =
+            std::max(localRaycastFrame.count_vaildNum(), 0);
+    }
     stats_.raycastReferenceValidPointCount = static_cast<int>(snapshot.vertices.size());
     if (stats_.raycastReferenceValidPointCount <
         std::max(options_.minRaycastReferenceValidCount, 1)) {
@@ -1222,13 +1918,62 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         return failure;
     }
 
-    impl_->raycastReferenceMap.replaceWithSnapshot(std::move(snapshot));
-    impl_->raycastReferenceMap.setSpatialIndexVoxelSizeMm(std::max(options_.pointDisMm * 4.0F, 0.5F));
-    impl_->raycastReferenceMap.setSpatialIndexMaxPointCount(60000);
+    if (!cacheHit) {
+        auto& mutableCache = impl_->raycastGeometryCache;
+        mutableCache.valid = true;
+        mutableCache.requestFrameId = request.frameId;
+        mutableCache.lastAcceptedFrameId = request.lastAcceptedFrameId;
+        mutableCache.integratedFrameCount = stats_.integratedFrameCount;
+        mutableCache.forceUnguidedRaycast = request.forceUnguidedRaycast;
+        mutableCache.raycastViewPose = raycastViewPose;
+        mutableCache.snapshot = snapshot;
+        mutableCache.rawFrame = resultFrame;
+        mutableCache.nativeFrame = localRaycastFrame;
+        mutableCache.validPointCount = stats_.raycastReferenceValidPointCount;
+        mutableCache.templateValidPointCount =
+            stats_.raycastReferenceTemplateValidPointCount;
+        mutableCache.nativeValidPointCount =
+            stats_.raycastReferenceNativeValidPointCount;
+        mutableCache.guidePointCount = stats_.raycastReferenceGuidePointCount;
+        mutableCache.guideSource = stats_.raycastReferenceGuideSource;
+    }
 
     SurfaceMapReferenceRequest pointMapRequest = request;
     pointMapRequest.referenceSource = ReferenceSource::TsdfRaycast;
-    auto raycastReference = impl_->raycastReferenceMap.buildReference(pointMapRequest);
+    TrackingResult<SurfaceMapReferenceResult> raycastReference;
+    if (options_.enableRaycastReferenceMapQuality) {
+        raycastReference = [&]() {
+            ScopedBackendSeconds timer(stats_.raycastReferenceMapSeconds);
+            impl_->raycastReferenceMap.replaceWithSnapshot(std::move(snapshot));
+            impl_->raycastReferenceMap.setSpatialIndexVoxelSizeMm(
+                std::max(options_.pointDisMm * 4.0F, 0.5F));
+            impl_->raycastReferenceMap.setSpatialIndexMaxPointCount(60000);
+            return impl_->raycastReferenceMap.buildReference(pointMapRequest);
+        }();
+    } else {
+        ++stats_.raycastReferenceMapSkippedCount;
+        const RaycastReferenceQualityEstimate quality = [&]() {
+            ScopedBackendSeconds timer(stats_.raycastOrderedQualitySeconds);
+            return estimateOrderedRaycastReferenceQuality(request,
+                                                          resultFrame);
+        }();
+        SurfaceMapReferenceResult orderedQualityReference;
+        orderedQualityReference.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
+        orderedQualityReference.status = TrackingStatusCode::Ok;
+        orderedQualityReference.reference.frameId = request.frameId;
+        orderedQualityReference.reference.source = ReferenceSource::TsdfRaycast;
+        orderedQualityReference.reference.quality.validCount =
+            quality.sampledCount > 0
+                ? quality.matchedCount
+                : stats_.raycastReferenceValidPointCount;
+        orderedQualityReference.reference.quality.sourceValidCount =
+            stats_.raycastReferenceValidPointCount;
+        orderedQualityReference.reference.quality.overlap =
+            quality.sampledCount > 0 ? quality.overlap : 1.0;
+        raycastReference =
+            TrackingResult<SurfaceMapReferenceResult>::success(
+                std::move(orderedQualityReference));
+    }
     if (!raycastReference) {
         ++stats_.raycastReferenceFailureCount;
         raycastReference.value.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
@@ -1246,15 +1991,13 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
     reference.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
     reference.status = TrackingStatusCode::Ok;
     reference.reference.source = ReferenceSource::TsdfRaycast;
-    reference.reference.referenceView = &impl_->raycastReferenceMap;
-    reference.reference.surfaceMap = &impl_->raycastReferenceMap;
+    if (options_.enableRaycastReferenceMapQuality) {
+        reference.reference.referenceView = &impl_->raycastReferenceMap;
+        reference.reference.surfaceMap = &impl_->raycastReferenceMap;
+    }
     reference.reference.supportsLargeUpdateRecovery = true;
 
-    PointImage localRaycastFrame = resultFrame;
-    localRaycastFrame.to_ori_coor();
     impl_->raycastReferenceNativeFrame = localRaycastFrame;
-    stats_.raycastReferenceNativeValidPointCount =
-        std::max(localRaycastFrame.count_vaildNum(), 0);
     reference.reference.nativeReferenceView =
         &impl_->raycastReferenceNativeFrame;
     reference.reference.nativeReferenceViewKind =
@@ -1265,9 +2008,12 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         request.frame != nullptr ? request.frame->frameId() : request.frameId;
     impl_->hasPendingRaycastReferenceGuideFrame = true;
 
-    (void)populateOrderedSurfaceFrameFromRaycast(localRaycastFrame,
-                                                request.frameId,
-                                                impl_->raycastReferenceFrame);
+    {
+        ScopedBackendSeconds timer(stats_.raycastOrderedFrameBuildSeconds);
+        (void)populateOrderedSurfaceFrameFromRaycast(localRaycastFrame,
+                                                    request.frameId,
+                                                    impl_->raycastReferenceFrame);
+    }
     reference.reference.orderedReferenceFrame =
         &impl_->raycastReferenceFrame.frame;
     reference.reference.orderedReferencePose = raycastViewPose;

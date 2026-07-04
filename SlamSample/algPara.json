@@ -116,20 +116,43 @@
 	},
 	"trackingV3": {
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
+		"legacyOctreeTsdf": {
+			"enableSpaceContributionStats": false
+		},
 		"pipeline": {
 			"retryRecoverableWithLegacyIcpReference": true,
 			"diagnoseLegacyIcpReferenceForRelocTrigger": true,
 			"triggerRelocOnSustainedLegacyIcpFailure": true,
 			"legacyIcpFailureRelocThreshold": 2,
 			"legacyIcpFailureRelocMinValidPoints": 10000,
-			"dropAcceptedPoseOnRelocFailure": false
+			"dropAcceptedPoseOnRelocFailure": false,
+			"deferPrimaryCoarseAlignment": false,
+			"suppressLkWhenPrimaryCoarseAlignment": true,
+			"enablePrimaryCoarseArbiter": false,
+			"probeAcceptedLocalBasinWithCoarseAlignment": false,
+			"probeLowObservableLegacyIcpWithCoarseAlignment": false
 		},
 		"reference": {
 			"allowGuideFrameStaleRestartRecovery": false,
 			"maxGuideFramePredictedStepMm": 4.5,
 			"maxGuideFrameStaleRestartStepMm": 8.0,
 			"maxGuideFrameStaleRestartRotationRad": 0.15,
-			"minGuideFrameStaleRestartFrameGap": 8
+			"minGuideFrameStaleRestartFrameGap": 8,
+			"maxPointMapRetainedFrames": 8,
+			"maxPointMapRetainedPoints": 800000,
+			"maxPointMapSpatialIndexPoints": 30000,
+			"maxPointMapSpatialIndexPointsPerVoxel": 8,
+			"pointMapSpatialIndexVoxelSizeMm": 1.0,
+			"pointMapUpdateFollowsFusionMap": true,
+			"useDedicatedTrackingReferenceTsdfMap": true,
+			"enableTrackingReferenceTsdfConsistencyFilter": false,
+			"integrateRoutineCadenceTrackingReferenceMap": true,
+			"useTrackingReferenceMapForFinalMesh": false,
+			"asyncFusionMapIntegration": false,
+			"maxAsyncFusionMapQueueSize": 3
+		},
+		"fusionEligibility": {
+			"routineFusionFrameStride": 2
 		},
 		"motionPrior": {
 			"enableDiagnosticLkCandidate": false,
@@ -148,6 +171,8 @@
 			"legacyParticleCorrDeleteRatio": 0.5
 		},
 		"fineAligner": {
+			"enableOrderedReferenceIcp": true,
+			"adoptOrderedReferenceIcp": true,
 			"enableLegacyIcpReferenceAlignment": true,
 			"adoptLegacyIcpReferenceAlignment": true,
 			"enablePclGicp": true,

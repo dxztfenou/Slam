@@ -1,11 +1,9 @@
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 
 #include <algorithm>
-#include <array>
+#include <chrono>
 #include <cmath>
-#include <cstring>
 #include <limits>
-#include <memory>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
@@ -15,19 +13,50 @@ constexpr int kAttemptKindPrimaryReference = 0;
 constexpr int kAttemptKindTsdfRetry = 1;
 constexpr int kAttemptKindParticlePriorRetry = 2;
 constexpr int kAttemptKindLegacyIcpReferenceRescue = 3;
+constexpr int kAttemptKindAcceptedCoarseProbe = 4;
+constexpr int kAttemptKindProvisionalRecoveryConfirmation = 5;
 constexpr int kAttemptKindPriorHypothesisOffset = 10;
+constexpr std::size_t kCoarseAttemptKindCount = 6;
+constexpr std::size_t kMotionPriorSourceCount = 7;
 constexpr double kFitDominanceRatio = 1.15;
 constexpr double kScoreEpsilon = 1.0e-12;
+constexpr double kLowObservableRaycastReferenceCoverageRatio = 0.0075;
+constexpr int kLowObservableOrderedReferenceIcpMaxCorrespondence = 512;
+constexpr double kPrimaryCoarseArbiterMaxCvStepMm = 1.0;
+constexpr double kPrimaryCoarseArbiterMaxCvStepRad =
+    2.0 * 3.14159265358979323846 / 180.0;
 
-struct RetainedSurfaceTensorCopy {
-    SurfaceAttributeKey key = SurfaceAttributeKey::Positions;
-    SurfaceScalarType scalarType = SurfaceScalarType::Unknown;
-    SurfaceTensorShape shape{};
-    std::vector<unsigned char> bytes;
-};
+std::optional<std::size_t> coarseAttemptKindIndex(int attemptKind) noexcept
+{
+    switch (attemptKind) {
+    case kAttemptKindPrimaryReference:
+    case kAttemptKindTsdfRetry:
+    case kAttemptKindParticlePriorRetry:
+    case kAttemptKindLegacyIcpReferenceRescue:
+    case kAttemptKindAcceptedCoarseProbe:
+    case kAttemptKindProvisionalRecoveryConfirmation:
+        return static_cast<std::size_t>(attemptKind);
+    default:
+        return std::nullopt;
+    }
+}
 
-struct RetainedSurfaceFrameStorage {
-    std::vector<RetainedSurfaceTensorCopy> tensors;
+struct ScopedPipelineSeconds {
+    explicit ScopedPipelineSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedPipelineSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
 };
 
 TrackingPipelineResult makeInitialResult(const TrackingPipelineInput& input, TrackingStatusCode status)
@@ -80,73 +109,44 @@ const MotionPriorCandidate* bestUsablePriorCandidate(const MotionPriorCandidateS
     return bestCandidate;
 }
 
-bool shouldTryReloc(const TrackingDecision& decision)
+std::optional<std::size_t> motionPriorSourceIndex(
+    MotionPriorSource source) noexcept
 {
-    return decision.type == TrackingDecisionType::NeedsReloc ||
-           decision.type == TrackingDecisionType::RejectedRecoverable;
-}
-
-std::optional<SurfaceTensorShape> copyTensorShape(const SurfaceTensor& tensor)
-{
-    const int rank = tensor.rank();
-    if (rank == 3) {
-        const auto height = tensor.dim(0);
-        const auto width = tensor.dim(1);
-        const auto channels = tensor.dim(2);
-        if (height <= 0 || width <= 0 || channels <= 0 ||
-            height > std::numeric_limits<int>::max() ||
-            width > std::numeric_limits<int>::max() ||
-            channels > std::numeric_limits<int>::max()) {
-            return std::nullopt;
-        }
-        return SurfaceTensorShape::image(static_cast<int>(height),
-                                         static_cast<int>(width),
-                                         static_cast<int>(channels));
-    }
-    if (rank == 2) {
-        const auto count = tensor.dim(0);
-        const auto channels = tensor.dim(1);
-        if (count <= 0 || channels <= 0 ||
-            count > std::numeric_limits<int>::max() ||
-            channels > std::numeric_limits<int>::max()) {
-            return std::nullopt;
-        }
-        return SurfaceTensorShape::packed(static_cast<int>(count),
-                                          static_cast<int>(channels));
+    const auto index = static_cast<std::size_t>(source);
+    if (index < kMotionPriorSourceCount) {
+        return index;
     }
     return std::nullopt;
 }
 
-bool copyTensor(SurfaceAttributeKey key,
-                const SurfaceFrame& source,
-                RetainedSurfaceFrameStorage& storage)
+bool isPrimaryCoarseReplacementPrior(MotionPriorSource source) noexcept
 {
-    auto tensorResult = source.storage().tensor(key);
-    if (!tensorResult) {
-        return true;
-    }
+    return source == MotionPriorSource::ConstantVelocity ||
+           source == MotionPriorSource::SurfaceCorrespondence ||
+           source == MotionPriorSource::SurfaceCentroid;
+}
 
-    const SurfaceTensor* tensor = tensorResult.value;
-    if (tensor == nullptr || !tensor->valid() || tensor->data() == nullptr ||
-        isDeviceResidency(tensor->residency())) {
-        return false;
+const MotionPriorCandidate* bestPrimaryCoarseReplacementPrior(
+    const MotionPriorCandidateSet& candidates)
+{
+    const MotionPriorCandidate* bestCandidate = nullptr;
+    for (const auto& candidate : candidates) {
+        if (!candidate.usable() ||
+            !isPrimaryCoarseReplacementPrior(candidate.source)) {
+            continue;
+        }
+        if (bestCandidate == nullptr ||
+            candidate.confidence > bestCandidate->confidence) {
+            bestCandidate = &candidate;
+        }
     }
+    return bestCandidate;
+}
 
-    const auto shape = copyTensorShape(*tensor);
-    if (!shape.has_value()) {
-        return false;
-    }
-
-    RetainedSurfaceTensorCopy copy;
-    copy.key = tensor->key();
-    copy.scalarType = tensor->scalarType();
-    copy.shape = shape.value();
-    copy.bytes.resize(tensor->byteSize());
-    if (!copy.bytes.empty()) {
-        std::memcpy(copy.bytes.data(), tensor->data(), copy.bytes.size());
-    }
-    storage.tensors.push_back(std::move(copy));
-    return true;
+bool shouldTryReloc(const TrackingDecision& decision)
+{
+    return decision.type == TrackingDecisionType::NeedsReloc ||
+           decision.type == TrackingDecisionType::RejectedRecoverable;
 }
 
 double poseStepTranslationMm(const Eigen::Matrix4f& from,
@@ -278,65 +278,17 @@ const BasicTrackingPipelineOptions& BasicTrackingPipeline::options() const noexc
     return options_;
 }
 
-std::optional<BasicTrackingPipeline::RetainedSurfaceFrame>
-BasicTrackingPipeline::retainSurfaceFrame(const SurfaceFrame& source)
+const BasicTrackingPipelineRuntimeSummary&
+BasicTrackingPipeline::runtimeSummary() const noexcept
 {
-    auto storage = std::make_shared<RetainedSurfaceFrameStorage>();
-    storage->tensors.reserve(7U);
-    constexpr std::array<SurfaceAttributeKey, 7> keys = {
-        SurfaceAttributeKey::Positions,
-        SurfaceAttributeKey::Normals,
-        SurfaceAttributeKey::Colors,
-        SurfaceAttributeKey::Confidence,
-        SurfaceAttributeKey::Labels,
-        SurfaceAttributeKey::Validity,
-        SurfaceAttributeKey::Uv,
-    };
-
-    for (const SurfaceAttributeKey key : keys) {
-        if (!copyTensor(key, source, *storage)) {
-            return std::nullopt;
-        }
-    }
-
-    SurfaceFrameDescriptor descriptor;
-    descriptor.frameId = source.frameId();
-    descriptor.timestampNs = source.timestampNs();
-    descriptor.extent = source.extent();
-    descriptor.camera = source.camera();
-    descriptor.residency = FrameResidency::HostOnly;
-    descriptor.source = source.source();
-    descriptor.source.ownerToken = storage.get();
-    descriptor.source.legacyPointImageFrame = nullptr;
-    for (const auto& tensor : storage->tensors) {
-        if (tensor.key == SurfaceAttributeKey::Positions && !tensor.bytes.empty()) {
-            descriptor.source.sourceFrame = tensor.bytes.data();
-            descriptor.source.legacyFrame = tensor.bytes.data();
-            break;
-        }
-    }
-
-    SurfaceFrame retainedFrame(descriptor);
-    for (const auto& tensor : storage->tensors) {
-        const TrackingStatusCode status = retainedFrame.storage().setTensor(
-            SurfaceTensor::external(tensor.key,
-                                    tensor.scalarType,
-                                    tensor.shape,
-                                    tensor.bytes.data(),
-                                    FrameResidency::HostOnly));
-        if (status != TrackingStatusCode::Ok) {
-            return std::nullopt;
-        }
-    }
-
-    RetainedSurfaceFrame retained;
-    retained.frame = std::move(retainedFrame);
-    retained.storage = std::move(storage);
-    return retained;
+    return runtimeSummary_;
 }
 
 TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const TrackingPipelineInput& input)
 {
+    ScopedPipelineSeconds totalTimer(runtimeSummary_.totalProcessSeconds);
+    ++runtimeSummary_.processCount;
+
     if (input.frame == nullptr) {
         auto failure = TrackingResult<TrackingPipelineResult>::failure(TrackingStatusCode::InvalidInput,
                                                                        "BasicTrackingPipeline",
@@ -352,12 +304,52 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     const int contextLastAcceptedFrameId = lastAcceptedFrameId_;
     const MotionPriorSource contextLastAcceptedPriorSource = lastAcceptedPriorSource_;
     const ReferenceSource contextLastAcceptedReferenceSource = lastAcceptedReferenceSource_;
+    const bool pendingRecoveryWasContiguous =
+        pendingRecoveryBranch_.has_value() &&
+        pendingRecoveryBranch_->poseValid &&
+        pendingRecoveryBranch_->frameId + 1 == input.frame->frameId();
+    if (pendingRecoveryBranch_.has_value() &&
+        pendingRecoveryBranch_->frameId + 1 < input.frame->frameId()) {
+        pendingRecoveryBranch_.reset();
+    }
+
+    struct AcceptedStateSnapshot {
+        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+        bool poseValid = false;
+        int frameId = -1;
+        MotionPriorSource priorSource = MotionPriorSource::None;
+        ReferenceSource referenceSource = ReferenceSource::None;
+        std::optional<RetainedSurfaceFrame> frame{};
+    };
+    const auto captureAcceptedState = [&]() {
+        AcceptedStateSnapshot snapshot;
+        snapshot.pose = lastAcceptedPose_;
+        snapshot.poseValid = lastAcceptedPoseValid_;
+        snapshot.frameId = lastAcceptedFrameId_;
+        snapshot.priorSource = lastAcceptedPriorSource_;
+        snapshot.referenceSource = lastAcceptedReferenceSource_;
+        snapshot.frame = lastAcceptedFrame_;
+        return snapshot;
+    };
+    const auto applyAcceptedState = [&](const AcceptedStateSnapshot& snapshot) {
+        lastAcceptedPose_ = snapshot.pose;
+        lastAcceptedPoseValid_ = snapshot.poseValid;
+        lastAcceptedFrameId_ = snapshot.frameId;
+        lastAcceptedPriorSource_ = snapshot.priorSource;
+        lastAcceptedReferenceSource_ = snapshot.referenceSource;
+        lastAcceptedFrame_ = snapshot.frame;
+    };
+    const AcceptedStateSnapshot confirmedStateAtFrameStart =
+        captureAcceptedState();
 
     PreprocessInput preprocessInput;
     preprocessInput.frame = input.frame;
     preprocessInput.context = input.context;
     preprocessInput.requestFrameQuality = true;
-    auto preprocessResult = preprocess_.run(preprocessInput);
+    auto preprocessResult = [&]() {
+        ScopedPipelineSeconds timer(runtimeSummary_.preprocessSeconds);
+        return preprocess_.run(preprocessInput);
+    }();
     appendStageStatus(result, TrackingPipelineStage::Preprocess, preprocessResult.code, firstFailure);
 
     FrameQualityRequest qualityRequest = preprocessResult.value.qualityRequest;
@@ -365,15 +357,36 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     if (qualityRequest.frame == nullptr) {
         qualityRequest.frame = input.frame;
     }
-    auto qualityResult = qualityEvaluator_.evaluate(qualityRequest);
+    auto qualityResult = [&]() {
+        ScopedPipelineSeconds timer(runtimeSummary_.frameQualitySeconds);
+        return qualityEvaluator_.evaluate(qualityRequest);
+    }();
     appendStageStatus(result, TrackingPipelineStage::FrameQuality, qualityResult.code, firstFailure);
 
     MotionPriorRequest priorRequest;
     priorRequest.frameId = input.frame->frameId();
     priorRequest.frame = input.frame;
-    priorRequest.enableLkCandidate = true;
+    const bool continuousAcceptedFrameForPrior =
+        lastAcceptedPoseValid_ &&
+        lastAcceptedFrameId_ + 1 == input.frame->frameId();
+    const bool routinePrimaryCoarseWillHandlePrior =
+        continuousAcceptedFrameForPrior &&
+        !options_.deferPrimaryCoarseAlignment &&
+        options_.suppressLkWhenPrimaryCoarseAlignment;
+    priorRequest.enableLkCandidate =
+        !(continuousAcceptedFrameForPrior &&
+          routinePrimaryCoarseWillHandlePrior);
+    const bool suppressRoutineLowConfidenceParticle =
+        continuousAcceptedFrameForPrior &&
+        routinePrimaryCoarseWillHandlePrior;
     priorRequest.allowParticleFallback = true;
-    auto priorResult = motionPrior_.estimate(priorRequest);
+    priorRequest.allowLargeStepParticleFallback = true;
+    priorRequest.allowLowConfidenceParticleFallback =
+        !suppressRoutineLowConfidenceParticle;
+    auto priorResult = [&]() {
+        ScopedPipelineSeconds timer(runtimeSummary_.motionPriorSeconds);
+        return motionPrior_.estimate(priorRequest);
+    }();
     appendStageStatus(result, TrackingPipelineStage::MotionPrior, priorResult.code, firstFailure);
 
     auto makeReferenceRequest =
@@ -428,15 +441,22 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         }
         return request;
     };
+
     auto buildReferenceForSource =
         [&](ReferenceSource source,
             const MotionPriorCandidateSet& priorCandidates,
-            bool blocking) -> TrackingResult<ReferenceResult> {
+            bool blocking,
+            bool allowReferenceRescue) -> TrackingResult<ReferenceResult> {
         ReferenceRequest requestForSource =
             makeReferenceRequest(source, priorCandidates);
         requestForSource.allowReferenceRescue =
-            source != ReferenceSource::ProjectiveMapAssociation;
-        auto builtReference = referenceProvider_.buildReference(requestForSource);
+            source != ReferenceSource::ProjectiveMapAssociation &&
+            allowReferenceRescue;
+        ++runtimeSummary_.referenceBuildCount;
+        auto builtReference = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.referenceSeconds);
+            return referenceProvider_.buildReference(requestForSource);
+        }();
         appendStageStatus(result,
                           TrackingPipelineStage::Reference,
                           builtReference.code,
@@ -454,6 +474,13 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         TrackingResult<AlignmentResult> alignmentResult{};
         TrackingResult<TrackingDecision> validationResult{};
         bool validationReachedRecoverableDecision = false;
+        bool primaryCoarseArbiterBypassed = false;
+        MotionPriorSource primaryCoarseArbiterComparablePriorSource =
+            MotionPriorSource::None;
+        double primaryCoarseArbiterPriorStepMm = 0.0;
+        double primaryCoarseArbiterPriorStepRad = 0.0;
+        double primaryCoarseArbiterReferenceCoverage = 0.0;
+        bool primaryCoarseArbiterReferenceLowObservable = false;
     };
 
     const auto attemptAccepted = [](const PoseAttempt& attempt) noexcept {
@@ -477,11 +504,17 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         return reference.source == ReferenceSource::TsdfRaycast &&
                hasOrderedReference(reference);
     };
+    const auto attemptUsesOrderedReferenceFineIcp =
+        [](const PoseAttempt& attempt) noexcept {
+        return attempt.alignmentResult &&
+               (attempt.alignmentResult.value.legacyIcpUsed ||
+                attempt.alignmentResult.value.orderedReferenceIcpUsed);
+    };
     const auto acceptedLegacyRaycastParticleAttempt =
         [&](const PoseAttempt& attempt) noexcept {
         return attemptAccepted(attempt) &&
                attempt.referenceResult.value.source == ReferenceSource::TsdfRaycast &&
-               attempt.alignmentResult.value.legacyIcpUsed &&
+               attemptUsesOrderedReferenceFineIcp(attempt) &&
                attempt.initializerResult.value.selectedPriorSource ==
                    MotionPriorSource::ParticleFallback;
     };
@@ -499,7 +532,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                attempt.initializerResult &&
                attempt.initializerResult.value.coarseAlignmentUsed &&
                attempt.referenceResult.value.source == ReferenceSource::TsdfRaycast &&
-               attempt.alignmentResult.value.legacyIcpUsed;
+               attemptUsesOrderedReferenceFineIcp(attempt);
     };
     const auto selectedPriorSource = [](const PoseAttempt& attempt) noexcept {
         return attempt.initializerResult
@@ -517,6 +550,13 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         [&](const PoseAttempt& attempt) noexcept {
         return attemptAccepted(attempt) &&
                attempt.initializerResult &&
+               !attempt.initializerResult.value.coarseAlignmentUsed &&
+               attempt.initializerResult.value.selectedPriorSource ==
+                   MotionPriorSource::ParticleFallback;
+    };
+    const auto attemptSelectedDirectParticlePrior =
+        [&](const PoseAttempt& attempt) noexcept {
+        return attempt.initializerResult &&
                !attempt.initializerResult.value.coarseAlignmentUsed &&
                attempt.initializerResult.value.selectedPriorSource ==
                    MotionPriorSource::ParticleFallback;
@@ -639,23 +679,152 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             raycastReferenceForGuideUpdate = attempt.referenceResult.value;
         }
 
+        const MotionPriorCandidate* predicted =
+            bestUsablePriorCandidate(priorCandidates);
+        const bool previousFrameAccepted =
+            lastAcceptedPoseValid_ &&
+            lastAcceptedFrameId_ + 1 == input.frame->frameId();
+        bool primaryCoarseArbiterBypassed = false;
+        MotionPriorSource primaryCoarseArbiterComparablePriorSource =
+            MotionPriorSource::None;
+        double primaryCoarseArbiterPriorStepMm = 0.0;
+        double primaryCoarseArbiterPriorStepRad = 0.0;
+        double primaryCoarseArbiterReferenceCoverage = 0.0;
+        bool primaryCoarseArbiterReferenceLowObservable = false;
+        const auto referenceCoverageForPrimaryCoarseArbiter =
+            [](const ReferenceResult& reference) noexcept {
+            const ReferenceQuality& quality = reference.quality;
+            if (quality.validCount <= 0 || quality.sourceValidCount <= 0) {
+                return 0.0;
+            }
+            return static_cast<double>(quality.validCount) /
+                   static_cast<double>(quality.sourceValidCount);
+        };
+        const auto lowObservableReferenceForPrimaryCoarseArbiter =
+            [&](const ReferenceResult& reference) noexcept {
+            return referenceCoverageForPrimaryCoarseArbiter(reference) <
+                   kLowObservableRaycastReferenceCoverageRatio;
+        };
+        const auto shouldBypassPrimaryCoarseWithArbiter =
+            [&]() noexcept {
+            if (!options_.enablePrimaryCoarseArbiter ||
+                attemptKind != kAttemptKindPrimaryReference ||
+                !previousFrameAccepted ||
+                !hasRaycastOrderedReference(attempt.referenceResult.value) ||
+                pendingRecoveryBranch_.has_value()) {
+                return false;
+            }
+            ++runtimeSummary_.primaryCoarseArbiterConsideredCount;
+            primaryCoarseArbiterReferenceCoverage =
+                referenceCoverageForPrimaryCoarseArbiter(
+                    attempt.referenceResult.value);
+            primaryCoarseArbiterReferenceLowObservable =
+                primaryCoarseArbiterReferenceCoverage <
+                kLowObservableRaycastReferenceCoverageRatio;
+            const MotionPriorCandidate* comparablePrior =
+                bestPrimaryCoarseReplacementPrior(priorCandidates);
+            if (comparablePrior == nullptr) {
+                ++runtimeSummary_.primaryCoarseArbiterNoComparablePriorCount;
+                return false;
+            }
+            primaryCoarseArbiterComparablePriorSource =
+                comparablePrior->source;
+            if (comparablePrior->source != MotionPriorSource::ConstantVelocity) {
+                ++runtimeSummary_.primaryCoarseArbiterNonCvPriorCount;
+                return false;
+            }
+            const double priorStepMm =
+                poseStepTranslationMm(lastAcceptedPose_,
+                                      comparablePrior->pose);
+            const double priorStepRad =
+                poseStepRotationRad(lastAcceptedPose_,
+                                    comparablePrior->pose);
+            primaryCoarseArbiterPriorStepMm = priorStepMm;
+            primaryCoarseArbiterPriorStepRad = priorStepRad;
+            if (priorStepMm > kPrimaryCoarseArbiterMaxCvStepMm ||
+                priorStepRad > kPrimaryCoarseArbiterMaxCvStepRad) {
+                ++runtimeSummary_.primaryCoarseArbiterLargeStepRejectCount;
+                return false;
+            }
+            if (primaryCoarseArbiterReferenceLowObservable) {
+                ++runtimeSummary_.primaryCoarseArbiterLowReferenceRejectCount;
+                return false;
+            }
+            ++runtimeSummary_.primaryCoarseArbiterBypassCount;
+            return true;
+        };
+        const bool deferCoarseAlignment =
+            options_.deferPrimaryCoarseAlignment &&
+            attemptKind == kAttemptKindPrimaryReference &&
+            previousFrameAccepted &&
+            predicted != nullptr &&
+            hasRaycastOrderedReference(attempt.referenceResult.value);
+
         CoarseAlignmentRequest coarseRequest;
         coarseRequest.frameId = input.frame->frameId();
         coarseRequest.frame = input.frame;
         coarseRequest.reference = attempt.referenceResult.value;
-        if (const auto* predicted = bestUsablePriorCandidate(priorCandidates)) {
+        if (predicted != nullptr) {
             coarseRequest.predictedPose = predicted->pose;
             coarseRequest.predictedPoseValid = predicted->poseValid;
             coarseRequest.predictedPoseSource = predicted->source;
         }
         coarseRequest.lastAcceptedPose = lastAcceptedPose_;
         coarseRequest.lastAcceptedPoseValid = lastAcceptedPoseValid_;
-        attempt.coarseResult = coarseAligner_.align(coarseRequest);
-        appendStageStatus(result,
-                          TrackingPipelineStage::CoarseAlign,
-                          attempt.coarseResult.code,
-                          firstFailure,
-                          false);
+        coarseRequest.lastAcceptedFrameId = lastAcceptedFrameId_;
+        if (deferCoarseAlignment) {
+            ++runtimeSummary_.coarseDeferredCount;
+            CoarseAlignmentResult deferredCoarse;
+            deferredCoarse.frameId = input.frame->frameId();
+            deferredCoarse.status = TrackingStatusCode::NotImplemented;
+            attempt.coarseResult =
+                TrackingResult<CoarseAlignmentResult>::success(deferredCoarse);
+        } else if (shouldBypassPrimaryCoarseWithArbiter()) {
+            primaryCoarseArbiterBypassed = true;
+            CoarseAlignmentResult bypassedCoarse;
+            bypassedCoarse.frameId = input.frame->frameId();
+            bypassedCoarse.status = TrackingStatusCode::NotImplemented;
+            attempt.coarseResult =
+                TrackingResult<CoarseAlignmentResult>::success(bypassedCoarse);
+        } else {
+            const auto coarseKindIndex = coarseAttemptKindIndex(attemptKind);
+            if (coarseKindIndex.has_value() &&
+                *coarseKindIndex < kCoarseAttemptKindCount) {
+                ++runtimeSummary_
+                      .coarseAttemptCountByKind[*coarseKindIndex];
+            }
+            ++runtimeSummary_.coarseAlignCount;
+            double* coarseKindSeconds = nullptr;
+            if (coarseKindIndex.has_value() &&
+                *coarseKindIndex < kCoarseAttemptKindCount) {
+                coarseKindSeconds =
+                    &runtimeSummary_
+                         .coarseAttemptSecondsByKind[*coarseKindIndex];
+            }
+            attempt.coarseResult = [&]() {
+                ScopedPipelineSeconds timer(runtimeSummary_.coarseSeconds);
+                if (coarseKindSeconds != nullptr) {
+                    ScopedPipelineSeconds kindTimer(*coarseKindSeconds);
+                    return coarseAligner_.align(coarseRequest);
+                }
+                return coarseAligner_.align(coarseRequest);
+            }();
+            if (coarseKindIndex.has_value() &&
+                *coarseKindIndex < kCoarseAttemptKindCount) {
+                if (attempt.coarseResult) {
+                    ++runtimeSummary_
+                          .coarseAttemptSuccessCountByKind[*coarseKindIndex];
+                } else {
+                    ++runtimeSummary_
+                          .coarseAttemptFailureCountByKind[*coarseKindIndex];
+                }
+            }
+            appendStageStatus(result,
+                              TrackingPipelineStage::CoarseAlign,
+                              attempt.coarseResult.code,
+                              firstFailure,
+                              false);
+        }
 
         const auto finishWithInitializer =
             [&](PoseAttempt candidateAttempt,
@@ -716,8 +885,11 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 candidateAttempt.initializerResult.value.coarseReferenceSource;
             candidateAttempt.alignmentRequest.initialCoarseReferenceFrameId =
                 candidateAttempt.initializerResult.value.coarseReferenceFrameId;
-            candidateAttempt.alignmentResult =
-                fineAligner_.align(candidateAttempt.alignmentRequest);
+            ++runtimeSummary_.fineAlignCount;
+            candidateAttempt.alignmentResult = [&]() {
+                ScopedPipelineSeconds timer(runtimeSummary_.fineAlignSeconds);
+                return fineAligner_.align(candidateAttempt.alignmentRequest);
+            }();
             candidateAttempt.alignmentResult.value.initialFromCoarseAlignment =
                 candidateAttempt.alignmentRequest.initialFromCoarseAlignment;
             candidateAttempt.alignmentResult.value.initialCoarseSource =
@@ -749,8 +921,11 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             validationInput.lastAcceptedPose = lastAcceptedPose_;
             validationInput.lastAcceptedPoseValid = lastAcceptedPoseValid_;
             validationInput.lastAcceptedFrameId = lastAcceptedFrameId_;
-            candidateAttempt.validationResult =
-                poseValidator_.decide(validationInput);
+            ++runtimeSummary_.validationCount;
+            candidateAttempt.validationResult = [&]() {
+                ScopedPipelineSeconds timer(runtimeSummary_.validationSeconds);
+                return poseValidator_.decide(validationInput);
+            }();
             candidateAttempt.validationReachedRecoverableDecision =
                 candidateAttempt.validationResult.value.type ==
                     TrackingDecisionType::RejectedRecoverable ||
@@ -777,9 +952,13 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         }
         initializerInput.frameQuality = qualityResult.value;
 
+        auto selectedInitializerResult = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.initializerSeconds);
+            return poseInitializer_.select(initializerInput);
+        }();
         PoseAttempt selectedAttempt =
             finishWithInitializer(std::move(attempt),
-                                  poseInitializer_.select(initializerInput),
+                                  std::move(selectedInitializerResult),
                                   attemptKind,
                                   blocking);
 
@@ -787,21 +966,40 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             selectedAttempt.initializerResult &&
             selectedAttempt.initializerResult.value.coarseAlignmentUsed;
         const bool suppressPriorHypothesis =
-            selectedAttemptUsedCoarseAlignment ||
+            (selectedAttemptUsedCoarseAlignment &&
+             attemptAccepted(selectedAttempt)) ||
             (!selectedAttemptUsedCoarseAlignment &&
              acceptedLegacyRaycastParticleAttempt(selectedAttempt)) ||
             (!selectedAttemptUsedCoarseAlignment &&
              failedLegacyRaycastParticleAttempt(selectedAttempt));
+        const bool selectedAttemptNeedsAlternativeHypothesis =
+            selectedAttempt.validationReachedRecoverableDecision ||
+            (options_.arbitrateAcceptedUngroundedReference &&
+             attemptAccepted(selectedAttempt) &&
+             !attemptUsesGroundedReference(selectedAttempt));
+        const bool suppressArbiterAcceptedPriorHypothesis =
+            primaryCoarseArbiterBypassed &&
+            attemptKind == kAttemptKindPrimaryReference &&
+            attemptAccepted(selectedAttempt);
+        if (suppressArbiterAcceptedPriorHypothesis) {
+            ++runtimeSummary_
+                  .primaryCoarseArbiterPriorHypothesisSuppressedCount;
+        }
         if (lastAcceptedPoseValid_ &&
             selectedAttempt.initializerResult &&
             selectedAttempt.initializerResult.value.poseValid &&
-            !suppressPriorHypothesis) {
+            !suppressPriorHypothesis &&
+            !suppressArbiterAcceptedPriorHypothesis) {
             const MotionPriorCandidate* priorHypothesis = nullptr;
             for (const auto& candidate : priorCandidates) {
                 if (!candidate.usable() ||
                     posesNearlyEqual(
                         candidate.pose,
                         selectedAttempt.initializerResult.value.pose)) {
+                    continue;
+                }
+                if (candidate.trackingOnlyChain &&
+                    !selectedAttemptNeedsAlternativeHypothesis) {
                     continue;
                 }
                 if (priorHypothesis == nullptr ||
@@ -829,6 +1027,371 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             }
         }
 
+        if (attemptKind == kAttemptKindPrimaryReference &&
+            selectedAttempt.coarseResult &&
+            selectedAttempt.coarseResult.value.poseValid) {
+            const MotionPriorCandidate* comparablePrior =
+                bestPrimaryCoarseReplacementPrior(priorCandidates);
+            if (comparablePrior != nullptr) {
+                ++runtimeSummary_.primaryCoarsePriorComparisonCount;
+                const double coarseVsPriorTranslationMm =
+                    poseStepTranslationMm(comparablePrior->pose,
+                                          selectedAttempt.coarseResult.value.pose);
+                const double coarseVsPriorRotationRad =
+                    poseStepRotationRad(comparablePrior->pose,
+                                        selectedAttempt.coarseResult.value.pose);
+                runtimeSummary_.primaryCoarseVsPriorTranslationSumMm +=
+                    coarseVsPriorTranslationMm;
+                runtimeSummary_.primaryCoarseVsPriorRotationSumRad +=
+                    coarseVsPriorRotationRad;
+                runtimeSummary_.primaryCoarseVsPriorTranslationMaxMm =
+                    std::max(runtimeSummary_
+                                 .primaryCoarseVsPriorTranslationMaxMm,
+                             coarseVsPriorTranslationMm);
+                runtimeSummary_.primaryCoarseVsPriorRotationMaxRad =
+                    std::max(runtimeSummary_.primaryCoarseVsPriorRotationMaxRad,
+                             coarseVsPriorRotationRad);
+                constexpr double kOneDegRad =
+                    3.14159265358979323846 / 180.0;
+                if (coarseVsPriorTranslationMm <= 0.5 &&
+                    coarseVsPriorRotationRad <= kOneDegRad) {
+                    ++runtimeSummary_
+                          .primaryCoarseVsPriorWithinHalfMmOneDegCount;
+                }
+                if (coarseVsPriorTranslationMm <= 1.0 &&
+                    coarseVsPriorRotationRad <= 2.0 * kOneDegRad) {
+                    ++runtimeSummary_
+                          .primaryCoarseVsPriorWithinOneMmTwoDegCount;
+                }
+                if (coarseVsPriorTranslationMm > 2.0 ||
+                    coarseVsPriorRotationRad > 5.0 * kOneDegRad) {
+                    ++runtimeSummary_
+                          .primaryCoarseVsPriorOverTwoMmFiveDegCount;
+                }
+                if (selectedAttempt.initializerResult &&
+                    selectedAttempt.initializerResult.value
+                        .coarseAlignmentUsed &&
+                    attemptAccepted(selectedAttempt)) {
+                    ++runtimeSummary_
+                          .primaryCoarseSelectedAcceptedComparisonCount;
+                    runtimeSummary_
+                        .primaryCoarseSelectedAcceptedTranslationSumMm +=
+                        coarseVsPriorTranslationMm;
+                    runtimeSummary_
+                        .primaryCoarseSelectedAcceptedRotationSumRad +=
+                        coarseVsPriorRotationRad;
+                    runtimeSummary_
+                        .primaryCoarseSelectedAcceptedTranslationMaxMm =
+                        std::max(runtimeSummary_
+                                     .primaryCoarseSelectedAcceptedTranslationMaxMm,
+                                 coarseVsPriorTranslationMm);
+                    runtimeSummary_
+                        .primaryCoarseSelectedAcceptedRotationMaxRad =
+                        std::max(runtimeSummary_
+                                     .primaryCoarseSelectedAcceptedRotationMaxRad,
+                                 coarseVsPriorRotationRad);
+                    if (coarseVsPriorTranslationMm <= 0.5 &&
+                        coarseVsPriorRotationRad <= kOneDegRad) {
+                        ++runtimeSummary_
+                              .primaryCoarseSelectedAcceptedWithinHalfMmOneDegCount;
+                    }
+                    if (coarseVsPriorTranslationMm <= 1.0 &&
+                        coarseVsPriorRotationRad <= 2.0 * kOneDegRad) {
+                        ++runtimeSummary_
+                              .primaryCoarseSelectedAcceptedWithinOneMmTwoDegCount;
+                    }
+                    if (coarseVsPriorTranslationMm > 2.0 ||
+                        coarseVsPriorRotationRad > 5.0 * kOneDegRad) {
+                        ++runtimeSummary_
+                              .primaryCoarseSelectedAcceptedOverTwoMmFiveDegCount;
+                    }
+                    const double priorStepMm = lastAcceptedPoseValid_
+                        ? poseStepTranslationMm(lastAcceptedPose_,
+                                                comparablePrior->pose)
+                        : 0.0;
+                    const double priorStepRotRad = lastAcceptedPoseValid_
+                        ? poseStepRotationRad(lastAcceptedPose_,
+                                              comparablePrior->pose)
+                        : 0.0;
+                    const bool closeToCoarse =
+                        coarseVsPriorTranslationMm <= 1.0 &&
+                        coarseVsPriorRotationRad <= 2.0 * kOneDegRad;
+                    const bool farFromCoarse =
+                        coarseVsPriorTranslationMm > 2.0 ||
+                        coarseVsPriorRotationRad > 5.0 * kOneDegRad;
+                    const auto priorIndex =
+                        motionPriorSourceIndex(comparablePrior->source);
+                    const AlignmentResult& selectedAlignment =
+                        selectedAttempt.alignmentResult.value;
+                    const auto recordIcpUpdateBucket =
+                        [&](double translationMm,
+                            double rotationRad,
+                            int& comparisonCount,
+                            int& withinHalfMmOneDegCount,
+                            int& withinOneMmTwoDegCount,
+                            int& overTwoMmFiveDegCount,
+                            double& translationSumMm,
+                            double& translationMaxMm,
+                            double& rotationSumRad,
+                            double& rotationMaxRad) {
+                        ++comparisonCount;
+                        translationSumMm += translationMm;
+                        rotationSumRad += rotationRad;
+                        translationMaxMm =
+                            std::max(translationMaxMm, translationMm);
+                        rotationMaxRad = std::max(rotationMaxRad, rotationRad);
+                        if (translationMm <= 0.5 &&
+                            rotationRad <= kOneDegRad) {
+                            ++withinHalfMmOneDegCount;
+                        }
+                        if (translationMm <= 1.0 &&
+                            rotationRad <= 2.0 * kOneDegRad) {
+                            ++withinOneMmTwoDegCount;
+                        }
+                        if (translationMm > 2.0 ||
+                            rotationRad > 5.0 * kOneDegRad) {
+                            ++overTwoMmFiveDegCount;
+                        }
+                    };
+                    if (selectedAlignment.orderedReferenceIcpUsed) {
+                        recordIcpUpdateBucket(
+                            selectedAlignment
+                                .orderedReferenceIcpPoseUpdateTranslationMm,
+                            selectedAlignment
+                                .orderedReferenceIcpPoseUpdateRotationRad,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateComparisonCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateWithinHalfMmOneDegCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateWithinOneMmTwoDegCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateOverTwoMmFiveDegCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateTranslationSumMm,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateTranslationMaxMm,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateRotationSumRad,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedOrderedIcpUpdateRotationMaxRad);
+                    }
+                    if (selectedAlignment.legacyIcpUsed) {
+                        recordIcpUpdateBucket(
+                            selectedAlignment.legacyIcpPoseUpdateTranslationMm,
+                            selectedAlignment.legacyIcpPoseUpdateRotationRad,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateComparisonCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateWithinHalfMmOneDegCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateWithinOneMmTwoDegCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateOverTwoMmFiveDegCount,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateTranslationSumMm,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateTranslationMaxMm,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateRotationSumRad,
+                            runtimeSummary_
+                                .primaryCoarseSelectedAcceptedLegacyIcpUpdateRotationMaxRad);
+                    }
+                    if (selectedAttempt.validationResult.value.poseValid) {
+                        const double priorToRefinedTranslationMm =
+                            poseStepTranslationMm(
+                                comparablePrior->pose,
+                                selectedAttempt.validationResult.value.pose);
+                        const double priorToRefinedRotationRad =
+                            poseStepRotationRad(
+                                comparablePrior->pose,
+                                selectedAttempt.validationResult.value.pose);
+                        ++runtimeSummary_
+                              .primaryCoarseSelectedAcceptedPriorToRefinedComparisonCount;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedPriorToRefinedTranslationSumMm +=
+                            priorToRefinedTranslationMm;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedPriorToRefinedRotationSumRad +=
+                            priorToRefinedRotationRad;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedPriorToRefinedTranslationMaxMm =
+                            std::max(runtimeSummary_
+                                         .primaryCoarseSelectedAcceptedPriorToRefinedTranslationMaxMm,
+                                     priorToRefinedTranslationMm);
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedPriorToRefinedRotationMaxRad =
+                            std::max(runtimeSummary_
+                                         .primaryCoarseSelectedAcceptedPriorToRefinedRotationMaxRad,
+                                     priorToRefinedRotationRad);
+                        const bool refinedCloseToPrior =
+                            priorToRefinedTranslationMm <= 1.0 &&
+                            priorToRefinedRotationRad <= 2.0 * kOneDegRad;
+                        const bool refinedFarFromPrior =
+                            priorToRefinedTranslationMm > 2.0 ||
+                            priorToRefinedRotationRad > 5.0 * kOneDegRad;
+                        if (priorToRefinedTranslationMm <= 0.5 &&
+                            priorToRefinedRotationRad <= kOneDegRad) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedPriorToRefinedWithinHalfMmOneDegCount;
+                        }
+                        if (refinedCloseToPrior) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedPriorToRefinedWithinOneMmTwoDegCount;
+                            if (selectedAlignment.orderedReferenceIcpUsed) {
+                                ++runtimeSummary_
+                                      .primaryCoarseSelectedAcceptedPriorToRefinedCloseOrderedIcpUsedCount;
+                            }
+                            if (selectedAlignment.legacyIcpUsed) {
+                                ++runtimeSummary_
+                                      .primaryCoarseSelectedAcceptedPriorToRefinedCloseLegacyIcpUsedCount;
+                            }
+                        }
+                        if (refinedFarFromPrior) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedPriorToRefinedOverTwoMmFiveDegCount;
+                            if (selectedAlignment.orderedReferenceIcpUsed) {
+                                ++runtimeSummary_
+                                      .primaryCoarseSelectedAcceptedPriorToRefinedLargeOrderedIcpUsedCount;
+                            }
+                            if (selectedAlignment.legacyIcpUsed) {
+                                ++runtimeSummary_
+                                      .primaryCoarseSelectedAcceptedPriorToRefinedLargeLegacyIcpUsedCount;
+                            }
+                        }
+                    }
+                    if (closeToCoarse) {
+                        if (priorIndex.has_value()) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedCloseByPriorSource
+                                      [*priorIndex];
+                        }
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedClosePriorConfidenceSum +=
+                            comparablePrior->confidence;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedClosePriorResidualSum +=
+                            comparablePrior->roughResidual;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedClosePriorStepSumMm +=
+                            priorStepMm;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedClosePriorStepMaxMm =
+                            std::max(runtimeSummary_
+                                         .primaryCoarseSelectedAcceptedClosePriorStepMaxMm,
+                                     priorStepMm);
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedClosePriorStepRotSumRad +=
+                            priorStepRotRad;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedClosePriorStepRotMaxRad =
+                            std::max(runtimeSummary_
+                                         .primaryCoarseSelectedAcceptedClosePriorStepRotMaxRad,
+                                     priorStepRotRad);
+                        if (selectedAlignment.orderedReferenceIcpUsed) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedCloseOrderedIcpUsedCount;
+                        }
+                        if (selectedAlignment.legacyIcpUsed) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedCloseLegacyIcpUsedCount;
+                        }
+                        if (selectedAlignment.legacyIcpFailed) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedCloseLegacyIcpFailedCount;
+                        }
+                    }
+                    if (farFromCoarse) {
+                        if (priorIndex.has_value()) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedLargeByPriorSource
+                                      [*priorIndex];
+                        }
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedLargePriorConfidenceSum +=
+                            comparablePrior->confidence;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedLargePriorResidualSum +=
+                            comparablePrior->roughResidual;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedLargePriorStepSumMm +=
+                            priorStepMm;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedLargePriorStepMaxMm =
+                            std::max(runtimeSummary_
+                                         .primaryCoarseSelectedAcceptedLargePriorStepMaxMm,
+                                     priorStepMm);
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedLargePriorStepRotSumRad +=
+                            priorStepRotRad;
+                        runtimeSummary_
+                            .primaryCoarseSelectedAcceptedLargePriorStepRotMaxRad =
+                            std::max(runtimeSummary_
+                                         .primaryCoarseSelectedAcceptedLargePriorStepRotMaxRad,
+                                     priorStepRotRad);
+                        if (selectedAlignment.orderedReferenceIcpUsed) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedLargeOrderedIcpUsedCount;
+                        }
+                        if (selectedAlignment.legacyIcpUsed) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedLargeLegacyIcpUsedCount;
+                        }
+                        if (selectedAlignment.legacyIcpFailed) {
+                            ++runtimeSummary_
+                                  .primaryCoarseSelectedAcceptedLargeLegacyIcpFailedCount;
+                        }
+                    }
+                }
+            } else {
+                ++runtimeSummary_.primaryCoarseNoComparablePriorCount;
+            }
+
+            if (selectedAttempt.initializerResult &&
+                selectedAttempt.initializerResult.value.coarseAlignmentUsed) {
+                ++runtimeSummary_.primaryCoarseSelectedCount;
+                if (attemptAccepted(selectedAttempt)) {
+                    ++runtimeSummary_.primaryCoarseSelectedAcceptedCount;
+                } else {
+                    ++runtimeSummary_.primaryCoarseSelectedRejectedCount;
+                }
+                if (selectedAttempt.alignmentResult.value
+                        .orderedReferenceIcpUsed) {
+                    ++runtimeSummary_
+                          .primaryCoarseSelectedOrderedIcpUsedCount;
+                }
+                if (selectedAttempt.alignmentResult.value.legacyIcpUsed) {
+                    ++runtimeSummary_
+                          .primaryCoarseSelectedLegacyIcpUsedCount;
+                }
+                if (selectedAttempt.alignmentResult.value.legacyIcpFailed) {
+                    ++runtimeSummary_
+                          .primaryCoarseSelectedLegacyIcpFailedCount;
+                }
+            }
+        }
+        selectedAttempt.primaryCoarseArbiterBypassed =
+            primaryCoarseArbiterBypassed;
+        selectedAttempt.primaryCoarseArbiterComparablePriorSource =
+            primaryCoarseArbiterComparablePriorSource;
+        selectedAttempt.primaryCoarseArbiterPriorStepMm =
+            primaryCoarseArbiterPriorStepMm;
+        selectedAttempt.primaryCoarseArbiterPriorStepRad =
+            primaryCoarseArbiterPriorStepRad;
+        selectedAttempt.primaryCoarseArbiterReferenceCoverage =
+            primaryCoarseArbiterReferenceCoverage;
+        selectedAttempt.primaryCoarseArbiterReferenceLowObservable =
+            primaryCoarseArbiterReferenceLowObservable;
+        if (selectedAttempt.primaryCoarseArbiterBypassed) {
+            if (attemptAccepted(selectedAttempt)) {
+                ++runtimeSummary_.primaryCoarseArbiterAcceptedCount;
+            } else if (selectedAttempt.validationReachedRecoverableDecision) {
+                ++runtimeSummary_.primaryCoarseArbiterRecoverableCount;
+            } else {
+                ++runtimeSummary_.primaryCoarseArbiterDroppedCount;
+            }
+        }
+
         return selectedAttempt;
     };
 
@@ -842,18 +1405,21 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         initialReferenceResult =
             buildReferenceForSource(ReferenceSource::TsdfRaycast,
                                     priorResult.value,
+                                    false,
                                     false);
         if (!initialReferenceResult) {
             initialReferenceResult =
                 buildReferenceForSource(ReferenceSource::ProjectiveMapAssociation,
                                         priorResult.value,
-                                        true);
+                                        true,
+                                        false);
         }
     } else {
         initialReferenceResult =
             buildReferenceForSource(ReferenceSource::ProjectiveMapAssociation,
                                     priorResult.value,
-                                    true);
+                                    true,
+                                    false);
     }
     PoseAttempt finalAttempt =
         runPoseAttempt(std::move(initialReferenceResult),
@@ -864,11 +1430,31 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                        options_.diagnoseLegacyIcpReferenceForRelocTrigger);
     const TrackingDecision primaryAttemptDecision =
         finalAttempt.validationResult.value;
+    const MotionPriorSource primaryAttemptArbiterComparablePriorSource =
+        finalAttempt.primaryCoarseArbiterComparablePriorSource;
+    const double primaryAttemptArbiterPriorStepMm =
+        finalAttempt.primaryCoarseArbiterPriorStepMm;
+    const double primaryAttemptArbiterPriorStepRad =
+        finalAttempt.primaryCoarseArbiterPriorStepRad;
+    const double primaryAttemptArbiterReferenceCoverage =
+        finalAttempt.primaryCoarseArbiterReferenceCoverage;
+    const bool primaryAttemptArbiterReferenceLowObservable =
+        finalAttempt.primaryCoarseArbiterReferenceLowObservable;
     const auto currentNeedsAlternativeHypothesis = [&]() noexcept {
         return finalAttempt.validationReachedRecoverableDecision ||
                (options_.arbitrateAcceptedUngroundedReference &&
                 attemptAccepted(finalAttempt) &&
                 !attemptUsesGroundedReference(finalAttempt));
+    };
+    const auto attemptAlreadyTriedTsdfRaycastReference =
+        [](const PoseAttempt& attempt) noexcept {
+        if (!attempt.referenceResult) {
+            return false;
+        }
+        const ReferenceResult& reference = attempt.referenceResult.value;
+        return reference.source == ReferenceSource::TsdfRaycast ||
+               reference.provenance.requestedSource ==
+                   ReferenceSource::TsdfRaycast;
     };
 
     bool tsdfRetryAttempted = false;
@@ -915,6 +1501,112 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         }
     };
 
+    const auto primaryAcceptedLocalBasinLooksUnstable =
+        [&](const PoseAttempt& attempt) noexcept {
+        if (!options_.probeAcceptedLocalBasinWithCoarseAlignment ||
+            !options_.deferPrimaryCoarseAlignment ||
+            attempt.attemptKind != kAttemptKindPrimaryReference ||
+            !attemptAccepted(attempt) ||
+            !attempt.referenceResult ||
+            !attempt.initializerResult ||
+            !attempt.alignmentResult ||
+            attempt.initializerResult.value.coarseAlignmentUsed ||
+            !hasRaycastOrderedReference(attempt.referenceResult.value)) {
+            return false;
+        }
+
+        const AlignmentResult& alignment = attempt.alignmentResult.value;
+        if (!alignment.orderedReferenceIcpUsed ||
+            alignment.legacyIcpUsed ||
+            alignment.initialFromCoarseAlignment) {
+            return false;
+        }
+
+        return alignment.orderedReferenceIcpPoseUpdateTranslationMm >
+                   alignment.orderedReferenceIcpInitialStepTranslationMm ||
+               alignment.orderedReferenceIcpPoseUpdateRotationRad >
+                   alignment.orderedReferenceIcpInitialStepRotationRad;
+    };
+
+    const auto primaryAcceptedLowObservableLegacyIcpNeedsCoarseProbe =
+        [&](const PoseAttempt& attempt) noexcept {
+        if (!options_.probeLowObservableLegacyIcpWithCoarseAlignment ||
+            !options_.deferPrimaryCoarseAlignment ||
+            attempt.attemptKind != kAttemptKindPrimaryReference ||
+            !attemptAccepted(attempt) ||
+            !attempt.referenceResult ||
+            !attempt.initializerResult ||
+            !attempt.alignmentResult ||
+            attempt.initializerResult.value.coarseAlignmentUsed ||
+            !hasRaycastOrderedReference(attempt.referenceResult.value)) {
+            return false;
+        }
+
+        if (attempt.initializerResult.value.selectedPriorSource ==
+            MotionPriorSource::ParticleFallback) {
+            return false;
+        }
+
+        const AlignmentResult& alignment = attempt.alignmentResult.value;
+        if (!alignment.legacyIcpUsed ||
+            alignment.initialFromCoarseAlignment ||
+            !alignment.orderedReferenceIcpAttempted ||
+            alignment.orderedReferenceIcpCandidateCorrespondenceCount >=
+                kLowObservableOrderedReferenceIcpMaxCorrespondence) {
+            return false;
+        }
+
+        const ReferenceQuality& quality =
+            attempt.referenceResult.value.quality;
+        if (quality.validCount <= 0 || quality.sourceValidCount <= 0) {
+            return false;
+        }
+        const double raycastCoverage =
+            static_cast<double>(quality.validCount) /
+            static_cast<double>(quality.sourceValidCount);
+        return raycastCoverage <
+               kLowObservableRaycastReferenceCoverageRatio;
+    };
+
+    const auto acceptedLowObservableLegacyIcpNeedsParticlePrior =
+        [&](const PoseAttempt& attempt) noexcept {
+        if (!attemptAccepted(attempt) ||
+            !lastAcceptedPoseValid_ ||
+            !attempt.referenceResult ||
+            !attempt.initializerResult ||
+            !attempt.alignmentResult ||
+            attempt.referenceResult.value.source != ReferenceSource::TsdfRaycast ||
+            attempt.initializerResult.value.selectedPriorSource ==
+                MotionPriorSource::ParticleFallback) {
+            return false;
+        }
+
+        const AlignmentResult& alignment = attempt.alignmentResult.value;
+        return alignment.legacyIcpUsed &&
+               alignment.orderedReferenceIcpAttempted &&
+               alignment.orderedReferenceIcpCandidateCorrespondenceCount <=
+                   kLowObservableOrderedReferenceIcpMaxCorrespondence;
+    };
+
+    auto maybeRunAcceptedCoarseProbe = [&]() {
+        if (!primaryAcceptedLocalBasinLooksUnstable(finalAttempt) &&
+            !primaryAcceptedLowObservableLegacyIcpNeedsCoarseProbe(finalAttempt)) {
+            return;
+        }
+        PoseAttempt coarseProbeAttempt =
+            runPoseAttempt(finalAttempt.referenceResult,
+                           priorResult.value,
+                           kAttemptKindAcceptedCoarseProbe,
+                           false,
+                           false,
+                           options_.diagnoseLegacyIcpReferenceForRelocTrigger);
+        if (coarseProbeAttempt.validationResult.value.type ==
+                TrackingDecisionType::Accepted &&
+            candidateBeatsCurrent(coarseProbeAttempt, finalAttempt)) {
+            finalAttempt = std::move(coarseProbeAttempt);
+        }
+    };
+
     auto runParticlePriorAttempt = [&]() -> std::optional<PoseAttempt> {
         particlePriorRetryAttempted = true;
         MotionPriorRequest particlePriorRequest;
@@ -922,8 +1614,13 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         particlePriorRequest.frame = input.frame;
         particlePriorRequest.enableLkCandidate = false;
         particlePriorRequest.allowParticleFallback = true;
+        particlePriorRequest.allowLargeStepParticleFallback = true;
+        particlePriorRequest.allowLowConfidenceParticleFallback = true;
         particlePriorRequest.forceParticleFallback = true;
-        auto particlePriorResult = motionPrior_.estimate(particlePriorRequest);
+        auto particlePriorResult = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.motionPriorSeconds);
+            return motionPrior_.estimate(particlePriorRequest);
+        }();
         particlePriorRetryStatus = particlePriorResult.code;
         particlePriorRetryLegacyCode = particlePriorResult.error.legacyCode;
         particlePriorRetryFailureReason = particlePriorResult.error.reason;
@@ -944,6 +1641,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         auto particleReference =
             buildReferenceForSource(particleReferenceSource,
                                     particlePriorResult.value,
+                                    false,
                                     false);
         if (!particleReference) {
             return std::nullopt;
@@ -961,7 +1659,9 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     auto maybeRunParticlePriorRetry = [&]() {
         const bool particleRetryAllowed =
             options_.retryRecoverableWithParticlePrior &&
-            currentNeedsAlternativeHypothesis();
+            (currentNeedsAlternativeHypothesis() ||
+             acceptedLowObservableLegacyIcpNeedsParticlePrior(finalAttempt)) &&
+            !attemptSelectedDirectParticlePrior(finalAttempt);
         if (!particleRetryAllowed) {
             return;
         }
@@ -984,11 +1684,71 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         }
     };
 
+    auto maybeRunPendingRecoveryConfirmation = [&]() {
+        if (!pendingRecoveryBranch_.has_value() ||
+            !pendingRecoveryBranch_->poseValid ||
+            pendingRecoveryBranch_->frameId + 1 != input.frame->frameId()) {
+            return;
+        }
+
+        MotionPriorCandidate branchCandidate;
+        branchCandidate.source =
+            pendingRecoveryBranch_->priorSource != MotionPriorSource::None
+                ? pendingRecoveryBranch_->priorSource
+                : MotionPriorSource::ParticleFallback;
+        branchCandidate.pose = pendingRecoveryBranch_->pose;
+        branchCandidate.poseValid = true;
+        branchCandidate.confidence = 0.95;
+        branchCandidate.roughResidual = 0.0;
+        branchCandidate.overlap = 0.80;
+        branchCandidate.correspondenceCount = 2048;
+        branchCandidate.trackingOnlyChain = true;
+
+        MotionPriorCandidateSet branchPriorCandidates = priorResult.value;
+        branchPriorCandidates.insert(branchPriorCandidates.begin(),
+                                     branchCandidate);
+
+        const AcceptedStateSnapshot restoreState = captureAcceptedState();
+        AcceptedStateSnapshot provisionalState;
+        provisionalState.pose = pendingRecoveryBranch_->pose;
+        provisionalState.poseValid = pendingRecoveryBranch_->poseValid;
+        provisionalState.frameId = pendingRecoveryBranch_->frameId;
+        provisionalState.priorSource = pendingRecoveryBranch_->priorSource;
+        provisionalState.referenceSource =
+            pendingRecoveryBranch_->referenceSource;
+        provisionalState.frame = pendingRecoveryBranch_->frame;
+        applyAcceptedState(provisionalState);
+
+        auto provisionalReference =
+            buildReferenceForSource(ReferenceSource::TsdfRaycast,
+                                    branchPriorCandidates,
+                                    false,
+                                    false);
+        std::optional<PoseAttempt> confirmationAttempt;
+        if (provisionalReference) {
+            confirmationAttempt =
+                runPoseAttempt(std::move(provisionalReference),
+                               branchPriorCandidates,
+                               kAttemptKindProvisionalRecoveryConfirmation,
+                               false,
+                               false,
+                               options_.diagnoseLegacyIcpReferenceForRelocTrigger);
+        }
+        applyAcceptedState(restoreState);
+
+        if (confirmationAttempt.has_value() &&
+            confirmationAttempt->validationResult.value.type ==
+                TrackingDecisionType::Accepted &&
+            candidateBeatsCurrent(*confirmationAttempt, finalAttempt)) {
+            finalAttempt = std::move(confirmationAttempt.value());
+        }
+    };
+
     auto maybeRunTsdfReferenceRetry = [&]() {
         const bool tsdfRetryAllowed =
             options_.retryRecoverableWithTsdfRaycastReference &&
             currentNeedsAlternativeHypothesis() &&
-            finalAttempt.referenceResult.value.source != ReferenceSource::TsdfRaycast;
+            !attemptAlreadyTriedTsdfRaycastReference(finalAttempt);
         if (!tsdfRetryAllowed) {
             return;
         }
@@ -996,6 +1756,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         auto tsdfReference =
             buildReferenceForSource(ReferenceSource::TsdfRaycast,
                                     priorResult.value,
+                                    false,
                                     false);
         if (tsdfReference) {
             PoseAttempt retryAttempt =
@@ -1014,6 +1775,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         }
     };
 
+    maybeRunAcceptedCoarseProbe();
     maybeRunLegacyIcpReferenceRescue();
 
     if (options_.retryParticlePriorBeforeReferenceRescue) {
@@ -1023,7 +1785,12 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         maybeRunTsdfReferenceRetry();
         maybeRunParticlePriorRetry();
     }
+    maybeRunPendingRecoveryConfirmation();
 
+    const int selectedAttemptKind = finalAttempt.attemptKind;
+    const bool selectedAttemptWasAccepted = attemptAccepted(finalAttempt);
+    const bool selectedAttemptFollowsPrimaryCoarseArbiterBypass =
+        consecutivePrimaryCoarseArbiterBypassAcceptCount_ > 0;
     auto referenceResult = std::move(finalAttempt.referenceResult);
     auto coarseResult = std::move(finalAttempt.coarseResult);
     auto initializerResult = std::move(finalAttempt.initializerResult);
@@ -1072,13 +1839,15 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         result.decision.type == TrackingDecisionType::Accepted;
     const bool relocRequestedByDecision = shouldTryReloc(result.decision);
     const bool shouldAttemptReloc =
-        relocRequestedByDecision || sustainedLegacyIcpFailureReloc;
+        (relocRequestedByDecision || sustainedLegacyIcpFailureReloc) &&
+        relocAdapter_.available();
     TrackingRiskReason relocTriggerReason = result.decision.reason;
     if (sustainedLegacyIcpFailureReloc) {
         relocTriggerReason = TrackingRiskReason::LegacyFailure;
     }
     bool relocAttempted = false;
     bool relocAccepted = false;
+    ReLOCResult relocSummary;
 
     if (shouldAttemptReloc) {
         relocAttempted = true;
@@ -1089,6 +1858,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         relocRequest.referenceSource = alignmentRequest.referenceSource;
         relocRequest.priorSource = alignmentRequest.priorSource;
         relocRequest.frame = input.frame;
+        relocRequest.surfaceMap = surfaceMap_;
         relocRequest.lastAcceptedPose = lastAcceptedPose_;
         relocRequest.lastAcceptedPoseValid = lastAcceptedPoseValid_;
         relocRequest.rejectedPose = result.decision.poseValid
@@ -1110,7 +1880,11 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             alignmentResult.value.legacyIcpFixedValidCount;
         relocRequest.legacyIcpMovingValidCount =
             alignmentResult.value.legacyIcpMovingValidCount;
-        auto relocResult = relocAdapter_.tryRecover(relocRequest);
+        auto relocResult = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.relocSeconds);
+            return relocAdapter_.tryRecover(relocRequest);
+        }();
+        relocSummary = relocResult.value;
         appendStageStatus(result,
                           TrackingPipelineStage::ReLOC,
                           relocResult.code,
@@ -1169,13 +1943,54 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     metrics.referenceSource = alignmentRequest.referenceSource;
     metrics.riskReason = result.decision.reason;
 
-    if (result.decision.type == TrackingDecisionType::Accepted) {
-        const bool hadAcceptedPoseBeforeCommit = lastAcceptedPoseValid_;
-        StateCommitInput commitInput;
+    const bool currentFrameStartsPendingRecovery =
+        result.decision.type == TrackingDecisionType::Accepted &&
+        !relocAccepted &&
+        selectedAttemptWasAccepted &&
+        (selectedAttemptKind == kAttemptKindParticlePriorRetry ||
+         (options_.confirmLowObservableParticleAfterArbiterBypass &&
+          options_.enablePrimaryCoarseArbiter &&
+          selectedAttemptFollowsPrimaryCoarseArbiterBypass &&
+          primaryAttemptArbiterReferenceLowObservable &&
+          selectedAttemptKind == kAttemptKindPrimaryReference &&
+          initializerResult.value.coarseAlignmentUsed &&
+          initializerResult.value.selectedPriorSource ==
+              MotionPriorSource::ParticleFallback)) &&
+        contextLastAcceptedPoseValid;
+    if (currentFrameStartsPendingRecovery &&
+        selectedAttemptKind == kAttemptKindPrimaryReference) {
+        ++runtimeSummary_.primaryCoarseArbiterLowObservableParticlePendingCount;
+    }
+    const bool currentFrameConfirmsPendingRecovery =
+        result.decision.type == TrackingDecisionType::Accepted &&
+        !relocAccepted &&
+        selectedAttemptWasAccepted &&
+        selectedAttemptKind == kAttemptKindProvisionalRecoveryConfirmation &&
+        pendingRecoveryWasContiguous &&
+        pendingRecoveryBranch_.has_value();
+    const auto notifyMotionPriorAccepted =
+        [&](const SurfaceFrame& frame, const Eigen::Matrix4f& pose) {
+        const TrackingStatusCode priorCommitStatus = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.motionPriorNotifySeconds);
+            return motionPrior_.notifyFrameAccepted(frame, pose);
+        }();
+        appendStageStatus(result,
+                          TrackingPipelineStage::MotionPrior,
+                          priorCommitStatus,
+                          firstFailure);
+    };
+
+        if (result.decision.type == TrackingDecisionType::Accepted) {
+            const bool hadAcceptedPoseBeforeCommit = lastAcceptedPoseValid_;
+            const int acceptedFrameCountBeforeCommit = acceptedFrameCount_;
+            StateCommitInput commitInput;
         commitInput.frameId = input.frame->frameId();
         commitInput.decision = result.decision;
         commitInput.metrics = metrics;
-        auto commit = stateCommit_.commit(commitInput);
+        auto commit = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.stateCommitSeconds);
+            return stateCommit_.commit(commitInput);
+        }();
         commitResult = commit.value;
         committed = commit && commit.value.committed;
         appendStageStatus(result, TrackingPipelineStage::StateCommit, commit.code, firstFailure);
@@ -1186,7 +2001,9 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             mapRequest.frame = input.frame;
             mapRequest.frameToMapPose = result.decision.pose;
             mapRequest.poseValid = result.decision.poseValid;
-            mapRequest.integrationMode = SurfaceMapIntegrationMode::Full;
+            mapRequest.integrationMode = currentFrameStartsPendingRecovery
+                ? SurfaceMapIntegrationMode::ReferenceOnlyProvisional
+                : SurfaceMapIntegrationMode::Full;
             mapRequest.frameValidPointCount = qualityResult.value.validPointCount;
             mapRequest.frameTotalPointCount = qualityResult.value.totalPointCount;
             mapRequest.frameValidRatio = qualityResult.value.validRatio;
@@ -1218,18 +2035,63 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             mapRequest.bootstrapFrame = !hadAcceptedPoseBeforeCommit &&
                                         alignmentResult.value.iterationCount == 0 &&
                                         referenceResult.value.quality.validCount == 0;
-            auto mapUpdate = surfaceMap_->integrate(mapRequest);
+            ++runtimeSummary_.mapUpdateCount;
+            auto mapUpdate = [&]() {
+                ScopedPipelineSeconds timer(runtimeSummary_.mapUpdateSeconds);
+                return surfaceMap_->integrate(mapRequest);
+            }();
             appendStageStatus(result, TrackingPipelineStage::MapUpdate, mapUpdate.code, firstFailure);
-            promoteReferenceAnchor = mapUpdate && mapUpdate.value.integrated;
+            promoteReferenceAnchor =
+                !currentFrameStartsPendingRecovery &&
+                mapUpdate &&
+                mapUpdate.value.integrated;
         }
 
         if (committed && result.decision.poseValid) {
+            if (currentFrameConfirmsPendingRecovery) {
+                lastAcceptedPose_ = pendingRecoveryBranch_->pose;
+                lastAcceptedPoseValid_ = pendingRecoveryBranch_->poseValid;
+                lastAcceptedFrameId_ = pendingRecoveryBranch_->frameId;
+                lastAcceptedPriorSource_ =
+                    pendingRecoveryBranch_->priorSource;
+                lastAcceptedReferenceSource_ =
+                    pendingRecoveryBranch_->referenceSource;
+                lastAcceptedFrame_ = pendingRecoveryBranch_->frame;
+                if (pendingRecoveryBranch_->frame.has_value()) {
+                    notifyMotionPriorAccepted(
+                        pendingRecoveryBranch_->frame->frame,
+                        pendingRecoveryBranch_->pose);
+                }
+                pendingRecoveryBranch_.reset();
+            }
+
+            ++runtimeSummary_.retainedSnapshotCount;
+            auto retainedCurrentFrame = [&]() {
+                ScopedPipelineSeconds timer(runtimeSummary_.retainSnapshotSeconds);
+                return retainSurfaceFrame(*input.frame);
+            }();
+
+            if (currentFrameStartsPendingRecovery) {
+                PendingRecoveryBranch pending;
+                pending.pose = result.decision.pose;
+                pending.poseValid = result.decision.poseValid;
+                pending.frameId = input.frame->frameId();
+                pending.priorSource = metrics.priorSource;
+                pending.referenceSource = metrics.referenceSource;
+                pending.frame = std::move(retainedCurrentFrame);
+                pendingRecoveryBranch_ = std::move(pending);
+            } else {
+                if (pendingRecoveryWasContiguous &&
+                    !currentFrameConfirmsPendingRecovery) {
+                    pendingRecoveryBranch_.reset();
+                }
+
             lastAcceptedPose_ = result.decision.pose;
             lastAcceptedPoseValid_ = true;
             lastAcceptedFrameId_ = input.frame->frameId();
             lastAcceptedPriorSource_ = metrics.priorSource;
             lastAcceptedReferenceSource_ = metrics.referenceSource;
-            lastAcceptedFrame_ = retainSurfaceFrame(*input.frame);
+                lastAcceptedFrame_ = std::move(retainedCurrentFrame);
 
             if (promoteReferenceAnchor) {
                 lastReferenceAnchorPose_ = result.decision.pose;
@@ -1238,28 +2100,53 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 lastReferenceAnchorFrame_ = lastAcceptedFrame_;
             }
 
-            const TrackingStatusCode priorCommitStatus =
-                motionPrior_.notifyFrameAccepted(*input.frame, result.decision.pose);
-            appendStageStatus(result,
-                              TrackingPipelineStage::MotionPrior,
-                              priorCommitStatus,
-                              firstFailure);
+                notifyMotionPriorAccepted(*input.frame, result.decision.pose);
+            }
+            consecutivePrimaryCoarseArbiterBypassAcceptCount_ =
+                finalAttempt.primaryCoarseArbiterBypassed
+                    ? consecutivePrimaryCoarseArbiterBypassAcceptCount_ + 1
+                    : 0;
+            if (committed) {
+                ++acceptedFrameCount_;
+                if (finalAttempt.primaryCoarseArbiterBypassed) {
+                    if (acceptedFrameCountBeforeCommit < 16) {
+                        ++runtimeSummary_
+                              .primaryCoarseArbiterBypassBefore16AcceptedCount;
+                    } else if (acceptedFrameCountBeforeCommit < 32) {
+                        ++runtimeSummary_
+                              .primaryCoarseArbiterBypassBefore32AcceptedCount;
+                    } else {
+                        ++runtimeSummary_
+                              .primaryCoarseArbiterBypassAfter32AcceptedCount;
+                    }
+                }
+            }
         }
 
-        const TrackingStatusCode schedulerStatus =
-            committed ? optimizationScheduler_.notifyFrameAccepted(commitResult.frameRecord, result.decision, metrics)
-                      : optimizationScheduler_.notifyTrackingRisk({input.frame->frameId(),
-                                                                   TrackingRiskReason::LegacyFailure,
-                                                                   metrics.correspondenceCount,
-                                                                   metrics.overlap});
+        const TrackingStatusCode schedulerStatus = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.schedulerSeconds);
+            return committed
+                ? optimizationScheduler_.notifyFrameAccepted(commitResult.frameRecord, result.decision, metrics)
+                : optimizationScheduler_.notifyTrackingRisk({input.frame->frameId(),
+                                                             TrackingRiskReason::LegacyFailure,
+                                                             metrics.correspondenceCount,
+                                                             metrics.overlap});
+        }();
         appendStageStatus(result, TrackingPipelineStage::OptimizationScheduler, schedulerStatus, firstFailure);
     } else {
+        if (pendingRecoveryWasContiguous) {
+            pendingRecoveryBranch_.reset();
+        }
+        consecutivePrimaryCoarseArbiterBypassAcceptCount_ = 0;
         TrackingRiskEvent event;
         event.frameId = input.frame->frameId();
         event.reason = result.decision.reason;
         event.correspondenceCount = metrics.correspondenceCount;
         event.overlap = metrics.overlap;
-        const TrackingStatusCode schedulerStatus = optimizationScheduler_.notifyTrackingRisk(event);
+        const TrackingStatusCode schedulerStatus = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.schedulerSeconds);
+            return optimizationScheduler_.notifyTrackingRisk(event);
+        }();
         appendStageStatus(result, TrackingPipelineStage::OptimizationScheduler, schedulerStatus, firstFailure);
     }
 
@@ -1296,6 +2183,25 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     summary.legacyIcpRelocTriggered = sustainedLegacyIcpFailureReloc;
     summary.relocAttempted = relocAttempted;
     summary.relocAccepted = relocAccepted;
+    summary.relocFailureStage = relocSummary.failureStage;
+    summary.relocCandidateCount = relocSummary.candidateCount;
+    summary.relocSelectedDelta = relocSummary.selectedDelta;
+    summary.relocMapMeshVertexCount = relocSummary.mapMeshVertexCount;
+    summary.relocMapMeshFaceCount = relocSummary.mapMeshFaceCount;
+    summary.relocFrameMeshVertexCount = relocSummary.frameMeshVertexCount;
+    summary.relocFrameMeshFaceCount = relocSummary.frameMeshFaceCount;
+    summary.relocReferenceValidCount = relocSummary.referenceValidCount;
+    summary.relocReferenceOverlap = relocSummary.referenceOverlap;
+    summary.relocCoarseResidual = relocSummary.coarseResidual;
+    summary.relocCoarseCorrespondenceCount =
+        relocSummary.coarseCorrespondenceCount;
+    summary.relocCoarsePoseValid = relocSummary.coarsePoseValid;
+    summary.relocFineResidual = relocSummary.fineResidual;
+    summary.relocFineOverlap = relocSummary.fineOverlap;
+    summary.relocFineCorrespondenceCount =
+        relocSummary.fineCorrespondenceCount;
+    summary.relocFineCandidateValid = relocSummary.fineCandidateValid;
+    summary.relocFineRetVal = relocSummary.fineRetVal;
     summary.coarseAttempted = coarseResult.value.attempted;
     summary.coarseUsed = initializerResult.value.coarseAlignmentUsed;
     summary.coarseSource = coarseResult.value.source;
@@ -1317,6 +2223,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             alignmentResult.value.poseUpdateRotationRad;
     }
     summary.referenceValidCount = referenceResult.value.quality.validCount;
+    summary.referenceSourceValidCount =
+        referenceResult.value.quality.sourceValidCount;
     summary.referenceOverlap = referenceResult.value.quality.overlap;
     summary.referenceSupportsLargeUpdateRecovery =
         referenceResult.value.supportsLargeUpdateRecovery;
@@ -1349,10 +2257,23 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     summary.frameValidRatio = qualityResult.value.validRatio;
     summary.lastAcceptedPoseValid = contextLastAcceptedPoseValid;
     summary.lastAcceptedFrameId = contextLastAcceptedFrameId;
+    summary.acceptedFrameOrdinalBeforeFrame = acceptedFrameCount_;
     summary.lastAcceptedPriorSource = contextLastAcceptedPriorSource;
     summary.lastAcceptedReferenceSource = contextLastAcceptedReferenceSource;
     summary.statePromotionSuppressed = statePromotionSuppressed;
     summary.finalAttemptKind = finalAttempt.attemptKind;
+    summary.primaryCoarseArbiterBypassed =
+        finalAttempt.primaryCoarseArbiterBypassed;
+    summary.primaryCoarseArbiterComparablePriorSource =
+        primaryAttemptArbiterComparablePriorSource;
+    summary.primaryCoarseArbiterPriorStepMm =
+        primaryAttemptArbiterPriorStepMm;
+    summary.primaryCoarseArbiterPriorStepRad =
+        primaryAttemptArbiterPriorStepRad;
+    summary.primaryCoarseArbiterReferenceCoverage =
+        primaryAttemptArbiterReferenceCoverage;
+    summary.primaryCoarseArbiterReferenceLowObservable =
+        primaryAttemptArbiterReferenceLowObservable;
     summary.primaryAttemptDecisionType = primaryAttemptDecision.type;
     summary.primaryAttemptDecisionReason = primaryAttemptDecision.reason;
     summary.tsdfRetryAttempted = tsdfRetryAttempted;
@@ -1382,7 +2303,10 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     summary.event = result.decision.type == TrackingDecisionType::Accepted
         ? TrackingMetricsEvent::FrameAccepted
         : TrackingMetricsEvent::FrameRejected;
-    const TrackingStatusCode metricsStatus = metricsSink_.publishFrameSummary(summary);
+    const TrackingStatusCode metricsStatus = [&]() {
+        ScopedPipelineSeconds timer(runtimeSummary_.metricsSeconds);
+        return metricsSink_.publishFrameSummary(summary);
+    }();
     appendStageStatus(result, TrackingPipelineStage::Metrics, metricsStatus, firstFailure);
 
     TrackingPublishRecord publishRecord;
@@ -1390,10 +2314,14 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     publishRecord.status = summary.status;
     publishRecord.decision = result.decision;
     publishRecord.committed = committed;
-    const TrackingStatusCode publishStatus = resultPublisher_.publish(publishRecord);
+    const TrackingStatusCode publishStatus = [&]() {
+        ScopedPipelineSeconds timer(runtimeSummary_.publishSeconds);
+        return resultPublisher_.publish(publishRecord);
+    }();
     appendStageStatus(result, TrackingPipelineStage::ResultPublisher, publishStatus, firstFailure);
 
     for (const auto& status : result.stageStatuses) {
+        ScopedPipelineSeconds timer(runtimeSummary_.metricsSeconds);
         (void)metricsSink_.publishStageLog(makeStageLog(input.frame->frameId(), status, result.decision.reason));
     }
 

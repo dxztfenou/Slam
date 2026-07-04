@@ -21,6 +21,9 @@ struct LegacyRaycastParticleCoarseAlignerOptions {
     int sampleY = 2;
     Eigen::Vector2f leftUpCoor = Eigen::Vector2f(-0.5F, -0.5F);
     double residualConfidenceScaleMm = 12.0;
+    bool enablePredictedPoseSearchCenter = false;
+    bool allowParticleFallbackPredictedPoseSearchCenter = true;
+    bool allowNonContiguousParticleFallbackPredictedPoseSearchCenter = true;
 };
 
 struct LegacyRaycastParticleCoarseAlignerSummary {
@@ -32,6 +35,30 @@ struct LegacyRaycastParticleCoarseAlignerSummary {
     int lastSupportCount = 0;
     ReferenceSource lastReferenceSource = ReferenceSource::None;
     int lastReferenceFrameId = -1;
+    int predictedPoseSearchCenterCount = 0;
+    int particleFallbackPredictedPoseSearchCenterSkipCount = 0;
+    int nonContiguousParticleFallbackPredictedPoseSearchCenterSkipCount = 0;
+    MotionPriorSource lastPredictedPoseSource = MotionPriorSource::None;
+    double lastPredictedPoseStepMm = 0.0;
+    double lastPredictedPoseStepRad = 0.0;
+    double totalAlignSeconds = 0.0;
+    double buildPointImageSeconds = 0.0;
+    double particleTrackSeconds = 0.0;
+    double particleDataPrepareSeconds = 0.0;
+    double particleSeedSeconds = 0.0;
+    double particleRoughSearchSeconds = 0.0;
+    double particleRoughSelectSeconds = 0.0;
+    double particleResampleGenerateSeconds = 0.0;
+    double particleResampleSearchSeconds = 0.0;
+    double particleResampleSelectSeconds = 0.0;
+    double particleFineSearchSeconds = 0.0;
+    double particleFinalSelectSeconds = 0.0;
+    int lastParticleMovingSampleCount = 0;
+    int lastParticleInitialCount = 0;
+    int lastParticleRoughSelectedCount = 0;
+    int lastParticleResampleCount = 0;
+    int lastParticleResampleSelectedCount = 0;
+    int lastParticleFineCount = 0;
 };
 
 class LegacyRaycastParticleCoarseAligner final : public CoarseAligner {

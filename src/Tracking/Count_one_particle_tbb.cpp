@@ -17,11 +17,12 @@ Count_one_particle_tbb::Count_one_particle_tbb(ParticleTrack* pParticle, const i
 
 void Count_one_particle_tbb::operator()(const tbb::blocked_range<size_t>& r) const
 {
+	ParticleTrackEvaluationBuffers buffers;
 	for (size_t particleId = r.begin(); particleId < r.end(); ++particleId)
 	{
 		/*_pParticle->count_one_particle(_interNum, (*_particleSet)[particleId], (*_particleResultSet)[particleId], (*_disAvgRecord)[particleId],
 			_picNum, particleId, _isDebug, _corrThread, _pathName, functor);*/
 		_pParticle->count_one_particle(_interNum, (*_particleSet)[particleId], (*_particleResultSet)[particleId], (*_disAvgRecord)[particleId],
-			_picNum, particleId, _isDebug, _corrThread, _pathName);
+			_picNum, particleId, _isDebug, _corrThread, _pathName, buffers);
 	}
 }

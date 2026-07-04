@@ -2,6 +2,11 @@
 
 namespace aidite::slam::tracking_v3 {
 
+bool NullReLOCAdapter::available() const noexcept
+{
+    return false;
+}
+
 TrackingResult<ReLOCResult> NullReLOCAdapter::tryRecover(const ReLOCRequest& request)
 {
     ReLOCResult result;
