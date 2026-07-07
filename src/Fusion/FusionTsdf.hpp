@@ -1,6 +1,7 @@
 ﻿#pragma once
 //#include "RetVal.h"
 #include "Traits.h"
+#include "TrackingV3/Backend/CudaTsdfIntegrationPrepass.h"
 #include "Octree.hpp"
 #include "MiddleTree.h"
 #include "ColorFusionPar.h"
@@ -11,7 +12,13 @@
 #include <tbb/parallel_for.h>
 #include <tbb/partitioner.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 template<class T>
@@ -43,10 +50,35 @@ public:
 		tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb,
 		bool isIntegrate = true, const unsigned char* colorImage = nullptr);
 
+	struct IntegrationTimingStats {
+		double validPointCollectSeconds = 0.0;
+		double parallelIntegrateSeconds = 0.0;
+		double totalSeconds = 0.0;
+		double cudaTsdfIntegrationPrepassPackSeconds = 0.0;
+		double cudaTsdfIntegrationPrepassTransferSeconds = 0.0;
+		double cudaTsdfIntegrationPrepassKernelSeconds = 0.0;
+		int cudaTsdfIntegrationPrepassAttempts = 0;
+		int cudaTsdfIntegrationPrepassSuccess = 0;
+		int cudaTsdfIntegrationPrepassFallback = 0;
+		int cudaTsdfIntegrationPrepassSourcePoints = 0;
+		int cudaTsdfIntegrationPrepassCandidates = 0;
+		int cudaTsdfIntegrationPrepassContributions = 0;
+		int cudaTsdfIntegrationPrepassAggregatedWrites = 0;
+		int calls = 0;
+	};
+
+	const IntegrationTimingStats& get_integration_timing_stats() const { return _integrationTimingStats; }
+	void reset_integration_timing_stats() { _integrationTimingStats = IntegrationTimingStats{}; }
+	void set_cuda_tsdf_integration_prepass_enabled(bool enabled) { _enableCudaTsdfIntegrationPrepass = enabled; }
+
 	void integrate_tsdfcolor_speckle(const PointImage& oneFrame, const RigidMatrix& rt_inverse, const int leafId, const float pointDis);
 
 	void integrate_tsdfvolume_speckle_teeth(const PointImage& oneFrame, const RigidMatrix& rt, const size_t& pN, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb,
 		const float pointDis, const int vLimit, const std::vector<int>& isVaildId, const bool isIntegrate, const unsigned char* colorImage = nullptr, bool isImpressionFrame = false);
+	void integrate_tsdfvolume_speckle_teeth_precomputed(const PointImage& oneFrame, const RigidMatrix& rt, int pointId, const Eigen::Vector3i& volumeId, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb,
+		const float pointDis, const bool isIntegrate, const unsigned char* colorImage = nullptr, bool isImpressionFrame = false);
+	bool integrate_tsdfvolume_speckle_teeth_cuda_accumulated(const PointImage& oneFrame, const RigidMatrix& rt, const std::vector<aidite::slam::tracking_v3::CudaTsdfIntegrationContribution>& contributions,
+		tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb, const float pointDis, const bool isIntegrate, bool isImpressionFrame = false);
 
 	inline const int get_vaild_leaf_num() { return _octreeObject.get_vaild_leafNum(); }
 	inline int get_odd(int n) { return n % 2 == 0 ? n + 1 : n; }
@@ -71,7 +103,10 @@ public:
 	inline float get_smooth_threshold() const { return _Smooththread; }
 	inline const std::vector<Eigen::Vector3f>& get_shiftLT() const { return _ShiftLT; }
 	inline const std::vector<Eigen::Vector3i>& get_shiftLTInt() const { return _ShiftLTInt; }
-	void reset_code_Num(const int codeNum) { _codeNumSet = codeNum < 1 ? 1 : codeNum; }
+	void reset_code_Num(const int codeNum)
+	{
+		_codeNumSet = codeNum < 1 ? 1 : codeNum;
+	}
 	int get_code_Num() { return _codeNumSet; }
 	std::vector<std::vector<Eigen::Vector3f>>& get_pointscone() { return _pointsCone; }
 	const BottomTreeCoordShiftAndLeafShift& get_parent_shift() { return _parentShiftAndLeafShift; }
@@ -118,6 +153,8 @@ private:
 	float _tsdfThread;//距离场构建范围
 	std::string _outputpath;//debug输出路径
 	int _codeNumSet; //设置cpu运行核心
+	IntegrationTimingStats _integrationTimingStats;
+	bool _enableCudaTsdfIntegrationPrepass = false;
 	int _fusionRange;//融合时的融合半径			
 
 	int _texSampleRata;//纹理图采样率
@@ -305,6 +342,7 @@ inline void FusionTsdf<T>::tree_output(const std::string& str, const int& isComp
 template<class T>
 inline bool FusionTsdf<T>::fusion_one_frame_speckle_parallel_teeth(const PointImage& oneFrame, const RigidMatrix& rt, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb, bool isIntegrate, const unsigned char* colorImage)
 {
+	const auto totalStart = std::chrono::steady_clock::now();
 	//TSDF点云融合（1）判断输入是否如何计算条件
 	if (!oneFrame.is_enable_vNormal() || !oneFrame.is_enable_vWeight())
 	{
@@ -329,18 +367,108 @@ inline bool FusionTsdf<T>::fusion_one_frame_speckle_parallel_teeth(const PointIm
 	int vLimit = (1 << _octreeObject.get_tree_depth()) - 3;
 	int frameNum = oneFrame.get_vn();
 	///<把有效的点先聚集起来
+	const auto collectStart = std::chrono::steady_clock::now();
 	std::vector<int>isVaild; isVaild.reserve(frameNum);
-	for (int pointId = 0; pointId < frameNum; ++pointId)
+	std::vector<aidite::slam::tracking_v3::CudaTsdfIntegrationContribution> cudaContributions;
+	bool useCudaTsdfContributionPrepass = false;
+	if (_enableCudaTsdfIntegrationPrepass)
 	{
-		const Eigen::Vector3f& pointTemp = oneFrame.get_vCoord(pointId);
-		const Eigen::Vector3f& normalTemp = oneFrame.get_vNrv(pointId);
-		if (fabs(pointTemp(2)) < 1e-6 || fabs(normalTemp(2)) < 1e-6 || pointTemp.hasNaN() || normalTemp.hasNaN())
-			continue;
-		float reliablilty = oneFrame.get_vWeight(pointId);
-		if (reliablilty < 1e-6)
-			continue;
-		isVaild.push_back(pointId);
+		++_integrationTimingStats.cudaTsdfIntegrationPrepassAttempts;
+		const auto packStart = std::chrono::steady_clock::now();
+		const std::vector<Eigen::Vector3f>& positions = oneFrame.get_vCoords();
+		const std::vector<Eigen::Vector3f>& normals = oneFrame.get_vNrvs();
+		const std::vector<float>& weights = oneFrame.get_vWeights();
+		const std::vector<Eigen::Vector3f>& colors = oneFrame.get_vColors();
+		std::vector<unsigned char> boundaryFlags;
+		if (oneFrame.is_enable_vFlag() &&
+			oneFrame.get_vFlags().size() == static_cast<size_t>(frameNum))
+		{
+			boundaryFlags.resize(static_cast<size_t>(frameNum), 0U);
+			for (int pointId = 0; pointId < frameNum; ++pointId)
+			{
+				boundaryFlags[static_cast<size_t>(pointId)] =
+					oneFrame.get_vFlag(pointId).Boundary ? 1U : 0U;
+			}
+		}
+
+		aidite::slam::tracking_v3::CudaTsdfIntegrationContributionInput contributionInput;
+		if (positions.size() == static_cast<size_t>(frameNum) &&
+			normals.size() == static_cast<size_t>(frameNum) &&
+			weights.size() == static_cast<size_t>(frameNum) &&
+			colors.size() == static_cast<size_t>(frameNum) &&
+			(sizeof(Eigen::Vector3f) % sizeof(float)) == 0U)
+		{
+			contributionInput.positions = reinterpret_cast<const float*>(positions.data());
+			contributionInput.normals = reinterpret_cast<const float*>(normals.data());
+			contributionInput.weights = weights.data();
+			contributionInput.colors = reinterpret_cast<const float*>(colors.data());
+			contributionInput.boundaryFlags = boundaryFlags.empty() ? nullptr : boundaryFlags.data();
+			contributionInput.pointCount = static_cast<size_t>(frameNum);
+			contributionInput.positionStrideFloats = sizeof(Eigen::Vector3f) / sizeof(float);
+			contributionInput.normalStrideFloats = sizeof(Eigen::Vector3f) / sizeof(float);
+			contributionInput.colorStrideFloats = sizeof(Eigen::Vector3f) / sizeof(float);
+		}
+		_integrationTimingStats.cudaTsdfIntegrationPrepassPackSeconds +=
+			std::chrono::duration<double>(std::chrono::steady_clock::now() - packStart).count();
+		if (contributionInput.positions == nullptr ||
+			contributionInput.normals == nullptr ||
+			contributionInput.weights == nullptr ||
+			contributionInput.colors == nullptr ||
+			!isIntegrate ||
+			!T::can_batch_refusion_accumulate())
+		{
+			++_integrationTimingStats.cudaTsdfIntegrationPrepassFallback;
+		}
+		else
+		{
+		const Eigen::Matrix4f frameToMapMatrix = rt.matrixf();
+		for (int r = 0; r < 4; ++r)
+		{
+			for (int c = 0; c < 4; ++c)
+			{
+				contributionInput.frameToMap[r * 4 + c] = frameToMapMatrix(r, c);
+			}
+		}
+		const Eigen::Vector3f& cudaTreeShift = _octreeObject.get_treeShift();
+		contributionInput.treeShift[0] = cudaTreeShift(0);
+		contributionInput.treeShift[1] = cudaTreeShift(1);
+		contributionInput.treeShift[2] = cudaTreeShift(2);
+		contributionInput.pointDisMm = _octreeObject.get_pointDis();
+		contributionInput.volumeLimit = vLimit;
+		const auto cudaResult =
+			aidite::slam::tracking_v3::computeTsdfIntegrationContributionsCuda(contributionInput, cudaContributions);
+		_integrationTimingStats.cudaTsdfIntegrationPrepassTransferSeconds += cudaResult.transferSeconds;
+		_integrationTimingStats.cudaTsdfIntegrationPrepassKernelSeconds += cudaResult.kernelSeconds;
+		_integrationTimingStats.cudaTsdfIntegrationPrepassSourcePoints += cudaResult.sourcePointCount;
+		_integrationTimingStats.cudaTsdfIntegrationPrepassCandidates += cudaResult.candidateCount;
+		_integrationTimingStats.cudaTsdfIntegrationPrepassContributions += cudaResult.contributionCount;
+		if (cudaResult.status == aidite::slam::tracking_v3::TrackingStatusCode::Ok)
+		{
+			useCudaTsdfContributionPrepass = true;
+			++_integrationTimingStats.cudaTsdfIntegrationPrepassSuccess;
+		}
+		else
+		{
+			++_integrationTimingStats.cudaTsdfIntegrationPrepassFallback;
+		}
+		}
 	}
+	if (!useCudaTsdfContributionPrepass)
+	{
+		for (int pointId = 0; pointId < frameNum; ++pointId)
+		{
+			const Eigen::Vector3f& pointTemp = oneFrame.get_vCoord(pointId);
+			const Eigen::Vector3f& normalTemp = oneFrame.get_vNrv(pointId);
+			if (fabs(pointTemp(2)) < 1e-6 || fabs(normalTemp(2)) < 1e-6 || pointTemp.hasNaN() || normalTemp.hasNaN())
+				continue;
+			float reliablilty = oneFrame.get_vWeight(pointId);
+			if (reliablilty < 1e-6)
+				continue;
+			isVaild.push_back(pointId);
+		}
+	}
+	_integrationTimingStats.validPointCollectSeconds +=
+		std::chrono::duration<double>(std::chrono::steady_clock::now() - collectStart).count();
 
 	const Eigen::Vector3f& treeShift = _octreeObject.get_treeShift();
 
@@ -363,20 +491,52 @@ inline bool FusionTsdf<T>::fusion_one_frame_speckle_parallel_teeth(const PointIm
 	_colorFusionPar.world2ImgC = cam2Img * rt.inverse();
 	_colorFusionPar.world2ImgT = _cam2tex2Img * rt.inverse();
 
-	int validNum = isVaild.size();
-	tbb::task_arena threadLimit(_codeNumSet);
-
-	threadLimit.execute([&]
+	int validNum = static_cast<int>(isVaild.size());
+	const auto parallelStart = std::chrono::steady_clock::now();
+	if (useCudaTsdfContributionPrepass)
 	{
-		tbb::parallel_for(0, validNum,
-			[&](size_t validId)
+		if (!integrate_tsdfvolume_speckle_teeth_cuda_accumulated(
+			oneFrame, rt, cudaContributions, changeIdTbb, _octreeObject.get_pointDis(), isIntegrate, isImpressionFrame))
+		{
+			useCudaTsdfContributionPrepass = false;
+			++_integrationTimingStats.cudaTsdfIntegrationPrepassFallback;
+			if (isVaild.empty())
 			{
-				this->integrate_tsdfvolume_speckle_teeth(oneFrame, rt, validId, changeIdTbb, _octreeObject.get_pointDis(),
-					vLimit, isVaild, isIntegrate, colorImage, isImpressionFrame);
-			},
-			tbb::auto_partitioner()
-		);
-	});
+				for (int pointId = 0; pointId < frameNum; ++pointId)
+				{
+					const Eigen::Vector3f& pointTemp = oneFrame.get_vCoord(pointId);
+					const Eigen::Vector3f& normalTemp = oneFrame.get_vNrv(pointId);
+					if (fabs(pointTemp(2)) < 1e-6 || fabs(normalTemp(2)) < 1e-6 || pointTemp.hasNaN() || normalTemp.hasNaN())
+						continue;
+					float reliablilty = oneFrame.get_vWeight(pointId);
+					if (reliablilty < 1e-6)
+						continue;
+					isVaild.push_back(pointId);
+				}
+				validNum = static_cast<int>(isVaild.size());
+			}
+		}
+	}
+	if (!useCudaTsdfContributionPrepass)
+	{
+		tbb::task_arena threadLimit(_codeNumSet);
+		threadLimit.execute([&]
+		{
+			tbb::parallel_for(0, validNum,
+				[&](size_t validId)
+				{
+					this->integrate_tsdfvolume_speckle_teeth(oneFrame, rt, validId, changeIdTbb, _octreeObject.get_pointDis(),
+						vLimit, isVaild, isIntegrate, colorImage, isImpressionFrame);
+				},
+				tbb::auto_partitioner()
+			);
+		});
+	}
+	_integrationTimingStats.parallelIntegrateSeconds +=
+		std::chrono::duration<double>(std::chrono::steady_clock::now() - parallelStart).count();
+	_integrationTimingStats.totalSeconds +=
+		std::chrono::duration<double>(std::chrono::steady_clock::now() - totalStart).count();
+	++_integrationTimingStats.calls;
 
 	return true;
 }
@@ -452,6 +612,44 @@ inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth(const PointImage& 
 	{
 		return;
 	}
+	integrate_tsdfvolume_speckle_teeth_precomputed(oneFrame, rt, pointId, volumeId, changeIdTbb, pointDis, isIntegrate, colorImage, isImpressionFrame);
+}
+
+template<class T>
+inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth_precomputed(const PointImage& oneFrame, const RigidMatrix& rt, int pointId, const Eigen::Vector3i& volumeId, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb, const float pointDis, const bool isIntegrate, const unsigned char* colorImage, bool isImpressionFrame)
+{
+	const Eigen::Vector3f& normalTemp = oneFrame.get_vNrv(pointId);
+	const Eigen::Vector3f& pointTemp = oneFrame.get_vCoord(pointId);
+	const float reliablilty = oneFrame.get_vWeight(pointId);
+
+	float w = 1.f;
+	if (oneFrame.get_vFlag(pointId).Boundary)
+	{
+		w = 0.1f;
+	}
+
+	float coef = pointTemp(2) / 130.f;
+	if (coef > 1.0769)
+	{
+		coef = 0.95f;
+	}
+	else if (coef < 1)
+	{
+		coef = 1.f;
+	}
+	else
+	{
+		coef = 0.95f + 0.05f * exp(-(coef - 1) * (coef - 1) / 0.001f);
+	}
+
+
+	Eigen::Vector2f imageId(pointId % oneFrame.get_image_width(), pointId / oneFrame.get_image_width());///<这个点在像平面上的投影
+	if (imageId(0) < 0 || imageId(1) < 0 || imageId(0) >= oneFrame.get_image_width() || imageId(1) >= oneFrame.get_image_height())
+	{
+		return;
+	}
+	const Eigen::Vector3f& treeShift = _octreeObject.get_treeShift();
+	const Eigen::Vector3f loacalPointPosition = rt * pointTemp - treeShift;
 	const Eigen::Vector3f& centerPosition = (volumeId.cast<float>() + Eigen::Vector3f(0.5, 0.5, 0.5)) * pointDis;
 
 	const float& cxC = float(oneFrame.get_camPar().get_cx());
@@ -582,6 +780,168 @@ inline void FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth(const PointImage& 
 			}
 		}
 	}
+}
+
+template<class T>
+inline bool FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth_cuda_accumulated(const PointImage& oneFrame, const RigidMatrix& rt, const std::vector<aidite::slam::tracking_v3::CudaTsdfIntegrationContribution>& contributions, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& changeIdTbb, const float pointDis, const bool isIntegrate, bool isImpressionFrame)
+{
+	if (!isIntegrate || contributions.empty() || !T::can_batch_refusion_accumulate())
+	{
+		return false;
+	}
+
+	const auto packVolumeKey = [](const int x, const int y, const int z) -> std::uint64_t
+	{
+		return (static_cast<std::uint64_t>(static_cast<unsigned int>(x)) << 42U) |
+			(static_cast<std::uint64_t>(static_cast<unsigned int>(y)) << 21U) |
+			static_cast<std::uint64_t>(static_cast<unsigned int>(z));
+	};
+
+	struct KeyedContribution
+	{
+		std::uint64_t key = 0U;
+		int index = -1;
+	};
+	std::vector<KeyedContribution> keyed;
+	keyed.reserve(contributions.size());
+	for (int i = 0; i < static_cast<int>(contributions.size()); ++i)
+	{
+		const auto& contribution = contributions[static_cast<size_t>(i)];
+		if (contribution.weight <= 1.0e-6f || contribution.sampleCount <= 0)
+		{
+			continue;
+		}
+		keyed.push_back(KeyedContribution{
+			packVolumeKey(contribution.volumeId[0], contribution.volumeId[1], contribution.volumeId[2]),
+			i
+		});
+	}
+	if (keyed.empty())
+	{
+		return false;
+	}
+
+	std::sort(keyed.begin(), keyed.end(),
+		[](const KeyedContribution& lhs, const KeyedContribution& rhs)
+		{
+			return lhs.key < rhs.key;
+		});
+
+	struct CenterAccumulation
+	{
+		Eigen::Vector3i volumeId = Eigen::Vector3i::Zero();
+		float baseTsdfWeighted = 0.0f;
+		Eigen::Vector3f normalWeighted = Eigen::Vector3f::Zero();
+		float weight = 0.0f;
+		Eigen::Vector3f colorWeighted = Eigen::Vector3f::Zero();
+		float colorWeight = 0.0f;
+		int sampleCount = 0;
+	};
+
+	std::vector<CenterAccumulation> accumulations;
+	accumulations.reserve(keyed.size());
+	std::uint64_t activeKey = keyed.front().key;
+	CenterAccumulation current{};
+	bool hasCurrent = false;
+	auto flushCurrent = [&]()
+	{
+		if (hasCurrent && current.weight > 1.0e-6f && current.sampleCount > 0)
+		{
+			accumulations.push_back(current);
+		}
+		current = CenterAccumulation{};
+		hasCurrent = false;
+	};
+
+	for (const KeyedContribution& keyedContribution : keyed)
+	{
+		if (keyedContribution.key != activeKey)
+		{
+			flushCurrent();
+			activeKey = keyedContribution.key;
+		}
+		const auto& contribution = contributions[static_cast<size_t>(keyedContribution.index)];
+		if (!hasCurrent)
+		{
+			current.volumeId = Eigen::Vector3i(contribution.volumeId[0],
+				contribution.volumeId[1],
+				contribution.volumeId[2]);
+			hasCurrent = true;
+		}
+		current.baseTsdfWeighted += contribution.baseTsdfWeighted;
+		current.normalWeighted += Eigen::Vector3f(contribution.normalWeighted[0],
+			contribution.normalWeighted[1],
+			contribution.normalWeighted[2]);
+		current.weight += contribution.weight;
+		current.colorWeighted += Eigen::Vector3f(contribution.colorWeighted[0],
+			contribution.colorWeighted[1],
+			contribution.colorWeighted[2]);
+		current.colorWeight += contribution.colorWeight;
+		current.sampleCount += contribution.sampleCount;
+	}
+	flushCurrent();
+	if (accumulations.empty())
+	{
+		return false;
+	}
+
+	std::atomic<int> aggregatedWrites{0};
+	const int accumulationCount = static_cast<int>(accumulations.size());
+	tbb::task_arena threadLimit(_codeNumSet);
+	threadLimit.execute([&]
+	{
+		tbb::parallel_for(0, accumulationCount,
+			[&](int accumulationIndex)
+			{
+				const CenterAccumulation& accumulation = accumulations[static_cast<size_t>(accumulationIndex)];
+				bool iscreateFlag(false);
+				int centerLeafId = 0;
+				MiddleTree::middleTreeNode* pCenterMidTree = NULL;
+				typename Leaf<T>::LeafNode* pCenterNode = _octreeObject.get_node_and_midtree_parallel(accumulation.volumeId, iscreateFlag, centerLeafId, &pCenterMidTree);
+				if (pCenterNode == NULL || pCenterMidTree == NULL)
+				{
+					return;
+				}
+
+				MiddleNodeNeighbors& middleNodeNeighbor = _octreeObject.get_MiddleNodeNeighbors_of_middleNode(pCenterMidTree);
+				typename Leaf<T>::LeafNode* neighbor3NodePtr[3][3][3] = { NULL };
+				MiddleTree::middleTreeNode* neighbor3MiddleNodePtr[3][3][3] = { NULL };
+				_octreeObject.get_neighbors3_of_currentNode_by_octreeMiddleNodesNeighbors(middleNodeNeighbor, accumulation.volumeId, neighbor3NodePtr, neighbor3MiddleNodePtr);
+
+				for (int i = 0; i < 3; ++i)for (int j = 0; j < 3; ++j)for (int k = 0; k < 3; ++k)
+				{
+					T* nodeTemp = neighbor3NodePtr[i][j][k] == NULL ? NULL : &(neighbor3NodePtr[i][j][k]->leafData);
+					MiddleTree::middleTreeNode* middleNode = neighbor3MiddleNodePtr[i][j][k];
+					if (nodeTemp == NULL || middleNode == NULL)
+					{
+						continue;
+					}
+
+					const int vId = i + j * 3 + k * 9;
+					const float accumulatedTsdfWeighted =
+						accumulation.baseTsdfWeighted +
+						accumulation.normalWeighted.dot(_ShiftLT[vId]);
+					nodeTemp->run_accumulated_prepared_color_and_update(
+						accumulatedTsdfWeighted,
+						accumulation.weight,
+						accumulation.colorWeighted,
+						accumulation.colorWeight,
+						!isImpressionFrame,
+						1,
+						accumulation.sampleCount);
+					if (middleNode->set_update())
+					{
+						changeIdTbb.push_back(middleNode);
+					}
+					++aggregatedWrites;
+				}
+			},
+			tbb::auto_partitioner()
+		);
+	});
+
+	_integrationTimingStats.cudaTsdfIntegrationPrepassAggregatedWrites += aggregatedWrites.load();
+	return true;
 }
 
 template<class T>

@@ -706,9 +706,12 @@ PointCloudNearestResult PointCloudSurfaceMap::findNearest(
     return result;
 }
 
-PointCloudSurfaceMapIndexStats PointCloudSurfaceMap::spatialIndexStats() const
+PointCloudSurfaceMapIndexStats PointCloudSurfaceMap::spatialIndexStats(
+    bool rebuildIfDirty) const
 {
-    ensureSpatialIndex();
+    if (rebuildIfDirty) {
+        ensureSpatialIndex();
+    }
     PointCloudSurfaceMapIndexStats stats;
     stats.voxelSizeMm = spatialIndexVoxelSizeMm_;
     stats.indexedPointCount = spatialIndexPointCount_;

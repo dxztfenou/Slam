@@ -57,9 +57,13 @@ struct SurfaceMapIntegrationRequest {
     bool alignmentStable = false;
     bool selectedFromGuideFrame = false;
     bool refreshReferenceGuide = true;
+    bool skipFrameConsistencyFilter = false;
     const SurfaceFrame* orderedReferenceFrame = nullptr;
     Eigen::Matrix4f orderedReferencePose = Eigen::Matrix4f::Identity();
     bool orderedReferencePoseValid = false;
+    const void* orderedReferenceNativeView = nullptr;
+    ReferenceNativeViewKind orderedReferenceNativeViewKind =
+        ReferenceNativeViewKind::None;
     bool bootstrapFrame = false;
 };
 

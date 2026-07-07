@@ -119,6 +119,14 @@
 		"legacyOctreeTsdf": {
 			"enableSpaceContributionStats": false
 		},
+		"cudaTsdfSurfaceState": {
+			"enabled": false,
+			"requestedDevice": 0,
+			"voxelSizeMm": 0.2,
+			"gridDimX": 0,
+			"gridDimY": 0,
+			"gridDimZ": 0
+		},
 		"pipeline": {
 			"retryRecoverableWithLegacyIcpReference": true,
 			"diagnoseLegacyIcpReferenceForRelocTrigger": true,
@@ -128,7 +136,9 @@
 			"dropAcceptedPoseOnRelocFailure": false,
 			"deferPrimaryCoarseAlignment": false,
 			"suppressLkWhenPrimaryCoarseAlignment": true,
-			"enablePrimaryCoarseArbiter": false,
+			"enablePrimaryCoarseArbiter": true,
+			"enableNativePrimaryInitializerArbiter": true,
+			"nativePrimaryInitializerMaxConsecutiveBypassAccepted": 8,
 			"probeAcceptedLocalBasinWithCoarseAlignment": false,
 			"probeLowObservableLegacyIcpWithCoarseAlignment": false
 		},
@@ -147,8 +157,13 @@
 			"useDedicatedTrackingReferenceTsdfMap": true,
 			"enableTrackingReferenceTsdfConsistencyFilter": false,
 			"integrateRoutineCadenceTrackingReferenceMap": true,
+			"suppressRoutineCadenceTrackingReferenceGuideRefresh": false,
+			"suppressFinalFusionGuideRefreshWhenTrackingReferenceReady": false,
+			"skipFinalFusionConsistencyAfterTrackingReferenceReady": true,
 			"useTrackingReferenceMapForFinalMesh": false,
 			"asyncFusionMapIntegration": false,
+			"deferFinalFusionVolumeAfterTrackingReferenceReady": true,
+			"useTrackingReferenceMapForDeferredFinalMesh": true,
 			"maxAsyncFusionMapQueueSize": 3
 		},
 		"fusionEligibility": {

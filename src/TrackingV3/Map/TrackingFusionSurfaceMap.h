@@ -16,6 +16,8 @@
 
 namespace aidite::slam::tracking_v3 {
 
+class CudaTsdfSurfaceState;
+
 struct TrackingFusionReferenceSummary {
     int requestedCount = 0;
     int meshCandidateCount = 0;
@@ -101,6 +103,7 @@ struct TrackingFusionReferenceSummary {
     int finalFusionMapAfterTrackingReferenceReadyCount = 0;
     int finalFusionMapWithReferenceGuideRefreshCount = 0;
     int finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount = 0;
+    int finalFusionMapConsistencySuppressedAfterTrackingReferenceReadyCount = 0;
     int finalFusionMapWithFusionAlignedTrackingReferenceUpdateCount = 0;
     int deferredFinalFusionVolumeQueuedCount = 0;
     int deferredFinalFusionVolumeFlushedCount = 0;
@@ -271,6 +274,7 @@ struct TrackingFusionReferenceOptions {
     bool integrateRoutineCadenceTrackingReferenceMap = true;
     bool suppressRoutineCadenceTrackingReferenceGuideRefresh = false;
     bool suppressFinalFusionGuideRefreshWhenTrackingReferenceReady = false;
+    bool skipFinalFusionConsistencyAfterTrackingReferenceReady = false;
     bool useTrackingReferenceMapForFinalMesh = false;
     bool useTrackingReferenceMapForDeferredFinalMesh = false;
     bool asyncFusionMapIntegration = false;
@@ -308,6 +312,7 @@ public:
     const TrackingFusionReferenceOptions& referenceOptions() const noexcept;
     const std::vector<TrackingFusionReferenceFrameDiagnostic>&
     referenceFrameDiagnostics() const noexcept;
+    void setCudaTsdfSurfaceState(CudaTsdfSurfaceState* state) noexcept;
     void setMeshPatchReferenceEnabled(bool enabled) noexcept;
     bool meshPatchReferenceEnabled() const noexcept;
 
@@ -403,10 +408,13 @@ private:
     void resetGuideFrameConsecutiveCount() noexcept;
     void recordGuideFrameAccepted() noexcept;
     void configureReferencePointMap() noexcept;
+    void integrateCudaTsdfSurfaceState(
+        const SurfaceMapIntegrationRequest& request) noexcept;
 
     SurfaceMap& referenceMap_;
     SurfaceMap& fusionMap_;
     SurfaceMap* trackingReferenceMap_ = nullptr;
+    CudaTsdfSurfaceState* cudaTsdfSurfaceState_ = nullptr;
     FusionEligibilityPolicy fusionEligibility_;
     TrackingFusionReferenceOptions referenceOptions_{};
     PointCloudSurfaceMap meshReferenceMap_;

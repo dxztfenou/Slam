@@ -11,6 +11,7 @@
 #include <Eigen/Core>
 #include <tbb/concurrent_vector.h>
 #include <tbb/concurrent_unordered_map.h>
+#include <array>
 #include <thread>
 #include <iostream>
 
@@ -24,6 +25,16 @@
     } else { \
         leafVector.push_back(0); \
         leafWeight.push_back(0); \
+    }
+
+#define GET_LEAF_INFO_AT(l, idx) \
+    if (l) { \
+        leafVector[idx] = l->get_tsdf(); \
+        leafWeight[idx] = l->get_weight(); \
+        isLock |= l->get_isLock(); \
+    } else { \
+        leafVector[idx] = 0; \
+        leafWeight[idx] = 0; \
     }
 
 template<class LeafData> class RayDelete;
@@ -1831,15 +1842,18 @@ template<class LeafData>
 float FusionAttach<LeafData>::interpolate_trilineary_teeth(const Octree<LeafData>& octreeObject,
     const Eigen::Vector3f& interPoint, const int volumeLimit, float& weight, bool& isLock)
 {
-    Eigen::Vector3i volumeId;
-    octreeObject.global_to_local(interPoint, volumeId);
+    Eigen::Vector3f pointVolume;
+    octreeObject.global_to_local(interPoint, pointVolume);
+    Eigen::Vector3i volumeId = pointVolume.cast<int>();
+    if (pointVolume[0] < 0) --volumeId[0];
+    if (pointVolume[1] < 0) --volumeId[1];
+    if (pointVolume[2] < 0) --volumeId[2];
     if (volumeId(0) <= 0 || volumeId(0) > volumeLimit || volumeId(1) <= 0 || volumeId(1) > volumeLimit || volumeId(2) <= 0 || volumeId(2) > volumeLimit)
     {
         return std::numeric_limits<float>::quiet_NaN();
     }
     //要理解该段先理解volume和TSDFVolume的区别
     //TSDFvolume的角点为Volume的中心
-    Eigen::Vector3f pointVolume; octreeObject.global_to_local(interPoint, pointVolume);
     float a = pointVolume(0) - (float(volumeId(0)) + 0.5f);
     if (a < 0)
     {
@@ -1856,8 +1870,8 @@ float FusionAttach<LeafData>::interpolate_trilineary_teeth(const Octree<LeafData
         --volumeId(2); c += 1.0f;
     };
 
-    std::vector<float>leafVector; leafVector.reserve(8);
-    std::vector<float>leafWeight; leafWeight.reserve(8);
+    std::array<float, 8> leafVector{};
+    std::array<float, 8> leafWeight{};
     MiddleTree::middleTreeNode* middleNodePtr;
     octreeObject.get_midtree_without_create_parallel(Eigen::Vector3i(volumeId(0) >> 1, volumeId(1) >> 1, volumeId(2) >> 1), &middleNodePtr);
     const MiddleNodeNeighbors* middleNodeNeighbors = octreeObject.get_MiddleNodeNeighbors_of_middleNode(middleNodePtr);
@@ -1868,21 +1882,21 @@ float FusionAttach<LeafData>::interpolate_trilineary_teeth(const Octree<LeafData
         //SN_LOG(info) << "middleNodeNeighbors->currentNode = NULL || middleNodeNeighbors->currentNode->index = " << middleNodeNeighbors->currentNode->index;
 
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(0, 0, 0));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 0); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(0, 0, 1));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 1); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(0, 1, 0));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 2); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(0, 1, 1));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 3); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(1, 0, 0));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 4); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(1, 0, 1));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 5); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(1, 1, 0));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 6); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
     leafData = octreeObject.get_neighbor_leafData_without_create_by_octreeMiddleNodesNeighbors(middleNodeNeighbors, volumeId, Eigen::Vector3i(1, 1, 1));
-    GET_LEAF_INFO(leafData); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
+    GET_LEAF_INFO_AT(leafData, 7); //leafVector.push_back(leafData ? leafData->get_tsdf() : 0);
 
     for (int pointId = 0; pointId < 8; ++pointId)
     {
@@ -1917,7 +1931,7 @@ float FusionAttach<LeafData>::interpolate_trilineary_teeth(const Octree<LeafData
     weight = 0;
     for (float w : leafWeight)
         weight += w;
-    weight /= (float)leafWeight.size();
+    weight /= 8.0f;
     return res;
 }
 

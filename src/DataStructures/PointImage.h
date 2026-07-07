@@ -484,6 +484,8 @@
 		PointImage& operator=(const PointImage& other) = default;
 
 		PointImage(const PointImage& other) = default;
+		PointImage(PointImage&& other) NOEXCEPT;
+		PointImage& operator=(PointImage&& other);
 		
 		//////////////////////////////////////////////////////序列化相关（已排除）
 		// 以下函数用于序列化/反序列化 PointImage 对象

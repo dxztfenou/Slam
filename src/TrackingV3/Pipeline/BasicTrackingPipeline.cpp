@@ -497,8 +497,11 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     };
 
     const auto hasOrderedReference = [](const ReferenceResult& reference) noexcept {
-        return reference.orderedReferenceFrame != nullptr &&
-               reference.orderedReferencePoseValid;
+        return reference.orderedReferencePoseValid &&
+               (reference.orderedReferenceFrame != nullptr ||
+                (reference.nativeReferenceViewKind ==
+                     ReferenceNativeViewKind::LegacyPointImage &&
+                 reference.nativeReferenceView != nullptr));
     };
 
     const auto hasRaycastOrderedReference =
@@ -803,6 +806,15 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 nativePrimaryInitializerRejectedLargeUpdate = true;
                 ++runtimeSummary_
                       .nativePrimaryInitializerLargeUpdateRejectCount;
+                return false;
+            }
+            if (options_
+                    .nativePrimaryInitializerMaxConsecutiveBypassAccepted > 0 &&
+                consecutivePrimaryCoarseArbiterBypassAcceptCount_ >=
+                    options_
+                        .nativePrimaryInitializerMaxConsecutiveBypassAccepted) {
+                ++runtimeSummary_
+                      .nativePrimaryInitializerConsecutiveBypassRejectCount;
                 return false;
             }
 
@@ -2109,6 +2121,10 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 guideUpdateReference->orderedReferencePose;
             mapRequest.orderedReferencePoseValid =
                 guideUpdateReference->orderedReferencePoseValid;
+            mapRequest.orderedReferenceNativeView =
+                guideUpdateReference->nativeReferenceView;
+            mapRequest.orderedReferenceNativeViewKind =
+                guideUpdateReference->nativeReferenceViewKind;
             mapRequest.bootstrapFrame = !hadAcceptedPoseBeforeCommit &&
                                         alignmentResult.value.iterationCount == 0 &&
                                         referenceResult.value.quality.validCount == 0;

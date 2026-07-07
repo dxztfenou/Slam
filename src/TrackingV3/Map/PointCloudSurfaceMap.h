@@ -63,7 +63,8 @@ public:
                                         double maxDistanceMm) const;
     TrackingResult<SurfaceCorrespondence> queryCorrespondence(
         const SurfaceCorrespondenceQuery& query) const override;
-    PointCloudSurfaceMapIndexStats spatialIndexStats() const;
+    PointCloudSurfaceMapIndexStats spatialIndexStats(
+        bool rebuildIfDirty = true) const;
     void setSpatialIndexVoxelSizeMm(double voxelSizeMm) noexcept;
     void setSpatialIndexMaxPointCount(std::size_t maxPointCount) noexcept;
     void setSpatialIndexMaxPointsPerVoxel(std::size_t maxPointsPerVoxel) noexcept;

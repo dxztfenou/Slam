@@ -89,8 +89,10 @@ LegacyIcpReferenceAligner::align(
     LegacyIcpReferenceAlignmentResult result;
     result.pose = request.initialPose;
 
+    const PointImage* nativeFixedReference =
+        nativeLegacyPointImageReference(request);
     if (request.currentFrame == nullptr ||
-        request.referenceFrame == nullptr ||
+        (request.referenceFrame == nullptr && nativeFixedReference == nullptr) ||
         !request.referencePoseValid ||
         !request.initialPoseValid) {
         auto failure =
@@ -105,8 +107,7 @@ LegacyIcpReferenceAligner::align(
     const LegacyPointImageTensorBuildOptions buildOptions =
         pointImageBuildOptions(options_);
     LegacyPointImageTensorBuild fixedPointImage;
-    if (const PointImage* nativeFixedReference =
-            nativeLegacyPointImageReference(request)) {
+    if (nativeFixedReference != nullptr) {
         fixedPointImage.pointImage = *nativeFixedReference;
         fixedPointImage.validPointCount =
             std::max(nativeFixedReference->count_vaildNum(), 0);

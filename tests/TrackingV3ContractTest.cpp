@@ -6,6 +6,7 @@
 #include "TrackingV3/Backend/CudaDeviceFrameCache.h"
 #include "TrackingV3/Backend/CudaOrderedReferenceQuality.h"
 #include "TrackingV3/Backend/CudaRuntimeProbe.h"
+#include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
 #include "TrackingV3/Coarse/NullCoarseAligner.h"
 #include "DataStructures/PointImage.h"
@@ -72,6 +73,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <tuple>
 #include <string>
 #include <sstream>
 #include <type_traits>
@@ -793,6 +795,74 @@ PointImage makeLegacyPointImageFromTestFrame(
     }
 
     return image;
+}
+
+std::tuple<int, Eigen::Vector3f, Eigen::Vector3f> summarizeLegacyNativeReference(
+    const ReferenceResult& reference)
+{
+    assert(reference.nativeReferenceViewKind ==
+           ReferenceNativeViewKind::LegacyPointImage);
+    assert(reference.nativeReferenceView != nullptr);
+    const auto* image =
+        static_cast<const PointImage*>(reference.nativeReferenceView);
+    int validCount = 0;
+    Eigen::Vector3f coordinateSum = Eigen::Vector3f::Zero();
+    Eigen::Vector3f normalSum = Eigen::Vector3f::Zero();
+    for (int index = 0; index < image->get_vn(); ++index) {
+        if (image->get_vCoord(index).norm() <= 1.0e-5F) {
+            continue;
+        }
+        ++validCount;
+        coordinateSum += image->get_vCoord(index);
+        normalSum += image->get_vNrv(index);
+    }
+    return std::make_tuple(validCount, coordinateSum, normalSum);
+}
+
+void assertLegacyRaycastReferenceEquivalent(
+    const TrackingResult<SurfaceMapReferenceResult>& lhs,
+    const LegacyOctreeTsdfBackendStats& lhsStats,
+    const TrackingResult<SurfaceMapReferenceResult>& rhs,
+    const LegacyOctreeTsdfBackendStats& rhsStats)
+{
+    assert(lhs);
+    assert(rhs);
+    assert(lhs.code == rhs.code);
+    assert(lhs.value.status == rhs.value.status);
+    assert(lhs.value.backendKind == rhs.value.backendKind);
+    assert(lhs.value.reference.source == rhs.value.reference.source);
+    assert(lhs.value.reference.quality.validCount ==
+           rhs.value.reference.quality.validCount);
+    assert(lhs.value.reference.quality.sourceValidCount ==
+           rhs.value.reference.quality.sourceValidCount);
+    assert(std::abs(lhs.value.reference.quality.overlap -
+                    rhs.value.reference.quality.overlap) < 1.0e-6);
+    assert(lhs.value.reference.nativeReferenceViewKind ==
+           rhs.value.reference.nativeReferenceViewKind);
+    assert(lhs.value.reference.orderedReferencePoseValid ==
+           rhs.value.reference.orderedReferencePoseValid);
+    assert(lhsStats.raycastReferenceValidPointCount ==
+           rhsStats.raycastReferenceValidPointCount);
+    assert(lhsStats.raycastReferenceTemplateValidPointCount ==
+           rhsStats.raycastReferenceTemplateValidPointCount);
+    assert(lhsStats.raycastReferenceNativeValidPointCount ==
+           rhsStats.raycastReferenceNativeValidPointCount);
+    assert(lhsStats.raycastReferenceGuidePointCount ==
+           rhsStats.raycastReferenceGuidePointCount);
+    assert(lhsStats.raycastReferenceGuideSource ==
+           rhsStats.raycastReferenceGuideSource);
+    assert(std::abs(lhsStats.raycastReferenceOverlap -
+                    rhsStats.raycastReferenceOverlap) < 1.0e-6);
+
+    const auto lhsNative =
+        summarizeLegacyNativeReference(lhs.value.reference);
+    const auto rhsNative =
+        summarizeLegacyNativeReference(rhs.value.reference);
+    assert(std::get<0>(lhsNative) == std::get<0>(rhsNative));
+    assert((std::get<1>(lhsNative) - std::get<1>(rhsNative)).norm() <
+           1.0e-5F);
+    assert((std::get<2>(lhsNative) - std::get<2>(rhsNative)).norm() <
+           1.0e-5F);
 }
 
 class AcceptingPreprocessStage final : public PreprocessStage {
@@ -2150,6 +2220,42 @@ int main()
     assert(!noFallbackPrepare);
     assert(noFallbackPrepare.code == TrackingStatusCode::DeviceUnavailable);
     assert(noFallbackPrepare.error.code == TrackingStatusCode::DeviceUnavailable);
+
+    CudaTsdfSurfaceState disabledCudaTsdfSurfaceState;
+    assert(!disabledCudaTsdfSurfaceState.options().enabled);
+    assert(!disabledCudaTsdfSurfaceState.supportsReferenceOutput());
+    assert(!disabledCudaTsdfSurfaceState.supportsOrderedReferenceOutput());
+    assert(!disabledCudaTsdfSurfaceState.supportsRaycastReferenceOutput());
+    CudaTsdfGuidedRaycastReferenceRequest disabledCudaReferenceRequest;
+    disabledCudaReferenceRequest.frameId = 17;
+    disabledCudaReferenceRequest.raycastViewPoseValid = true;
+    auto disabledCudaReference =
+        disabledCudaTsdfSurfaceState.buildGuidedRaycastReference(
+            disabledCudaReferenceRequest);
+    assert(!disabledCudaReference);
+    assert(disabledCudaReference.code ==
+           TrackingStatusCode::DeviceUnavailable);
+    assert(disabledCudaReference.value.frameId == 17);
+    assert(disabledCudaReference.value.status ==
+           TrackingStatusCode::DeviceUnavailable);
+    assert(!disabledCudaTsdfSurfaceState.stats().usedForTrackingReference);
+
+    CudaTsdfSurfaceStateOptions enabledCudaTsdfOptions;
+    enabledCudaTsdfOptions.enabled = true;
+    CudaTsdfSurfaceState enabledCudaTsdfSurfaceState(enabledCudaTsdfOptions);
+    auto unimplementedCudaReference =
+        enabledCudaTsdfSurfaceState.buildGuidedRaycastReference(
+            disabledCudaReferenceRequest);
+    assert(!unimplementedCudaReference);
+    assert(unimplementedCudaReference.code ==
+           TrackingStatusCode::NotImplemented);
+    assert(unimplementedCudaReference.value.frameId == 17);
+    assert(unimplementedCudaReference.value.status ==
+           TrackingStatusCode::NotImplemented);
+    assert(!enabledCudaTsdfSurfaceState.supportsReferenceOutput());
+    assert(!enabledCudaTsdfSurfaceState.supportsOrderedReferenceOutput());
+    assert(!enabledCudaTsdfSurfaceState.supportsRaycastReferenceOutput());
+    assert(!enabledCudaTsdfSurfaceState.stats().usedForTrackingReference);
 
     OptimizationScheduler scheduler;
     assert(scheduler.mode() == OptimizationMode::Mode00);
@@ -8881,18 +8987,11 @@ int main()
            legacyFusionBackend.stats().raycastReferenceFailureCount == 1);
     if (legacyRaycastReference) {
         assert(legacyRaycastReference.value.reference.source == ReferenceSource::TsdfRaycast);
-        assert(legacyRaycastReference.value.reference.orderedReferenceFrame != nullptr);
+        assert(legacyRaycastReference.value.reference.orderedReferenceFrame == nullptr);
         assert(legacyRaycastReference.value.reference.orderedReferencePoseValid);
         assert(legacyRaycastReference.value.reference.nativeReferenceView != nullptr);
         assert(legacyRaycastReference.value.reference.nativeReferenceViewKind ==
                ReferenceNativeViewKind::LegacyPointImage);
-        assert(legacyRaycastReference.value.reference.orderedReferenceFrame->frameId() == 304);
-        assert(legacyRaycastReference.value.reference.orderedReferenceFrame->storage().hasTensor(
-            SurfaceAttributeKey::Positions));
-        assert(legacyRaycastReference.value.reference.orderedReferenceFrame->storage().hasTensor(
-            SurfaceAttributeKey::Normals));
-        assert(legacyRaycastReference.value.reference.orderedReferenceFrame->storage().hasTensor(
-            SurfaceAttributeKey::Validity));
         assert(legacyFusionBackend.stats().raycastReferenceSuccessCount == 1);
         assert(legacyFusionBackend.stats().raycastReferenceValidPointCount >= 1);
         assert(legacyFusionBackend.stats().raycastReferenceTemplateValidPointCount >=
@@ -8904,6 +9003,19 @@ int main()
         assert(legacyFusionBackend.stats().raycastReferenceGuideSource == 2);
         assert(legacyFusionBackend.stats().raycastReferenceGuidePointCount >=
                legacyFusionFrameValidCount);
+        const LegacyOctreeTsdfBackendStats baselineRaycastStats =
+            legacyFusionBackend.stats();
+        LegacyOctreeTsdfBackend equivalentRaycastBackend(legacyOptions);
+        auto equivalentRaycastIntegrate =
+            equivalentRaycastBackend.integrate(legacyFusionRequest);
+        assert(equivalentRaycastIntegrate);
+        auto equivalentRaycastReference =
+            equivalentRaycastBackend.buildReference(legacyRaycastRequest);
+        assertLegacyRaycastReferenceEquivalent(
+            legacyRaycastReference,
+            baselineRaycastStats,
+            equivalentRaycastReference,
+            equivalentRaycastBackend.stats());
         const int legacyIntegratedFrameCountBeforeProvisional =
             legacyFusionBackend.stats().integratedFrameCount;
         SurfaceMapIntegrationRequest legacyProvisionalGuideRequest;

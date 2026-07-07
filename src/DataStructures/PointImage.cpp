@@ -8,6 +8,49 @@
 #include <queue>
 #include <set>
 
+PointImage::PointImage(PointImage&& other) NOEXCEPT
+	: Cloud(std::move(other))
+	, _imageWidth(other._imageWidth)
+	, _imageHeight(other._imageHeight)
+	, _rtGlobal(std::move(other._rtGlobal))
+	, _cameraInParam(std::move(other._cameraInParam))
+	, _sampleX(other._sampleX)
+	, _sampleY(other._sampleY)
+	, _hasWeight(other._hasWeight)
+	, _weight(std::move(other._weight))
+	, _leftUpCoor(std::move(other._leftUpCoor))
+{
+	_type = ObjectType_POINTIMAGE;
+	other._imageWidth = 0;
+	other._imageHeight = 0;
+	other._sampleX = 0;
+	other._sampleY = 0;
+	other._hasWeight = false;
+}
+
+PointImage& PointImage::operator=(PointImage&& other)
+{
+	if (this != &other) {
+		Cloud::operator=(std::move(other));
+		_imageWidth = other._imageWidth;
+		_imageHeight = other._imageHeight;
+		_rtGlobal = std::move(other._rtGlobal);
+		_cameraInParam = std::move(other._cameraInParam);
+		_sampleX = other._sampleX;
+		_sampleY = other._sampleY;
+		_hasWeight = other._hasWeight;
+		_weight = std::move(other._weight);
+		_leftUpCoor = std::move(other._leftUpCoor);
+		_type = ObjectType_POINTIMAGE;
+		other._imageWidth = 0;
+		other._imageHeight = 0;
+		other._sampleX = 0;
+		other._sampleY = 0;
+		other._hasWeight = false;
+	}
+	return *this;
+}
+
 // 序列化相关函数（已排除）
 // void PointImage::read_archive(ReadAble& is)
 // {

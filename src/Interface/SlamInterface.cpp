@@ -803,7 +803,21 @@ LoadTrackingV3ReferenceOptions(const std::string& jsonConfig)
         options.suppressRoutineCadenceTrackingReferenceGuideRefresh =
             reference["suppressRoutineCadenceTrackingReferenceGuideRefresh"].get<bool>();
     }
-
+    if (reference.contains("suppressFinalFusionGuideRefreshWhenTrackingReferenceReady") &&
+        reference["suppressFinalFusionGuideRefreshWhenTrackingReferenceReady"].is_boolean()) {
+        options.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady =
+            reference["suppressFinalFusionGuideRefreshWhenTrackingReferenceReady"].get<bool>();
+    }
+    if (reference.contains("suppressFinalFusionGuideAfterTrackingReferenceReady") &&
+        reference["suppressFinalFusionGuideAfterTrackingReferenceReady"].is_boolean()) {
+        options.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady =
+            reference["suppressFinalFusionGuideAfterTrackingReferenceReady"].get<bool>();
+    }
+    if (reference.contains("skipFinalFusionConsistencyAfterTrackingReferenceReady") &&
+        reference["skipFinalFusionConsistencyAfterTrackingReferenceReady"].is_boolean()) {
+        options.skipFinalFusionConsistencyAfterTrackingReferenceReady =
+            reference["skipFinalFusionConsistencyAfterTrackingReferenceReady"].get<bool>();
+    }
     return options;
 }
 
@@ -2034,9 +2048,10 @@ struct SlamInterfaceTrackingV3Session {
             referenceOptions.useDedicatedTrackingReferenceTsdfMap,
             referenceOptions.enableTrackingReferenceTsdfConsistencyFilter,
             referenceOptions.integrateRoutineCadenceTrackingReferenceMap);
-        LogInfo("TRACKING_V3_INTERFACE_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={}",
-            referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh);
-        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
+        LogInfo("TRACKING_V3_INTERFACE_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={} suppressFinalFusionGuideRefreshWhenTrackingReferenceReady={}",
+            referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh,
+            referenceOptions.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady);
+        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
             pipeline.options().preferTsdfRaycastReference,
             pipeline.options().retryRecoverableWithTsdfRaycastReference,
             pipeline.options().retryRecoverableWithLegacyIcpReference,
@@ -2051,6 +2066,8 @@ struct SlamInterfaceTrackingV3Session {
             pipeline.options().deferPrimaryCoarseAlignment,
             pipeline.options().suppressLkWhenPrimaryCoarseAlignment,
             pipeline.options().enablePrimaryCoarseArbiter,
+            pipeline.options().enableNativePrimaryInitializerArbiter,
+            pipeline.options().nativePrimaryInitializerMaxConsecutiveBypassAccepted,
             pipeline.options().probeAcceptedLocalBasinWithCoarseAlignment,
             pipeline.options().probeLowObservableLegacyIcpWithCoarseAlignment);
         LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
@@ -2230,6 +2247,16 @@ struct SlamInterfaceTrackingV3Session {
                 pipeline["enablePrimaryCoarseArbiter"].is_boolean()) {
                 options.enablePrimaryCoarseArbiter =
                     pipeline["enablePrimaryCoarseArbiter"].get<bool>();
+            }
+            if (pipeline.contains("enableNativePrimaryInitializerArbiter") &&
+                pipeline["enableNativePrimaryInitializerArbiter"].is_boolean()) {
+                options.enableNativePrimaryInitializerArbiter =
+                    pipeline["enableNativePrimaryInitializerArbiter"].get<bool>();
+            }
+            if (pipeline.contains("nativePrimaryInitializerMaxConsecutiveBypassAccepted") &&
+                pipeline["nativePrimaryInitializerMaxConsecutiveBypassAccepted"].is_number_integer()) {
+                options.nativePrimaryInitializerMaxConsecutiveBypassAccepted =
+                    std::max(pipeline["nativePrimaryInitializerMaxConsecutiveBypassAccepted"].get<int>(), 0);
             }
             if (pipeline.contains("probeAcceptedLocalBasinWithCoarseAlignment") &&
                 pipeline["probeAcceptedLocalBasinWithCoarseAlignment"].is_boolean()) {

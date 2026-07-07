@@ -288,3 +288,105 @@ Directly CUDA-izing `FusionAttach::raycast_teeth` or
 octree is not a clean first step because the hot data structure is pointer-heavy
 and CPU-owned. Doing that would likely repeat the current ordered-quality
 failure mode: fast kernels surrounded by transfer and adapter overhead.
+
+## 2026-07-06 CUDA frame-consistency attempt
+
+Implemented a default-off CUDA path for the legacy TSDF frame-consistency vote loop:
+
+- `src/TrackingV3/Backend/CudaFrameConsistencyFilter.h/.cpp/.cu`
+- `trackingV3.legacyOctreeTsdf.enableCudaFrameConsistencyFilter`
+- timing counters in `TRACKING_V3_LEGACY_OCTREE_TSDF_TIMING` and `TRACKING_V3_TRACKING_REFERENCE_TSDF_SUMMARY`
+
+Focused same-binary A/B on `bareEquip04_upper 201_500` rejected this path:
+
+| Case | Config switch | Total | Runtime run | Valid / missing | Notes |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Toggle off | `enableCudaFrameConsistencyFilter=false` | `42.544s` | `42.389s` | `299 / 1` | CPU consistency baseline in the same CUDA binary. |
+| Toggle on | `enableCudaFrameConsistencyFilter=true` | `45.176s` | `44.998s` | `299 / 1` | CUDA consistency enabled; behavior stayed close, runtime worsened. |
+
+Internal timing explains the rejection:
+
+```text
+CPU/off final-fusion consistency:
+  integrateConsistencySec=3.227
+  finalFusionIntegrateSec=7.015
+
+CUDA/on final-fusion consistency:
+  integrateConsistencySec=4.371
+  integrateCudaConsistencyKernelSec=0.108
+  integrateCudaConsistencyTransferSec=1.147
+  integrateCudaConsistencyAttempts=158
+  integrateCudaConsistencySuccess=158
+  integrateCudaConsistencyFallback=0
+  finalFusionIntegrateSec=8.157
+```
+
+Conclusion:
+
+- The consistency vote kernel itself is cheap (`0.108s`).
+- Host packing plus host/device transfer dominates (`1.147s`) and makes the total consistency bucket worse.
+- This is the same failure pattern as ordered-quality, but larger: CUDA is fast once data is resident, while adapter-side packing/transfer destroys the gain.
+- Keep the code default-off only as instrumentation/prototype; do not promote it as an accepted efficiency path.
+- The next CUDA conversion must avoid per-call packing by creating a device-resident TSDF/reference state first. The next credible target is not another isolated loop but `CudaTsdfSurfaceStateBackend` / `CudaTsdfRaycastReferenceView`, where TSDF integration and raycast can consume resident compact state.
+
+## 2026-07-06 CUDA compact TSDF snapshot upload attempt
+
+Implemented a default-off compact TSDF snapshot upload boundary:
+
+- `src/TrackingV3/Backend/CudaTsdfSnapshotUploader.h/.cpp/.cu`
+- `trackingV3.legacyOctreeTsdf.enableCudaTsdfSnapshotUpload`
+- timing counters in `TRACKING_V3_LEGACY_OCTREE_TSDF_TIMING` and `TRACKING_V3_TRACKING_REFERENCE_TSDF_SUMMARY`
+
+This path packs valid legacy octree leaves into a compact CPU array and uploads
+that array to CUDA after successful TSDF integration. It does not replace CPU
+raycast or CPU TSDF integration yet; it only establishes the device-resident
+snapshot boundary needed by a future CUDA raycast/reference view.
+
+Focused same-binary A/B on `bareEquip04_upper 201_500` rejected enabling it as a
+runtime win:
+
+| Case | Config switch | Total | Runtime run | Pipeline total | Map update | Reference |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Toggle off | `enableCudaTsdfSnapshotUpload=false` | `44.012s` | `43.825s` | `43.585s` | `18.448s` | `10.997s` |
+| Toggle on | `enableCudaTsdfSnapshotUpload=true` | `50.518s` | `50.297s` | `50.082s` | `23.174s` | `12.421s` |
+
+Internal timing:
+
+```text
+Legacy final-fusion TSDF map:
+  cudaTsdfSnapshotPackSec=0.363
+  cudaTsdfSnapshotTransferSec=0.080
+  cudaTsdfSnapshotKernelSec=0.070
+  cudaTsdfSnapshotAttempts=166
+  cudaTsdfSnapshotSuccess=166
+  cudaTsdfSnapshotUploads=164
+  cudaTsdfSnapshotCacheHits=2
+  cudaTsdfSnapshotLastLeafCount=232632
+  cudaTsdfSnapshotLastPositiveWeightCount=223042
+
+Tracking-reference TSDF map:
+  cudaTsdfSnapshotPackSec=0.710
+  cudaTsdfSnapshotTransferSec=0.199
+  cudaTsdfSnapshotKernelSec=0.133
+  cudaTsdfSnapshotAttempts=299
+  cudaTsdfSnapshotSuccess=299
+  cudaTsdfSnapshotUploads=299
+  cudaTsdfSnapshotCacheHits=0
+  cudaTsdfSnapshotLastLeafCount=251066
+  cudaTsdfSnapshotLastPositiveWeightCount=240972
+```
+
+Conclusion:
+
+- The upload boundary is now implemented and buildable, but enabling it is
+  negative because the uploaded device state is not yet consumed by CUDA
+  raycast/reference logic.
+- The measured upload path adds about `1.555s` explicit pack/transfer/kernel
+  cost across the two TSDF maps, while wall time regresses by about `6.5s`.
+- The extra wall regression is consistent with cache pressure and added CPU
+  traversal of the legacy leaf pool, not CUDA kernel time.
+- Keep `enableCudaTsdfSnapshotUpload=false` by default.
+- The next useful CUDA step must consume this resident compact state in the same
+  lifecycle, starting with `CudaTsdfRaycastReferenceView`; uploading snapshots
+  without removing CPU `raycast_teeth` or CPU point-map reference work cannot
+  improve the `1.5x legacy` target.

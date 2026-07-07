@@ -406,6 +406,10 @@ set(SOURCE_FILES
     src/TrackingV3/Backend/CudaOrderedReferenceQuality.h
     src/TrackingV3/Backend/CudaRuntimeProbe.cpp
     src/TrackingV3/Backend/CudaRuntimeProbe.h
+    src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
+    src/TrackingV3/Backend/CudaTsdfSurfaceState.h
+    src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
+    src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.h
     src/TrackingV3/Backend/DeviceFrameCache.h
     src/TrackingV3/Backend/GpuResourceManager.h
     src/TrackingV3/Backend/GpuResourceTypes.h
@@ -584,6 +588,8 @@ source_group(
 if(SLAM_ENABLE_CUDA)
     add_library(TrackingV3CudaKernels STATIC
         src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
+        src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cu
+        src/TrackingV3/Backend/CudaTsdfSurfaceState.cu
     )
     target_include_directories(TrackingV3CudaKernels PRIVATE
         ${CMAKE_SOURCE_DIR}/src
@@ -601,7 +607,10 @@ if(SLAM_ENABLE_CUDA)
     )
     source_group(
         TREE ${CMAKE_SOURCE_DIR}/src
-        FILES src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
+        FILES
+            src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
+            src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cu
+            src/TrackingV3/Backend/CudaTsdfSurfaceState.cu
     )
 endif()
 
@@ -802,6 +811,8 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
         src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
         src/TrackingV3/Backend/CudaRuntimeProbe.cpp
+        src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
+        src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
         src/TrackingV3/Backend/NullDeviceFrameCache.cpp
         src/TrackingV3/Backend/NullGpuResourceManager.cpp
         src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp

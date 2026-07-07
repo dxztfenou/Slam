@@ -1,5 +1,6 @@
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 
+#include "DataStructures/PointImage.h"
 #include "TrackingV3/Align/LegacyIcpReferenceAligner.h"
 #include "TrackingV3/Map/SurfaceCorrespondenceMap.h"
 #include "TrackingV3/Map/SurfacePointSetMap.h"
@@ -57,6 +58,7 @@ struct OrderedSurfaceAccess {
     const SurfaceTensor* positions = nullptr;
     const SurfaceTensor* normals = nullptr;
     const SurfaceTensor* validity = nullptr;
+    const PointImage* nativePointImage = nullptr;
     int width = 0;
     int height = 0;
     int positionChannels = 0;
@@ -83,6 +85,11 @@ struct OrderedReferencePixel {
     Eigen::Vector3f point = Eigen::Vector3f::Zero();
     Eigen::Vector3f normal = Eigen::Vector3f(0.0F, 0.0F, 1.0F);
     bool valid = false;
+};
+
+struct OrderedReferencePixelBuffer {
+    std::vector<OrderedReferencePixel> pixels;
+    int validCount = 0;
 };
 
 struct IcpRefinement {
@@ -306,6 +313,49 @@ TrackingResult<OrderedSurfaceAccess> buildOrderedSurfaceAccess(
     return TrackingResult<OrderedSurfaceAccess>::success(access);
 }
 
+TrackingResult<OrderedSurfaceAccess> buildNativePointImageOrderedSurfaceAccess(
+    const PointImage& frame,
+    bool requireCamera)
+{
+    OrderedSurfaceAccess access;
+    access.nativePointImage = &frame;
+    access.width = frame.get_image_width();
+    access.height = frame.get_image_height();
+    const SurfaceCameraModel camera{};
+    access.camera.valid = true;
+    if (access.width <= 0 || access.height <= 0 ||
+        frame.get_vn() < static_cast<std::size_t>(access.width * access.height)) {
+        return TrackingResult<OrderedSurfaceAccess>::failure(
+            TrackingStatusCode::InvalidInput,
+            kModule,
+            "native legacy point image extent is empty for projective alignment");
+    }
+    if (!frame.is_enable_vNormal() ||
+        frame.get_vNrvs().size() < static_cast<std::size_t>(access.width * access.height)) {
+        return TrackingResult<OrderedSurfaceAccess>::failure(
+            TrackingStatusCode::InvalidInput,
+            kModule,
+            "native legacy point image normals are required for projective alignment");
+    }
+    if (requireCamera) {
+        const CameraInParam& cameraParam = frame.get_camPar();
+        access.camera.fx = static_cast<double>(cameraParam.get_fx());
+        access.camera.fy = static_cast<double>(cameraParam.get_fy());
+        access.camera.cx = static_cast<double>(cameraParam.get_cx());
+        access.camera.cy = static_cast<double>(cameraParam.get_cy());
+        access.camera.valid =
+            std::abs(access.camera.fx) > 1.0e-9 &&
+            std::abs(access.camera.fy) > 1.0e-9;
+        if (!access.camera.valid) {
+            return TrackingResult<OrderedSurfaceAccess>::failure(
+                TrackingStatusCode::InvalidInput,
+                kModule,
+                "valid camera intrinsics are required for native projective alignment");
+        }
+    }
+    return TrackingResult<OrderedSurfaceAccess>::success(access);
+}
+
 std::size_t orderedPointIndex(const OrderedSurfaceAccess& access,
                               int x,
                               int y) noexcept
@@ -319,6 +369,18 @@ bool orderedValidityAt(const OrderedSurfaceAccess& access, int x, int y)
     if (x < 0 || y < 0 || x >= access.width || y >= access.height) {
         return false;
     }
+    if (access.nativePointImage != nullptr) {
+        const std::size_t pointIndex = orderedPointIndex(access, x, y);
+        if (pointIndex >= access.nativePointImage->get_vn()) {
+            return false;
+        }
+        const Eigen::Vector3f& point =
+            access.nativePointImage->get_vCoord(pointIndex);
+        const Eigen::Vector3f& normal =
+            access.nativePointImage->get_vNrv(pointIndex);
+        return isFinitePoint(point) && isFinitePoint(normal) &&
+               point.norm() > 1.0e-5F && normal.norm() > 1.0e-5F;
+    }
     if (access.validity == nullptr || access.validity->data() == nullptr ||
         access.validityChannels <= 0) {
         return true;
@@ -330,6 +392,9 @@ bool orderedValidityAt(const OrderedSurfaceAccess& access, int x, int y)
 
 Eigen::Vector3f orderedPointAt(const OrderedSurfaceAccess& access, int x, int y)
 {
+    if (access.nativePointImage != nullptr) {
+        return access.nativePointImage->get_vCoord(orderedPointIndex(access, x, y));
+    }
     const auto* values = static_cast<const float*>(access.positions->data());
     const std::size_t base =
         orderedPointIndex(access, x, y) *
@@ -339,6 +404,9 @@ Eigen::Vector3f orderedPointAt(const OrderedSurfaceAccess& access, int x, int y)
 
 Eigen::Vector3f orderedNormalAt(const OrderedSurfaceAccess& access, int x, int y)
 {
+    if (access.nativePointImage != nullptr) {
+        return access.nativePointImage->get_vNrv(orderedPointIndex(access, x, y));
+    }
     const auto* values = static_cast<const float*>(access.normals->data());
     const std::size_t base =
         orderedPointIndex(access, x, y) *
@@ -412,10 +480,11 @@ std::vector<OrderedProjectiveSample> collectOrderedProjectiveSamples(
     return samples;
 }
 
-std::vector<OrderedReferencePixel> buildOrderedReferencePixels(
+OrderedReferencePixelBuffer buildOrderedReferencePixels(
     const OrderedSurfaceAccess& reference)
 {
-    std::vector<OrderedReferencePixel> pixels(
+    OrderedReferencePixelBuffer buffer;
+    buffer.pixels.resize(
         static_cast<std::size_t>(reference.width) *
         static_cast<std::size_t>(reference.height));
 
@@ -436,11 +505,12 @@ std::vector<OrderedReferencePixel> buildOrderedReferencePixels(
             }
             pixel.normal /= normalNorm;
             pixel.valid = true;
-            pixels[orderedPointIndex(reference, x, y)] = pixel;
+            buffer.pixels[orderedPointIndex(reference, x, y)] = pixel;
+            ++buffer.validCount;
         }
     }
 
-    return pixels;
+    return buffer;
 }
 
 bool projectToOrderedPixel(const OrderedSurfaceAccess& reference,
@@ -929,6 +999,7 @@ void copyLegacyProjectiveCandidateMetrics(IcpRefinement& target,
 
 struct OrderedProjectiveReferenceContext {
     const SurfaceFrame* frame = nullptr;
+    const PointImage* nativePointImage = nullptr;
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     bool poseValid = false;
 };
@@ -940,6 +1011,16 @@ OrderedProjectiveReferenceContext selectOrderedProjectiveReference(
     if (request.reference.orderedReferenceFrame != nullptr &&
         request.reference.orderedReferencePoseValid) {
         context.frame = request.reference.orderedReferenceFrame;
+        context.pose = request.reference.orderedReferencePose;
+        context.poseValid = true;
+        return context;
+    }
+    if (request.reference.nativeReferenceViewKind ==
+            ReferenceNativeViewKind::LegacyPointImage &&
+        request.reference.nativeReferenceView != nullptr &&
+        request.reference.orderedReferencePoseValid) {
+        context.nativePointImage =
+            static_cast<const PointImage*>(request.reference.nativeReferenceView);
         context.pose = request.reference.orderedReferencePose;
         context.poseValid = true;
         return context;
@@ -1040,18 +1121,6 @@ std::vector<IcpCorrespondence> collectOrderedProjectiveCorrespondences(
     }
 
     return correspondences;
-}
-
-int countValidOrderedReferencePixels(
-    const std::vector<OrderedReferencePixel>& referencePixels) noexcept
-{
-    int count = 0;
-    for (const auto& pixel : referencePixels) {
-        if (pixel.valid) {
-            ++count;
-        }
-    }
-    return count;
 }
 
 bool makeOrderedReferenceCorrespondence(
@@ -1289,7 +1358,8 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
         selectOrderedProjectiveReference(request);
     if (!options.enableLegacyProjectiveGuideAlignment ||
         !referenceContext.poseValid ||
-        referenceContext.frame == nullptr ||
+        (referenceContext.frame == nullptr &&
+         referenceContext.nativePointImage == nullptr) ||
         request.frame == nullptr) {
         refinement.legacyProjectiveFailed = true;
         refinement.legacyProjectiveFailureCode = 1;
@@ -1302,7 +1372,11 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
     }
 
     auto currentAccess = buildOrderedSurfaceAccess(*request.frame, true);
-    auto referenceAccess = buildOrderedSurfaceAccess(*referenceContext.frame, true);
+    auto referenceAccess =
+        referenceContext.nativePointImage != nullptr
+            ? buildNativePointImageOrderedSurfaceAccess(*referenceContext.nativePointImage,
+                                                        true)
+            : buildOrderedSurfaceAccess(*referenceContext.frame, true);
     if (!currentAccess || !referenceAccess) {
         refinement.legacyProjectiveFailed = true;
         refinement.legacyProjectiveFailureCode = currentAccess ? 3 : 2;
@@ -1327,8 +1401,10 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
 
     const std::vector<OrderedProjectiveSample> currentSamples =
         collectOrderedProjectiveSamples(currentAccess.value, options);
-    const std::vector<OrderedReferencePixel> referencePixels =
+    const OrderedReferencePixelBuffer referencePixelBuffer =
         buildOrderedReferencePixels(referenceAccess.value);
+    const std::vector<OrderedReferencePixel>& referencePixels =
+        referencePixelBuffer.pixels;
     Eigen::Matrix4f currentToReference =
         referenceContext.pose.inverse() * request.initialPose;
 
@@ -1458,7 +1534,8 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedReferenceIcp(
 
     if (!options.enableOrderedReferenceIcp ||
         request.frame == nullptr ||
-        referenceContext.frame == nullptr ||
+        (referenceContext.frame == nullptr &&
+         referenceContext.nativePointImage == nullptr) ||
         !referenceContext.poseValid ||
         !request.initialPoseValid) {
         refinement.orderedReferenceIcpFailed = true;
@@ -1483,7 +1560,11 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedReferenceIcp(
         return failure;
     }
 
-    auto referenceAccess = buildOrderedSurfaceAccess(*referenceContext.frame, true);
+    auto referenceAccess =
+        referenceContext.nativePointImage != nullptr
+            ? buildNativePointImageOrderedSurfaceAccess(*referenceContext.nativePointImage,
+                                                        true)
+            : buildOrderedSurfaceAccess(*referenceContext.frame, true);
     if (!referenceAccess) {
         refinement.orderedReferenceIcpFailed = true;
         refinement.orderedReferenceIcpFailureCode = 3;
@@ -1509,11 +1590,13 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedReferenceIcp(
 
     const std::vector<OrderedProjectiveSample> currentSamples =
         collectOrderedProjectiveSamples(currentAccess.value, options);
-    const std::vector<OrderedReferencePixel> referencePixels =
+    const OrderedReferencePixelBuffer referencePixelBuffer =
         buildOrderedReferencePixels(referenceAccess.value);
+    const std::vector<OrderedReferencePixel>& referencePixels =
+        referencePixelBuffer.pixels;
 
     refinement.orderedReferenceIcpFixedValidCount =
-        countValidOrderedReferencePixels(referencePixels);
+        referencePixelBuffer.validCount;
     refinement.orderedReferenceIcpMovingValidCount =
         static_cast<int>(currentSamples.size());
 
@@ -2139,9 +2222,13 @@ TrackingResult<IcpRefinement> refinePoseWithLegacyIcpReference(
     refinement.pose = request.initialPose;
     refinement.legacyIcpAttempted = true;
 
+    const bool nativeReferenceAvailable =
+        request.reference.nativeReferenceViewKind ==
+            ReferenceNativeViewKind::LegacyPointImage &&
+        request.reference.nativeReferenceView != nullptr;
     if (!options.enableLegacyIcpReferenceAlignment ||
         request.frame == nullptr ||
-        referenceContext.frame == nullptr ||
+        (referenceContext.frame == nullptr && !nativeReferenceAvailable) ||
         !referenceContext.poseValid ||
         !request.initialPoseValid) {
         refinement.legacyIcpFailed = true;
@@ -3323,7 +3410,10 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     const bool surfaceMapAvailable =
         surfaceMap != nullptr && request.reference.quality.validCount > 0;
     const bool orderedNativeReferenceAvailable =
-        request.reference.orderedReferenceFrame != nullptr &&
+        (request.reference.orderedReferenceFrame != nullptr ||
+         (request.reference.nativeReferenceViewKind ==
+              ReferenceNativeViewKind::LegacyPointImage &&
+          request.reference.nativeReferenceView != nullptr)) &&
         request.reference.orderedReferencePoseValid;
     if (!surfaceMapAvailable && !orderedNativeReferenceAvailable) {
         ++summary_.bootstrapCount;
@@ -3487,7 +3577,8 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
 
     const bool orderedReferenceCandidateAvailable =
         orderedProjectiveReference.poseValid &&
-        orderedProjectiveReference.frame != nullptr;
+        (orderedProjectiveReference.frame != nullptr ||
+         orderedProjectiveReference.nativePointImage != nullptr);
     const bool projectiveGuideCandidateEnabled =
         options_.enableLegacyProjectiveGuideAlignment &&
         orderedReferenceCandidateAvailable;

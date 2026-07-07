@@ -1,5 +1,6 @@
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
 
+#include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 
 #include <algorithm>
@@ -204,6 +205,7 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     } else {
         resetGuideFrameConsecutiveCount();
     }
+    integrateCudaTsdfSurfaceState(request);
 
     if (request.integrationMode ==
         SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
@@ -399,6 +401,14 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
         fusionUpdateRequest.refreshReferenceGuide = false;
         ++referenceSummary_
               .finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount;
+    }
+    if (referenceOptions_
+            .skipFinalFusionConsistencyAfterTrackingReferenceReady &&
+        hasDedicatedTrackingReferenceMap() &&
+        trackingReferenceMapReady_) {
+        fusionUpdateRequest.skipFrameConsistencyFilter = true;
+        ++referenceSummary_
+              .finalFusionMapConsistencySuppressedAfterTrackingReferenceReadyCount;
     }
     TrackingResult<SurfaceMapUpdateResult> fusionUpdate;
     const bool queuedFusionMapIntegration = shouldQueueFusionMapIntegration();
@@ -1253,6 +1263,9 @@ TrackingFusionSurfaceMap::enqueueFusionMapIntegration(
         pending.request.frame = nullptr;
         pending.request.orderedReferenceFrame = nullptr;
         pending.request.orderedReferencePoseValid = false;
+        pending.request.orderedReferenceNativeView = nullptr;
+        pending.request.orderedReferenceNativeViewKind =
+            ReferenceNativeViewKind::None;
         pending.request.refreshReferenceGuide = false;
     } else {
         auto retainedFrame = retainSurfaceFrame(*request.frame);
@@ -1273,6 +1286,9 @@ TrackingFusionSurfaceMap::enqueueFusionMapIntegration(
         pending.request.frame = nullptr;
         pending.request.orderedReferenceFrame = nullptr;
         pending.request.orderedReferencePoseValid = false;
+        pending.request.orderedReferenceNativeView = nullptr;
+        pending.request.orderedReferenceNativeViewKind =
+            ReferenceNativeViewKind::None;
         pending.request.refreshReferenceGuide = false;
     }
 
@@ -1349,6 +1365,9 @@ TrackingFusionSurfaceMap::deferFinalFusionVolumeIntegration(
     pending.request.frame = nullptr;
     pending.request.orderedReferenceFrame = nullptr;
     pending.request.orderedReferencePoseValid = false;
+    pending.request.orderedReferenceNativeView = nullptr;
+    pending.request.orderedReferenceNativeViewKind =
+        ReferenceNativeViewKind::None;
     pending.request.refreshReferenceGuide = false;
     deferredFinalFusionVolumeQueue_.push_back(std::move(pending));
     ++referenceSummary_.deferredFinalFusionVolumeQueuedCount;
@@ -1567,6 +1586,12 @@ const std::vector<TrackingFusionReferenceFrameDiagnostic>&
 TrackingFusionSurfaceMap::referenceFrameDiagnostics() const noexcept
 {
     return referenceFrameDiagnostics_;
+}
+
+void TrackingFusionSurfaceMap::setCudaTsdfSurfaceState(
+    CudaTsdfSurfaceState* state) noexcept
+{
+    cudaTsdfSurfaceState_ = state;
 }
 
 void TrackingFusionSurfaceMap::setMeshPatchReferenceEnabled(bool enabled) noexcept
@@ -2313,6 +2338,22 @@ void TrackingFusionSurfaceMap::configureReferencePointMap() noexcept
         referenceOptions_.maxPointMapSpatialIndexPoints);
     pointMap->setSpatialIndexMaxPointsPerVoxel(
         referenceOptions_.maxPointMapSpatialIndexPointsPerVoxel);
+}
+
+void TrackingFusionSurfaceMap::integrateCudaTsdfSurfaceState(
+    const SurfaceMapIntegrationRequest& request) noexcept
+{
+    if (cudaTsdfSurfaceState_ == nullptr ||
+        request.frame == nullptr ||
+        !request.poseValid ||
+        request.integrationMode != SurfaceMapIntegrationMode::Full) {
+        return;
+    }
+    CudaTsdfSurfaceStateIntegrationInput input;
+    input.frame = request.frame;
+    input.frameToMapPose = request.frameToMapPose;
+    input.poseValid = request.poseValid;
+    (void)cudaTsdfSurfaceState_->integrateAcceptedFrame(input);
 }
 
 } // namespace aidite::slam::tracking_v3

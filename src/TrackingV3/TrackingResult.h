@@ -40,9 +40,10 @@ struct TrackingResult {
 
     static TrackingResult success(T resultValue)
     {
-        TrackingResult result;
+        TrackingResult result{TrackingStatusCode::Ok,
+                              std::move(resultValue),
+                              TrackingError{}};
         result.code = TrackingStatusCode::Ok;
-        result.value = std::move(resultValue);
         return result;
     }
 
