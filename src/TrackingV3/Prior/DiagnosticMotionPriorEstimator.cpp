@@ -43,4 +43,15 @@ TrackingStatusCode DiagnosticMotionPriorEstimator::notifyFrameAccepted(
     return isFailure(primaryStatus) ? primaryStatus : diagnosticStatus;
 }
 
+TrackingStatusCode DiagnosticMotionPriorEstimator::notifyFrameAccepted(
+    const RetainedSurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    const TrackingStatusCode primaryStatus =
+        primary_.notifyFrameAccepted(frame, frameToMapPose);
+    const TrackingStatusCode diagnosticStatus =
+        diagnostic_.notifyFrameAccepted(frame, frameToMapPose);
+    return isFailure(primaryStatus) ? primaryStatus : diagnosticStatus;
+}
+
 } // namespace aidite::slam::tracking_v3

@@ -1274,6 +1274,16 @@ LoadTrackingV3PipelineOptions(const std::string &jsonConfig) {
     options.probeLowObservableLegacyIcpWithCoarseAlignment =
         pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].get<bool>();
   }
+  if (pipeline.contains("confirmAcceptedLowObservableLegacyIcpWithParticlePrior") &&
+      pipeline["confirmAcceptedLowObservableLegacyIcpWithParticlePrior"].is_boolean()) {
+    options.confirmAcceptedLowObservableLegacyIcpWithParticlePrior =
+        pipeline["confirmAcceptedLowObservableLegacyIcpWithParticlePrior"].get<bool>();
+  }
+  if (pipeline.contains("reuseRetainedFrameForMotionPriorNotify") &&
+      pipeline["reuseRetainedFrameForMotionPriorNotify"].is_boolean()) {
+    options.reuseRetainedFrameForMotionPriorNotify =
+        pipeline["reuseRetainedFrameForMotionPriorNotify"].get<bool>();
+  }
   if (pipeline.contains("legacyIcpFailureRelocThreshold") &&
       pipeline["legacyIcpFailureRelocThreshold"].is_number_integer()) {
     options.legacyIcpFailureRelocThreshold =
@@ -4364,7 +4374,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   LogInfo("TRACKING_V3_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={} suppressFinalFusionGuideRefreshWhenTrackingReferenceReady={}",
           referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh,
           referenceOptions.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady);
-  LogInfo("TRACKING_V3_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} useLightweightPriorWhenPrimaryCoarseDeferred={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} confirmLowObservableParticleAfterArbiterBypass={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
+  LogInfo("TRACKING_V3_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} useLightweightPriorWhenPrimaryCoarseDeferred={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} confirmLowObservableParticleAfterArbiterBypass={} confirmAcceptedLowObservableLegacyIcpWithParticlePrior={} reuseRetainedFrameForMotionPriorNotify={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
           pipelineOptions.preferTsdfRaycastReference,
           pipelineOptions.retryRecoverableWithTsdfRaycastReference,
           pipelineOptions.retryRecoverableWithLegacyIcpReference,
@@ -4383,6 +4393,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineOptions.enableNativePrimaryInitializerArbiter,
           pipelineOptions.nativePrimaryInitializerMaxConsecutiveBypassAccepted,
           pipelineOptions.confirmLowObservableParticleAfterArbiterBypass,
+          pipelineOptions.confirmAcceptedLowObservableLegacyIcpWithParticlePrior,
+          pipelineOptions.reuseRetainedFrameForMotionPriorNotify,
           pipelineOptions.probeAcceptedLocalBasinWithCoarseAlignment,
           pipelineOptions.probeLowObservableLegacyIcpWithCoarseAlignment);
   PassThroughPreprocessStage preprocessStage;

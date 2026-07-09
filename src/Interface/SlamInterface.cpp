@@ -2084,7 +2084,7 @@ struct SlamInterfaceTrackingV3Session {
         LogInfo("TRACKING_V3_INTERFACE_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={} suppressFinalFusionGuideRefreshWhenTrackingReferenceReady={}",
             referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh,
             referenceOptions.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady);
-        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
+        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} confirmAcceptedLowObservableLegacyIcpWithParticlePrior={} reuseRetainedFrameForMotionPriorNotify={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
             pipeline.options().preferTsdfRaycastReference,
             pipeline.options().retryRecoverableWithTsdfRaycastReference,
             pipeline.options().retryRecoverableWithLegacyIcpReference,
@@ -2101,6 +2101,8 @@ struct SlamInterfaceTrackingV3Session {
             pipeline.options().enablePrimaryCoarseArbiter,
             pipeline.options().enableNativePrimaryInitializerArbiter,
             pipeline.options().nativePrimaryInitializerMaxConsecutiveBypassAccepted,
+            pipeline.options().confirmAcceptedLowObservableLegacyIcpWithParticlePrior,
+            pipeline.options().reuseRetainedFrameForMotionPriorNotify,
             pipeline.options().probeAcceptedLocalBasinWithCoarseAlignment,
             pipeline.options().probeLowObservableLegacyIcpWithCoarseAlignment);
         LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
@@ -2315,6 +2317,16 @@ struct SlamInterfaceTrackingV3Session {
                 pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].is_boolean()) {
                 options.probeLowObservableLegacyIcpWithCoarseAlignment =
                     pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].get<bool>();
+            }
+            if (pipeline.contains("confirmAcceptedLowObservableLegacyIcpWithParticlePrior") &&
+                pipeline["confirmAcceptedLowObservableLegacyIcpWithParticlePrior"].is_boolean()) {
+                options.confirmAcceptedLowObservableLegacyIcpWithParticlePrior =
+                    pipeline["confirmAcceptedLowObservableLegacyIcpWithParticlePrior"].get<bool>();
+            }
+            if (pipeline.contains("reuseRetainedFrameForMotionPriorNotify") &&
+                pipeline["reuseRetainedFrameForMotionPriorNotify"].is_boolean()) {
+                options.reuseRetainedFrameForMotionPriorNotify =
+                    pipeline["reuseRetainedFrameForMotionPriorNotify"].get<bool>();
             }
             if (pipeline.contains("legacyIcpFailureRelocThreshold") &&
                 pipeline["legacyIcpFailureRelocThreshold"].is_number_integer()) {

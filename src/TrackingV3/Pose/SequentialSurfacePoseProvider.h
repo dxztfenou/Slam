@@ -79,6 +79,8 @@ public:
         const SurfacePoseRequest& request) override;
     TrackingStatusCode notifyFrameAccepted(const SurfaceFrame& frame,
                                            const Eigen::Matrix4f& frameToMapPose) override;
+    TrackingStatusCode notifyFrameAccepted(const RetainedSurfaceFrame& frame,
+                                           const Eigen::Matrix4f& frameToMapPose) override;
     const char* modeName() const noexcept override;
 
     const SequentialSurfacePoseProviderSummary& summary() const noexcept;
@@ -138,9 +140,15 @@ private:
                               const SurfacePoseResult& result);
     void advanceTransientFrame(const SurfaceFrame& frame,
                                const Eigen::Matrix4f& frameToMapPose);
+    void advanceTransientFrame(RetainedSurfaceFrame frame,
+                               const Eigen::Matrix4f& frameToMapPose);
     void advanceTrackingOnlyFrame(const SurfaceFrame& frame,
                                   const Eigen::Matrix4f& frameToMapPose);
+    void advanceTrackingOnlyFrame(const RetainedSurfaceFrame& frame,
+                                  const Eigen::Matrix4f& frameToMapPose);
     void commitAcceptedFrame(const SurfaceFrame& frame,
+                             const Eigen::Matrix4f& frameToMapPose);
+    void commitAcceptedFrame(const RetainedSurfaceFrame& frame,
                              const Eigen::Matrix4f& frameToMapPose);
     void recordFailure() noexcept;
 

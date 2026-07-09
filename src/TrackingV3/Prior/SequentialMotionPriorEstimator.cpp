@@ -70,4 +70,11 @@ TrackingStatusCode SequentialMotionPriorEstimator::notifyFrameAccepted(
     return poseProvider_.notifyFrameAccepted(frame, frameToMapPose);
 }
 
+TrackingStatusCode SequentialMotionPriorEstimator::notifyFrameAccepted(
+    const RetainedSurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    return poseProvider_.notifyFrameAccepted(frame, frameToMapPose);
+}
+
 } // namespace aidite::slam::tracking_v3

@@ -839,6 +839,14 @@ TrackingStatusCode SequentialSurfacePoseProvider::notifyFrameAccepted(
     return TrackingStatusCode::Ok;
 }
 
+TrackingStatusCode SequentialSurfacePoseProvider::notifyFrameAccepted(
+    const RetainedSurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    commitAcceptedFrame(frame, frameToMapPose);
+    return TrackingStatusCode::Ok;
+}
+
 const SequentialSurfacePoseProviderSummary& SequentialSurfacePoseProvider::summary() const noexcept
 {
     return summary_;
@@ -1298,6 +1306,21 @@ void SequentialSurfacePoseProvider::advanceTransientFrame(
     hasPreviousFrame_ = true;
 }
 
+void SequentialSurfacePoseProvider::advanceTransientFrame(
+    RetainedSurfaceFrame frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    const SurfaceFrame& surfaceFrame = frame.frame;
+    previousFrame_ = std::move(frame);
+    previousFrameToMapPose_ = frameToMapPose;
+    auto centroid = computeCentroid(surfaceFrame);
+    hasPreviousCentroid_ = static_cast<bool>(centroid);
+    if (centroid) {
+        previousCentroid_ = centroid.value;
+    }
+    hasPreviousFrame_ = true;
+}
+
 void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
     const SurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
@@ -1320,8 +1343,42 @@ void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
     hasTrackingOnlyPreviousFrame_ = true;
 }
 
+void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
+    const RetainedSurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    trackingOnlyPreviousFrame_ = frame;
+    trackingOnlyPreviousFrameToMapPose_ = frameToMapPose;
+    auto centroid = computeCentroid(frame.frame);
+    hasTrackingOnlyPreviousCentroid_ = static_cast<bool>(centroid);
+    if (centroid) {
+        trackingOnlyPreviousCentroid_ = centroid.value;
+    }
+    hasTrackingOnlyPreviousFrame_ = true;
+}
+
 void SequentialSurfacePoseProvider::commitAcceptedFrame(
     const SurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose)
+{
+    if (hasAcceptedFrame_) {
+        const Eigen::Matrix4f currentToPrevious =
+            lastAcceptedFrameToMapPose_.inverse() * frameToMapPose;
+        if (isAcceptedRelativeMotion(currentToPrevious)) {
+            lastAcceptedCurrentToPrevious_ = currentToPrevious;
+            hasLastAcceptedRelativeMotion_ = true;
+        }
+    }
+    lastAcceptedFrameToMapPose_ = frameToMapPose;
+    hasAcceptedFrame_ = true;
+    advanceTransientFrame(frame, frameToMapPose);
+    if (options_.enableTrackingOnlyPriorChain) {
+        advanceTrackingOnlyFrame(frame, frameToMapPose);
+    }
+}
+
+void SequentialSurfacePoseProvider::commitAcceptedFrame(
+    const RetainedSurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
     if (hasAcceptedFrame_) {

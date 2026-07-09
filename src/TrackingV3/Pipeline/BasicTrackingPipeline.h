@@ -45,6 +45,8 @@ struct BasicTrackingPipelineOptions {
     bool enableNativePrimaryInitializerArbiter = false;
     int nativePrimaryInitializerMaxConsecutiveBypassAccepted = 0;
     bool confirmLowObservableParticleAfterArbiterBypass = false;
+    bool confirmAcceptedLowObservableLegacyIcpWithParticlePrior = false;
+    bool reuseRetainedFrameForMotionPriorNotify = true;
     bool probeAcceptedLocalBasinWithCoarseAlignment = false;
     bool probeLowObservableLegacyIcpWithCoarseAlignment = false;
     int legacyIcpFailureRelocThreshold = 2;

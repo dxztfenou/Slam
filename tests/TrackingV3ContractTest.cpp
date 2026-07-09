@@ -3663,6 +3663,8 @@ int main()
     OptimizationScheduler lowObservableParticleScheduler;
     BasicTrackingPipelineOptions lowObservableParticleOptions;
     lowObservableParticleOptions.preferTsdfRaycastReference = true;
+    lowObservableParticleOptions
+        .confirmAcceptedLowObservableLegacyIcpWithParticlePrior = true;
     BasicTrackingPipeline lowObservableParticlePipeline(
         acceptingPreprocess,
         acceptingQuality,

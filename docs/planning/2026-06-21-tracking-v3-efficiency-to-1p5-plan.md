@@ -895,6 +895,94 @@ Rejected Phase 2n candidate: broad accepted-probe for arbiter bypass.
   - Do not extend accepted coarse probes broadly to arbiter bypasses.
   - The next candidate needs a sharper lifecycle/risk signal than "accepted bypass looked locally unstable"; otherwise it gives back the coarse savings and can still regress RT.
 
+Accepted Phase 4c cut: remove speculative particle-prior confirmation from the default accepted path.
+
+- Why revisited:
+  - The r19 `bareEquip04_upper 000_300` mesh-enabled run showed that final mesh extraction is output/visualization cost, not the Tracking core bottleneck.
+  - The corrected Tracking metric is `runtimeRunSourceNeutralSec` versus legacy `runtimeRunNoFeedSleepSec`, with feed sleep and final mesh extraction excluded.
+  - r19 diagnostics showed repeated fine-aligner and motion-prior work after an already accepted result:
+    - `fineCalls=385` for `301` frames.
+    - `particlePriorRetryAttempted=80`, but only `15` accepted.
+    - Some particle-prior retries were being run for accepted low-observable legacy-ICP results as a speculative comparison, not because the current frame had already failed.
+- Implementation:
+  - Added `BasicTrackingPipelineOptions::confirmAcceptedLowObservableLegacyIcpWithParticlePrior`, default `false`.
+  - Kept the old accepted-low-observable particle confirmation path available behind this explicit switch.
+  - Changed the default `maybeRunParticlePriorRetry` gate so particle-prior retry runs for real alternative-hypothesis recovery, not for accepted-result speculation.
+  - Added JSON parsing and run-log visibility in both `SlamSample` and `SlamInterface`.
+  - No threshold tuning was used.
+  - No `PointImage` / `RangeImage` was introduced into V3 core.
+- Verification:
+  - `git diff --check` passed.
+  - `cmake --build dist/build/x64-cuda --config Release --target SlamSample` passed.
+  - Machine load caveat: background `slam-framework` Optuna/evaluation jobs were active; CPU samples before r20 were `40%, 39%, 26%, 26%, 42%`. Treat r20 timing as load-contaminated but still directionally comparable because both V3 and legacy ran in the same matrix invocation.
+- r20 source-neutral validation:
+  - Command used `--legacy-feed-sleep-ms 0 --skip-v3-tsdf-mesh`.
+  - Output root: `dist\tracking-v3-alt-bareEquip04-000-300-r20-skipmesh`.
+  - Dataset/range: `bareEquip04_upper 000_300`.
+  - V3 `runtimeRunSourceNeutralSec=9.927s`.
+  - Legacy `runtimeRunNoFeedSleepSec=8.159s`.
+  - Source-neutral Tracking runtime ratio: `1.217x`.
+  - V3 mesh extract/service/PCA/export all `0.000s`, so this is the pure Tracking-core view.
+  - V3 valid `287/301`, legacy valid `275/301`, common valid `269`.
+  - Adjacent RT mean/p95/max: `0.430533 / 1.137126 / 1.905510 mm`, `0.115976 / 0.795008 / 1.350983 deg`.
+  - No adjacent `2mm / 2deg` threshold hit.
+  - Direct RT remained offset-like: mean/p95 `6.032199 / 8.886524 mm`; user already confirmed the r19 mesh for this dataset visually OK, so direct RT offset alone is not treated as a blocker.
+  - Pipeline runtime after the cut:
+    - `referenceBuilds=315`
+    - `coarseCalls=45`
+    - `fineCalls=376`
+    - `totalSec=9.803`
+    - `motionPriorSec=1.323`
+    - `referenceSec=1.125`
+    - `coarseSec=0.570`
+    - `fineSec=4.299`
+    - `mapUpdateSec=0.909`
+    - `motionPriorNotifySec=1.123`
+  - Retry diagnostics after the cut:
+    - CSV rows `376`, unique frames `301`, extra attempts `75`.
+    - `particleRetryAttempted=71`.
+    - `particleRetryAccepted=0`.
+    - `primaryAcceptedButParticleRetried=3`.
+- Conclusion:
+  - This cut should be kept. It removes a default speculative accepted-result comparison from the Tracking core and keeps the behavior recoverable through an explicit config switch.
+  - It reaches the initial `<=1.5x` target on the r19/r20 alternate row under the corrected pure-Tracking metric.
+  - It does not reach the preferred `<=0.8x` ambition on this row; the remaining dominant cost is still fine alignment, with reference build, map update, and motion-prior notification as secondary buckets.
+  - Do not reclassify mesh extraction as Tracking cost. Mesh extraction remains a separate output-layer optimization topic.
+- Next structural direction:
+  - Inspect why `particleRetryAccepted=0` on r20 despite `71` attempts. If this pattern holds on another row, the next cut is not threshold tuning; it is to make recoverable particle-prior retry conditional on a real historical acceptance rate / failure class or replace it with a cheaper explicit recovery candidate.
+  - Continue reducing `fineCalls > frames` and duplicate attempts by classifying recovery attempt topology, not by changing validator thresholds.
+  - Keep the Phase 2m arbiter idea available for rows where visual quality is accepted, but do not broaden accepted coarse probes again.
+
+Rejected/experimental follow-up: retained motion-prior notify and recovery-block retry budget.
+
+- Retained motion-prior notify:
+  - Motivation was valid: r20 still spent `motionPriorNotifySec=1.123s`, mostly duplicate retained-frame work after the pipeline had already retained the accepted frame.
+  - A retained-frame notify API was added behind `trackingV3.pipeline.reuseRetainedFrameForMotionPriorNotify`, default `false`.
+  - r22/r25 proved the local cost reduction: `motionPriorNotifySec` dropped to about `0.17s..0.19s`.
+  - Correction after user visual-QA reminder: r22/r25 should not be rejected solely because strict adjacent RT exceeded the old `2mm` diagnostic line. In this phase, mesh visual acceptance is the primary quality gate; adjacent RT is a diagnostic signal for where to inspect, not a hard veto when the mesh is visually accepted.
+  - Current status is therefore "speed benefit proven, visual acceptance missing for the exact r22/r25 mesh outputs", not "quality failed".
+  - Future work may revisit and potentially promote it after rerunning with mesh export enabled and giving the V3/legacy PLY paths for user visual confirmation. State-chain equality remains useful evidence, but runtime wins plus accepted mesh quality are the decisive replacement signal.
+- r29 mesh-enabled confirmation:
+  - Output root: `dist\tracking-v3-retained-notify-meshcheck-bareEquip04-000-300-r29`.
+  - V3 mesh: `D:\code\slam-refactor\dist\tracking-v3-retained-notify-meshcheck-bareEquip04-000-300-r29\bareEquip04_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply`.
+  - Legacy mesh: `D:\code\slam-refactor\dist\tracking-v3-retained-notify-meshcheck-bareEquip04-000-300-r29\bareEquip04_upper\000_300\legacy\FinalFusionFront.ply`.
+  - User visually confirmed the V3 mesh has no issue.
+  - r29 V3 valid `290/301`, legacy valid `274/301`; source-neutral Tracking ratio `1.130x`.
+  - r29 still has adjacent RT diagnostic excursions, but they are not treated as a hard reject after visual acceptance.
+  - Decision: promote retained motion-prior notify to the default path. Keep the JSON option so future runs can disable it for A/B verification if needed.
+- Recovery-block particle retry budget:
+  - Tested as a way to prevent repeated particle-prior retries inside the same recovery block.
+  - It did not produce a clean result: some runs showed small speed changes, but r27 increased fine calls to `437` and worsened adjacent RT.
+  - The recovery-block budget option/state was removed from the active code path.
+- Operational caveat:
+  - r26-r28 were run with an unrelated `slam-framework` `SlamSample.exe` active and CPU load around `52%..66%`.
+  - Do not use those rows as final performance acceptance.
+- Current accepted implementation boundary:
+  - Keep the accepted-low-observable particle confirmation cut from Phase 4c.
+  - Keep retained notify enabled by default after r29 visual acceptance; keep the config switch for explicit A/B disabling.
+  - Do not promote recovery-block budget.
+  - Next iteration should analyze duplicate fine-attempt topology and recovery branches using logs/CSV, not thresholds.
+
 ## New Conversation Prompt
 
 ```text

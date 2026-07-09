@@ -711,3 +711,78 @@ python tools\run_slam_sample_dataset_matrix.py --output-root dist\tracking-v3-ef
   - the last log position shows it reached `FusionAlgoManagerTeeth::release begin` but did not reach `release finished`, `LEGACY_WORLD_POSE_SUMMARY_JSON`, or `SLAM_SAMPLE_LEGACY_TIMING`.
 - Conclusion: r18 is useful only as a V3 mesh-skip smoke (`300/300`, no V3 mesh cost). It must not be used for speed ratio or RT comparison because legacy did not produce timing/pose diagnostics.
 - Current accepted long-row comparison remains r17 for mesh-skip evidence, with the caveat that r17 was load-contaminated but did complete both V3 and legacy. For final acceptance, rerun when the machine is actually idle or extend the process timeout while keeping the same algorithm/config parameters.
+
+## 2026-07-09 r20 default-off accepted particle confirmation cut
+
+- User correction accepted: final mesh extraction is not Tracking core. Speed reporting now separates:
+  - feed sleep: excluded via `--legacy-feed-sleep-ms 0`;
+  - V3 final TSDF mesh extraction/export: excluded for pure Tracking timing via `--skip-v3-tsdf-mesh`;
+  - visual checks: require mesh-enabled runs and user-visible PLY paths.
+- Implemented a structural retry-cost cut:
+  - added `trackingV3.pipeline.confirmAcceptedLowObservableLegacyIcpWithParticlePrior`;
+  - default is `false`;
+  - old accepted-low-observable legacy-ICP particle confirmation remains available as an explicit config switch;
+  - default particle-prior retry now serves real alternative-hypothesis recovery instead of accepted-result speculation.
+- Touched files:
+  - `src/TrackingV3/Pipeline/BasicTrackingPipeline.h`
+  - `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+  - `SlamSample/SlamSample.cpp`
+  - `src/Interface/SlamInterface.cpp`
+- Verification:
+  - `git diff --check` passed.
+  - `cmake --build dist/build/x64-cuda --config Release --target SlamSample` passed.
+- r20 validation:
+  - Output root: `dist\tracking-v3-alt-bareEquip04-000-300-r20-skipmesh`
+  - Command used `--legacy-feed-sleep-ms 0 --skip-v3-tsdf-mesh`.
+  - Machine was not idle: background `slam-framework` jobs were active; pre-run CPU samples were `40%, 39%, 26%, 26%, 42%`.
+  - V3 `runtimeRunSourceNeutralSec=9.927s`.
+  - Legacy `runtimeRunNoFeedSleepSec=8.159s`.
+  - Corrected pure-Tracking ratio: `1.217x`.
+  - This clears the initial `1.5x` target on this row but not the preferred `0.8x` ambition.
+  - V3/legacy valid poses: `287/301` vs `275/301`, common valid `269`.
+  - Adjacent RT mean/p95/max: `0.430533 / 1.137126 / 1.905510 mm`, `0.115976 / 0.795008 / 1.350983 deg`.
+  - No adjacent `2mm / 2deg` threshold hit.
+  - Direct RT offset remains large, but user has visually accepted the r19 mesh for the same row, so do not reject this row solely from direct RT.
+- r20 cost shape:
+  - `TRACKING_V3_PIPELINE_RUNTIME_SUMMARY`: `frames=301`, `referenceBuilds=315`, `coarseCalls=45`, `fineCalls=376`, `totalSec=9.803`.
+  - Buckets: `motionPriorSec=1.323`, `referenceSec=1.125`, `coarseSec=0.570`, `fineSec=4.299`, `mapUpdateSec=0.909`, `motionPriorNotifySec=1.123`.
+  - CSV retry diagnostics: `rows=376`, `uniqueFrames=301`, `extraAttempts=75`, `particleRetryAttempted=71`, `particleRetryAccepted=0`, `primaryAcceptedButParticleRetried=3`.
+- Current conclusion:
+  - Keep this cut as a clean default-path simplification.
+  - Remaining work should target repeated recovery attempt topology, especially particle-prior retries that accept nothing on r20, plus fine alignment cost.
+  - Do not return to mesh extraction as the Tracking bottleneck; keep it as a separate output-layer topic.
+
+## 2026-07-09 r21-r28 retained-notify and budget follow-up
+
+- Follow-up goal:
+  - After r20, `motionPriorNotifySec=1.123s` was a real secondary cost.
+  - Tested whether the already retained accepted frame could be reused when notifying the motion-prior provider, avoiding duplicate `retainSurfaceFrame()` work.
+- Implemented but kept experimental:
+  - added retained-frame overloads for `SurfacePoseProvider::notifyFrameAccepted()` and `MotionPriorEstimator::notifyFrameAccepted()`;
+  - added `trackingV3.pipeline.reuseRetainedFrameForMotionPriorNotify`, now default `true` after r29 visual acceptance;
+  - when enabled, pipeline can pass `lastAcceptedFrame_` / pending recovery retained frame into the motion-prior notify path;
+  - the old `SurfaceFrame` notify path remains available by setting the option to `false` for A/B verification.
+- Speed evidence:
+  - r22/r25 showed the expected cost movement: `motionPriorNotifySec` dropped from roughly `1.1s` to `0.17s..0.19s`.
+  - r25 source-neutral ratio reached `0.921x` on `bareEquip04_upper 000_300`, but strict adjacent RT exceeded the `2mm` gate (`206->207`, `2.679440mm`).
+- Quality conclusion:
+  - Correction after user visual-QA reminder: strict adjacent RT is not a hard reject in the current efficiency phase. Mesh visual acceptance is the primary quality gate; RT is used to explain and prioritize inspection points.
+  - r22/r25 should be classified as "speed benefit proven, exact mesh visual acceptance still missing", not as a failed optimization solely from the adjacent RT line.
+  - r29 mesh-enabled rerun provided the missing visual artifact:
+    - V3: `D:\code\slam-refactor\dist\tracking-v3-retained-notify-meshcheck-bareEquip04-000-300-r29\bareEquip04_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply`
+    - legacy: `D:\code\slam-refactor\dist\tracking-v3-retained-notify-meshcheck-bareEquip04-000-300-r29\bareEquip04_upper\000_300\legacy\FinalFusionFront.ply`
+  - User visually confirmed the r29 V3 mesh has no issue.
+  - r29 source-neutral Tracking ratio was `1.130x` (`9.286s` V3 vs `8.220s` legacy no-feed), with V3 valid `290/301` vs legacy `274/301`.
+  - Decision: promote retained-notify to the default path. Adjacent RT excursions remain diagnostics, not rejection criteria, once the mesh is visually accepted.
+- Rejected recovery-block budget:
+  - r21/r22/r27 tested `budgetParticlePriorRetryByRecoveryBlock`.
+  - It did not provide a clean quality/speed tradeoff and could increase fine attempts or create adjacent RT hits.
+  - The recovery-block budget state and default-path behavior were removed; no default code path depends on it.
+- Timing caveat:
+  - r26-r28 were run while the machine was not idle; CPU samples after r28 were `56%, 62%, 66%, 52%, 63%`, with an unrelated `slam-framework` `SlamSample.exe` active.
+  - Treat r26-r28 strict RT and timing as load-contaminated diagnostics, not final acceptance evidence.
+- Current code stance:
+  - keep `confirmAcceptedLowObservableLegacyIcpWithParticlePrior=false` as the accepted default simplification from r20;
+  - keep `reuseRetainedFrameForMotionPriorNotify=true` as the accepted default after r29 visual confirmation, with the config switch retained for explicit A/B disabling;
+  - do not keep recovery-block budget as an active option;
+  - next optimization should return to structural fine-attempt topology, not parameter tuning.

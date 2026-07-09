@@ -1759,7 +1759,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         const bool particleRetryAllowed =
             options_.retryRecoverableWithParticlePrior &&
             (currentNeedsAlternativeHypothesis() ||
-             acceptedLowObservableLegacyIcpNeedsParticlePrior(finalAttempt)) &&
+             (options_.confirmAcceptedLowObservableLegacyIcpWithParticlePrior &&
+              acceptedLowObservableLegacyIcpNeedsParticlePrior(finalAttempt))) &&
             !attemptSelectedDirectParticlePrior(finalAttempt);
         if (!particleRetryAllowed) {
             return;
@@ -2078,6 +2079,17 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                           priorCommitStatus,
                           firstFailure);
     };
+    const auto notifyMotionPriorAcceptedRetained =
+        [&](const RetainedSurfaceFrame& frame, const Eigen::Matrix4f& pose) {
+        const TrackingStatusCode priorCommitStatus = [&]() {
+            ScopedPipelineSeconds timer(runtimeSummary_.motionPriorNotifySeconds);
+            return motionPrior_.notifyFrameAccepted(frame, pose);
+        }();
+        appendStageStatus(result,
+                          TrackingPipelineStage::MotionPrior,
+                          priorCommitStatus,
+                          firstFailure);
+    };
 
         if (result.decision.type == TrackingDecisionType::Accepted) {
             const bool hadAcceptedPoseBeforeCommit = lastAcceptedPoseValid_;
@@ -2174,7 +2186,12 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 lastAcceptedReferenceSource_ =
                     pendingRecoveryBranch_->referenceSource;
                 lastAcceptedFrame_ = pendingRecoveryBranch_->frame;
-                if (pendingRecoveryBranch_->frame.has_value()) {
+                if (options_.reuseRetainedFrameForMotionPriorNotify &&
+                    pendingRecoveryBranch_->frame.has_value()) {
+                    notifyMotionPriorAcceptedRetained(
+                        pendingRecoveryBranch_->frame.value(),
+                        pendingRecoveryBranch_->pose);
+                } else if (pendingRecoveryBranch_->frame.has_value()) {
                     notifyMotionPriorAccepted(
                         pendingRecoveryBranch_->frame->frame,
                         pendingRecoveryBranch_->pose);
@@ -2217,7 +2234,13 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 lastReferenceAnchorFrame_ = lastAcceptedFrame_;
             }
 
-                notifyMotionPriorAccepted(*input.frame, result.decision.pose);
+                if (options_.reuseRetainedFrameForMotionPriorNotify &&
+                    lastAcceptedFrame_.has_value()) {
+                    notifyMotionPriorAcceptedRetained(lastAcceptedFrame_.value(),
+                                                      result.decision.pose);
+                } else {
+                    notifyMotionPriorAccepted(*input.frame, result.decision.pose);
+                }
             }
             consecutivePrimaryCoarseArbiterBypassAcceptCount_ =
                 finalAttempt.primaryCoarseArbiterBypassed
