@@ -1096,3 +1096,104 @@ Next decision:
   source-neutral accounting.
 - If total finish/export time is in scope, the next table-flip target should be
   V3 final mesh extraction rather than more fine-aligner threshold work.
+
+## Final Mesh Export Split - 2026-07-09
+
+After r14, the remaining total source-neutral gap was not in tracking itself.
+The row had already reached `0.619x` on source-neutral runtime, while total
+source-neutral time was still `0.817x` because V3 final mesh extraction cost
+`2.797s` versus legacy `0.140s`.
+
+Implementation:
+
+```text
+SlamSample/SlamSample.cpp
+  TRACKING_V3_SMOKE_TIMING now reports:
+    meshExtractSec
+    meshServiceExtractSec
+    meshPcaSummarySec
+    meshExportSec
+
+tools/run_slam_sample_dataset_matrix.py
+  --skip-v3-tsdf-mesh
+  manifest.skipV3TsdfMesh
+  run_results.csv harnessMeshServiceExtractSec / harnessMeshPcaSummarySec
+  summary.md mesh timing columns
+```
+
+The matrix flag disables only V3 final TSDF mesh extraction/export:
+
+```text
+SLAM_SAMPLE_EXPORT_TRACKING_V3_TSDF_MESH=0
+```
+
+It does not disable legacy mesh export and does not change Tracking V3 alignment
+or mapping parameters. Default behavior remains mesh export enabled, so visual
+review still uses the normal V3
+`TrackingV3OctreeTsdfFusionMesh.ply` output.
+
+Evidence:
+
+```text
+r15 mesh-enabled short row:
+  output root: dist\tracking-v3-mesh-timing-split-smoke-r15
+  dataset/range: bareEquip03_upper 301_340
+  V3 runtimeRunSourceNeutralSec:   0.755s
+  V3 meshExtractSec:               0.429s
+  V3 meshServiceExtractSec:        0.429s
+  V3 meshPcaSummarySec:            0.000s
+  V3 meshExportSec:                0.006s
+  legacy runtimeRunNoFeedSleepSec: 1.052s
+  legacy meshExtractSec:           0.023s
+
+r16 mesh-skipped short row:
+  output root: dist\tracking-v3-skip-mesh-smoke-r16
+  dataset/range: bareEquip03_upper 301_340
+  V3 runtimeRunSourceNeutralSec:   0.779s
+  V3 meshExtractSec:               0.000s
+  V3 totalSourceNeutralSec:        0.877s
+  legacy runtimeRunNoFeedSleepSec: 1.046s
+  legacy totalNoFeedSleepSec:      1.629s
+  adjacent max:                    1.243658 mm
+  adjacent threshold hit:          none
+
+r17 mesh-skipped long row:
+  output root: dist\tracking-v3-skip-mesh-long-r17
+  dataset/range: bareEquip03_upper 301_600
+  machine caveat: background slam-framework job active; CPU samples
+                  17%, 16%, 11%, 62%, 88%
+  V3 runtimeRunSourceNeutralSec:   6.606s
+  V3 totalSourceNeutralSec:        6.714s
+  legacy runtimeRunNoFeedSleepSec: 11.558s
+  legacy totalNoFeedSleepSec:      14.600s
+  source-neutral runtime ratio:    0.572x
+  total source-neutral ratio:      0.460x
+  V3 / legacy valid poses:         299/300 vs 266/300
+  direct mean/p95/max:             0.552853 / 0.966560 / 2.466376 mm
+  adjacent mean/p95/max:           0.271618 / 0.650675 / 1.916769 mm
+  adjacent threshold hit:          none
+```
+
+Conclusion:
+
+- The final mesh bottleneck is specifically
+  `trackingReferenceService.extractFinalMesh()`, not PCA summary or PLY export.
+- `--skip-v3-tsdf-mesh` is the correct benchmark mode for pure tracking
+  efficiency because mesh generation is an optional visual/export surface.
+- r17 is promising but not final acceptance evidence because the machine was
+  not idle and V3 produced `299/300` valid poses. The next validation step is an
+  idle long rerun with the same command and no parameter changes.
+
+### r18 invalid rerun note
+
+A follow-up r18 long rerun was attempted with the same mesh-skip benchmark command.
+It should not be used as acceptance evidence. V3 completed with `300/300` valid
+poses and zero V3 mesh cost, but legacy hit the matrix process timeout after
+exporting `FinalFusionFront.ply`. The legacy log stops at
+`FusionAlgoManagerTeeth::release begin`, before `release finished`,
+`LEGACY_WORLD_POSE_SUMMARY_JSON`, and `SLAM_SAMPLE_LEGACY_TIMING`.
+
+This means r18 confirms the V3 skip path still runs, but it does not provide a
+valid V3/legacy ratio or RT comparison. The next valid benchmark should be run
+only when the background `slam-framework` workload is paused, or with a larger
+process timeout, without changing algorithm parameters.

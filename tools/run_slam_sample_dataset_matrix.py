@@ -194,6 +194,15 @@ def parse_args() -> argparse.Namespace:
             "TrackingV3OctreeTsdfFusionMesh.ply."
         ),
     )
+    parser.add_argument(
+        "--skip-v3-tsdf-mesh",
+        action="store_true",
+        help=(
+            "Disable Tracking V3 final TSDF mesh extraction/export for pure "
+            "tracking-efficiency benchmarks. Leave off when visual PLY review "
+            "is required."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -280,6 +289,8 @@ def parse_slam_sample_timing(run_dir: Path, mode: str) -> Dict[str, object]:
         "harnessFeedSleepSec": "",
         "harnessFinishSec": "",
         "harnessMeshExtractSec": "",
+        "harnessMeshServiceExtractSec": "",
+        "harnessMeshPcaSummarySec": "",
         "harnessMeshExportSec": "",
         "harnessDiagnosticsSec": "",
     }
@@ -316,6 +327,8 @@ def parse_slam_sample_timing(run_dir: Path, mode: str) -> Dict[str, object]:
                 "feedSleepSec": "harnessFeedSleepSec",
                 "finishSec": "harnessFinishSec",
                 "meshExtractSec": "harnessMeshExtractSec",
+                "meshServiceExtractSec": "harnessMeshServiceExtractSec",
+                "meshPcaSummarySec": "harnessMeshPcaSummarySec",
                 "meshExportSec": "harnessMeshExportSec",
                 "diagnosticsSec": "harnessDiagnosticsSec",
             }
@@ -590,6 +603,10 @@ def run_case(
     env["SLAM_SAMPLE_ENABLE_VTK"] = "0"
     env["SLAM_SAMPLE_PRINT_PARAMS"] = "0"
     env["SLAM_SAMPLE_EXPORT_MESH"] = "1"
+    if case.mode == "v3":
+        env["SLAM_SAMPLE_EXPORT_TRACKING_V3_TSDF_MESH"] = (
+            "0" if args.skip_v3_tsdf_mesh else "1"
+        )
 
     print(f"[RUN] {case.label}")
     process = run_process(cmd, run_dir, args.timeout_sec, env)
@@ -818,9 +835,9 @@ def write_markdown(
     lines.append("## Run Efficiency")
     lines.append("")
     lines.append(
-        "| Dataset | Range | V3 status | V3 elapsed | V3 harness | V3 runtime | V3 source-neutral runtime | V3 input wait | V3 valid | Legacy status | Legacy elapsed | Legacy harness | Legacy runtime | Legacy feed sleep | Legacy no-feed runtime | Legacy valid | Harness ratio | Runtime no-feed ratio | Source-neutral runtime ratio |"
+        "| Dataset | Range | V3 status | V3 elapsed | V3 harness | V3 runtime | V3 source-neutral runtime | V3 input wait | V3 mesh extract | V3 mesh service | V3 mesh PCA | V3 mesh export | V3 valid | Legacy status | Legacy elapsed | Legacy harness | Legacy runtime | Legacy feed sleep | Legacy no-feed runtime | Legacy mesh extract | Legacy mesh export | Legacy valid | Harness ratio | Runtime no-feed ratio | Source-neutral runtime ratio |"
     )
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for dataset in datasets:
         for range_case in ranges:
             v3 = get_row(run_rows, dataset.name, range_case.label, "v3") or {}
@@ -835,12 +852,18 @@ def write_markdown(
                 "harnessRuntimeRunSourceNeutralSec", ""
             )
             v3_consumer_wait = v3.get("harnessInputConsumerWaitSec", "")
+            v3_mesh_extract = v3.get("harnessMeshExtractSec", "")
+            v3_mesh_service = v3.get("harnessMeshServiceExtractSec", "")
+            v3_mesh_pca = v3.get("harnessMeshPcaSummarySec", "")
+            v3_mesh_export = v3.get("harnessMeshExportSec", "")
             legacy_harness = legacy.get("harnessTotalSec", "")
             legacy_runtime = legacy.get("harnessRuntimeRunSec", "")
             legacy_feed_sleep = legacy.get("harnessFeedSleepSec", "")
             legacy_runtime_no_feed_sleep = legacy.get(
                 "harnessRuntimeRunNoFeedSleepSec", ""
             )
+            legacy_mesh_extract = legacy.get("harnessMeshExtractSec", "")
+            legacy_mesh_export = legacy.get("harnessMeshExportSec", "")
             harness_ratio = ""
             runtime_no_feed_ratio = ""
             source_neutral_runtime_ratio = ""
@@ -876,7 +899,7 @@ def write_markdown(
                     f"{v3_source_neutral_runtime_value / legacy_runtime_no_feed_sleep_value:.3f}x"
                 )
             lines.append(
-                "| {dataset} | {range} | {v3_status} | {v3_sec} | {v3_harness} | {v3_runtime} | {v3_source_neutral_runtime} | {v3_consumer_wait} | {v3_valid} | {legacy_status} | {legacy_sec} | {legacy_harness} | {legacy_runtime} | {legacy_feed_sleep} | {legacy_runtime_no_feed_sleep} | {legacy_valid} | {harness_ratio} | {runtime_no_feed_ratio} | {source_neutral_runtime_ratio} |".format(
+                "| {dataset} | {range} | {v3_status} | {v3_sec} | {v3_harness} | {v3_runtime} | {v3_source_neutral_runtime} | {v3_consumer_wait} | {v3_mesh_extract} | {v3_mesh_service} | {v3_mesh_pca} | {v3_mesh_export} | {v3_valid} | {legacy_status} | {legacy_sec} | {legacy_harness} | {legacy_runtime} | {legacy_feed_sleep} | {legacy_runtime_no_feed_sleep} | {legacy_mesh_extract} | {legacy_mesh_export} | {legacy_valid} | {harness_ratio} | {runtime_no_feed_ratio} | {source_neutral_runtime_ratio} |".format(
                     dataset=dataset.name,
                     range=range_case.label,
                     v3_status=v3_status,
@@ -885,6 +908,10 @@ def write_markdown(
                     v3_runtime=v3_runtime,
                     v3_source_neutral_runtime=v3_source_neutral_runtime,
                     v3_consumer_wait=v3_consumer_wait,
+                    v3_mesh_extract=v3_mesh_extract,
+                    v3_mesh_service=v3_mesh_service,
+                    v3_mesh_pca=v3_mesh_pca,
+                    v3_mesh_export=v3_mesh_export,
                     v3_valid=v3.get("validWorldPoses", ""),
                     legacy_status=legacy_status,
                     legacy_sec=legacy.get("elapsedSec", ""),
@@ -892,6 +919,8 @@ def write_markdown(
                     legacy_runtime=legacy_runtime,
                     legacy_feed_sleep=legacy_feed_sleep,
                     legacy_runtime_no_feed_sleep=legacy_runtime_no_feed_sleep,
+                    legacy_mesh_extract=legacy_mesh_extract,
+                    legacy_mesh_export=legacy_mesh_export,
                     legacy_valid=legacy.get("validWorldPoses", ""),
                     harness_ratio=harness_ratio,
                     runtime_no_feed_ratio=runtime_no_feed_ratio,
@@ -1011,6 +1040,7 @@ def main() -> int:
         "config": win_path(args.config),
         "v3Config": win_path(args.v3_config),
         "legacyConfig": win_path(args.legacy_config),
+        "skipV3TsdfMesh": args.skip_v3_tsdf_mesh,
         "outputRoot": win_path(args.output_root),
         "cases": len(cases),
         "datasets": [dataset.name for dataset in datasets],

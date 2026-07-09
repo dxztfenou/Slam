@@ -5377,20 +5377,36 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   }
 
   const auto meshExtractStartTime = std::chrono::steady_clock::now();
-  auto octreeMeshResult = trackingReferenceService.extractFinalMesh();
-  if (!octreeMeshResult) {
-    LogError("TrackingV3 legacy Octree TSDF mesh extraction failed: code={} reason={}.",
-             static_cast<int>(octreeMeshResult.code),
-             octreeMeshResult.error.reason);
-    return static_cast<int>(octreeMeshResult.code);
+  double meshServiceExtractSec = 0.0;
+  double meshPcaSummarySec = 0.0;
+  MeshData octreeMesh{};
+  std::array<double, 3> octreePcaExtents{0.0, 0.0, 0.0};
+  if (outputOptions.exportOctreeTsdfMesh) {
+    const auto meshServiceExtractStartTime = std::chrono::steady_clock::now();
+    auto octreeMeshResult = trackingReferenceService.extractFinalMesh();
+    const auto meshServiceExtractEndTime = std::chrono::steady_clock::now();
+    meshServiceExtractSec =
+        secondsBetween(meshServiceExtractStartTime, meshServiceExtractEndTime);
+    if (!octreeMeshResult) {
+      LogError("TrackingV3 legacy Octree TSDF mesh extraction failed: code={} reason={}.",
+               static_cast<int>(octreeMeshResult.code),
+               octreeMeshResult.error.reason);
+      return static_cast<int>(octreeMeshResult.code);
+    }
+    octreeMesh = MeshData{std::move(octreeMeshResult.value.vertices),
+                          std::move(octreeMeshResult.value.colors),
+                          std::move(octreeMeshResult.value.normals),
+                          std::move(octreeMeshResult.value.faces)};
+    const auto meshPcaStartTime = std::chrono::steady_clock::now();
+    octreePcaExtents = ComputePcaBoundingBoxExtents(std::get<0>(octreeMesh));
+    const auto meshPcaEndTime = std::chrono::steady_clock::now();
+    meshPcaSummarySec = secondsBetween(meshPcaStartTime, meshPcaEndTime);
+  } else {
+    LogInfo("TRACKING_V3_OCTREE_TSDF_MESH_EXPORT skipped file={} export=false",
+            kTrackingV3OctreeTsdfFusionMeshPly);
   }
-  MeshData octreeMesh{std::move(octreeMeshResult.value.vertices),
-                      std::move(octreeMeshResult.value.colors),
-                      std::move(octreeMeshResult.value.normals),
-                      std::move(octreeMeshResult.value.faces)};
   const auto &octreeVertices = std::get<0>(octreeMesh);
   const auto &octreeFaces = std::get<3>(octreeMesh);
-  const auto octreePcaExtents = ComputePcaBoundingBoxExtents(octreeVertices);
   const auto meshExtractEndTime = std::chrono::steady_clock::now();
   const auto &legacyStats = legacyOctreeMap.stats();
   const auto &trackingReferenceStats = trackingReferenceOctreeMap.stats();
@@ -5973,7 +5989,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const double v3TotalSec = secondsBetween(smokeStartTime, smokeEndTime);
   const double v3TotalSourceNeutralSec =
       std::max(0.0, v3TotalSec - inputConsumerWaitSeconds);
-  LogInfo("TRACKING_V3_SMOKE_TIMING loadFramesSec={:.3f} runtimeRunSec={:.3f} runtimeRunSourceNeutralSec={:.3f} inputProducerLoadSec={:.3f} inputConsumerWaitSec={:.3f} diagnosticsSec={:.3f} pointMapSnapshotSec={:.3f} meshExtractSec={:.3f} meshExportSec={:.3f} totalSec={:.3f} totalSourceNeutralSec={:.3f}",
+  const double meshExtractSec =
+      secondsBetween(meshExtractStartTime, meshExtractEndTime);
+  LogInfo("TRACKING_V3_SMOKE_TIMING loadFramesSec={:.3f} runtimeRunSec={:.3f} runtimeRunSourceNeutralSec={:.3f} inputProducerLoadSec={:.3f} inputConsumerWaitSec={:.3f} diagnosticsSec={:.3f} pointMapSnapshotSec={:.3f} meshExtractSec={:.3f} meshServiceExtractSec={:.3f} meshPcaSummarySec={:.3f} meshExportSec={:.3f} totalSec={:.3f} totalSourceNeutralSec={:.3f}",
           v3LoadFramesSec,
           v3RuntimeRunSec,
           v3RuntimeRunSourceNeutralSec,
@@ -5981,7 +5999,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           inputConsumerWaitSeconds,
           secondsBetween(runtimeEndTime, diagnosticsEndTime),
           pointMapSnapshotSec,
-          secondsBetween(meshExtractStartTime, meshExtractEndTime),
+          meshExtractSec,
+          meshServiceExtractSec,
+          meshPcaSummarySec,
           meshExportSec,
           v3TotalSec,
           v3TotalSourceNeutralSec);

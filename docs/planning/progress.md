@@ -619,3 +619,95 @@ python tools\run_slam_sample_dataset_matrix.py --output-root dist\tracking-v3-ef
   - The largest remaining tracking buckets after r14 are
     `fineSec=2.187s`, `referenceSec=0.897s`, `motionPriorNotifySec=0.870s`,
     and `mapUpdateSec=0.817s`.
+
+## 2026-07-09 V3 final mesh export split
+
+- Implemented a benchmark-only separation between Tracking V3 core runtime and
+  final TSDF mesh extraction/export:
+  - `SlamSample/SlamSample.cpp` now records V3 mesh timing as
+    `meshExtractSec`, `meshServiceExtractSec`, `meshPcaSummarySec`, and
+    `meshExportSec`.
+  - `tools/run_slam_sample_dataset_matrix.py` now accepts
+    `--skip-v3-tsdf-mesh`, which sets
+    `SLAM_SAMPLE_EXPORT_TRACKING_V3_TSDF_MESH=0` only for V3 runs.
+  - The default remains mesh export enabled, so visual PLY review is preserved
+    unless the matrix benchmark explicitly requests the pure tracking path.
+- r15 short diagnostic with mesh enabled, output root
+  `dist\tracking-v3-mesh-timing-split-smoke-r15`:
+  - row: `bareEquip03_upper 301_340`
+  - V3 `runtimeRunSourceNeutralSec=0.755s`
+  - V3 `meshExtractSec=0.429s`
+  - V3 `meshServiceExtractSec=0.429s`
+  - V3 `meshPcaSummarySec=0.000s`
+  - V3 `meshExportSec=0.006s`
+  - legacy `runtimeRunNoFeedSleepSec=1.052s`
+  - legacy `meshExtractSec=0.023s`
+  - conclusion: V3 final mesh overhead is in
+    `trackingReferenceService.extractFinalMesh()`, not PCA summary or PLY
+    writing.
+- r16 short validation with `--skip-v3-tsdf-mesh`, output root
+  `dist\tracking-v3-skip-mesh-smoke-r16`:
+  - V3 `runtimeRunSec=1.358s`
+  - V3 `runtimeRunSourceNeutralSec=0.779s`
+  - V3 `inputConsumerWaitSec=0.579s`
+  - V3 `meshExtractSec=0.000s`
+  - V3 `meshServiceExtractSec=0.000s`
+  - V3 `meshPcaSummarySec=0.000s`
+  - V3 `meshExportSec=0.000s`
+  - V3 `totalSec=1.457s`
+  - V3 `totalSourceNeutralSec=0.877s`
+  - legacy `runtimeRunNoFeedSleepSec=1.046s`
+  - legacy `totalNoFeedSleepSec=1.629s`
+  - RT common frames `38`; direct mean/max
+    `0.492881 / 1.486273 mm`; adjacent max `1.243658 mm`; no adjacent
+    threshold hit.
+- r17 long validation with `--skip-v3-tsdf-mesh`, output root
+  `dist\tracking-v3-skip-mesh-long-r17`:
+  - machine caveat: unrelated background `slam-framework` job was still
+    active; CPU samples before the run were `17%, 16%, 11%, 62%, 88%`; treat
+    this run as load-contaminated and rerun when idle before a final speed
+    claim.
+  - V3 `runtimeRunSec=13.729s`
+  - V3 `runtimeRunSourceNeutralSec=6.606s`
+  - V3 `inputConsumerWaitSec=7.123s`
+  - V3 mesh extract/service/PCA/export seconds were all `0.000s`
+  - V3 `totalSec=13.837s`
+  - V3 `totalSourceNeutralSec=6.714s`
+  - legacy `runtimeRunNoFeedSleepSec=11.558s`
+  - legacy `totalNoFeedSleepSec=14.600s`
+  - harness ratio `0.948x`
+  - source-neutral runtime ratio `0.572x`
+  - total source-neutral ratio `0.460x`
+  - V3 / legacy valid poses `299/300` vs `266/300`; V3 missing
+    `frameId=176`, `sourceIndex=476`, which is also absent from legacy valid
+    poses on this row.
+  - direct mean/p95/max `0.552853 / 0.966560 / 2.466376 mm`
+  - adjacent mean/p95/max `0.271618 / 0.650675 / 1.916769 mm`
+  - no adjacent `2mm / 2deg` threshold hit.
+- Current conclusion:
+  - For pure tracking efficiency, mesh skipping is an output-scope cleanup, not
+    an algorithm parameter change.
+  - r17 indicates the total source-neutral benchmark can clear the preferred
+    `0.8x legacy` target when the visual mesh path is excluded, but the run is
+    load-contaminated and should be repeated under idle conditions before it is
+    treated as final acceptance evidence.
+  - When visual quality review is required, do not pass `--skip-v3-tsdf-mesh`;
+    use the mesh-enabled r14/r15 style run and provide the V3
+    `TrackingV3OctreeTsdfFusionMesh.ply` path plus legacy `FinalFusionFront.ply`.
+
+## 2026-07-09 r18 long rerun invalidated by legacy exit hang
+
+- r18 attempted to repeat the long `bareEquip03_upper 301_600` mesh-skipped validation under `BelowNormal` runner priority, output root `dist\tracking-v3-skip-mesh-long-r18`.
+- Machine caveat was worse than r17: CPU samples before the run were `44%, 26%, 34%, 45%, 45%`, with the unrelated `slam-framework` Optuna/evaluation process and a `slam-framework` `SlamSample.exe` still active.
+- V3 completed successfully:
+  - `runtimeRunSec=13.389s`
+  - `runtimeRunSourceNeutralSec=6.516s`
+  - `inputConsumerWaitSec=6.872s`
+  - mesh extract/service/PCA/export all `0.000s`
+  - valid poses `300/300`
+- Legacy is not comparable in r18:
+  - the process hit the 300s matrix timeout;
+  - it had already written `FinalFusionFront.ply` and logged `PLY_EXPORT_SUMMARY`;
+  - the last log position shows it reached `FusionAlgoManagerTeeth::release begin` but did not reach `release finished`, `LEGACY_WORLD_POSE_SUMMARY_JSON`, or `SLAM_SAMPLE_LEGACY_TIMING`.
+- Conclusion: r18 is useful only as a V3 mesh-skip smoke (`300/300`, no V3 mesh cost). It must not be used for speed ratio or RT comparison because legacy did not produce timing/pose diagnostics.
+- Current accepted long-row comparison remains r17 for mesh-skip evidence, with the caveat that r17 was load-contaminated but did complete both V3 and legacy. For final acceptance, rerun when the machine is actually idle or extend the process timeout while keeping the same algorithm/config parameters.
