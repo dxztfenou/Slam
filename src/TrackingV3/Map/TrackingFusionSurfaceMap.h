@@ -34,6 +34,14 @@ struct TrackingFusionReferenceSummary {
     int tsdfRaycastLowSourceRejectCount = 0;
     int tsdfRaycastQualityRejectCount = 0;
     int tsdfRaycastPointMapBetterRejectCount = 0;
+    int tsdfRaycastBuildRequestCount = 0;
+    int tsdfRaycastRepeatedFrameRequestCount = 0;
+    int tsdfRaycastEquivalentRepeatRequestCount = 0;
+    int tsdfRaycastLastRequestFrameId = -1;
+    int tsdfRaycastLastRequestLastAcceptedFrameId = -1;
+    int tsdfRaycastLastRequestPredictedPoseSource = 0;
+    double tsdfRaycastLastRequestPredictedStepMm = 0.0;
+    double tsdfRaycastLastRequestPredictedRotationRad = 0.0;
     int mapProjectiveCandidateCount = 0;
     int mapProjectiveReferenceCount = 0;
     int mapProjectiveAdoptionDisabledCount = 0;
@@ -299,8 +307,11 @@ public:
     SurfaceMapBackendKind backendKind() const noexcept override;
     const char* name() const noexcept override;
     TrackingResult<SurfaceMapUpdateResult> integrate(const SurfaceMapIntegrationRequest& request) override;
+    TrackingResult<SurfaceMapUpdateResult> updateTrackingReferenceOnly(
+        const SurfaceMapIntegrationRequest& request);
     TrackingResult<SurfaceMapReferenceResult> buildReference(const SurfaceMapReferenceRequest& request) override;
     TrackingResult<SurfaceMapMeshResult> extractMesh() override;
+    bool canUseTrackingReferenceMapForFinalMesh() const noexcept;
 
     SurfaceMap& referenceMap() noexcept;
     const SurfaceMap& referenceMap() const noexcept;
@@ -410,6 +421,8 @@ private:
     void configureReferencePointMap() noexcept;
     void integrateCudaTsdfSurfaceState(
         const SurfaceMapIntegrationRequest& request) noexcept;
+    void recordTsdfRaycastBuildRequest(
+        const SurfaceMapReferenceRequest& request) noexcept;
 
     SurfaceMap& referenceMap_;
     SurfaceMap& fusionMap_;
@@ -443,6 +456,19 @@ private:
     bool asyncFusionFailed_ = false;
     TrackingStatusCode asyncFusionFailureCode_ = TrackingStatusCode::Ok;
     std::string asyncFusionFailureReason_{};
+    struct TsdfRaycastRequestKey {
+        int frameId = -1;
+        int lastAcceptedFrameId = -1;
+        bool predictedPoseValid = false;
+        MotionPriorSource predictedPoseSource = MotionPriorSource::None;
+        bool lastAcceptedPoseValid = false;
+        bool guideFrameAvailable = false;
+        bool forceUnguidedRaycast = false;
+        bool allowReferenceRescue = false;
+        Eigen::Matrix4f predictedPose = Eigen::Matrix4f::Identity();
+        Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
+    };
+    std::optional<TsdfRaycastRequestKey> lastTsdfRaycastRequestKey_{};
 };
 
 } // namespace aidite::slam::tracking_v3

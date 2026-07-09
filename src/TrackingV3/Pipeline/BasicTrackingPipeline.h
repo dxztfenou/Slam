@@ -14,6 +14,7 @@
 #include "TrackingV3/Quality/FrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/ReLOCAdapter.h"
 #include "TrackingV3/Reference/ReferenceProvider.h"
+#include "TrackingV3/Reference/TrackingReferenceMapService.h"
 #include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Validate/PoseValidator.h"
@@ -39,6 +40,7 @@ struct BasicTrackingPipelineOptions {
     bool dropAcceptedPoseOnRelocFailure = false;
     bool deferPrimaryCoarseAlignment = false;
     bool suppressLkWhenPrimaryCoarseAlignment = false;
+    bool useLightweightPriorWhenPrimaryCoarseDeferred = false;
     bool enablePrimaryCoarseArbiter = false;
     bool enableNativePrimaryInitializerArbiter = false;
     int nativePrimaryInitializerMaxConsecutiveBypassAccepted = 0;
@@ -191,7 +193,9 @@ public:
                           ResultPublisher& resultPublisher,
                           OptimizationScheduler& optimizationScheduler,
                           SurfaceMap* surfaceMap = nullptr,
-                          BasicTrackingPipelineOptions options = {});
+                          BasicTrackingPipelineOptions options = {},
+                          TrackingReferenceMapService* trackingMapService =
+                              nullptr);
 
     TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override;
     const BasicTrackingPipelineOptions& options() const noexcept;
@@ -212,6 +216,7 @@ private:
     ResultPublisher& resultPublisher_;
     OptimizationScheduler& optimizationScheduler_;
     SurfaceMap* surfaceMap_ = nullptr;
+    TrackingReferenceMapService* trackingMapService_ = nullptr;
     BasicTrackingPipelineOptions options_{};
     Eigen::Matrix4f lastAcceptedPose_ = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid_ = false;

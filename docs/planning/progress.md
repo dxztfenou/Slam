@@ -241,3 +241,381 @@ any 12-row matrix:
 ```powershell
 python tools\run_slam_sample_dataset_matrix.py --output-root dist\tracking-v3-efficiency-1p5-201-500-controls --datasets bareEquip01_upper bareEquip02_lower bareEquip03_upper bareEquip04_upper --ranges 201_500 --timeout-sec 600 --finish-timeout-ms 600000 --prune-extra-ply
 ```
+
+## 2026-07-09 Table-Flip Root Redesign
+
+- Wrote `docs/planning/2026-07-09-tracking-v3-table-flip-root-redesign.md` as the root redesign plan after confirming the earlier `1.2x..1.5x` Phase 2m timing was feed-pacing-inflated.
+- Core conclusion: stop micro-optimizing guide copies, `PointImage` construction, raycast order, or Phase 2m thresholds; replace the compatibility-era reference/fusion multiplexer with a single `TrackingReferenceMapService`.
+- Next implementation sequence: service boundary first, split tracking reference from final fusion second, then implement a real resident CUDA TSDF/raycast backend that removes CPU legacy raycast from the hot path.
+- Validation rule: all future speed claims must use `--legacy-feed-sleep-ms 0` and report `V3 runtimeRunSec / legacy runtimeRunNoFeedSleepSec`.
+
+## 2026-07-09 09:41:32 Tracking V3 table-flip Phase C independent service
+
+- Implemented independent `TrackingReferenceSurfaceMapService` so SlamSample / SlamInterface no longer route hot-path map updates through the `TrackingFusionSurfaceMap` reference/fusion multiplexer.
+- Build passed: `git diff --check`, `cmake --build dist/build/x64-cuda --config Release --target TrackingV3ContractTest SlamSample`, and `dist/bin/Release/TrackingV3ContractTest.exe`.
+- Focused smoke `bareEquip03_upper 301_600` improved from Phase A V3 runtime `23.797s` and Phase B `24.646s` to Phase C `19.977s..20.238s`.
+- Paired no-sleep result: V3 runtime `20.238s`, legacy no-feed runtime `8.011s`, ratio `2.526x`; valid poses V3 `298/300`, legacy `269/300`.
+- RT quality stayed visually/numerically close overall: direct mean `0.315mm / 0.124deg`, p95 `0.535mm / 0.450deg`; first adjacent hit `159->160 @ sourceIndex 460`, `4.186mm / 2.849deg`.
+- Structural conclusion: final-fusion/multiplexer cost was reduced (`mapUpdateSec` about `8.909s -> 3.828s`), but the dominant remaining bucket moved to CPU legacy reference generation (`referenceSec=7.416s`, tracking-reference raycast requests `304`, raycastCall `2.585s`, raycastReferenceMap `1.480s`).
+- CUDA finding: current `CudaTsdfSurfaceState::buildGuidedRaycastReference()` is still `NotImplemented`; only resident integration exists. Next CUDA work must implement resident guided raycast/reference output, not a host readback probe.
+
+## 2026-07-09 11:45 Tracking V3 service hot-path cut
+
+- Removed the native `PointImage` raycast-template cache candidate after the
+  copy/move variants failed to show a credible end-to-end win. This avoids
+  another legacy-container micro-optimization and keeps `PointImage` private to
+  the legacy backend.
+- Added service options `updatePointMapInHotPath` and
+  `allowPointMapReferenceFallback`; both default to `false` in `SlamSample`
+  and `SlamInterface`.
+- New default behavior: the independent tracking-reference service does not
+  maintain the compatibility point-map product in the accepted-frame hot path
+  and does not silently fall back to point-map references.
+- Verification passed:
+  - `git diff --check`
+  - `cmake --build dist/build/x64-cuda --config Release --target TrackingV3ContractTest SlamSample`
+  - `dist/bin/Release/TrackingV3ContractTest.exe`
+- Residual search found no remaining cache symbols:
+  `nativePointImageCache`, `raycastTemplateCache`,
+  `lastAcceptedNativePointImage`, or `NATIVE_POINT_IMAGE_CACHE`.
+- Machine-load caveat: the workstation was not idle. CPU samples were roughly
+  `22%..32%`, and unrelated `slam-framework` Optuna / precision-evaluation
+  jobs were running. Do not use the following short run as a final speed claim.
+- Short functional smoke:
+  - dataset/range: `bareEquip03_upper 301..340`
+  - output root:
+    `dist/tracking-v3-pointmap-hotpath-off-short-manual`
+  - V3 runtime: `2.140s`
+  - legacy no-feed runtime: `0.842s`
+  - V3 mesh:
+    `dist/tracking-v3-pointmap-hotpath-off-short-manual/bareEquip03_upper/301_340/v3/TrackingV3OctreeTsdfFusionMesh.ply`
+  - legacy mesh:
+    `dist/tracking-v3-pointmap-hotpath-off-short-manual/bareEquip03_upper/301_340/legacy/FinalFusionFront.ply`
+- Key service evidence from the short smoke:
+  - `pointMapUpdateAttempts=0`
+  - `pointMapUpdateSuccess=0`
+  - `pointMapUpdateSkipped=40`
+  - `pointMapFallbackAcquireSuccess=0`
+  - `pointMapUpdateSec=0.000`
+  - `trackingMapUpdateSec=0.354`
+  - `trackingReferenceAcquireSec=0.685`
+- RT short-smoke evidence:
+  - common frames: `38`
+  - direct mean/p95/max translation:
+    `0.324985 / 0.534803 / 1.078543 mm`
+  - direct mean/p95/max rotation:
+    `0.192303 / 0.385802 / 0.717052 deg`
+  - relative mean/p95/max translation:
+    `0.225592 / 0.693224 / 0.882449 mm`
+  - relative mean/p95/max rotation:
+    `0.112504 / 0.400167 / 0.545993 deg`
+- Current conclusion: the point-map compatibility hot stage has been
+  structurally removed, but the target is still not achieved. The next
+  meaningful cut must replace CPU legacy tracking-reference generation itself:
+  resident TSDF integration plus true guided raycast/reference output, with
+  CPU fallback disabled by default for benchmark candidates.
+
+## 2026-07-09 CUDA resident reference occupancy result
+
+- Rechecked machine load before CUDA timing: CPU samples were `71/32/40/33/45`
+  and unrelated `slam-framework` Optuna / `SlamSample.exe` jobs were active, so
+  new CUDA smoke timings are contaminated and must not be used as final speed
+  claims.
+- Fixed the resident CUDA reference contract from packed voxel cloud to ordered
+  guide-shaped tensors with ordered pose, positions, normals, and validity.
+- Functional smoke on `bareEquip03_upper 301..340` showed the ordered contract
+  no longer fails at frame 2, but guide-point occupancy still produced only
+  `16/40` V3 valid world poses.
+- Image-space occupancy first-hit raycast was then tested and regressed to
+  `7/40` valid world poses despite producing `141122` valid resident reference
+  samples.
+- Conclusion: the failure is semantic. Occupancy-only CUDA state cannot replace
+  legacy TSDF guided raycast. Dense first-hit occupancy is now disabled by
+  default behind `trackingV3.cudaTsdfSurfaceState.enableOccupancyFirstHitRaycast`.
+- Next CUDA work must implement a real signed TSDF/truncation-band resident
+  representation and guided zero-crossing raycast rather than further threshold
+  tuning of occupancy first-hit output.
+
+## 2026-07-09 CUDA resident signed TSDF smoke
+
+- Implemented the first signed resident TSDF cut in `CudaTsdfSurfaceState`:
+  device integration now accumulates normalized signed distance over a
+  truncation band instead of occupancy-only weights, and guided reference
+  generation uses zero crossing / near-zero TSDF fallback with gradient normals.
+- Added runtime option
+  `trackingV3.cudaTsdfSurfaceState.truncationDistanceMm`; the tested default is
+  `1.0mm`.
+- Preserved the rejected occupancy first-hit raycast only as a disabled
+  diagnostic behind
+  `trackingV3.cudaTsdfSurfaceState.enableOccupancyFirstHitRaycast=false`.
+- Verification passed before smoke:
+  - `git diff --check`
+  - `cmake --build dist/build/x64-cuda --config Release --target TrackingV3ContractTest SlamSample`
+  - `dist/bin/Release/TrackingV3ContractTest.exe`
+- Functional smoke:
+  - dataset/range: `bareEquip03_upper 301..340`
+  - output root:
+    `dist/tracking-v3-cuda-signed-tsdf-reference-smoke-bareEquip03-301-340`
+  - V3 valid world poses: `40/40`
+  - legacy valid world poses: `35/40`
+  - resident reference attempts/success/fallback: `40 / 39 / 1`
+  - final resident reference valid samples: `159484`
+- Short-run RT evidence:
+  - common frames: `35`
+  - direct mean/p95/max translation:
+    `0.675597 / 1.197167 / 1.901352 mm`
+  - direct mean/p95/max rotation:
+    `0.390825 / 0.655257 / 1.017789 deg`
+  - adjacent relative mean/p95/max translation:
+    `0.428636 / 1.315768 / 1.376721 mm`
+  - adjacent relative mean/p95/max rotation:
+    `0.249850 / 0.767683 / 0.886443 deg`
+  - no adjacent threshold hit at `2mm / 2deg`.
+- Mesh paths for manual review:
+  - V3:
+    `D:\code\slam-refactor\dist\tracking-v3-cuda-signed-tsdf-reference-smoke-bareEquip03-301-340\v3\TrackingV3OctreeTsdfFusionMesh.ply`
+  - legacy:
+    `D:\code\slam-refactor\dist\tracking-v3-cuda-signed-tsdf-reference-smoke-bareEquip03-301-340\legacy\FinalFusionFront.ply`
+- Mesh summaries:
+  - V3: `18,682 vertices / 35,112 faces / PCA 22.273 x 20.315 x 17.928 mm`
+  - legacy: `20,297 vertices / 38,232 faces / PCA 26.642 x 20.231 x 18.202 mm`
+- Timing caveat: machine-load checks still found unrelated `slam-framework`
+  Optuna / `SlamSample.exe` work, so speed numbers are trend-only until rerun on
+  an idle machine or under a clearly marked low-priority controlled run.
+- Current conclusion: signed resident TSDF fixes the semantic failure of
+  occupancy-only CUDA reference generation and is now the first CUDA path worth
+  scaling to a longer no-feed comparison. It is not yet a final `<=1.5x` or
+  `<=0.8x` speed claim.
+
+## 2026-07-09 CUDA resident CV-only prior focused evidence
+
+- Preserved the final-mesh journal path: per-frame CPU tracking-map hot updates
+  stay off, while final mesh export can flush accepted frames once at finish.
+- Focused row `bareEquip03_upper 301_600` with CUDA resident reference config
+  and routine CV-only prior produced:
+  - V3 `runtimeRunSec=14.298s`
+  - legacy `runtimeRunNoFeedSleepSec=9.758s`
+  - runtime no-feed ratio `1.465x`
+  - V3 / legacy valid poses `300/300` vs `267/300`
+  - common frames `267`
+  - direct mean/p95/max `0.588890 / 0.977069 / 1.953869 mm`
+  - adjacent relative mean/p95/max `0.273808 / 0.691684 / 1.755627 mm`
+  - no adjacent `2mm / 2deg` threshold hit.
+- Hot buckets from that focused row:
+  - pipeline `totalSec=7.569s`
+  - `coarseSec=0.123s`
+  - `motionPriorSec=0.666s`
+  - `referenceSec=0.842s`
+  - `fineSec=2.672s`
+  - `mapUpdateSec=0.868s`
+  - `motionPriorNotifySec=1.350s`
+  - input `producerLoadSec=14.028s`, `consumerWaitSec=6.448s`
+- Conclusion: the initial `<=1.5x` target is reachable on this focused row,
+  but the preferred `<=0.8x` target is not. Coarse is no longer the dominant
+  bucket; the next work should separate source-loading timing from algorithm
+  timing and then attack fine alignment / motion-prior notification / resident
+  reference transfer.
+- Machine-load caveat: CPU samples during this phase were around `54%..61%`
+  with unrelated `slam-framework` Optuna/evaluation `SlamSample.exe` active.
+  Treat timing as contaminated until rerun under idle or explicitly reserved
+  machine resources.
+- Config hygiene: made signed CUDA TSDF options explicit in both default and
+  smoke configs:
+  `enableOccupancyFirstHitRaycast=false`,
+  `truncationDistanceMm=1.0`.
+
+## 2026-07-09 CUDA signed TSDF r8 focused validation
+
+- Ran one low-priority feed-neutral focused row while a background
+  `slam-framework` job still existed but CPU samples were low (`4%..18%`).
+- Output root:
+  `dist/tracking-v3-cuda-signed-tsdf-reference-r8`.
+- Source-inclusive speed did not meet target:
+  - V3 `runtimeRunSec=40.639s`
+  - legacy `runtimeRunNoFeedSleepSec=16.138s`
+  - ratio `2.518x`
+  - V3 `totalSec=49.014s`, legacy `totalSec=21.339s`
+- The important timing correction is source-neutral:
+  - V3 prefetch `producerLoadSec=40.199s`
+  - V3 `consumerWaitSec=18.064s`
+  - V3 `runtimeRunSourceNeutralSec ~= 22.575s`
+  - source-neutral ratio vs legacy no-feed runtime `1.399x`
+- RT/pose evidence:
+  - V3 / legacy valid poses `300/300` vs `267/300`
+  - common frames `267`
+  - direct mean/p95/max `0.609488 / 1.015689 / 2.638993 mm`
+  - adjacent mean/p95/max `0.304066 / 0.840566 / 2.485391 mm`
+  - first adjacent hit `169->170 @ sourceIndex 470`,
+    `2.485391mm / 1.548896deg`
+- CUDA/service evidence:
+  - `residentReferenceAttempts=302`
+  - `residentReferenceSuccess=301`
+  - `residentReferenceFallback=1`
+  - `residentReferenceValid=159605`
+  - `residentReferenceSec=4.851s`
+  - `pointMapUpdateAttempts=0`
+  - `trackingMapUpdateAttempts=0`
+- Current conclusion:
+  - Signed CUDA resident reference is functionally viable on this row.
+  - It does not meet `0.8x`; source-inclusive ratio also does not meet `1.5x`.
+  - Source-neutral algorithm-side ratio is about `1.399x`, so the historical
+    "near 1.5x" result was not purely fake, but only after correcting for V3
+    source wait.
+  - Next implementation must reduce resident reference transfer/full-frame
+    output, fine alignment, quality evaluation, and motion-prior notification.
+- Harness change:
+  - `TRACKING_V3_SMOKE_TIMING` now logs
+    `runtimeRunSourceNeutralSec`, `inputProducerLoadSec`,
+    `inputConsumerWaitSec`, and `totalSourceNeutralSec`.
+  - `tools/run_slam_sample_dataset_matrix.py` now parses these fields and
+    reports source-neutral runtime ratio beside the source-inclusive ratio.
+
+## 2026-07-09 Quality hint source-neutral speed cut
+
+- Added `SurfaceFrameQualityHint` to `SurfaceFrameDescriptor` and preserved it
+  through `RetainedSurfaceFrame`.
+- `SlamSample` now attaches the already-computed island-filtered valid count to
+  each V3 smoke `SurfaceFrame`.
+- `StaticFrameQualityEvaluator` uses the hint when present and falls back to
+  the original tensor scan when absent. This removes a repeated full-frame
+  positions/normals scan without changing thresholds.
+- Verification passed:
+  - `python -m py_compile tools\run_slam_sample_dataset_matrix.py`
+  - `git diff --check`
+  - `cmake --build dist/build/x64-cuda --config Release --target TrackingV3ContractTest SlamSample`
+  - `dist\bin\Release\TrackingV3ContractTest.exe`
+- Short focused validation:
+  - output root: `dist\tracking-v3-quality-hint-smoke-r10`
+  - dataset/range: `bareEquip03_upper 301_340`
+  - V3 / legacy valid poses: `40/40` vs `38/40`
+  - V3 source-inclusive runtime: `1.664s`
+  - V3 source-neutral runtime: `0.923s`
+  - legacy no-feed runtime: `1.403s`
+  - source-inclusive ratio: `1.186x`
+  - source-neutral ratio: `0.658x`
+  - V3 `qualitySec=0.000s`, down from r9 `0.118s`
+  - pipeline `totalSec=0.901s`, down from r9 `1.648s`
+  - RT direct mean/p95/max: `0.493297 / 1.031180 / 1.422760 mm`
+  - RT adjacent mean/p95/max: `0.440110 / 1.178746 / 1.291231 mm`
+  - no adjacent threshold hit.
+- Interpretation:
+  - On the 40-frame check, the corrected source-neutral runtime is now under
+    the preferred `0.8x` target.
+  - This is a structural duplicate-work removal, not parameter tuning.
+  - The next gate is the longer `bareEquip03_upper 301_600` row, because r8
+    still showed source-neutral `1.399x` before this cut.
+
+## 2026-07-09 Quality hint long-row validation and motion-prior dedup check
+
+- Long-row quality-hint validation:
+  - output root: `dist\tracking-v3-quality-hint-long-r11`
+  - dataset/range: `bareEquip03_upper 301_600`
+  - V3 / legacy valid poses: `300/300` vs `267/300`
+  - V3 `runtimeRunSec=12.506s`
+  - V3 `runtimeRunSourceNeutralSec=6.629s`
+  - legacy `runtimeRunNoFeedSleepSec=8.048s`
+  - source-inclusive ratio `1.554x`
+  - source-neutral ratio `0.824x`
+  - V3 `qualitySec=0.000s`
+  - pipeline `totalSec=6.495s`
+  - direct mean/p95/max `0.573543 / 0.971982 / 4.000903 mm`
+  - adjacent mean/p95/max `0.310250 / 0.912844 / 3.884751 mm`
+  - first adjacent hit `159->160 @ sourceIndex 460`,
+    `3.884751mm / 2.519005deg`
+- Interpretation:
+  - The long row is now very close to the preferred `0.8x` source-neutral
+    target, but does not strictly meet it (`0.824x`).
+  - Source-inclusive timing still does not meet `1.5x` because prefetch input
+    wait remains in `runtimeRunSec`.
+  - This is the best current long-row speed/quality tradeoff in this phase.
+- Motion-prior retained-frame dedup validation:
+  - output root: `dist\tracking-v3-motion-prior-dedup-long-r12`
+  - V3 `runtimeRunSourceNeutralSec=6.935s`
+  - legacy `runtimeRunNoFeedSleepSec=8.031s`
+  - source-neutral ratio `0.864x`
+  - `motionPriorNotifySec` improved from r11 `0.907s` to r12 `0.579s`
+  - but `referenceSec` regressed `0.906s -> 1.228s` and
+    `mapUpdateSec` regressed `0.851s -> 1.091s`
+  - overall source-neutral runtime regressed versus r11.
+- Decision:
+  - Treat the motion-prior dedup as not proven by current long-row evidence.
+  - Do not use r12 as the headline result.
+  - Keep the quality-hint cut as the proven structural speed improvement.
+  - Next work should target resident reference transfer/output shape and fine
+    alignment cost, where r11 still spends `referenceSec=0.906s` and
+    `fineSec=2.754s`.
+
+## 2026-07-09 Fine aligner single-pass ordered sample cut
+
+- Implemented a structural fine-alignment cleanup in
+  `src/TrackingV3/Align/PriorPoseFineAligner.cpp`:
+  `collectOrderedProjectiveSamples()` now traverses the ordered current image
+  once, stores valid finite candidates, and then applies the same deterministic
+  candidate stride. The previous path traversed the ordered image once to count
+  candidates and a second time to collect the sampled candidates.
+- This is not parameter tuning: `maxSourcePoints`,
+  `legacyProjectiveStridePx`, correspondence radius, residual gates, and all
+  adoption thresholds are unchanged.
+- Verification passed after the code change:
+  - `git diff --check`
+  - `cmake --build dist/build/x64-cuda --config Release --target TrackingV3ContractTest SlamSample`
+  - `dist\bin\Release\TrackingV3ContractTest.exe`
+- Short 40-frame smoke, output root
+  `dist\tracking-v3-fine-sample-singlepass-smoke-r13`:
+  - machine caveat: unrelated `slam-framework` Optuna/evaluation process was
+    active; CPU samples before the run were `40%, 35%, 40%`
+  - V3 `runtimeRunSourceNeutralSec=0.768s`
+  - prior r10 V3 `runtimeRunSourceNeutralSec=0.923s`
+  - V3 pipeline `totalSec=0.750s`, down from r10 `0.901s`
+  - V3 `fineSec=0.306s`, down from r10 `0.406s`
+  - V3 `referenceSec=0.112s`, down from r10 `0.122s`
+  - V3 / legacy valid poses `40/40` vs `37/40`
+  - adjacent RT mean/p95/max `0.435589 / 1.259773 / 1.307496 mm`
+  - no adjacent `2mm / 2deg` threshold hit.
+- Long 300-frame validation, output root
+  `dist\tracking-v3-fine-sample-singlepass-long-r14`:
+  - run launched as `BelowNormal` priority to reduce interference with the
+    user's background `slam-framework` SLAM job
+  - CPU samples before run were low: `9%, 5%, 10%, 9%, 6%`
+  - V3 `runtimeRunSec=11.782s`
+  - V3 `runtimeRunSourceNeutralSec=5.879s`
+  - legacy `runtimeRunNoFeedSleepSec=9.505s`
+  - source-inclusive runtime ratio `1.240x`
+  - source-neutral runtime ratio `0.619x`
+  - V3 `totalSourceNeutralSec=8.811s`
+  - legacy `totalNoFeedSleepSec=10.785s`
+  - total source-neutral ratio including mesh extraction/export `0.817x`
+  - V3 / legacy valid poses `300/300` vs `266/300`
+  - V3 pipeline `totalSec=5.755s`, down from r11 `6.495s`
+  - V3 `fineSec=2.187s`, down from r11 `2.754s`
+  - V3 `referenceSec=0.897s`, essentially flat vs r11 `0.906s`
+  - V3 `mapUpdateSec=0.817s`, down from r11 `0.851s`
+  - V3 `motionPriorNotifySec=0.870s`, down from r11 `0.907s`
+  - RT direct mean/p95/max `0.575255 / 1.003656 / 2.437309 mm`
+  - RT adjacent mean/p95/max `0.276082 / 0.719038 / 1.724250 mm`
+  - no adjacent `2mm / 2deg` threshold hit.
+- Current conclusion:
+  - The algorithm-side source-neutral runtime has crossed the preferred
+    `0.8x legacy` target on the focused long row: `0.619x`.
+  - The source-inclusive harness runtime is within the initial `1.5x` gate:
+    `1.240x`, but it still includes V3 source/prefetch wait and is therefore
+    not the clean algorithm metric.
+  - If final mesh extraction/export is included in total source-neutral time,
+    the row is `0.817x`, slightly above the preferred `0.8x`; this is now the
+    next structural target if the benchmark definition includes export.
+  - RT did not show a large instability regression versus legacy on this row;
+    adjacent relative RT stayed below the `2mm / 2deg` diagnostic threshold.
+- Mesh paths for manual review:
+  - V3:
+    `D:\code\slam-refactor\dist\tracking-v3-fine-sample-singlepass-long-r14\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply`
+  - legacy:
+    `D:\code\slam-refactor\dist\tracking-v3-fine-sample-singlepass-long-r14\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply`
+- Next optimization direction:
+  - If the success metric remains algorithm-side tracking runtime, broaden
+    validation from this focused row to additional built-in `SlamSample` rows.
+  - If the success metric includes total finish/export time, target V3 final
+    mesh extraction first: r14 spends `meshExtractSec=2.797s` versus legacy
+    `meshExtractSec=0.140s`.
+  - The largest remaining tracking buckets after r14 are
+    `fineSec=2.187s`, `referenceSec=0.897s`, `motionPriorNotifySec=0.870s`,
+    and `mapUpdateSec=0.817s`.

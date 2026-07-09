@@ -254,7 +254,9 @@ BasicTrackingPipeline::BasicTrackingPipeline(PreprocessStage& preprocess,
                                              ResultPublisher& resultPublisher,
                                              OptimizationScheduler& optimizationScheduler,
                                              SurfaceMap* surfaceMap,
-                                             BasicTrackingPipelineOptions options)
+                                             BasicTrackingPipelineOptions options,
+                                             TrackingReferenceMapService*
+                                                 trackingMapService)
     : preprocess_(preprocess)
     , qualityEvaluator_(qualityEvaluator)
     , referenceProvider_(referenceProvider)
@@ -269,6 +271,7 @@ BasicTrackingPipeline::BasicTrackingPipeline(PreprocessStage& preprocess,
     , resultPublisher_(resultPublisher)
     , optimizationScheduler_(optimizationScheduler)
     , surfaceMap_(surfaceMap)
+    , trackingMapService_(trackingMapService)
     , options_(options)
 {
 }
@@ -373,16 +376,23 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         continuousAcceptedFrameForPrior &&
         !options_.deferPrimaryCoarseAlignment &&
         options_.suppressLkWhenPrimaryCoarseAlignment;
+    const bool routinePrimaryCoarseWillUseLightweightPrior =
+        continuousAcceptedFrameForPrior &&
+        options_.deferPrimaryCoarseAlignment &&
+        options_.useLightweightPriorWhenPrimaryCoarseDeferred;
     priorRequest.enableLkCandidate =
         !(continuousAcceptedFrameForPrior &&
-          routinePrimaryCoarseWillHandlePrior);
-    const bool suppressRoutineLowConfidenceParticle =
+          (routinePrimaryCoarseWillHandlePrior ||
+           routinePrimaryCoarseWillUseLightweightPrior));
+    const bool suppressRoutineParticleFallback =
         continuousAcceptedFrameForPrior &&
-        routinePrimaryCoarseWillHandlePrior;
+        (routinePrimaryCoarseWillHandlePrior ||
+         routinePrimaryCoarseWillUseLightweightPrior);
     priorRequest.allowParticleFallback = true;
-    priorRequest.allowLargeStepParticleFallback = true;
+    priorRequest.allowLargeStepParticleFallback =
+        !suppressRoutineParticleFallback;
     priorRequest.allowLowConfidenceParticleFallback =
-        !suppressRoutineLowConfidenceParticle;
+        !suppressRoutineParticleFallback;
     auto priorResult = [&]() {
         ScopedPipelineSeconds timer(runtimeSummary_.motionPriorSeconds);
         return motionPrior_.estimate(priorRequest);
@@ -2084,8 +2094,10 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         committed = commit && commit.value.committed;
         appendStageStatus(result, TrackingPipelineStage::StateCommit, commit.code, firstFailure);
 
-        bool promoteReferenceAnchor = surfaceMap_ == nullptr;
-        if (committed && surfaceMap_ != nullptr) {
+        bool promoteReferenceAnchor =
+            surfaceMap_ == nullptr && trackingMapService_ == nullptr;
+        if (committed &&
+            (surfaceMap_ != nullptr || trackingMapService_ != nullptr)) {
             SurfaceMapIntegrationRequest mapRequest;
             mapRequest.frame = input.frame;
             mapRequest.frameToMapPose = result.decision.pose;
@@ -2131,6 +2143,18 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             ++runtimeSummary_.mapUpdateCount;
             auto mapUpdate = [&]() {
                 ScopedPipelineSeconds timer(runtimeSummary_.mapUpdateSeconds);
+                if (trackingMapService_ != nullptr) {
+                    TrackingReferenceUpdateRequest updateRequest;
+                    updateRequest.mapRequest = mapRequest;
+                    updateRequest.poseAccepted =
+                        result.decision.type == TrackingDecisionType::Accepted;
+                    updateRequest.fusionEligible =
+                        mapRequest.integrationMode == SurfaceMapIntegrationMode::Full;
+                    updateRequest.needsReferenceNow = true;
+                    updateRequest.finalMeshOnly = false;
+                    return trackingMapService_->updateAcceptedFrame(
+                        updateRequest);
+                }
                 return surfaceMap_->integrate(mapRequest);
             }();
             appendStageStatus(result, TrackingPipelineStage::MapUpdate, mapUpdate.code, firstFailure);

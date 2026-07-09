@@ -52,6 +52,13 @@ struct SurfaceCameraModel {
     bool valid = false;
 };
 
+struct SurfaceFrameQualityHint {
+    bool valid = false;
+    std::size_t totalPointCount = 0;
+    std::size_t validPointCount = 0;
+    std::size_t validNormalCount = 0;
+};
+
 struct SurfaceSource {
     SurfaceSourceKind kind = SurfaceSourceKind::Unknown;
     const void* sourceFrame = nullptr;
@@ -67,6 +74,7 @@ struct SurfaceFrameDescriptor {
     SurfaceCameraModel camera{};
     FrameResidency residency = FrameResidency::HostOnly;
     SurfaceSource source{};
+    SurfaceFrameQualityHint qualityHint{};
 };
 
 constexpr std::size_t surfaceScalarTypeSize(SurfaceScalarType type) noexcept

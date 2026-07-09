@@ -19,10 +19,69 @@ Acceptance targets remain:
 ```text
 Preferred target: V3 <= 0.8x legacy
 Minimum target:   V3 <= 1.5x legacy
-Quality gate:     no large V3-only missing-pose block, no adjacent RT regression at 2mm / 2deg
+Quality gate:     visual/mesh parity first; adjacent RT is a diagnostic warning, not a single-metric veto
 ```
 
 Do not repeat already rejected directions: ordered-quality replacement for raycast map-quality, guide suppression/starvation, routine tracking-reference skip counters, point-map starvation, shallow CUDA host round-trip prepass, parallel `PointImage` construction, or legacy fusion inner-loop removals that failed controls.
+
+## 2026-07-08 Acceptance And Timing Correction
+
+The latest confirmed interpretation changed after visual inspection of
+`bareEquip03_upper 301_600`. Phase 2m produced a strict adjacent RT hit at
+`sourceIndex=597`, but the V3 TSDF mesh was visually confirmed as acceptable
+and its PCA bbox stayed close to the regenerated legacy mesh:
+
+```text
+V3 PCA bbox:     64.648 x 35.111 x 28.974 mm
+Legacy PCA bbox: 65.538 x 35.015 x 29.063 mm
+V3/legacy ratio: 0.986 x 1.003 x 0.997
+```
+
+Therefore, previous speed candidates should not be rejected solely because
+one adjacent RT pair crosses `2mm / 2deg`. The new review rule is:
+
+```text
+1. Reject immediately only when there is visual collapse, layer-cake fusion,
+   large V3-only missing-pose blocks, or confirmed mesh/shape damage.
+2. Treat strict RT hits as branch diagnostics that require mesh/PLY inspection.
+3. Re-open prior candidates that were rejected primarily by strict RT while
+   showing useful runtime movement and no known visual failure.
+```
+
+This re-opens only a subset of old candidates. It does not re-open directions
+already shown to be non-equivalent, reference-starving, or structurally noisy
+without a dedicated equivalence check.
+
+The speed ratios in this file also need a corrected timing lens. Current matrix
+summaries parse `harnessTotalSec` from `TRACKING_V3_SMOKE_TIMING` and
+`SLAM_SAMPLE_LEGACY_TIMING`, but the two harnesses are not fully symmetric:
+
+```text
+Legacy path:
+  SlamSample.cpp uses nFPS=22 and sleeps 1000 / nFPS ms after each input frame.
+  feedFramesSec and runtimeRunSec include that simulated feed delay.
+
+V3 smoke path:
+  RunTrackingV3Smoke measures loadFramesSec/runtimeRunSec/totalSec around a
+  tight smoke runner and does not apply the same per-frame simulated feed delay.
+
+Matrix summary:
+  tools/run_slam_sample_dataset_matrix.py currently reports ratio from
+  harnessTotalSec / harnessTotalSec.
+```
+
+So the existing `1.2x..1.5x` Phase 2m ratios remain useful as historical
+same-script evidence, but they are not a pure algorithm-time ratio. Before
+claiming `<=0.8x legacy` or even a final `<=1.5x legacy`, add or compute a
+sleep-neutral legacy metric, preferably by logging legacy fed-frame count and
+measured/expected feed sleep separately, then comparing:
+
+```text
+legacyAlgorithmRunSec ~= legacyRuntimeRunSec - legacyFeedSleepSec
+```
+
+Until that is added, every speed conclusion must explicitly say whether it is
+using harness wall time, smoke runtime, or sleep-neutral algorithm time.
 
 ## Candidate 28: Directly Discard Deferred Final-Fusion Frames For Tracking-Reference Mesh
 
@@ -1581,3 +1640,978 @@ Decision:
 - This is not a claim that Phase 2m is fully accepted. It is the current best choice from imperfect candidates because it repeatedly reaches the `<=1.5x` speed band and preserves full V3 pose coverage on the newly sampled rows.
 - Known risk remains: selected rows still show branch/tail adjacent RT failures, especially `bareEquip03_upper 301_600 @sourceIndex=597` and earlier `bareEquip03_upper 201_500`.
 - Next work should diagnose those failing windows directly. Do not stack generic cooldowns, probes, threshold tweaks, or dataset-specific exceptions.
+
+## Phase 2m root-cause analysis index
+
+Root-cause analysis has been recorded in:
+
+```text
+docs\planning\2026-07-08-tracking-v3-phase2m-root-cause-analysis.md
+```
+
+Summary:
+
+- The `bareEquip03_upper 301_600 @sourceIndex=597` failure is not simply an
+  arbiter-bypass miss. Primary coarse was attempted at the failure center, but
+  candidate arbitration replaced the particle/coarse branch with a
+  `priorHypothesis` branch because the ordered-reference fit score strongly
+  favored the prior branch.
+- Legacy accepts a particle-initialized large jump at the same point
+  (`8.019mm / 10.918deg`, `largeJump=true`, `reloc=false`). V3 reinterprets
+  that low-observable tail motion as smaller continuous prior steps, causing
+  the adjacent RT branch split.
+- Follow-up visual inspection of
+  `v3\TrackingV3OctreeTsdfFusionMesh.ply` for `bareEquip03_upper 301_600`
+  found no visible issue. The regenerated legacy mesh and V3 mesh also have
+  very close PCA bbox ratios (`0.986 / 1.003 / 0.997`). This row is therefore
+  a strict-RT warning, not a confirmed visual geometry failure.
+- The clean `bareEquip04_upper 000_300` comparison has low-observable
+  prior-hypothesis frames too, but it does not require a legacy-style
+  `8mm / 11deg` tail jump, so adjacent RT remains clean.
+- The next structural fix should only retain/confirm a low-observable
+  particle-large-jump branch if the RT mismatch correlates with visual mesh
+  defects. Do not add broad probes, cooldowns, threshold tweaks, or
+  dataset-specific exceptions solely to chase a visually acceptable RT outlier.
+
+## 2026-07-08 Prior Candidate Re-review After Visual-First Gate
+
+The user-confirmed `bareEquip03_upper 301_600` mesh result changes how prior
+speed attempts should be interpreted. A strict adjacent RT hit is still useful
+for locating where V3 and legacy choose different pose branches, but it is no
+longer sufficient by itself to reject a speed mechanism.
+
+### Re-open for visual/mesh review
+
+These candidates had useful runtime movement and were rejected mainly because
+of strict adjacent RT hits. They should be re-reviewed only by reproducing the
+candidate, exporting V3/legacy meshes, and asking for visual confirmation.
+
+| Candidate | Prior speed signal | Prior blocker | Re-review condition |
+| --- | ---: | --- | --- |
+| Candidate 47: parallel point-map reference-quality reduce | `20.397s / 22.483s = 0.907x` | tail adjacent RT `2.067mm / 3.019deg` | Re-open if mesh is visually OK and point-map quality decisions can be made deterministic. |
+| Candidate 61: point-map validity layout reader | `20.079s / 22.509s = 0.892x` | tail adjacent RT `6.206mm / 4.576deg` | Re-open first because it had the best focused runtime, but require mesh review plus map-reference equivalence evidence. |
+| Candidate 51: native history guide direct reuse | focused `20.028s / 22.504s = 0.890x` | controls failed strict RT on 3/4 rows | Re-open only as a visual experiment, not as default, because it is a semantic shortcut. |
+| Candidate 52: parallel guide projection | best focused/control rows near `0.918x..0.949x` | controls exposed large adjacent branch splits | Re-open only with guide-output field equivalence; otherwise the visual pass may hide an unstable scheduling dependency. |
+| Phase 2m primary-coarse arbiter | extra rows `1.227x` and `1.233x` under old harness timing | selected tail RT windows | Keep as current least-bad default, but re-measure with sleep-neutral legacy timing before making any final speed claim. |
+
+### Keep rejected unless a dedicated equivalence harness exists
+
+These candidates either changed order/lifetime semantics around sensitive
+reference structures, moved too little to matter, or repeated a known bad
+offload boundary. They should not be resurrected just because the visual gate
+has been relaxed.
+
+| Candidate group | Reason to keep rejected |
+| --- | --- |
+| Candidates 29, 33, 34 | `PointImage` / raycast-adapter changes can perturb legacy adapter fields or raycast output; require byte/field equivalence before retry. |
+| Candidates 30, 38, 48 | point-map search/quality bookkeeping touched order-sensitive early-hit or decision logic and showed no robust runtime floor. |
+| Candidates 35, 36, 37, 44, 45, 46, 55, 57, 58b, 59 | runtime movement was below the useful bottleneck floor or regressed against same-row controls. |
+| Candidate 39 and shallow CUDA readback attempts | host/device transfer around CPU-owned `PointImage` did not reduce the measured hot buckets and should not be confused with real resident CUDA reference output. |
+| Candidate 60 | keep as infrastructure only; it does not route tracking through CUDA yet and is not a speed win by itself. |
+
+### Existing visual-check mesh paths
+
+These are currently available without re-running candidates:
+
+| Row | V3 mesh | Legacy mesh | Status |
+| --- | --- | --- | --- |
+| `bareEquip03_upper 301_600` | `D:\code\slam-refactor\dist\tracking-v3-efficiency-1p5-phase2m-extra-bareEquip03-upper-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply` | `D:\code\slam-refactor\dist\tracking-v3-efficiency-1p5-phase2m-extra-bareEquip03-upper-301-600\bareEquip03_upper\301_600\analysis\legacy_mesh_regen\FinalFusionFront.ply` | User visually confirmed V3 has no issue. |
+| `bareEquip04_upper 000_300` | `D:\code\slam-refactor\dist\tracking-v3-efficiency-1p5-phase2m-extra-bareEquip04-upper-000-300\bareEquip04_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply` | `D:\code\slam-refactor\dist\tracking-v3-efficiency-1p5-phase2m-extra-bareEquip04-upper-000-300\bareEquip04_upper\000_300\analysis\legacy_mesh_regen\FinalFusionFront.ply` | Available for manual confirmation. |
+
+### Timing repair status
+
+`SlamSample` legacy timing now separates simulated feed pacing from the
+legacy harness wall clock:
+
+```text
+fedFrames
+feedSleepMs
+feedSleepCount
+feedSleepExpectedSec
+feedSleepSec
+runtimeRunNoFeedSleepSec
+totalNoFeedSleepSec
+```
+
+`tools/run_slam_sample_dataset_matrix.py` parses those fields and reports both:
+
+```text
+Harness ratio:
+  V3 harnessTotalSec / legacy harnessTotalSec
+
+Runtime no-feed-adjusted ratio:
+  V3 runtimeRunSec / legacy runtimeRunNoFeedSleepSec
+```
+
+This second ratio is a stricter warning metric, not a perfect pure-compute
+measurement. Legacy tracking/fusion worker threads can continue processing
+while the `SlamSample` main thread sleeps between frames, so subtracting sleep
+from wall time removes pacing delay but also removes wall-clock time during
+which background algorithm work may have overlapped the sleep. The old harness
+ratio remains useful for historical continuity; the adjusted ratio is useful
+for detecting when the apparent V3/legacy speed comparison is being helped by
+legacy's simulated feed pacing. A final speed claim should report both.
+
+Verification smoke after the timing repair:
+
+```text
+Command:
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip04_upper --ranges 000_300 --mode-set both --output-root dist/tracking-v3-feed-neutral-timing-smoke --timeout-sec 240 --finish-timeout-ms 300000 --no-plot
+
+Result:
+V3 runtimeRunSec:                  29.206s
+Legacy runtimeRunSec:              24.536s
+Legacy feedSleepSec:               15.697s
+Legacy runtimeRunNoFeedSleepSec:    8.839s
+Harness ratio:                      1.159x
+Runtime no-feed-adjusted ratio:     3.304x
+```
+
+The smoke confirms that previous harness ratios can materially understate the
+gap when legacy feed pacing is included. It does not by itself prove legacy's
+true pure algorithm compute is `8.839s`, because legacy background work
+overlaps the simulated feed sleeps.
+
+Visual-check outputs from this smoke:
+
+```text
+V3:
+D:\code\slam-refactor\dist\tracking-v3-feed-neutral-timing-smoke\bareEquip04_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply
+
+Legacy:
+D:\code\slam-refactor\dist\tracking-v3-feed-neutral-timing-smoke\bareEquip04_upper\000_300\legacy\FinalFusionFront.ply
+```
+
+User visual confirmation:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-feed-neutral-timing-smoke\bareEquip04_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply
+```
+
+was visually confirmed OK. This means the timing-repair smoke row has
+acceptable V3 mesh quality despite the corrected feed-neutral timing warning.
+
+The earlier Phase 2m row was also reconfirmed visually OK:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-efficiency-1p5-phase2m-extra-bareEquip03-upper-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+```
+
+This reinforces the current interpretation: strict RT branch mismatch remains
+a diagnostic signal, but for these two rows it is not evidence of visible mesh
+failure.
+
+## 2026-07-08 Phase 2m No-Sleep 12-Row Matrix
+
+After adding the harness-only `legacyFeedSleepMsOverride` path, the current
+Phase 2m default was re-run on the full 12-row matrix with legacy simulated
+feed pacing disabled:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --mode-set both --output-root dist/tracking-v3-phase2m-nosleep-12x --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+The no-sleep override was verified in legacy logs:
+
+```text
+legacyFeedSleepMsOverride=0
+SLAM_SAMPLE_LEGACY_TIMING ... feedSleepMs=0 ... feedSleepSec=0.000
+```
+
+### Result
+
+| Metric | Result |
+| --- | ---: |
+| Completed V3 rows | `12/12` |
+| Completed legacy rows | `11/12` (`bareEquip04_upper 201_500` legacy timed out) |
+| Harness ratio `<=1.5x` | `0/11` |
+| Runtime ratio `<=1.5x` | `0/11` |
+| Runtime ratio `<=0.8x` | `0/11` |
+| Runtime ratio min / median / max | `2.640x / 3.164x / 20.994x` |
+| Harness ratio min / median / max | `1.883x / 2.672x / 19.528x` |
+
+The corrected conclusion is therefore:
+
+```text
+Current Phase 2m is visually useful and structurally simpler than the slow
+baseline, but it does not meet the 1.5x target under symmetric no-sleep legacy
+timing. It is not close to the preferred 0.8x target.
+```
+
+The earlier `~1.2x` Phase 2m rows were helped by legacy's simulated feed sleep.
+They should remain historical harness evidence, not final algorithm-efficiency
+evidence.
+
+### Row Summary
+
+| Dataset / range | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bareEquip01_upper 000_300` | `35.144s` | `8.965s` | `3.920x` | `289/12` | `278/23` |
+| `bareEquip01_upper 201_500` | `29.338s` | `9.968s` | `2.943x` | `298/2` | `287/13` |
+| `bareEquip01_upper 301_600` | `30.608s` | `9.053s` | `3.381x` | `297/3` | `244/56` |
+| `bareEquip02_lower 000_300` | `185.355s` | `8.829s` | `20.994x` | `100/201` | `80/221` |
+| `bareEquip02_lower 201_500` | `27.155s` | `9.802s` | `2.770x` | `299/1` | `267/33` |
+| `bareEquip02_lower 301_600` | `27.855s` | `9.325s` | `2.987x` | `299/1` | `275/25` |
+| `bareEquip03_upper 000_300` | `25.628s` | `8.098s` | `3.164x` | `300/1` | `284/17` |
+| `bareEquip03_upper 201_500` | `25.785s` | `8.883s` | `2.902x` | `300/0` | `270/30` |
+| `bareEquip03_upper 301_600` | `28.056s` | `10.628s` | `2.640x` | `298/2` | `272/28` |
+| `bareEquip04_upper 000_300` | `32.109s` | `9.121s` | `3.520x` | `296/5` | `272/29` |
+| `bareEquip04_upper 201_500` | `25.964s` | timeout | n/a | `299/1` | `0/0` |
+| `bareEquip04_upper 301_600` | `139.460s` | `8.780s` | `15.884x` | `207/93` | `211/89` |
+
+### Interpretation
+
+- The real current bottleneck is not strict RT parity; the speed gap is still
+  structural under symmetric feed timing.
+- Phase 2m should no longer be treated as near-target for speed. It can remain
+  a useful visual/architecture reference, but not the final efficiency path.
+- The next implementation should prioritize structural hot buckets:
+  tracking-reference TSDF integration, raycast/reference generation,
+  point-map quality, and actual resident CUDA reference output.
+- Old candidates should be re-reviewed only if they plausibly reduce these hot
+  buckets. The first re-review candidates remain Candidate 61 and Candidate 47
+  because they had the best prior focused runtime movement, but their output
+  must be judged by V3/legacy mesh inspection plus equivalence evidence rather
+  than RT alone.
+
+### Visual Review Paths
+
+The complete 12-row no-sleep matrix produced V3 and legacy meshes under:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\<dataset>\<range>\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\<dataset>\<range>\legacy\FinalFusionFront.ply
+```
+
+Rows worth visual spot-checking first because they are slow or have large RT
+diagnostics:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\bareEquip02_lower\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\bareEquip02_lower\000_300\legacy\FinalFusionFront.ply
+
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\bareEquip04_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\bareEquip04_upper\301_600\legacy\FinalFusionFront.ply
+
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\bareEquip01_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-phase2m-nosleep-12x\bareEquip01_upper\000_300\legacy\FinalFusionFront.ply
+```
+
+### Next Step
+
+Do not spend the next iteration on Phase 2m RT arbitration. The corrected
+timing result says the next useful work is to revive a measured structural
+speed candidate under the visual-first gate, starting with Candidate 61 or
+Candidate 47, and export V3/legacy meshes for manual acceptance.
+
+## 2026-07-08 Candidate 61 / 47 Re-Review Under No-Sleep Timing
+
+The first re-review pass reused the corrected no-sleep harness and the
+visual-first quality rule. The goal was not to tune thresholds, but to verify
+whether old point-map speed candidates still reduce the current structural hot
+buckets when legacy feed sleep is removed.
+
+### Candidate 61: pre-resolved UInt8 validity tensor layout
+
+Implementation:
+
+- `PointCloudSurfaceMap::integrate()` and `buildReference()` now resolve the
+  UInt8 validity tensor layout once per call.
+- The inner point loops use a small `UInt8TensorReader` instead of repeatedly
+  calling `describePointTensor()` through `validityAt()`.
+- This does not change thresholds, config, frame acceptance, coarse/fine
+  alignment, or the V3 core data model.
+
+Focused evidence:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --output-root dist/tracking-v3-candidate61-rerun-nosleep-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `27.419s` | `10.103s` | `2.714x` | `300/0` | `267/33` | first hit `159->160 @src 460`, `5.198mm / 3.635deg` |
+
+Observed V3 hot buckets on this row:
+
+| Bucket | Seconds |
+| --- | ---: |
+| `mapUpdateSec` | `10.812` |
+| `referenceSec` | `7.969` |
+| `fineSec` | `3.297` |
+| `coarseSec` | `2.596` |
+| `motionPriorNotifySec` | `1.117` |
+
+Tracking-reference TSDF detail:
+
+| Detail | Seconds / Count |
+| --- | ---: |
+| `integrateFusionSec` | `2.910s` over `300` calls |
+| `raycastCallSec` | `2.670s` |
+| `raycastReferenceMapSec` | `1.199s` |
+| `integrateGuideProjectionSec` | `1.692s` |
+| `raycastGeometryCacheMisses` | `285` |
+
+Interpretation:
+
+- Candidate 61 is a safe low-level cleanup and should remain.
+- It is not a target-reaching change: the no-sleep runtime ratio remains
+  `2.714x`, far from `1.5x` and farther from the preferred `0.8x`.
+- The remaining cost is now clearly in tracking-reference TSDF/raycast/update
+  lifecycle, not validity tensor layout.
+
+Artifacts for visual inspection:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-candidate61-rerun-nosleep-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate61-rerun-nosleep-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+```
+
+### Candidate 47: parallel point-map reference-quality reduce
+
+Candidate 47 was reimplemented temporarily on top of Candidate 61 by
+parallelizing the `PointCloudSurfaceMap::buildReference()` quality sampling
+loop with `tbb::parallel_reduce`. It was then measured on the same no-sleep
+row:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --output-root dist/tracking-v3-candidate47-nosleep-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `36.647s` | `10.897s` | `3.363x` | `300/0` | `264/36` | clean, max `1.513mm / 0.981deg` |
+
+Candidate 47 improved strict RT on this row, but it made runtime much worse:
+
+| Variant | V3 runtime | Runtime ratio |
+| --- | ---: | ---: |
+| Candidate 61 rerun | `27.419s` | `2.714x` |
+| Candidate 47 temporary | `36.647s` | `3.363x` |
+
+Decision:
+
+- Reject Candidate 47 as an efficiency path.
+- The temporary TBB parallel quality sampling code was removed.
+- Do not continue point-map quality sampling micro-optimizations unless a new
+  log shows it has become a top-level bucket. Current evidence says it is not.
+
+### Current structural conclusion
+
+Under corrected no-sleep timing, V3 is still not within `1.5x` legacy and not
+near `0.8x`. The current bottleneck is dominated by tracking-reference
+map/update/raycast lifecycle:
+
+```text
+mapUpdateSec=10.812
+referenceSec=7.969
+trackingReference.integrateFusionSec=2.910
+trackingReference.raycastCallSec=2.670
+trackingReference.integrateGuideProjectionSec=1.692
+trackingReference.raycastReferenceMapSec=1.199
+```
+
+The next implementation should therefore stop iterating on point-map quality
+sampling and target one of these structural cuts:
+
+1. reduce tracking-reference map update cadence or amount without weakening
+   visual mesh quality;
+2. reduce raycast/reference rebuild work by reusing guide/template state across
+   adjacent frames when the reference geometry is still valid;
+3. implement the real CUDA boundary only where it computes resident
+   TSDF/raycast/reference outputs, not a readback-only shortcut.
+
+The immediate next code pass should be a log-driven lifecycle cut around
+tracking-reference TSDF/raycast. Any candidate must report the same no-sleep
+runtime ratio and provide V3/legacy mesh paths for manual visual acceptance.
+
+## 2026-07-08 Candidate 62: disable routine-cadence tracking-reference updates
+
+Hypothesis: since `routineCadenceIntegrateSec` was a visible tracking-reference TSDF cost, disabling routine-cadence updates might reduce `mapUpdateSec` without changing tracking thresholds.
+
+Temporary config only, no code default changed:
+
+```text
+trackingV3.reference.integrateRoutineCadenceTrackingReferenceMap=false
+trackingV3.reference.suppressRoutineCadenceTrackingReferenceGuideRefresh=false
+```
+
+Focused command:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --v3-config dist/tracking-v3-efficiency-1p5-configs/algPara.v3.no-routine-tracking-reference.json --output-root dist/tracking-v3-candidate62-no-routine-tracking-reference-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `36.956s` | `9.905s` | `3.731x` | `300/0` | `266/34` | clean, max `0.964mm / 0.831deg` |
+
+Timing comparison versus Candidate 61 rerun:
+
+| Bucket | Candidate 61 | Candidate 62 |
+| --- | ---: | ---: |
+| V3 runtime | `27.419s` | `36.956s` |
+| `referenceSec` | `7.969s` | `13.422s` |
+| `mapUpdateSec` | `10.812s` | `11.483s` |
+| tracking-reference frames | `300` | `171` |
+| tracking-reference `integrateFusionSec` | `2.910s` | `2.801s` |
+| tracking-reference `raycastCallSec` | `2.670s` | `5.748s` |
+| tracking-reference `raycastReferenceMapSec` | `1.199s` | `1.532s` |
+| tracking-reference `raycastGeometryCacheMisses` | `285` | `276` |
+| `routineCadenceIntegrateSec` | `2.826s` | `0.000s` |
+| `fusionAlignedIntegrateSec` | `3.440s` | `5.186s` |
+
+Decision:
+
+- Reject Candidate 62.
+- Removing routine-cadence integration did not remove the real bottleneck; it shifted cost into heavier fusion-aligned tracking-reference updates and made raycast/reference generation substantially slower.
+- The important conclusion is structural: routine cadence is not just waste. It appears to keep the tracking-reference TSDF/raycast state incrementally healthy enough that later raycasts are cheaper. Do not pursue simple cadence removal as a speed path.
+
+Next direction:
+
+- Target repeated raycast/reference rebuild work without starving the tracking-reference map.
+- The highest-value signal is still `raycastGeometryCacheMisses` near one miss per reference request. The next candidate should analyze whether multiple references within the same frame/request can reuse an already-built raycast geometry result instead of rebuilding snapshot/native/reference-map state.
+
+## 2026-07-08 Candidate 63: suppress routine tracking-reference guide refresh only
+
+Hypothesis: Candidate 62 showed routine tracking-reference TSDF updates are not waste, but perhaps routine updates do not need to refresh the raycast guide frame. This tested the existing config seam while preserving routine TSDF integration.
+
+Temporary config only, no code default changed:
+
+```text
+trackingV3.reference.integrateRoutineCadenceTrackingReferenceMap=true
+trackingV3.reference.suppressRoutineCadenceTrackingReferenceGuideRefresh=true
+```
+
+Focused command:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --v3-config dist/tracking-v3-efficiency-1p5-configs/algPara.v3.suppress-routine-guide-refresh.json --output-root dist/tracking-v3-candidate63-suppress-routine-guide-refresh-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `48.566s` | `8.898s` | `5.458x` | `300/0` | `264/36` | first hit `159->160 @src 460`, `4.057mm / 3.189deg` |
+
+Timing comparison versus Candidate 61 rerun:
+
+| Bucket | Candidate 61 | Candidate 63 |
+| --- | ---: | ---: |
+| V3 runtime | `27.419s` | `48.566s` |
+| `referenceSec` | `7.969s` | `16.227s` |
+| `mapUpdateSec` | `10.812s` | `18.230s` |
+| tracking-reference `integrateFusionSec` | `2.910s` | `7.441s` |
+| tracking-reference `raycastCallSec` | `2.670s` | `7.407s` |
+| tracking-reference `raycastReferenceMapSec` | `1.199s` | `1.765s` |
+| `routineCadenceIntegrateSec` | `2.826s` | `4.427s` |
+| `fusionAlignedIntegrateSec` | `3.440s` | `6.726s` |
+
+Decision:
+
+- Reject Candidate 63.
+- Suppressing routine guide refresh is worse than leaving it alone: both `mapUpdateSec` and `referenceSec` increased sharply, and the same `159->160` adjacent RT window reappeared.
+- Do not continue cadence/guide-refresh switch testing. These tests are now useful as negative evidence: the routine guide/TSDF lifecycle is serving a real stabilizing/performance role, not just extra work.
+
+## 2026-07-08 CUDA boundary re-check after Candidate 62/63
+
+Current source evidence:
+
+- `CudaTsdfSurfaceState::buildGuidedRaycastReference()` still returns `NotImplemented` and explicitly reports that resident CUDA guided raycast reference output is not wired.
+- `TrackingFusionSurfaceMap::integrateCudaTsdfSurfaceState()` only calls `CudaTsdfSurfaceState::integrateAcceptedFrame()` before the normal CPU integration path; it does not replace tracking-reference TSDF integration or raycast/reference construction.
+- The CUDA kernel in `CudaTsdfSurfaceState.cu` currently accumulates point hits into a separate dense TSDF/weight counter grid and uploads the latest resident frame buffers, but no runtime tracking reference consumes that output.
+
+Conclusion:
+
+```text
+Do not enable cudaTsdfSurfaceState as a speed candidate yet. In the current code it adds a sidecar resident state and cannot reduce the measured CPU hot buckets: tracking-reference integrateFusionSec, raycastCallSec, raycastReferenceMapSec, or referenceSec.
+```
+
+Next viable CUDA work remains the documented larger cut: implement resident guided raycast/reference output from the accumulated CUDA TSDF, then route it through a parity gate. A smaller config-only CUDA toggle would be another false positive/overhead path.
+
+## 2026-07-08 Candidate 64: duplicate TSDF raycast request diagnostic
+
+Goal: test whether the remaining `refTsdfRaycastSec` cost comes from repeated equivalent raycast/reference builds inside the same frame, before adding another cache or lifecycle shortcut.
+
+Implementation:
+
+- Added behavior-neutral aggregate counters in `TrackingFusionSurfaceMap`:
+  - `tsdfRaycastBuildRequests`
+  - `tsdfRaycastRepeatedFrameRequests`
+  - `tsdfRaycastEquivalentRepeatRequests`
+  - last request frame / last accepted frame / predicted-pose source and step.
+- The diagnostic only records request keys. It does not change cache behavior, reference selection, raycast output, pose validation, thresholds, or config defaults.
+
+Focused command:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --output-root dist/tracking-v3-candidate64-repeat-tsdf-diagnostic-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `21.217s` | `8.822s` | `2.405x` | `300/0` | `266/34` | first hit `159->160 @src 460`, `4.098mm / 3.325deg` |
+
+Key runtime buckets:
+
+| Bucket | Seconds |
+| --- | ---: |
+| `mapUpdateSec` | `7.609` |
+| `referenceSec` | `5.882` |
+| `fineSec` | `2.838` |
+| `coarseSec` | `2.426` |
+| `motionPriorNotifySec` | `0.900` |
+
+TSDF raycast request diagnostic:
+
+```text
+tsdfRaycastBuildRequests=302
+tsdfRaycastRepeatedFrameRequests=2
+tsdfRaycastEquivalentRepeatRequests=2
+refTsdfRaycastSec=5.879
+```
+
+Tracking-reference map/update detail:
+
+```text
+trackingReferenceMapUpdates=300
+trackingReferenceSupplementalUpdates=130
+trackingReferenceFusionAlignedUpdates=170
+trackingReferenceRoutineCadenceUpdates=127
+trackingReferenceLowOverlapUpdates=3
+integrateTrackingReferenceMapSec=4.366
+integrateFusionMapSec=5.442
+integrateFusionGuideUpdateSec=0.864
+```
+
+Decision:
+
+- Keep the diagnostic for now because it directly answers a repeated-cache hypothesis.
+- Reject duplicate same-frame TSDF raycast caching as a meaningful speed path: only `2/302` requests are equivalent repeats, so even a perfect cache would have near-zero impact on the current `5.879s` raycast reference cost.
+- The remaining target is not repeated request construction. It is the cost of each normal per-frame tracking-reference update and raycast build.
+
+Next direction:
+
+- Stop pursuing same-frame raycast/reference cache expansion unless a later row shows a much higher repeat count.
+- Inspect the existing CUDA seams already present in `LegacyOctreeTsdfBackend` for guide projection / guided raycast / TSDF integration prepass, but only promote code that reduces a measured sub-bucket and preserves CPU fallback parity.
+- The current hot sub-buckets to attack are `integrateTrackingReferenceMapSec`, `refTsdfRaycastSec`, and `integrateFusionGuideUpdateSec`, not point-map quality sampling or duplicate reference requests.
+
+Artifacts:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-candidate64-repeat-tsdf-diagnostic-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate64-repeat-tsdf-diagnostic-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+```
+
+## 2026-07-08 Candidate 65: existing CUDA TSDF integration prepass
+
+Goal: verify the existing `enableCudaTsdfIntegrationPrepass` seam as a structural speed candidate, without changing thresholds or adding new CUDA algorithms.
+
+Temporary config only:
+
+```text
+trackingV3.legacyOctreeTsdf.enableCudaTsdfIntegrationPrepass=true
+```
+
+Focused command:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --v3-config dist/tracking-v3-efficiency-1p5-configs/algPara.v3.cuda-tsdf-integration-prepass.json --output-root dist/tracking-v3-candidate65-cuda-prepass-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `22.499s` | `10.305s` | `2.183x` | `299/1` | `269/31` | clean, max `1.312mm / 1.138deg` |
+
+Comparison against Candidate 64 diagnostic baseline on the same row:
+
+| Metric | Candidate 64 | Candidate 65 CUDA prepass |
+| --- | ---: | ---: |
+| V3 runtime | `21.217s` | `22.499s` |
+| `mapUpdateSec` | `7.609s` | `8.754s` |
+| `integrateTrackingReferenceMapSec` | `4.366s` | `5.517s` |
+| tracking-reference `integrateFusionSec` | `2.074s` | `3.289s` |
+| tracking-reference `integrateFusionCollectSec` | `0.196s` | `0.816s` |
+| tracking-reference `integrateFusionParallelSec` | `1.875s` | `2.429s` |
+| CUDA prepass transfer/kernel | `0.000s / 0.000s` | `0.690s / 0.025s` |
+| CUDA prepass attempts/success | `0 / 0` | `299 / 299` |
+
+Decision:
+
+- Reject Candidate 65 as a speed path in its current form.
+- The existing prepass executes successfully, but it increases runtime. It adds per-frame host/device transfers and still performs CPU-side sorting/aggregation before updating the octree.
+- This is not the resident CUDA raycast/reference path needed for the preferred `<=0.8x` target. It is a host-roundtrip prepass around the same CPU octree update lifecycle.
+
+Next direction:
+
+- Do not promote `enableCudaTsdfIntegrationPrepass=true` to default.
+- A viable CUDA path still needs resident TSDF/reference output that avoids rebuilding CPU octree/raycast state every frame.
+- For the immediate `1.5x` track, inspect CPU reference-map quality construction and guide projection because the measured costs remain in `refTsdfRaycastSec`, `raycastReferenceMapSec`, `raycastSnapshotSec`, and `integrateGuideProjectionSec`.
+
+Artifacts:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-candidate65-cuda-prepass-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate65-cuda-prepass-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+```
+
+## 2026-07-08 Candidate 66: ordered raycast quality instead of reference-map quality
+
+Goal: test whether `raycastReferenceMapSec` can be removed by using the existing ordered raycast quality estimate instead of rebuilding a `PointCloudSurfaceMap` for every TSDF raycast reference.
+
+Temporary config only:
+
+```text
+trackingV3.legacyOctreeTsdf.enableRaycastReferenceMapQuality=false
+trackingV3.legacyOctreeTsdf.enableCudaOrderedReferenceQuality=false
+trackingV3.legacyOctreeTsdf.enableCudaTsdfIntegrationPrepass=false
+```
+
+Focused command:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --v3-config dist/tracking-v3-efficiency-1p5-configs/algPara.v3.ordered-raycast-quality.json --output-root dist/tracking-v3-candidate66-ordered-raycast-quality-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `24.641s` | `8.998s` | `2.738x` | `299/1` | `265/35` | first hit `41->42 @src 342`, `1.382mm / 2.095deg` |
+
+Comparison against Candidate 64 diagnostic baseline:
+
+| Metric | Candidate 64 | Candidate 66 ordered quality |
+| --- | ---: | ---: |
+| V3 runtime | `21.217s` | `24.641s` |
+| `referenceSec` | `5.882s` | `6.008s` |
+| `mapUpdateSec` | `7.609s` | `8.778s` |
+| `fineSec` | `2.838s` | `4.049s` |
+| `coarseCalls` | `160` | `198` |
+| `referenceBuilds` | `302` | `314` |
+| `raycastReferenceMapSec` | `1.316s` | `0.000s` |
+| `raycastOrderedQualitySec` | `0.000s` | `0.003s` |
+| `pointMapFallback` | `3` | `22` |
+| `tsdfRaycastRejectQuality` | `0` | `19` |
+
+Decision:
+
+- Reject Candidate 66.
+- It does remove the measured `raycastReferenceMapSec`, but the replacement quality signal is not equivalent. It rejects more TSDF raycast references, triggers more point-map fallback, increases coarse/fine work, and worsens direct/relative RT.
+- Do not promote `enableRaycastReferenceMapQuality=false` or CUDA ordered-quality variants as the next speed path. The quality computation itself is not the bottleneck; preserving the reference-map quality semantics matters for keeping the lifecycle cheap.
+
+Next direction:
+
+- The remaining plausible CPU-side cuts are not quality-signal replacement or duplicate request caching.
+- Focus next on guide projection / native frame publish costs and whether accepted-reference guide updates can reuse already-published native raycast frames without rebuilding or projecting through `PointImage` every accepted frame.
+- CUDA remains viable only as a resident guided-raycast/reference implementation, not as the existing host-roundtrip TSDF integration prepass.
+
+Artifacts:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-candidate66-ordered-raycast-quality-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate66-ordered-raycast-quality-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+```
+
+## 2026-07-08 Candidate 67: guide-update source diagnostic
+
+Goal: verify whether accepted-reference guide update/projection is a meaningful structural speed target before changing cadence or suppressing guide refreshes.
+
+Implementation:
+
+- Added behavior-neutral aggregate diagnostics to `LegacyOctreeTsdfBackendStats` and the existing TSDF timing summaries.
+- New fields split guide update source and projection work:
+  - `integrateGuideNativeRef`
+  - `integrateGuidePendingRef`
+  - `integrateGuideRebuiltRef`
+  - `integrateGuideCurrentBuildAttempts` / `integrateGuideCurrentBuildSuccess`
+  - `integrateGuideProjectionAttempts` / `integrateGuideProjectionSuccess` / `integrateGuideProjectionFailures`
+  - total and last source/projected guide point counts.
+- No reference selection, raycast, projection, thresholds, cadence, or config defaults changed.
+
+Focused command:
+
+```text
+python tools/run_slam_sample_dataset_matrix.py --datasets bareEquip03_upper --ranges 301_600 --mode-set both --output-root dist/tracking-v3-candidate67-guide-diagnostic-bareEquip03-301-600 --timeout-sec 300 --finish-timeout-ms 300000 --legacy-feed-sleep-ms 0
+```
+
+Result:
+
+| Row | V3 runtime | Legacy runtime, no sleep | Runtime ratio | V3 poses | Legacy poses | Adjacent RT |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `22.029s` | `7.525s` | `2.927x` | `300/0` | `267/33` | clean, max `1.229mm / 0.698deg` |
+
+Key runtime buckets:
+
+| Bucket | Seconds |
+| --- | ---: |
+| `mapUpdateSec` | `8.794` |
+| `referenceSec` | `5.913` |
+| `fineSec` | `2.653` |
+| `coarseSec` | `2.474` |
+| `motionPriorNotifySec` | `0.882` |
+
+Tracking-reference guide diagnostics:
+
+```text
+integrateGuideUpdateSec=1.435
+integrateGuideReferenceBuildSec=0.000
+integrateGuideProjectionSec=1.435
+integrateGuideUpdateAttempts=299
+integrateGuideUpdateSuccess=299
+integrateGuideNativeRef=299
+integrateGuidePendingRef=0
+integrateGuideRebuiltRef=0
+integrateGuideProjectionAttempts=299
+integrateGuideProjectionSuccess=299
+integrateGuideProjectionFailures=0
+integrateGuideSourcePoints=50710400
+integrateGuideProjectedPoints=29072598
+```
+
+Raycast/reference detail on the same run:
+
+```text
+refTsdfRaycastSec=5.911
+raycastTemplateBuildSec=0.897
+raycastGuideBuildSec=0.764
+raycastCallSec=1.410
+raycastSnapshotSec=0.773
+raycastReferenceMapSec=1.072
+raycastGuideFramePublishSec=0.234
+integrateTrackingReferenceMapSec=4.926
+trackingReferenceFusionAlignedUpdates=170 / 2.699s
+trackingReferenceRoutineCadenceUpdates=127 / 2.174s
+trackingReferenceLowOverlapUpdates=3 / 0.051s
+```
+
+Decision:
+
+- Keep the diagnostic for now because it closes the guide-update hypothesis with direct evidence.
+- Do not pursue same-frame pending guide reuse as a main speed path: the update path already uses the native accepted reference for all `299/299` guide updates and never rebuilds the reference image.
+- Do not suppress guide updates or routine cadence from this result alone. Projection is real work, but the maximum isolated saving is roughly `1.4s`, far below the gap to `1.5x` and much less than `refTsdfRaycastSec + integrateTrackingReferenceMapSec`.
+- The next structural target remains the per-frame tracking-reference lifecycle: TSDF raycast construction plus tracking-reference integration cadence/fusion cost. Any change there must preserve the map-to-frame guide semantics that Candidate 66 broke.
+
+Artifacts:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-candidate67-guide-diagnostic-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate67-guide-diagnostic-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+```
+
+## 2026-07-08 Candidate 68/69: raycast guide same-pose history diagnostics and zero-copy guide use
+
+Goal: determine whether `raycastGuideBuildSec` is real repeated guide construction or simply unavoidable raycast work, then implement only the exact repeated same-pose path if evidence supports it.
+
+Candidate 68 diagnostic evidence on `bareEquip03_upper 301_600`:
+
+```text
+TRACKING_REFERENCE_RAYCAST_GUIDE_SUMMARY
+historySamePose=284
+historyProjected=0
+lastAcceptedBuildAttempts=0
+raycastGuideBuildSec=0.710
+refTsdfRaycastSec=5.804
+```
+
+Interpretation:
+
+- Tracking-reference TSDF raycast repeatedly receives a same-pose history guide: `284/284` raycast-guide builds are same-pose history reuse.
+- Before Candidate 69, this still copied/counts the full 424x400 `PointImage` guide into a temporary `guideFrame` before calling `raycast_teeth`.
+- This is an implementation duplicate, not a threshold/cadence decision.
+
+Candidate 69 implementation:
+
+- Added `ProjectedGuideFrameResult::directGuideFrame` inside `LegacyOctreeTsdfBackend.cpp` only.
+- For same-pose history guide reuse, pass the existing `lastRaycastReferenceGuideFrame` directly into `FusionAttach::raycast_teeth()` and retain the stored guide point count.
+- Kept projected-guide and last-accepted fallback paths unchanged.
+- Kept `PointImage` confined to the legacy TSDF adapter; no `PointImage` / `RangeImage` was added to V3 core.
+
+Focused V3 result:
+
+| Row | V3 runtime | V3 harness | V3 poses | Main change |
+| --- | ---: | ---: | ---: | --- |
+| `bareEquip03_upper 301_600` | `20.607s` | `20.784s` | `300/0` | `raycastGuideBuildSec 0.710s -> 0.000s`; `refTsdfRaycastSec 5.804s -> 4.992s` |
+
+Key V3 buckets after Candidate 69:
+
+```text
+referenceSec=4.994
+mapUpdateSec=8.461
+coarseSec=2.376
+fineSec=2.685
+integrateTrackingReferenceMapSec=4.782
+tracking-reference raycastGuideBuildSec=0.000
+tracking-reference raycastCallSec=1.405
+tracking-reference raycastSnapshotSec=0.769
+tracking-reference raycastReferenceMapSec=1.042
+```
+
+Clean legacy rerun and RT validation:
+
+- Clean no-sleep legacy rerun root: `dist\tracking-v3-candidate69-legacy-rerun-bareEquip03-301-600`.
+- Legacy command completed with `returnCode=0`, `harnessTotalSec=8.188`, `harnessRuntimeRunNoFeedSleepSec=7.079`, `validWorldPoses=259`, `missingWorldPoses=41`.
+- Candidate 69 V3 remained `harnessTotalSec=20.784`, `harnessRuntimeRunSec=20.607`, `validWorldPoses=300`, `missingWorldPoses=0`.
+- Fair no-sleep runtime ratio is therefore `20.607 / 7.079 = 2.911x`; harness-total ratio is `20.784 / 8.188 = 2.538x`.
+- RT comparison over `259` common valid frameIds: direct mean `0.327mm / 0.391deg`, direct p95 `0.569mm / 0.840deg`, direct max `4.526mm / 3.304deg`.
+- Adjacent relative RT: mean `0.211mm / 0.075deg`, p95 `0.462mm / 0.346deg`, max `4.262mm / 3.201deg` at `159->160 @sourceIndex 460`.
+- Interpretation: the adjacent hit is a diagnostic outlier, not by itself a visual rejection under the current loose-parity policy; Candidate 69 still needs mesh review if promoted beyond a small cleanup.
+
+Decision:
+
+- Keep Candidate 69 as a narrow structural CPU cleanup unless a clean paired rerun exposes a mesh/RT issue.
+- Do not treat it as target completion: it saves roughly `0.8s` in `refTsdfRaycastSec`, while the remaining large costs are `mapUpdateSec`, tracking-reference fusion integration, raycast call, snapshot, and reference-map quality.
+- Next candidate should target a larger bucket, not another guide-copy micro-path.
+
+Artifacts:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-candidate69-same-pose-guide-zero-copy-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate69-same-pose-guide-zero-copy-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+```
+
+## 2026-07-08 Candidate 70/71: current guide-template inplace/move handoff rejected
+
+Goal: close the remaining guide-projection copy hypothesis after Candidate 69 by reusing the just-built current `PointImage` as the projection template inside `updateRaycastGuideFromAcceptedReference()` and, in Candidate 71, moving that frame into `lastRaycastReferenceGuideFrame` when the caller no longer needed it.
+
+Implementation status:
+
+- Candidate 70/71 were implemented only inside `LegacyOctreeTsdfBackend` and did not add `PointImage` / `RangeImage` to V3 core.
+- Both candidates built successfully with `cmake --build dist/build/x64-cuda --config Release --target SlamSample`.
+- The code change was reverted after validation because it did not materially reduce the remaining hot buckets and added ownership complexity beyond its measured value. Candidate 69 same-pose raycast guide zero-copy remains the retained cleanup.
+
+Candidate 70 focused result, `bareEquip03_upper 301_600`:
+
+| Metric | Value |
+| --- | ---: |
+| V3 harness/runtime | `22.463s` / `22.160s` |
+| Legacy no-sleep harness/runtime | `9.283s` / `8.156s` |
+| Runtime no-feed ratio | `2.717x` |
+| V3 poses | `300/0` |
+| Legacy poses | `266/34` |
+| Adjacent RT | clean, max `1.423mm / 0.769deg` |
+
+Candidate 70 bucket evidence:
+
+```text
+refTsdfRaycastSec=5.673
+integrateTrackingReferenceMapSec=4.325
+tracking-reference integrateGuideUpdateSec=0.781
+tracking-reference integrateGuideProjectionSec=0.781
+tracking-reference raycastCallSec=1.480
+tracking-reference raycastSnapshotSec=0.900
+tracking-reference raycastReferenceMapSec=1.367
+```
+
+Candidate 71 focused result after adding move handoff, `bareEquip03_upper 301_600`:
+
+| Metric | Value |
+| --- | ---: |
+| V3 harness/runtime | `23.072s` / `22.780s` |
+| Legacy no-sleep harness/runtime | `10.827s` / `9.378s` |
+| Runtime no-feed ratio | `2.429x` |
+| V3 poses | `300/0` |
+| Legacy poses | `261/39` |
+| Adjacent RT | first hit `159->160 @src 460`, `4.070mm / 3.078deg` |
+
+Candidate 71 bucket evidence:
+
+```text
+refTsdfRaycastSec=5.768
+integrateTrackingReferenceMapSec=4.146
+tracking-reference integrateFusionSec=2.341
+tracking-reference integrateGuideUpdateSec=0.811
+tracking-reference integrateGuideProjectionSec=0.811
+tracking-reference raycastTemplateBuildSec=0.773
+tracking-reference raycastCallSec=1.587
+tracking-reference raycastSnapshotSec=0.859
+tracking-reference raycastReferenceMapSec=1.498
+trackingReferenceFusionAlignedUpdates=169 / 2.253s
+trackingReferenceRoutineCadenceUpdates=127 / 1.856s
+```
+
+Decision:
+
+- Reject Candidate 70/71 and keep the code reverted.
+- The measured bottleneck is not the final copy from current guide-template construction. After Candidate 69, the remaining gap is still dominated by normal tracking-reference TSDF lifecycle work: `integrateTrackingReferenceMapSec`, `refTsdfRaycastSec`, raycast call/snapshot/reference-map construction, and the primary-coarse/fine path around those references.
+- Do not continue guide-copy micro-optimizations. The next code candidate must attack a larger lifecycle cost while preserving the routine tracking-reference cadence semantics that Candidate 62/63 showed to be stabilizing.
+
+Artifacts:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-candidate70-guide-current-template-inplace-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate70-guide-current-template-inplace-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate71-guide-current-template-move-bareEquip03-301-600\bareEquip03_upper\301_600\v3\TrackingV3OctreeTsdfFusionMesh.ply
+D:\code\slam-refactor\dist\tracking-v3-candidate71-guide-current-template-move-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply
+```
+
+## 2026-07-08 Candidate 72: native legacy frame reuse rejected
+
+Goal: test whether the repeated legacy `PointImage` build cost could be removed by constructing a native legacy frame once at the `SlamSample` input boundary and letting `LegacyOctreeTsdfBackend::buildPointImage()` reuse it when the sample/camera/extent/options matched.
+
+Implementation tested:
+
+- `SlamSample` built and carried a `PointImage` alongside each smoke frame, then attached it through `SurfaceFrameDescriptor::source.legacyPointImageFrame`.
+- `LegacyOctreeTsdfBackend::buildPointImage()` checked the native frame and reused a copy when geometry, sample, camera, normal/weight/flag layout, and `leftUpCoor` matched.
+- Depth-range filtering still ran inside the TSDF adapter before returning the reused frame.
+- The change kept `PointImage` private to the harness / legacy adapter boundary, but it added substantial code surface for a small hot bucket.
+- The implementation built successfully with `cmake --build dist/build/x64-cuda --config Release --target SlamSample`.
+
+Focused V3 result, `bareEquip03_upper 301_600`, output root `dist\tracking-v3-candidate72-native-legacy-frame-reuse-bareEquip03-301-600`:
+
+| Metric | Value |
+| --- | ---: |
+| V3 harness/runtime | `21.221s` / `21.011s` |
+| Candidate 69 V3 runtime | `20.607s` |
+| V3 poses | `300/0` |
+| V3 mesh | `78800 vertices / 149837 faces` |
+
+Candidate 72 bucket evidence:
+
+```text
+TRACKING_V3_PIPELINE_RUNTIME_SUMMARY:
+totalSec=20.782
+referenceSec=5.267
+coarseSec=2.479
+fineSec=3.109
+mapUpdateSec=7.771
+
+TRACKING_V3_REFERENCE_SUMMARY:
+refTsdfRaycastSec=5.264
+integrateTrackingReferenceMapSec=4.491
+integrateFusionMapSec=5.597
+integrateFusionGuideUpdateSec=0.891
+
+TRACKING_V3_TRACKING_REFERENCE_TSDF_SUMMARY:
+integratePointImageBuildSec=0.770
+integrateFusionSec=2.150
+integrateGuideUpdateSec=1.134
+raycastTemplateBuildSec=0.675
+raycastCallSec=1.433
+raycastSnapshotSec=0.805
+raycastReferenceMapSec=1.347
+```
+
+Legacy evidence caveat:
+
+- The same output root's legacy process timed out at `300.156s`, so it did not produce a parsed paired legacy timing row or RT comparison.
+- The legacy mesh still existed at `dist\tracking-v3-candidate72-native-legacy-frame-reuse-bareEquip03-301-600\bareEquip03_upper\301_600\legacy\FinalFusionFront.ply` with `71634 vertices / 134840 faces`.
+- Because Candidate 72 was slower than Candidate 69 in V3-only timing, the legacy timeout does not block the rejection decision.
+
+Decision:
+
+- Reject Candidate 72 and keep the code reverted.
+- It improved a few local sub-buckets (`integratePointImageBuildSec`, `raycastTemplateBuildSec`) but did not reduce end-to-end V3 runtime: `21.011s` versus Candidate 69 `20.607s`.
+- The added code surface in `SlamSample` and `LegacyOctreeTsdfBackend` is not justified by the measured result.
+- This closes the current guide/input-copy micro-optimization line. The remaining credible speed work must attack larger lifecycle buckets: tracking-reference TSDF integration, raycast call/snapshot/reference-map construction, or a real resident CUDA guided raycast/reference path.

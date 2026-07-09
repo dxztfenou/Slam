@@ -87,6 +87,37 @@ TrackingResult<FrameQuality> StaticFrameQualityEvaluator::evaluate(const FrameQu
         return failure;
     }
 
+    const SurfaceFrameQualityHint& hint = request.frame->qualityHint();
+    if (hint.valid && hint.totalPointCount > 0U) {
+        quality.validPointCount =
+            std::min(hint.validPointCount, hint.totalPointCount);
+        quality.totalPointCount = hint.totalPointCount;
+        const double total = static_cast<double>(
+            std::max<std::size_t>(hint.totalPointCount, 1U));
+        quality.validRatio =
+            static_cast<double>(quality.validPointCount) / total;
+        quality.depthCoverage = quality.validRatio;
+        const std::size_t normalCount =
+            hint.validNormalCount > 0U ? hint.validNormalCount
+                                       : quality.validPointCount;
+        quality.normalCoverage =
+            static_cast<double>(std::min(normalCount, hint.totalPointCount)) /
+            total;
+        if (quality.validPointCount == 0U) {
+            quality.status = TrackingStatusCode::InvalidInput;
+            quality.reason = FrameQualityReason::EmptyFrame;
+            auto failure = TrackingResult<FrameQuality>::failure(
+                TrackingStatusCode::InvalidInput,
+                kModule,
+                "surface frame quality hint reports no valid positions");
+            failure.value = quality;
+            return failure;
+        }
+        quality.status = TrackingStatusCode::Ok;
+        quality.reason = FrameQualityReason::None;
+        return TrackingResult<FrameQuality>::success(quality);
+    }
+
     const auto positions = request.frame->storage().tensor(SurfaceAttributeKey::Positions);
     if (!positions) {
         quality.status = positions.code;

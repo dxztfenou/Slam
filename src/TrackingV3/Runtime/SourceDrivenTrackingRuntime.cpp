@@ -96,6 +96,7 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
             : facade.processFrame(*sourceFrame.value.frame, context);
         summary.frameStatus = frameResult.value.status;
         summary.frameCompleted = frameResult.value.completed;
+        summary.lastPipelineResult = frameResult.value;
 
         if (frameResult.code == TrackingStatusCode::InvalidInput) {
             summary.sourceDiagnostics.recordFailure();

@@ -14,6 +14,7 @@ public:
     int64_t timestampNs() const noexcept;
     const SurfaceExtent& extent() const noexcept;
     const SurfaceCameraModel& camera() const noexcept;
+    const SurfaceFrameQualityHint& qualityHint() const noexcept;
     const SurfaceSource& source() const noexcept;
     FrameResidency residency() const noexcept;
 

@@ -23,6 +23,9 @@ struct CudaTsdfGuidedRaycastReferenceRequest {
 struct CudaTsdfGuidedRaycastReferenceResult {
     int frameId = -1;
     TrackingStatusCode status = TrackingStatusCode::NotImplemented;
+    const SurfaceFrame* orderedReferenceFrame = nullptr;
+    Eigen::Matrix4f orderedReferencePose = Eigen::Matrix4f::Identity();
+    bool orderedReferencePoseValid = false;
     std::size_t orderedReferencePointCount = 0U;
     std::size_t validReferencePointCount = 0U;
     double overlap = 0.0;
@@ -30,11 +33,17 @@ struct CudaTsdfGuidedRaycastReferenceResult {
 
 struct CudaTsdfSurfaceStateOptions {
     bool enabled = false;
+    bool enableResidentReferenceOutput = false;
+    bool allowResidentReferenceAsPrimaryTsdf = false;
+    bool enableOccupancyFirstHitRaycast = false;
     int requestedDevice = 0;
     float voxelSizeMm = 0.2F;
+    float truncationDistanceMm = 1.0F;
     int gridDimX = 0;
     int gridDimY = 0;
     int gridDimZ = 0;
+    int minResidentReferenceValidCount = 4096;
+    int residentReferenceSubsample = 1;
 };
 
 struct CudaTsdfSurfaceStateStats {
@@ -68,6 +77,14 @@ struct CudaTsdfSurfaceStateStats {
     bool orderedReferenceOutputSupported = false;
     bool raycastReferenceOutputSupported = false;
     bool usedForTrackingReference = false;
+    int residentReferenceAttemptCount = 0;
+    int residentReferenceSuccessCount = 0;
+    int residentReferenceFallbackCount = 0;
+    std::size_t residentReferencePointCount = 0U;
+    std::size_t residentReferenceValidCount = 0U;
+    double residentReferencePackSeconds = 0.0;
+    double residentReferenceKernelSeconds = 0.0;
+    double residentReferenceTransferSeconds = 0.0;
     double allocateSeconds = 0.0;
     double resetSeconds = 0.0;
     double integrationPackSeconds = 0.0;
@@ -99,6 +116,7 @@ struct CudaTsdfSurfaceStateDeviceInput {
     std::size_t residentValidityCapacityBytes = 0U;
     std::size_t voxelCapacity = 0U;
     float voxelSizeMm = 0.2F;
+    float truncationDistanceMm = 1.0F;
     int gridDimX = 0;
     int gridDimY = 0;
     int gridDimZ = 0;
@@ -111,8 +129,52 @@ struct CudaTsdfSurfaceStateDeviceInput {
     };
 };
 
+struct CudaTsdfResidentReferenceDeviceInput {
+    const float* guidePositions = nullptr;
+    const float* guideNormals = nullptr;
+    const unsigned char* guideValidity = nullptr;
+    std::size_t guidePointCount = 0U;
+    std::size_t guidePositionStrideFloats = 3U;
+    std::size_t guideNormalStrideFloats = 3U;
+    int guideWidth = 0;
+    int guideHeight = 0;
+    bool enableOccupancyFirstHitRaycast = false;
+    bool cameraValid = false;
+    float fx = 0.0F;
+    float fy = 0.0F;
+    float cx = 0.0F;
+    float cy = 0.0F;
+    float minDepthMm = 0.0F;
+    float maxDepthMm = 0.0F;
+    const float* tsdf = nullptr;
+    const float* weight = nullptr;
+    std::size_t voxelCapacity = 0U;
+    float voxelSizeMm = 0.2F;
+    float truncationDistanceMm = 1.0F;
+    int gridDimX = 0;
+    int gridDimY = 0;
+    int gridDimZ = 0;
+    int subsample = 1;
+    float origin[3] = {0.0F, 0.0F, 0.0F};
+    float frameToMap[16] = {
+        1.0F, 0.0F, 0.0F, 0.0F,
+        0.0F, 1.0F, 0.0F, 0.0F,
+        0.0F, 0.0F, 1.0F, 0.0F,
+        0.0F, 0.0F, 0.0F, 1.0F,
+    };
+    float* outputPositions = nullptr;
+    float* outputNormals = nullptr;
+    unsigned char* outputValidity = nullptr;
+    int* counters = nullptr;
+    std::size_t outputCapacity = 0U;
+};
+
 TrackingStatusCode integrateAcceptedFrameCuda(
     CudaTsdfSurfaceStateDeviceInput& input,
+    CudaTsdfSurfaceStateStats& stats) noexcept;
+
+TrackingStatusCode buildResidentReferenceCuda(
+    CudaTsdfResidentReferenceDeviceInput& input,
     CudaTsdfSurfaceStateStats& stats) noexcept;
 
 class CudaTsdfSurfaceState final {

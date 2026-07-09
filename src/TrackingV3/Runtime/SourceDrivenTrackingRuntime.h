@@ -15,6 +15,7 @@ struct SourceDrivenTrackingRuntimeSummary {
     TrackingStatusCode stopStatus = TrackingStatusCode::NotImplemented;
     bool frameCompleted = false;
     int frameId = -1;
+    TrackingPipelineResult lastPipelineResult{};
     FrameSourceDiagnostics sourceDiagnostics{};
     TrackingFacadeSummary facadeSummary{};
 };

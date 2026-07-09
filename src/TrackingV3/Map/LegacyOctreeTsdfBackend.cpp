@@ -246,6 +246,22 @@ enum class RaycastGuideSource : uint8_t {
 struct ProjectedGuideFrameResult {
     int guidePointCount = 0;
     RaycastGuideSource source = RaycastGuideSource::None;
+    const PointImage* directGuideFrame = nullptr;
+};
+
+struct RaycastGuideBuildDiagnostics {
+    int historySamePoseCount = 0;
+    int historyProjectedCount = 0;
+    int historyProjectionFailureCount = 0;
+    int lastAcceptedBuildAttemptCount = 0;
+    int lastAcceptedBuildSuccessCount = 0;
+    int lastAcceptedProjectedCount = 0;
+    int lastAcceptedProjectionFailureCount = 0;
+    int forceUnguidedCount = 0;
+    int lastSourcePointCount = 0;
+    int lastProjectedPointCount = 0;
+    std::size_t sourcePointCount = 0;
+    std::size_t projectedPointCount = 0;
 };
 
 struct RaycastReferenceQualityEstimate {
@@ -852,21 +868,43 @@ ProjectedGuideFrameResult populateProjectedGuideFrame(
     const PointImage& currentTemplate,
     const PointImage* raycastReferenceHistoryFrame,
     const Eigen::Matrix4f* raycastReferenceHistoryPose,
-    PointImage& guideFrame)
+    int raycastReferenceHistoryGuidePointCount,
+    PointImage& guideFrame,
+    RaycastGuideBuildDiagnostics* diagnostics = nullptr)
 {
     ProjectedGuideFrameResult result;
 
     if (request.forceUnguidedRaycast) {
+        if (diagnostics != nullptr) {
+            ++diagnostics->forceUnguidedCount;
+        }
         guideFrame = currentTemplate;
         return result;
     }
 
     if (raycastReferenceHistoryFrame != nullptr &&
         raycastReferenceHistoryPose != nullptr) {
+        const int sourcePointCount = raycastReferenceHistoryFrame->get_vn();
+        if (diagnostics != nullptr) {
+            diagnostics->lastSourcePointCount = sourcePointCount;
+            if (sourcePointCount > 0) {
+                diagnostics->sourcePointCount +=
+                    static_cast<std::size_t>(sourcePointCount);
+            }
+        }
         if (poseAlmostEqual(*raycastReferenceHistoryPose,
                             targetFrameToMapPose)) {
-            guideFrame = *raycastReferenceHistoryFrame;
-            result.guidePointCount = guideFrame.count_vaildNum();
+            if (raycastReferenceHistoryGuidePointCount > 0) {
+                result.guidePointCount =
+                    raycastReferenceHistoryGuidePointCount;
+                result.directGuideFrame = raycastReferenceHistoryFrame;
+            } else {
+                guideFrame = *raycastReferenceHistoryFrame;
+                result.guidePointCount = guideFrame.count_vaildNum();
+            }
+            if (diagnostics != nullptr) {
+                ++diagnostics->historySamePoseCount;
+            }
         } else {
             result.guidePointCount =
                 projectGuideFrameFromSource(*raycastReferenceHistoryFrame,
@@ -874,6 +912,20 @@ ProjectedGuideFrameResult populateProjectedGuideFrame(
                                             targetFrameToMapPose,
                                             currentTemplate,
                                             guideFrame);
+            if (diagnostics != nullptr) {
+                if (result.guidePointCount > 0) {
+                    ++diagnostics->historyProjectedCount;
+                } else {
+                    ++diagnostics->historyProjectionFailureCount;
+                }
+            }
+        }
+        if (diagnostics != nullptr) {
+            diagnostics->lastProjectedPointCount = result.guidePointCount;
+            if (result.guidePointCount > 0) {
+                diagnostics->projectedPointCount +=
+                    static_cast<std::size_t>(result.guidePointCount);
+            }
         }
         if (result.guidePointCount > 0) {
             result.source = RaycastGuideSource::RaycastReferenceHistory;
@@ -889,14 +941,36 @@ ProjectedGuideFrameResult populateProjectedGuideFrame(
         lastFrameRequest.frameToMapPose = request.lastAcceptedPose;
         lastFrameRequest.poseValid = true;
         BuildPointImageResult lastBuild;
+        if (diagnostics != nullptr) {
+            ++diagnostics->lastAcceptedBuildAttemptCount;
+        }
         auto lastPointImage = buildPointImage(lastFrameRequest, options, lastBuild);
         if (lastPointImage) {
+            if (diagnostics != nullptr) {
+                ++diagnostics->lastAcceptedBuildSuccessCount;
+                const int sourcePointCount = lastPointImage.value.get_vn();
+                diagnostics->lastSourcePointCount = sourcePointCount;
+                if (sourcePointCount > 0) {
+                    diagnostics->sourcePointCount +=
+                        static_cast<std::size_t>(sourcePointCount);
+                }
+            }
             result.guidePointCount =
                 projectGuideFrameFromSource(lastPointImage.value,
                                             request.lastAcceptedPose,
                                             targetFrameToMapPose,
                                             currentTemplate,
                                             guideFrame);
+            if (diagnostics != nullptr) {
+                diagnostics->lastProjectedPointCount = result.guidePointCount;
+                if (result.guidePointCount > 0) {
+                    ++diagnostics->lastAcceptedProjectedCount;
+                    diagnostics->projectedPointCount +=
+                        static_cast<std::size_t>(result.guidePointCount);
+                } else {
+                    ++diagnostics->lastAcceptedProjectionFailureCount;
+                }
+            }
             if (result.guidePointCount > 0) {
                 result.source = RaycastGuideSource::LastAcceptedFrame;
                 return result;
@@ -940,6 +1014,21 @@ PointCloudSurfaceMapSnapshot snapshotFromRaycastFrame(const PointImage& frame,
     }
 
     return snapshot;
+}
+
+int countRaycastReferenceCoordinates(const PointImage& frame)
+{
+    int validCount = 0;
+    for (int pointId = 0; pointId < static_cast<int>(frame.get_vn()); ++pointId) {
+        if (!isCoordinateValidLegacyPoint(frame, pointId)) {
+            continue;
+        }
+        if (!isFiniteVector(frame.get_vCoord(pointId))) {
+            continue;
+        }
+        ++validCount;
+    }
+    return validCount;
 }
 
 RaycastReferenceQualityEstimate estimateOrderedRaycastReferenceQuality(
@@ -1230,10 +1319,12 @@ struct LegacyOctreeTsdfBackend::Impl {
     PointImage lastRaycastReferenceGuideFrame;
     Eigen::Matrix4f lastRaycastReferenceGuidePose = Eigen::Matrix4f::Identity();
     bool hasLastRaycastReferenceGuideFrame = false;
+    int lastRaycastReferenceGuidePointCount = 0;
     PointImage pendingRaycastReferenceGuideFrame;
     Eigen::Matrix4f pendingRaycastReferenceGuidePose = Eigen::Matrix4f::Identity();
     int pendingRaycastReferenceFrameId = -1;
     bool hasPendingRaycastReferenceGuideFrame = false;
+    int pendingRaycastReferenceGuidePointCount = 0;
     tbb::concurrent_vector<MiddleTree::middleTreeNode*> changedMiddleNodes;
     RawDataQueue rawDataQueue;
     bool rawDataQueueInitialized = false;
@@ -1269,6 +1360,13 @@ bool LegacyOctreeTsdfBackend::updateRaycastGuideFromAcceptedReference(
 
     const PointImage* referencePointImage = nullptr;
     PointImage rebuiltReferencePointImage;
+    enum class GuideReferenceSource {
+        None,
+        Native,
+        Pending,
+        Rebuilt,
+    };
+    GuideReferenceSource guideReferenceSource = GuideReferenceSource::None;
     if (request.orderedReferenceNativeViewKind ==
             ReferenceNativeViewKind::LegacyPointImage &&
         request.orderedReferenceNativeView != nullptr) {
@@ -1278,6 +1376,7 @@ bool LegacyOctreeTsdfBackend::updateRaycastGuideFromAcceptedReference(
             nativeReference->get_image_width() > 0 &&
             nativeReference->get_image_height() > 0) {
             referencePointImage = nativeReference;
+            guideReferenceSource = GuideReferenceSource::Native;
         }
     }
     if (referencePointImage == nullptr &&
@@ -1287,6 +1386,7 @@ bool LegacyOctreeTsdfBackend::updateRaycastGuideFromAcceptedReference(
         poseAlmostEqual(impl_->pendingRaycastReferenceGuidePose,
                         request.orderedReferencePose)) {
         referencePointImage = &impl_->pendingRaycastReferenceGuideFrame;
+        guideReferenceSource = GuideReferenceSource::Pending;
     }
     if (referencePointImage == nullptr) {
         SurfaceMapIntegrationRequest referencePointImageRequest;
@@ -1305,13 +1405,36 @@ bool LegacyOctreeTsdfBackend::updateRaycastGuideFromAcceptedReference(
                                                       referencePointImageBuild);
         }
         if (!builtReferencePointImage) {
+            ++stats_.integrateGuideReferenceBuildFailureCount;
             return false;
         }
         rebuiltReferencePointImage = std::move(builtReferencePointImage.value);
         referencePointImage = &rebuiltReferencePointImage;
+        guideReferenceSource = GuideReferenceSource::Rebuilt;
+    }
+    switch (guideReferenceSource) {
+    case GuideReferenceSource::Native:
+        ++stats_.integrateGuideNativeReferenceCount;
+        break;
+    case GuideReferenceSource::Pending:
+        ++stats_.integrateGuidePendingReferenceCount;
+        break;
+    case GuideReferenceSource::Rebuilt:
+        ++stats_.integrateGuideRebuiltReferenceCount;
+        break;
+    case GuideReferenceSource::None:
+        break;
+    }
+    const int guideSourcePointCount =
+        referencePointImage != nullptr ? referencePointImage->get_vn() : 0;
+    stats_.integrateGuideLastSourcePointCount = guideSourcePointCount;
+    if (guideSourcePointCount > 0) {
+        stats_.integrateGuideSourcePointCount +=
+            static_cast<std::size_t>(guideSourcePointCount);
     }
 
     PointImage projectedGuideFrame;
+    ++stats_.integrateGuideProjectionAttemptCount;
     const int projectedGuideCount = [&]() {
         ScopedBackendSeconds totalTimer(stats_.integrateGuideUpdateSeconds);
         ScopedBackendSeconds detailTimer(stats_.integrateGuideProjectionSeconds);
@@ -1321,15 +1444,22 @@ bool LegacyOctreeTsdfBackend::updateRaycastGuideFromAcceptedReference(
                                            currentPointImage,
                                            projectedGuideFrame);
     }();
+    stats_.integrateGuideLastProjectedPointCount = projectedGuideCount;
     if (projectedGuideCount <= 0) {
+        ++stats_.integrateGuideProjectionFailureCount;
         return false;
     }
+    ++stats_.integrateGuideProjectionSuccessCount;
+    stats_.integrateGuideProjectedPointCount +=
+        static_cast<std::size_t>(projectedGuideCount);
 
         impl_->lastRaycastReferenceGuideFrame = projectedGuideFrame;
         impl_->lastRaycastReferenceGuidePose = request.frameToMapPose;
         impl_->hasLastRaycastReferenceGuideFrame = true;
+        impl_->lastRaycastReferenceGuidePointCount = projectedGuideCount;
         impl_->hasPendingRaycastReferenceGuideFrame = false;
         impl_->pendingRaycastReferenceFrameId = -1;
+        impl_->pendingRaycastReferenceGuidePointCount = 0;
     ++stats_.integrateGuideUpdateSuccessCount;
     return true;
 }
@@ -1422,12 +1552,14 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
             request.orderedReferencePoseValid &&
             impl_ != nullptr) {
             BuildPointImageResult currentPointImageBuild;
+            ++stats_.integrateGuideCurrentBuildAttemptCount;
             auto currentPointImage = [&]() {
                 ScopedBackendSeconds timer(stats_.integrateGuideUpdateSeconds);
                 return buildPointImage(request, options_, currentPointImageBuild);
             }();
 
             if (currentPointImage) {
+                ++stats_.integrateGuideCurrentBuildSuccessCount;
                 (void)updateRaycastGuideFromAcceptedReference(request,
                                                               currentPointImage.value);
             }
@@ -1472,7 +1604,6 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         failure.value = update;
         return failure;
     }
-
     const RigidMatrix frameToMap = rigidFromEigen(request.frameToMapPose);
     FrameConsistencyFilterResult consistencyFilter;
     if (request.skipFrameConsistencyFilter) {
@@ -1587,9 +1718,12 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
             impl_->pendingRaycastReferenceGuideFrame;
         impl_->lastRaycastReferenceGuidePose =
             impl_->pendingRaycastReferenceGuidePose;
+        impl_->lastRaycastReferenceGuidePointCount =
+            impl_->pendingRaycastReferenceGuidePointCount;
         impl_->hasLastRaycastReferenceGuideFrame = true;
         impl_->hasPendingRaycastReferenceGuideFrame = false;
         impl_->pendingRaycastReferenceFrameId = -1;
+        impl_->pendingRaycastReferenceGuidePointCount = 0;
     }
 
     ++stats_.integratedFrameCount;
@@ -1736,9 +1870,12 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::prepareDeferredF
             impl_->pendingRaycastReferenceGuideFrame;
         impl_->lastRaycastReferenceGuidePose =
             impl_->pendingRaycastReferenceGuidePose;
+        impl_->lastRaycastReferenceGuidePointCount =
+            impl_->pendingRaycastReferenceGuidePointCount;
         impl_->hasLastRaycastReferenceGuideFrame = true;
         impl_->hasPendingRaycastReferenceGuideFrame = false;
         impl_->pendingRaycastReferenceFrameId = -1;
+        impl_->pendingRaycastReferenceGuidePointCount = 0;
     }
 
     Impl::DeferredFusionIntegration pending;
@@ -2011,7 +2148,12 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         raycastTemplateRequest.poseValid = true;
 
         BuildPointImageResult raycastTemplateBuild;
-        auto raycastTemplatePointImage = [&]() {
+        TrackingResult<PointImage> raycastTemplatePointImage =
+            TrackingResult<PointImage>::failure(
+                TrackingStatusCode::NotImplemented,
+                name(),
+                "raycast template point image was not evaluated");
+        raycastTemplatePointImage = [&]() {
             ScopedBackendSeconds timer(stats_.raycastTemplateBuildSeconds);
             return buildPointImage(raycastTemplateRequest,
                                    options_,
@@ -2040,6 +2182,11 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
             impl_->hasLastRaycastReferenceGuideFrame
                 ? &impl_->lastRaycastReferenceGuidePose
                 : nullptr;
+        const int historyGuidePointCount =
+            impl_->hasLastRaycastReferenceGuideFrame
+                ? impl_->lastRaycastReferenceGuidePointCount
+                : 0;
+        RaycastGuideBuildDiagnostics guideDiagnostics;
         const ProjectedGuideFrameResult guideProjection = [&]() {
             ScopedBackendSeconds timer(stats_.raycastGuideBuildSeconds);
             return populateProjectedGuideFrame(request,
@@ -2048,8 +2195,34 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
                                                raycastTemplatePointImage.value,
                                                historyGuideFrame,
                                                historyGuidePose,
-                                               guideFrame);
+                                               historyGuidePointCount,
+                                               guideFrame,
+                                               &guideDiagnostics);
         }();
+        stats_.raycastGuideHistorySamePoseCount +=
+            guideDiagnostics.historySamePoseCount;
+        stats_.raycastGuideHistoryProjectedCount +=
+            guideDiagnostics.historyProjectedCount;
+        stats_.raycastGuideHistoryProjectionFailureCount +=
+            guideDiagnostics.historyProjectionFailureCount;
+        stats_.raycastGuideLastAcceptedBuildAttemptCount +=
+            guideDiagnostics.lastAcceptedBuildAttemptCount;
+        stats_.raycastGuideLastAcceptedBuildSuccessCount +=
+            guideDiagnostics.lastAcceptedBuildSuccessCount;
+        stats_.raycastGuideLastAcceptedProjectedCount +=
+            guideDiagnostics.lastAcceptedProjectedCount;
+        stats_.raycastGuideLastAcceptedProjectionFailureCount +=
+            guideDiagnostics.lastAcceptedProjectionFailureCount;
+        stats_.raycastGuideForceUnguidedCount +=
+            guideDiagnostics.forceUnguidedCount;
+        stats_.raycastGuideLastSourcePointCount =
+            guideDiagnostics.lastSourcePointCount;
+        stats_.raycastGuideLastProjectedPointCount =
+            guideDiagnostics.lastProjectedPointCount;
+        stats_.raycastGuideSourcePointCount +=
+            guideDiagnostics.sourcePointCount;
+        stats_.raycastGuideProjectedPointCount +=
+            guideDiagnostics.projectedPointCount;
         stats_.raycastReferenceGuidePointCount =
             guideProjection.guidePointCount;
         stats_.raycastReferenceGuideSource =
@@ -2070,12 +2243,16 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
             resultFrame.setZero();
         }
         const bool useGuide = guideProjection.guidePointCount > 0;
+        const PointImage& raycastGuideFrame =
+            guideProjection.directGuideFrame != nullptr
+                ? *guideProjection.directGuideFrame
+                : guideFrame;
         const RigidMatrix viewPose = rigidFromEigen(raycastViewPose);
         const RetVal raycastResult = [&]() {
                 ScopedBackendSeconds timer(stats_.raycastCallSeconds);
                 return impl_->fusionAttach.raycast_teeth(
                     impl_->volume->_pFusion->get_fusion_tree(),
-                    guideFrame,
+                    raycastGuideFrame,
                     viewPose,
                     resultFrame,
                     useGuide,
@@ -2097,11 +2274,6 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
             failure.value = reference;
             return failure;
         }
-        snapshot = [&]() {
-            ScopedBackendSeconds timer(stats_.raycastSnapshotSeconds);
-            return snapshotFromRaycastFrame(resultFrame,
-                                            stats_.integratedFrameCount);
-        }();
         {
             ScopedBackendSeconds timer(stats_.raycastNativeFramePrepareSeconds);
             if constexpr (kEnableRaycastGeometryCache) {
@@ -2121,8 +2293,19 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
             stats_.raycastReferenceNativeValidPointCount =
                 std::max(localRaycastFrame.count_vaildNum(), 0);
         }
+        if (options_.enableRaycastReferenceMapQuality ||
+            kEnableRaycastGeometryCache) {
+            snapshot = [&]() {
+                ScopedBackendSeconds timer(stats_.raycastSnapshotSeconds);
+                return snapshotFromRaycastFrame(localRaycastFrame,
+                                                stats_.integratedFrameCount);
+            }();
+        }
     }
-    stats_.raycastReferenceValidPointCount = static_cast<int>(snapshot.vertices.size());
+    stats_.raycastReferenceValidPointCount =
+        options_.enableRaycastReferenceMapQuality || kEnableRaycastGeometryCache
+            ? static_cast<int>(snapshot.vertices.size())
+            : countRaycastReferenceCoordinates(resultFrame);
     if (stats_.raycastReferenceValidPointCount <
         std::max(options_.minRaycastReferenceValidCount, 1)) {
         reference.reference.quality.sourceValidCount =
@@ -2235,6 +2418,8 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         impl_->pendingRaycastReferenceFrameId =
             request.frame != nullptr ? request.frame->frameId() : request.frameId;
         impl_->hasPendingRaycastReferenceGuideFrame = true;
+        impl_->pendingRaycastReferenceGuidePointCount =
+            stats_.raycastReferenceNativeValidPointCount;
     }
 
     reference.reference.orderedReferenceFrame = nullptr;

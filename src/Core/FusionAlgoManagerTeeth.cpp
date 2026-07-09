@@ -100,20 +100,25 @@ bool FusionAlgoManagerTeeth::ini(FusionParIScan* fusionPar)
 
 bool FusionAlgoManagerTeeth::release()
 {
+	LogInfo("FusionAlgoManagerTeeth::release begin");
 	_isIni = false;
 
 	//1) 若有运行中的线程，先将其停止并等待其退出，避免 join 阻塞或库句柄重置时死锁
 	if (_fusionTrackThread != nullptr || _addFrameThread != nullptr) {
+		LogInfo("FusionAlgoManagerTeeth::release stopping active scan threads");
 		stop_scan_i();
+		LogInfo("FusionAlgoManagerTeeth::release active scan threads stopped");
 	}
 
 	//2)释放算法库句柄（在所有并行任务停止后）
 	if (_pFusionTrack) {
+		LogInfo("FusionAlgoManagerTeeth::release clearing callbacks");
 		//置空库内回调，避免reset期间触发业务回调造成互等
 		set_fusion_success_call_back_teeth(_pFusionTrack, [](ptrScanData) {});
 		set_fusion_fail_call_back_teeth(_pFusionTrack, [](ptrScanData) {});
 
 		// 显式暂停，并等待进入暂停态。注：实测需要等待20ms左右，具体原因未知
+		LogInfo("FusionAlgoManagerTeeth::release pausing fusion backend");
 		fusion_parallel_pause_teeth(_pFusionTrack);//显式暂停
 		bool isPaused = false;
 		int waitCnt = 0;
@@ -123,30 +128,40 @@ bool FusionAlgoManagerTeeth::release()
 				std::this_thread::sleep_for(std::chrono::milliseconds(5));
 			}
 		} while (!isPaused && ++waitCnt < 20/*最多等100ms*/);
+		LogInfo("FusionAlgoManagerTeeth::release pause wait done isPaused={} waitCnt={}", isPaused, waitCnt);
 
+		LogInfo("FusionAlgoManagerTeeth::release calling fusion_reset_parallel_teeth");
 		if (fusion_reset_parallel_teeth(_pFusionTrack) != 0) {
+			LogWarn("FusionAlgoManagerTeeth::release fusion_reset_parallel_teeth failed");
 			return false;
 		}
+		LogInfo("FusionAlgoManagerTeeth::release fusion_reset_parallel_teeth returned");
 
+		LogInfo("FusionAlgoManagerTeeth::release calling fusiontrack_release_teeth");
 		if (fusiontrack_release_teeth(_pFusionTrack) != 0) {
+			LogWarn("FusionAlgoManagerTeeth::release fusiontrack_release_teeth failed");
 			return false;
 		}
+		LogInfo("FusionAlgoManagerTeeth::release fusiontrack_release_teeth returned");
 
 		_pFusionTrack = nullptr;
 	}
 
 	//3) 删除 worker 对象（线程已结束，不会再访问这些对象）
 	if (_fusionTrackWorker) {
+		LogInfo("FusionAlgoManagerTeeth::release deleting FusionTrackWorker");
 		delete _fusionTrackWorker;
 		_fusionTrackWorker = nullptr;
 	}
 
 	if (_addFrameWorker) {
+		LogInfo("FusionAlgoManagerTeeth::release deleting AddFrameWorker");
 		delete _addFrameWorker;
 		_addFrameWorker = nullptr;
 	}
 
 	if (_poseFusionWorker) {
+		LogInfo("FusionAlgoManagerTeeth::release deleting PoseFusionWorker");
 		delete _poseFusionWorker;
 		_poseFusionWorker = nullptr;
 	}
@@ -157,6 +172,7 @@ bool FusionAlgoManagerTeeth::release()
 		_historyFrames.clear();
 	}
 
+	LogInfo("FusionAlgoManagerTeeth::release finished");
 	return true;
 }
 

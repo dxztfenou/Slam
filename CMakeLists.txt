@@ -515,10 +515,15 @@ set(SOURCE_FILES
     src/TrackingV3/Recovery/ReLOCTypes.h
     src/TrackingV3/Reference/NullReferenceProvider.cpp
     src/TrackingV3/Reference/NullReferenceProvider.h
+    src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
+    src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h
     src/TrackingV3/Reference/ReferenceProvider.h
     src/TrackingV3/Reference/ReferenceTypes.h
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.h
+    src/TrackingV3/Reference/TrackingReferenceMapService.h
+    src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
+    src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h
     src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
     src/TrackingV3/Runner/TrackingV3ContractRunner.h
     src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
@@ -849,7 +854,9 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
         src/TrackingV3/Recovery/NullReLOCAdapter.cpp
         src/TrackingV3/Reference/NullReferenceProvider.cpp
+        src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
         src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
+        src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
         src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
         src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
         src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp

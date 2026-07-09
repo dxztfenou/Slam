@@ -111,6 +111,7 @@ std::optional<RetainedSurfaceFrame> retainSurfaceFrame(
     descriptor.timestampNs = source.timestampNs();
     descriptor.extent = source.extent();
     descriptor.camera = source.camera();
+    descriptor.qualityHint = source.qualityHint();
     descriptor.residency = FrameResidency::HostOnly;
     descriptor.source = source.source();
     descriptor.source.ownerToken = storage.get();

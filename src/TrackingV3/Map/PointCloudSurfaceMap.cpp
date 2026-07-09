@@ -17,6 +17,12 @@ struct TensorPointLayout {
     int channels = 0;
 };
 
+struct UInt8TensorReader {
+    const unsigned char* values = nullptr;
+    std::size_t pointCount = 0;
+    int channels = 0;
+};
+
 bool isFiniteVector(const Eigen::Vector3f& value) noexcept
 {
     return std::isfinite(value.x()) && std::isfinite(value.y()) && std::isfinite(value.z());
@@ -54,27 +60,40 @@ TrackingResult<TensorPointLayout> describePointTensor(const SurfaceTensor& tenso
     return TrackingResult<TensorPointLayout>::success(layout);
 }
 
-bool validityAt(const SurfaceTensor* validity,
+UInt8TensorReader makeUInt8TensorReader(const SurfaceTensor* tensor,
+                                        int minimumChannels,
+                                        const char* module)
+{
+    UInt8TensorReader reader;
+    if (tensor == nullptr ||
+        tensor->scalarType() != SurfaceScalarType::UInt8 ||
+        tensor->data() == nullptr) {
+        return reader;
+    }
+
+    const auto layout = describePointTensor(*tensor,
+                                            SurfaceScalarType::UInt8,
+                                            minimumChannels,
+                                            module);
+    if (!layout) {
+        return reader;
+    }
+
+    reader.values = static_cast<const unsigned char*>(tensor->data());
+    reader.pointCount = layout.value.pointCount;
+    reader.channels = layout.value.channels;
+    return reader;
+}
+
+bool validityAt(const UInt8TensorReader& validity,
                 const TensorPointLayout& positionLayout,
                 std::size_t pointIndex)
 {
-    if (validity == nullptr) {
-        return true;
-    }
-    if (validity->scalarType() != SurfaceScalarType::UInt8 || validity->data() == nullptr) {
+    if (validity.values == nullptr || validity.pointCount <= pointIndex) {
         return true;
     }
 
-    const auto validityLayout = describePointTensor(*validity,
-                                                    SurfaceScalarType::UInt8,
-                                                    1,
-                                                    "PointCloudSurfaceMap");
-    if (!validityLayout || validityLayout.value.pointCount <= pointIndex) {
-        return true;
-    }
-
-    const auto* values = static_cast<const unsigned char*>(validity->data());
-    return values[pointIndex * static_cast<std::size_t>(validityLayout.value.channels)] != 0U &&
+    return validity.values[pointIndex * static_cast<std::size_t>(validity.channels)] != 0U &&
            positionLayout.pointCount > pointIndex;
 }
 
@@ -222,6 +241,8 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
     if (validityResult) {
         validityTensor = validityResult.value;
     }
+    const UInt8TensorReader validityReader =
+        makeUInt8TensorReader(validityTensor, 1, name());
 
     const SurfaceTensor* normalTensor = nullptr;
     TensorPointLayout normalLayout;
@@ -250,7 +271,7 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
     normals_.reserve(oldSize + positionLayout.value.pointCount);
 
     for (std::size_t pointIndex = 0; pointIndex < positionLayout.value.pointCount; ++pointIndex) {
-        if (!validityAt(validityTensor, positionLayout.value, pointIndex)) {
+        if (!validityAt(validityReader, positionLayout.value, pointIndex)) {
             continue;
         }
 
@@ -335,6 +356,8 @@ TrackingResult<SurfaceMapReferenceResult> PointCloudSurfaceMap::buildReference(
                 if (validityResult) {
                     validityTensor = validityResult.value;
                 }
+                const UInt8TensorReader validityReader =
+                    makeUInt8TensorReader(validityTensor, 1, name());
 
                 const int stride = samplingStride(positionLayout.value.pointCount,
                                                   kReferenceQualityMaxFrameSamples);
@@ -343,7 +366,7 @@ TrackingResult<SurfaceMapReferenceResult> PointCloudSurfaceMap::buildReference(
                 for (std::size_t pointIndex = 0;
                      pointIndex < positionLayout.value.pointCount;
                      pointIndex += static_cast<std::size_t>(stride)) {
-                    if (!validityAt(validityTensor, positionLayout.value, pointIndex)) {
+                    if (!validityAt(validityReader, positionLayout.value, pointIndex)) {
                         continue;
                     }
 
@@ -382,7 +405,6 @@ bool PointCloudSurfaceMap::hasNeighborWithin(
     double maxDistanceMm) const
 {
     ++nearestQueryCount_;
-
     if (!isFiniteVector(point) || vertices_.empty() || maxDistanceMm <= 0.0) {
         return false;
     }

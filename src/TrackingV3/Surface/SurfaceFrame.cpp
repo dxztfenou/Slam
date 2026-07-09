@@ -27,6 +27,11 @@ const SurfaceCameraModel& SurfaceFrame::camera() const noexcept
     return descriptor_.camera;
 }
 
+const SurfaceFrameQualityHint& SurfaceFrame::qualityHint() const noexcept
+{
+    return descriptor_.qualityHint;
+}
+
 const SurfaceSource& SurfaceFrame::source() const noexcept
 {
     return descriptor_.source;

@@ -121,11 +121,17 @@
 		},
 		"cudaTsdfSurfaceState": {
 			"enabled": false,
+			"enableResidentReferenceOutput": false,
+			"allowResidentReferenceAsPrimaryTsdf": false,
 			"requestedDevice": 0,
 			"voxelSizeMm": 0.2,
 			"gridDimX": 0,
 			"gridDimY": 0,
-			"gridDimZ": 0
+			"gridDimZ": 0,
+			"minResidentReferenceValidCount": 4096,
+			"residentReferenceSubsample": 1,
+			"enableOccupancyFirstHitRaycast": false,
+			"truncationDistanceMm": 1.0
 		},
 		"pipeline": {
 			"retryRecoverableWithLegacyIcpReference": true,
@@ -136,6 +142,7 @@
 			"dropAcceptedPoseOnRelocFailure": false,
 			"deferPrimaryCoarseAlignment": false,
 			"suppressLkWhenPrimaryCoarseAlignment": true,
+			"useLightweightPriorWhenPrimaryCoarseDeferred": false,
 			"enablePrimaryCoarseArbiter": true,
 			"enableNativePrimaryInitializerArbiter": true,
 			"nativePrimaryInitializerMaxConsecutiveBypassAccepted": 8,

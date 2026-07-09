@@ -72,6 +72,12 @@ bool canBootstrapTrackingReferenceFromSkippedFusion(
     return reason == FusionEligibilityReason::LowOverlap;
 }
 
+bool matricesNearlyEqual(const Eigen::Matrix4f& lhs,
+                         const Eigen::Matrix4f& rhs) noexcept
+{
+    return (lhs - rhs).cwiseAbs().maxCoeff() < 1.0e-5f;
+}
+
 SurfaceMapIntegrationAttribution trackingReferenceAttribution(
     const SurfaceMapIntegrationRequest& request,
     const FusionEligibilityDecision& eligibility,
@@ -499,6 +505,176 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
 }
 
+TrackingResult<SurfaceMapUpdateResult>
+TrackingFusionSurfaceMap::updateTrackingReferenceOnly(
+    const SurfaceMapIntegrationRequest& request)
+{
+    ScopedSeconds totalTimer(referenceSummary_.totalIntegrateSeconds);
+    if (request.selectedFromGuideFrame) {
+        recordGuideFrameAccepted();
+    } else {
+        resetGuideFrameConsecutiveCount();
+    }
+    integrateCudaTsdfSurfaceState(request);
+
+    if (request.integrationMode ==
+        SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
+        rememberProjectiveReferenceFrame(
+            request,
+            false,
+            provisionalReferenceCanInheritGrounding(request),
+            true);
+        SurfaceMapUpdateResult update;
+        update.backendKind = referenceMap_.backendKind();
+        update.frameId = request.frame != nullptr ? request.frame->frameId() : -1;
+        update.status = TrackingStatusCode::Ok;
+        update.integrated = false;
+        update.integratedPointCount = 0;
+        return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
+    }
+
+    const FusionEligibilityDecision eligibility =
+        fusionEligibility_.decide(request);
+    const bool gateFusionMapIntegration =
+        fusionEligibility_.options().gateFusionMapIntegration;
+    const bool bypassGateForInsufficientPoints =
+        !eligibility.eligible &&
+        fusionEligibility_.options().bypassFusionMapGateForInsufficientPoints &&
+        eligibility.reason == FusionEligibilityReason::InsufficientPoints;
+    const bool bypassFusionMapGate =
+        !eligibility.eligible &&
+        (!gateFusionMapIntegration || bypassGateForInsufficientPoints);
+    const bool trackingUpdateEligible = eligibility.eligible ||
+                                        bypassFusionMapGate;
+    const bool integrateReferenceMap =
+        !referenceOptions_.pointMapUpdateFollowsFusionMap ||
+        trackingUpdateEligible;
+
+    TrackingResult<SurfaceMapUpdateResult> referenceUpdate;
+    if (integrateReferenceMap) {
+        ScopedSeconds timer(referenceSummary_.referenceMapIntegrateSeconds);
+        referenceUpdate = referenceMap_.integrate(request);
+        if (!referenceUpdate) {
+            return referenceUpdate;
+        }
+    } else {
+        ++referenceSummary_.skippedReferenceMapIntegrateCount;
+        SurfaceMapUpdateResult skippedReferenceUpdate;
+        skippedReferenceUpdate.backendKind = referenceMap_.backendKind();
+        skippedReferenceUpdate.frameId =
+            request.frame != nullptr ? request.frame->frameId() : -1;
+        skippedReferenceUpdate.status = TrackingStatusCode::Ok;
+        skippedReferenceUpdate.integrated = false;
+        skippedReferenceUpdate.integratedPointCount = 0;
+        referenceUpdate = TrackingResult<SurfaceMapUpdateResult>::success(
+            std::move(skippedReferenceUpdate));
+    }
+
+    const bool integrateTrackingReferenceMap =
+        dedicatedTrackingReferenceShouldIntegrate(request,
+                                                 eligibility,
+                                                 trackingUpdateEligible);
+    TrackingResult<SurfaceMapUpdateResult> trackingReferenceUpdate =
+        TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::NotImplemented,
+            name(),
+            "dedicated tracking-reference map was not evaluated");
+    if (hasDedicatedTrackingReferenceMap() && integrateTrackingReferenceMap) {
+        SurfaceMapIntegrationRequest trackingReferenceRequest = request;
+        trackingReferenceRequest.integrationMode = SurfaceMapIntegrationMode::Full;
+        trackingReferenceRequest.attribution = trackingReferenceAttribution(
+            request,
+            eligibility,
+            trackingUpdateEligible,
+            trackingReferenceMapIntegratedFrameCount_);
+        const bool routineSupplementalTrackingReferenceUpdate =
+            !trackingUpdateEligible &&
+            eligibility.reason == FusionEligibilityReason::RoutineFusionCadence;
+        if (referenceOptions_
+                .suppressRoutineCadenceTrackingReferenceGuideRefresh &&
+            routineSupplementalTrackingReferenceUpdate) {
+            trackingReferenceRequest.refreshReferenceGuide = false;
+            ++referenceSummary_
+                  .trackingReferenceMapRoutineGuideRefreshSuppressedCount;
+        }
+        {
+            ScopedSeconds detailTimer(
+                referenceSummary_.trackingReferenceMapIntegrateSeconds);
+            trackingReferenceUpdate =
+                trackingReferenceMap_->integrate(trackingReferenceRequest);
+        }
+        if (trackingReferenceUpdate && trackingReferenceUpdate.value.integrated) {
+            ++trackingReferenceMapIntegratedFrameCount_;
+            ++referenceSummary_.trackingReferenceMapIntegrateCount;
+            if (trackingUpdateEligible) {
+                ++referenceSummary_
+                      .trackingReferenceMapFusionAlignedIntegrateCount;
+            } else if (eligibility.reason ==
+                       FusionEligibilityReason::RoutineFusionCadence) {
+                ++referenceSummary_
+                      .trackingReferenceMapRoutineCadenceIntegrateCount;
+            } else if (eligibility.reason == FusionEligibilityReason::LowOverlap &&
+                       request.referenceSource == ReferenceSource::TsdfRaycast) {
+                ++referenceSummary_
+                      .trackingReferenceMapLowOverlapIntegrateCount;
+            } else if (trackingReferenceMapIntegratedFrameCount_ <=
+                       kTrackingReferenceBootstrapFrameCount) {
+                ++referenceSummary_.trackingReferenceMapBootstrapIntegrateCount;
+            } else {
+                ++referenceSummary_.trackingReferenceMapOtherIntegrateCount;
+            }
+            if (!trackingUpdateEligible) {
+                ++referenceSummary_
+                      .trackingReferenceMapSupplementalIntegrateCount;
+            }
+            if (trackingReferenceMapIntegratedFrameCount_ >=
+                kTrackingReferenceBootstrapFrameCount) {
+                trackingReferenceMapReady_ = true;
+            }
+        }
+    } else if (hasDedicatedTrackingReferenceMap()) {
+        ++referenceSummary_.trackingReferenceMapSkippedCount;
+    }
+
+    if (!eligibility.eligible) {
+        rememberProjectiveReferenceFrame(
+            request,
+            false,
+            provisionalReferenceCanInheritGrounding(request),
+            true);
+    }
+    if (!eligibility.eligible && !bypassFusionMapGate) {
+        SurfaceMapUpdateResult update = referenceUpdate.value;
+        update.backendKind = hasDedicatedTrackingReferenceMap()
+                                 ? trackingReferenceMap_->backendKind()
+                                 : referenceMap_.backendKind();
+        update.status = TrackingStatusCode::Ok;
+        update.integrated = false;
+        update.integratedPointCount = 0;
+        return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
+    }
+
+    fusionEligibility_.recordIntegrated(request);
+    if (eligibility.eligible) {
+        rememberProjectiveReferenceFrame(request, true, true, false);
+    }
+    meshReferenceDirty_ = true;
+    ++fusionIntegrationsSinceMeshRefresh_;
+
+    SurfaceMapUpdateResult update =
+        (trackingReferenceUpdate && trackingReferenceUpdate.value.integrated)
+            ? trackingReferenceUpdate.value
+            : referenceUpdate.value;
+    update.backendKind = hasDedicatedTrackingReferenceMap()
+                             ? trackingReferenceMap_->backendKind()
+                             : referenceMap_.backendKind();
+    update.status = TrackingStatusCode::Ok;
+    update.integrated =
+        (trackingReferenceUpdate && trackingReferenceUpdate.value.integrated) ||
+        (referenceUpdate && referenceUpdate.value.integrated);
+    return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
+}
+
 TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReference(
     const SurfaceMapReferenceRequest& request)
 {
@@ -745,6 +921,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
             SurfaceMapReferenceRequest raycastRequest = request;
             raycastRequest.referenceSource = ReferenceSource::TsdfRaycast;
             TrackingResult<SurfaceMapReferenceResult> raycastReference;
+            recordTsdfRaycastBuildRequest(raycastRequest);
             {
                 ScopedSeconds timer(
                     referenceSummary_.tsdfRaycastReferenceSeconds);
@@ -1205,6 +1382,15 @@ bool TrackingFusionSurfaceMap::hasDedicatedTrackingReferenceMap() const noexcept
     return referenceOptions_.useDedicatedTrackingReferenceTsdfMap &&
            trackingReferenceMap_ != nullptr &&
            trackingReferenceMap_ != &fusionMap_;
+}
+
+bool TrackingFusionSurfaceMap::canUseTrackingReferenceMapForFinalMesh()
+    const noexcept
+{
+    return hasDedicatedTrackingReferenceMap() &&
+           (referenceOptions_.useTrackingReferenceMapForFinalMesh ||
+            (referenceOptions_.deferFinalFusionVolumeAfterTrackingReferenceReady &&
+             referenceOptions_.useTrackingReferenceMapForDeferredFinalMesh));
 }
 
 bool TrackingFusionSurfaceMap::shouldQueueFusionMapIntegration() const noexcept
@@ -2354,6 +2540,61 @@ void TrackingFusionSurfaceMap::integrateCudaTsdfSurfaceState(
     input.frameToMapPose = request.frameToMapPose;
     input.poseValid = request.poseValid;
     (void)cudaTsdfSurfaceState_->integrateAcceptedFrame(input);
+}
+
+void TrackingFusionSurfaceMap::recordTsdfRaycastBuildRequest(
+    const SurfaceMapReferenceRequest& request) noexcept
+{
+    ++referenceSummary_.tsdfRaycastBuildRequestCount;
+    referenceSummary_.tsdfRaycastLastRequestFrameId = request.frameId;
+    referenceSummary_.tsdfRaycastLastRequestLastAcceptedFrameId =
+        request.lastAcceptedFrameId;
+    referenceSummary_.tsdfRaycastLastRequestPredictedPoseSource =
+        static_cast<int>(request.predictedPoseSource);
+    if (request.predictedPoseValid && request.lastAcceptedPoseValid) {
+        referenceSummary_.tsdfRaycastLastRequestPredictedStepMm =
+            poseStepTranslationMm(request.lastAcceptedPose,
+                                  request.predictedPose);
+        referenceSummary_.tsdfRaycastLastRequestPredictedRotationRad =
+            poseStepRotationRad(request.lastAcceptedPose,
+                                request.predictedPose);
+    } else {
+        referenceSummary_.tsdfRaycastLastRequestPredictedStepMm = 0.0;
+        referenceSummary_.tsdfRaycastLastRequestPredictedRotationRad = 0.0;
+    }
+
+    TsdfRaycastRequestKey key;
+    key.frameId = request.frameId;
+    key.lastAcceptedFrameId = request.lastAcceptedFrameId;
+    key.predictedPoseValid = request.predictedPoseValid;
+    key.predictedPoseSource = request.predictedPoseSource;
+    key.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
+    key.guideFrameAvailable = request.guideFrameAvailable;
+    key.forceUnguidedRaycast = request.forceUnguidedRaycast;
+    key.allowReferenceRescue = request.allowReferenceRescue;
+    key.predictedPose = request.predictedPose;
+    key.lastAcceptedPose = request.lastAcceptedPose;
+
+    if (lastTsdfRaycastRequestKey_.has_value() &&
+        lastTsdfRaycastRequestKey_->frameId == key.frameId) {
+        ++referenceSummary_.tsdfRaycastRepeatedFrameRequestCount;
+        const TsdfRaycastRequestKey& previous =
+            *lastTsdfRaycastRequestKey_;
+        if (previous.lastAcceptedFrameId == key.lastAcceptedFrameId &&
+            previous.predictedPoseValid == key.predictedPoseValid &&
+            previous.predictedPoseSource == key.predictedPoseSource &&
+            previous.lastAcceptedPoseValid == key.lastAcceptedPoseValid &&
+            previous.guideFrameAvailable == key.guideFrameAvailable &&
+            previous.forceUnguidedRaycast == key.forceUnguidedRaycast &&
+            previous.allowReferenceRescue == key.allowReferenceRescue &&
+            matricesNearlyEqual(previous.predictedPose, key.predictedPose) &&
+            matricesNearlyEqual(previous.lastAcceptedPose,
+                                key.lastAcceptedPose)) {
+            ++referenceSummary_.tsdfRaycastEquivalentRepeatRequestCount;
+        }
+    }
+
+    lastTsdfRaycastRequestKey_ = key;
 }
 
 } // namespace aidite::slam::tracking_v3

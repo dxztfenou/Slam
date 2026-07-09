@@ -3,7 +3,15 @@
 namespace aidite::slam::tracking_v3 {
 
 SurfaceMapReferenceProvider::SurfaceMapReferenceProvider(SurfaceMap& surfaceMap)
-    : surfaceMap_(surfaceMap)
+    : ownedService_(std::make_unique<CpuSurfaceMapTrackingReferenceMapService>(
+          surfaceMap))
+    , service_(ownedService_.get())
+{
+}
+
+SurfaceMapReferenceProvider::SurfaceMapReferenceProvider(
+    TrackingReferenceMapService& service)
+    : service_(&service)
 {
 }
 
@@ -27,28 +35,16 @@ TrackingResult<ReferenceResult> SurfaceMapReferenceProvider::buildReference(cons
         ? ReferenceSource::ProjectiveMapAssociation
         : request.source;
 
-    auto mapReference = surfaceMap_.buildReference(mapRequest);
-    if (mapReference) {
-        return TrackingResult<ReferenceResult>::success(mapReference.value.reference);
+    if (service_ == nullptr) {
+        auto failure = TrackingResult<ReferenceResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "SurfaceMapReferenceProvider",
+            "tracking reference map service is missing");
+        failure.value.frameId = request.frameId;
+        return failure;
     }
 
-    if (mapReference.code == TrackingStatusCode::InvalidInput) {
-        ReferenceResult bootstrapReference;
-        bootstrapReference.frameId = request.frameId;
-        bootstrapReference.source = ReferenceSource::Cached;
-        bootstrapReference.referenceView = &surfaceMap_;
-        bootstrapReference.surfaceMap = &surfaceMap_;
-        bootstrapReference.quality.validCount = 0;
-        bootstrapReference.quality.overlap = 1.0;
-        return TrackingResult<ReferenceResult>::success(bootstrapReference);
-    }
-
-    auto failure = TrackingResult<ReferenceResult>::failure(mapReference.code,
-                                                            "SurfaceMapReferenceProvider",
-                                                            mapReference.error.reason,
-                                                            mapReference.error.legacyCode);
-    failure.value = mapReference.value.reference;
-    return failure;
+    return service_->acquireReference(mapRequest);
 }
 
 } // namespace aidite::slam::tracking_v3

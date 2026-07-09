@@ -432,32 +432,14 @@ std::vector<OrderedProjectiveSample> collectOrderedProjectiveSamples(
     const PriorPoseFineAlignerOptions& options)
 {
     const int pixelStride = std::max(options.legacyProjectiveStridePx, 1);
-    std::size_t candidateCount = 0;
-    for (int y = 0; y < current.height; y += pixelStride) {
-        for (int x = 0; x < current.width; x += pixelStride) {
-            if (!orderedValidityAt(current, x, y)) {
-                continue;
-            }
-            const Eigen::Vector3f point = orderedPointAt(current, x, y);
-            const Eigen::Vector3f normal = orderedNormalAt(current, x, y);
-            if (!isFinitePoint(point) || !isFinitePoint(normal)) {
-                continue;
-            }
-            ++candidateCount;
-        }
-    }
-
-    const int candidateStride =
-        validCandidateSamplingStride(candidateCount, options.maxSourcePoints);
-    const std::size_t reserveCount =
-        options.maxSourcePoints > 0
-            ? std::min(candidateCount,
-                       static_cast<std::size_t>(options.maxSourcePoints))
-            : candidateCount;
-    std::vector<OrderedProjectiveSample> samples;
-    samples.reserve(reserveCount);
-
-    std::size_t candidateIndex = 0;
+    const std::size_t sampledPixelCapacity =
+        static_cast<std::size_t>((current.width + pixelStride - 1) / pixelStride) *
+        static_cast<std::size_t>((current.height + pixelStride - 1) / pixelStride);
+    std::vector<OrderedProjectiveSample> candidates;
+    candidates.reserve(options.maxSourcePoints > 0
+                           ? std::min(sampledPixelCapacity,
+                                      static_cast<std::size_t>(options.maxSourcePoints) * 2U)
+                           : sampledPixelCapacity);
     for (int y = 0; y < current.height; y += pixelStride) {
         for (int x = 0; x < current.width; x += pixelStride) {
             if (!orderedValidityAt(current, x, y)) {
@@ -469,13 +451,23 @@ std::vector<OrderedProjectiveSample> collectOrderedProjectiveSamples(
             if (!isFinitePoint(sample.point) || !isFinitePoint(sample.normal)) {
                 continue;
             }
-            if (candidateIndex % static_cast<std::size_t>(candidateStride) != 0U) {
-                ++candidateIndex;
-                continue;
-            }
-            samples.push_back(sample);
-            ++candidateIndex;
+            candidates.push_back(sample);
         }
+    }
+    const int candidateStride =
+        validCandidateSamplingStride(candidates.size(), options.maxSourcePoints);
+    if (candidateStride <= 1) {
+        return candidates;
+    }
+
+    const std::size_t reserveCount =
+        std::min(candidates.size(),
+                 static_cast<std::size_t>(options.maxSourcePoints));
+    std::vector<OrderedProjectiveSample> samples;
+    samples.reserve(reserveCount);
+    for (std::size_t candidateIndex = 0; candidateIndex < candidates.size();
+         candidateIndex += static_cast<std::size_t>(candidateStride)) {
+        samples.push_back(candidates[candidateIndex]);
     }
     return samples;
 }

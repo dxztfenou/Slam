@@ -10,9 +10,17 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <limits>
+#include <numeric>
+#include <vector>
 
 namespace aidite::slam::tracking_v3 {
+
+struct TensorPointLayout {
+    std::size_t pointCount = 0U;
+    int channels = 0;
+};
 
 struct CudaTsdfSurfaceState::Impl {
     void* tsdf = nullptr;
@@ -20,19 +28,36 @@ struct CudaTsdfSurfaceState::Impl {
     void* residentPositions = nullptr;
     void* residentNormals = nullptr;
     void* residentValidity = nullptr;
+    void* residentReferencePositions = nullptr;
+    void* residentReferenceNormals = nullptr;
+    void* residentReferenceValidity = nullptr;
+    void* residentReferenceGuidePositions = nullptr;
+    void* residentReferenceGuideNormals = nullptr;
+    void* residentReferenceGuideValidity = nullptr;
+    void* residentReferenceCounters = nullptr;
     std::size_t residentPositionCapacityBytes = 0U;
     std::size_t residentNormalCapacityBytes = 0U;
     std::size_t residentValidityCapacityBytes = 0U;
+    std::size_t residentReferencePositionCapacityBytes = 0U;
+    std::size_t residentReferenceNormalCapacityBytes = 0U;
+    std::size_t residentReferenceValidityCapacityBytes = 0U;
+    std::size_t residentReferenceGuidePositionCapacityBytes = 0U;
+    std::size_t residentReferenceGuideNormalCapacityBytes = 0U;
+    std::size_t residentReferenceGuideValidityCapacityBytes = 0U;
+    std::size_t residentReferenceCounterCapacityBytes = 0U;
     bool originInitialized = false;
     Eigen::Vector3f origin = Eigen::Vector3f::Zero();
+    Eigen::Matrix4f residentFrameToMapPose = Eigen::Matrix4f::Identity();
+    TensorPointLayout residentFrameLayout{};
+    SurfaceFrameDescriptor residentFrameDescriptor{};
+    std::vector<float> referencePositions;
+    std::vector<float> referenceNormals;
+    std::vector<unsigned char> referenceValidity;
+    SurfaceFrame referenceFrame;
+    bool referenceFrameValid = false;
 };
 
 namespace {
-
-struct TensorPointLayout {
-    std::size_t pointCount = 0U;
-    int channels = 0;
-};
 
 std::size_t checkedVoxelCapacity(const CudaTsdfSurfaceStateOptions& options) noexcept
 {
@@ -98,11 +123,75 @@ bool isFiniteVector(const Eigen::Vector3f& value) noexcept
            std::isfinite(value.z());
 }
 
+bool describeOrderedImageTensor(const SurfaceTensor& tensor,
+                                int minimumChannels,
+                                TensorPointLayout& layout,
+                                int& height,
+                                int& width) noexcept
+{
+    if (tensor.scalarType() != SurfaceScalarType::Float32 ||
+        tensor.data() == nullptr ||
+        tensor.rank() != 3) {
+        return false;
+    }
+    height = static_cast<int>(tensor.dim(0));
+    width = static_cast<int>(tensor.dim(1));
+    layout.channels = static_cast<int>(tensor.dim(2));
+    if (height <= 0 ||
+        width <= 0 ||
+        layout.channels < minimumChannels) {
+        return false;
+    }
+    layout.pointCount =
+        static_cast<std::size_t>(height) * static_cast<std::size_t>(width);
+    return layout.pointCount > 0U;
+}
+
+bool computeGuideDepthRange(const SurfaceTensor& positions,
+                            const unsigned char* validity,
+                            const TensorPointLayout& layout,
+                            float& minDepthMm,
+                            float& maxDepthMm) noexcept
+{
+    const auto* values = static_cast<const float*>(positions.data());
+    if (values == nullptr || layout.pointCount == 0U || layout.channels < 3) {
+        return false;
+    }
+    minDepthMm = std::numeric_limits<float>::max();
+    maxDepthMm = std::numeric_limits<float>::lowest();
+    std::size_t count = 0U;
+    for (std::size_t index = 0; index < layout.pointCount; ++index) {
+        if (validity != nullptr && validity[index] == 0U) {
+            continue;
+        }
+        const std::size_t base =
+            index * static_cast<std::size_t>(layout.channels);
+        const float z = values[base + 2U];
+        if (!std::isfinite(z) || z <= 1.0e-6F) {
+            continue;
+        }
+        minDepthMm = std::min(minDepthMm, z);
+        maxDepthMm = std::max(maxDepthMm, z);
+        ++count;
+    }
+    if (count == 0U || minDepthMm > maxDepthMm) {
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 #ifndef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
 TrackingStatusCode integrateAcceptedFrameCuda(
     CudaTsdfSurfaceStateDeviceInput&,
+    CudaTsdfSurfaceStateStats&) noexcept
+{
+    return TrackingStatusCode::DeviceUnavailable;
+}
+
+TrackingStatusCode buildResidentReferenceCuda(
+    CudaTsdfResidentReferenceDeviceInput&,
     CudaTsdfSurfaceStateStats&) noexcept
 {
     return TrackingStatusCode::DeviceUnavailable;
@@ -139,17 +228,20 @@ const CudaTsdfSurfaceStateStats& CudaTsdfSurfaceState::stats() const noexcept
 
 bool CudaTsdfSurfaceState::supportsReferenceOutput() const noexcept
 {
-    return stats_.referenceOutputSupported;
+    return options_.enableResidentReferenceOutput &&
+           stats_.referenceOutputSupported;
 }
 
 bool CudaTsdfSurfaceState::supportsOrderedReferenceOutput() const noexcept
 {
-    return stats_.orderedReferenceOutputSupported;
+    return options_.enableResidentReferenceOutput &&
+           stats_.orderedReferenceOutputSupported;
 }
 
 bool CudaTsdfSurfaceState::supportsRaycastReferenceOutput() const noexcept
 {
-    return stats_.raycastReferenceOutputSupported;
+    return options_.enableResidentReferenceOutput &&
+           stats_.raycastReferenceOutputSupported;
 }
 
 TrackingResult<CudaTsdfGuidedRaycastReferenceResult>
@@ -160,9 +252,12 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
     result.frameId = request.frameId;
     result.status = TrackingStatusCode::NotImplemented;
     stats_.usedForTrackingReference = false;
+    ++stats_.residentReferenceAttemptCount;
+    const auto packStart = std::chrono::steady_clock::now();
 
     if (!options_.enabled) {
         result.status = TrackingStatusCode::DeviceUnavailable;
+        ++stats_.residentReferenceFallbackCount;
         auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
             TrackingStatusCode::DeviceUnavailable,
             "CudaTsdfSurfaceState",
@@ -173,6 +268,7 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
 
     if (!supportsRaycastReferenceOutput() ||
         !supportsOrderedReferenceOutput()) {
+        ++stats_.residentReferenceFallbackCount;
         auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
             TrackingStatusCode::NotImplemented,
             "CudaTsdfSurfaceState",
@@ -181,12 +277,407 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
         return failure;
     }
 
-    auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
-        TrackingStatusCode::NotImplemented,
-        "CudaTsdfSurfaceState",
-        "resident CUDA guided raycast reference output is not wired");
-    failure.value = result;
-    return failure;
+    if (impl_ == nullptr ||
+        !stats_.allocated ||
+        impl_->weight == nullptr ||
+        stats_.voxelCapacity == 0U ||
+        request.guideFrame == nullptr ||
+        !request.raycastViewPoseValid) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::InvalidInput;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "CudaTsdfSurfaceState",
+            "resident CUDA reference requires an integrated voxel map and a valid guide pose");
+        failure.value = result;
+        return failure;
+    }
+
+    const auto guidePositionsResult =
+        request.guideFrame->storage().tensor(SurfaceAttributeKey::Positions);
+    const auto guideNormalsResult =
+        request.guideFrame->storage().tensor(SurfaceAttributeKey::Normals);
+    if (!guidePositionsResult ||
+        guidePositionsResult.value == nullptr ||
+        !guideNormalsResult ||
+        guideNormalsResult.value == nullptr) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::InvalidInput;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "CudaTsdfSurfaceState",
+            "resident CUDA ordered reference requires guide positions and normals");
+        failure.value = result;
+        return failure;
+    }
+
+    TensorPointLayout guidePositionLayout;
+    TensorPointLayout guideNormalLayout;
+    int guideHeight = 0;
+    int guideWidth = 0;
+    int normalHeight = 0;
+    int normalWidth = 0;
+    if (!describeOrderedImageTensor(*guidePositionsResult.value,
+                                    3,
+                                    guidePositionLayout,
+                                    guideHeight,
+                                    guideWidth) ||
+        !describeOrderedImageTensor(*guideNormalsResult.value,
+                                    3,
+                                    guideNormalLayout,
+                                    normalHeight,
+                                    normalWidth) ||
+        normalHeight != guideHeight ||
+        normalWidth != guideWidth ||
+        guideNormalLayout.pointCount < guidePositionLayout.pointCount) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::InvalidInput;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "CudaTsdfSurfaceState",
+            "resident CUDA ordered reference requires image-shaped guide tensors");
+        failure.value = result;
+        return failure;
+    }
+
+    const SurfaceTensor* guideValidity =
+        optionalTensor(*request.guideFrame, SurfaceAttributeKey::Validity);
+    const unsigned char* guideValidityBytes = nullptr;
+    if (guideValidity != nullptr &&
+        guideValidity->data() != nullptr &&
+        guideValidity->scalarType() == SurfaceScalarType::UInt8 &&
+        guideValidity->rank() == 3 &&
+        guideValidity->dim(0) == guideHeight &&
+        guideValidity->dim(1) == guideWidth &&
+        guideValidity->dim(2) >= 1 &&
+        guideValidity->elementCount() >= guidePositionLayout.pointCount) {
+        guideValidityBytes =
+            static_cast<const unsigned char*>(guideValidity->data());
+    }
+
+    const std::size_t outputCapacity = guidePositionLayout.pointCount;
+    const std::size_t positionBytes = outputCapacity * 3U * sizeof(float);
+    const std::size_t normalBytes = outputCapacity * 3U * sizeof(float);
+    const std::size_t validityBytes = outputCapacity * sizeof(unsigned char);
+    const std::size_t guidePositionBytes =
+        outputCapacity *
+        static_cast<std::size_t>(guidePositionLayout.channels) *
+        sizeof(float);
+    const std::size_t guideNormalBytes =
+        outputCapacity *
+        static_cast<std::size_t>(guideNormalLayout.channels) *
+        sizeof(float);
+    const std::size_t guideValidityBytesCount =
+        guideValidityBytes != nullptr
+            ? outputCapacity * sizeof(unsigned char)
+            : 0U;
+    float guideMinDepthMm = 0.0F;
+    float guideMaxDepthMm = 0.0F;
+    if (!computeGuideDepthRange(*guidePositionsResult.value,
+                                guideValidityBytes,
+                                guidePositionLayout,
+                                guideMinDepthMm,
+                                guideMaxDepthMm)) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::InvalidInput;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "CudaTsdfSurfaceState",
+            "resident CUDA ordered reference requires a finite guide depth range");
+        failure.value = result;
+        return failure;
+    }
+    const float depthMarginMm =
+        std::max(options_.voxelSizeMm * 8.0F, 1.0F);
+    guideMinDepthMm = std::max(1.0e-3F, guideMinDepthMm - depthMarginMm);
+    guideMaxDepthMm = guideMaxDepthMm + depthMarginMm;
+    const std::size_t counterBytes = 3U * sizeof(int);
+    try {
+        impl_->referencePositions.resize(outputCapacity * 3U);
+        impl_->referenceNormals.resize(outputCapacity * 3U);
+        impl_->referenceValidity.resize(outputCapacity);
+    } catch (...) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::HostMemory;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::HostMemory,
+            "CudaTsdfSurfaceState",
+            "resident CUDA reference host buffers could not be allocated");
+        failure.value = result;
+        return failure;
+    }
+    stats_.residentReferencePackSeconds += std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - packStart).count();
+
+#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+    auto ensureDeviceBuffer = [](void** ptr,
+                                 std::size_t& capacityBytes,
+                                 std::size_t requiredBytes) noexcept {
+        if (requiredBytes == 0U) {
+            return true;
+        }
+        if (*ptr != nullptr && capacityBytes >= requiredBytes) {
+            return true;
+        }
+        if (*ptr != nullptr) {
+            cudaFree(*ptr);
+            *ptr = nullptr;
+            capacityBytes = 0U;
+        }
+        if (cudaMalloc(ptr, requiredBytes) != cudaSuccess) {
+            return false;
+        }
+        capacityBytes = requiredBytes;
+        return true;
+    };
+    if (!ensureDeviceBuffer(&impl_->residentReferencePositions,
+                            impl_->residentReferencePositionCapacityBytes,
+                            positionBytes) ||
+        !ensureDeviceBuffer(&impl_->residentReferenceNormals,
+                            impl_->residentReferenceNormalCapacityBytes,
+                            normalBytes) ||
+        !ensureDeviceBuffer(&impl_->residentReferenceValidity,
+                            impl_->residentReferenceValidityCapacityBytes,
+                            validityBytes) ||
+        !ensureDeviceBuffer(&impl_->residentReferenceGuidePositions,
+                            impl_->residentReferenceGuidePositionCapacityBytes,
+                            guidePositionBytes) ||
+        !ensureDeviceBuffer(&impl_->residentReferenceGuideNormals,
+                            impl_->residentReferenceGuideNormalCapacityBytes,
+                            guideNormalBytes) ||
+        (guideValidityBytesCount > 0U &&
+         !ensureDeviceBuffer(&impl_->residentReferenceGuideValidity,
+                             impl_->residentReferenceGuideValidityCapacityBytes,
+                             guideValidityBytesCount)) ||
+        !ensureDeviceBuffer(&impl_->residentReferenceCounters,
+                            impl_->residentReferenceCounterCapacityBytes,
+                            counterBytes)) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::DeviceMemory;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::DeviceMemory,
+            "CudaTsdfSurfaceState",
+            "resident CUDA reference device buffers could not be allocated");
+        failure.value = result;
+        return failure;
+    }
+    const auto uploadStart = std::chrono::steady_clock::now();
+    if (cudaMemcpy(impl_->residentReferenceGuidePositions,
+                   guidePositionsResult.value->data(),
+                   guidePositionBytes,
+                   cudaMemcpyHostToDevice) != cudaSuccess ||
+        cudaMemcpy(impl_->residentReferenceGuideNormals,
+                   guideNormalsResult.value->data(),
+                   guideNormalBytes,
+                   cudaMemcpyHostToDevice) != cudaSuccess) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::DeviceUnavailable;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::DeviceUnavailable,
+            "CudaTsdfSurfaceState",
+            "resident CUDA guide tensor upload failed");
+        failure.value = result;
+        return failure;
+    }
+    if (guideValidityBytesCount > 0U &&
+        cudaMemcpy(impl_->residentReferenceGuideValidity,
+                   guideValidityBytes,
+                   guideValidityBytesCount,
+                   cudaMemcpyHostToDevice) != cudaSuccess) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::DeviceUnavailable;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::DeviceUnavailable,
+            "CudaTsdfSurfaceState",
+            "resident CUDA guide validity upload failed");
+        failure.value = result;
+        return failure;
+    }
+    stats_.residentReferenceTransferSeconds += std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - uploadStart).count();
+#endif
+
+    CudaTsdfResidentReferenceDeviceInput deviceInput;
+    deviceInput.guidePositions =
+        static_cast<const float*>(impl_->residentReferenceGuidePositions);
+    deviceInput.guideNormals =
+        static_cast<const float*>(impl_->residentReferenceGuideNormals);
+    deviceInput.guideValidity =
+        guideValidityBytesCount > 0U
+            ? static_cast<const unsigned char*>(
+                  impl_->residentReferenceGuideValidity)
+            : nullptr;
+    deviceInput.guidePointCount = guidePositionLayout.pointCount;
+    deviceInput.guidePositionStrideFloats =
+        static_cast<std::size_t>(guidePositionLayout.channels);
+    deviceInput.guideNormalStrideFloats =
+        static_cast<std::size_t>(guideNormalLayout.channels);
+    deviceInput.guideWidth = guideWidth;
+    deviceInput.guideHeight = guideHeight;
+    deviceInput.enableOccupancyFirstHitRaycast =
+        options_.enableOccupancyFirstHitRaycast;
+    deviceInput.cameraValid = request.guideFrame->camera().valid;
+    deviceInput.fx = static_cast<float>(request.guideFrame->camera().fx);
+    deviceInput.fy = static_cast<float>(request.guideFrame->camera().fy);
+    deviceInput.cx = static_cast<float>(request.guideFrame->camera().cx);
+    deviceInput.cy = static_cast<float>(request.guideFrame->camera().cy);
+    deviceInput.minDepthMm = guideMinDepthMm;
+    deviceInput.maxDepthMm = guideMaxDepthMm;
+    deviceInput.tsdf = static_cast<const float*>(impl_->tsdf);
+    deviceInput.weight = static_cast<const float*>(impl_->weight);
+    deviceInput.voxelCapacity = stats_.voxelCapacity;
+    deviceInput.voxelSizeMm = options_.voxelSizeMm;
+    deviceInput.truncationDistanceMm =
+        std::max(options_.truncationDistanceMm, options_.voxelSizeMm);
+    deviceInput.gridDimX = options_.gridDimX;
+    deviceInput.gridDimY = options_.gridDimY;
+    deviceInput.gridDimZ = options_.gridDimZ;
+    deviceInput.subsample = std::max(options_.residentReferenceSubsample, 1);
+    deviceInput.origin[0] = impl_->origin.x();
+    deviceInput.origin[1] = impl_->origin.y();
+    deviceInput.origin[2] = impl_->origin.z();
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            deviceInput.frameToMap[r * 4 + c] =
+                request.raycastViewPose(r, c);
+        }
+    }
+    deviceInput.outputPositions =
+        static_cast<float*>(impl_->residentReferencePositions);
+    deviceInput.outputNormals =
+        static_cast<float*>(impl_->residentReferenceNormals);
+    deviceInput.outputValidity =
+        static_cast<unsigned char*>(impl_->residentReferenceValidity);
+    deviceInput.counters = static_cast<int*>(impl_->residentReferenceCounters);
+    deviceInput.outputCapacity = outputCapacity;
+
+    TrackingStatusCode status =
+        buildResidentReferenceCuda(deviceInput, stats_);
+    impl_->residentReferencePositions = deviceInput.outputPositions;
+    impl_->residentReferenceNormals = deviceInput.outputNormals;
+    impl_->residentReferenceValidity = deviceInput.outputValidity;
+    impl_->residentReferenceCounters = deviceInput.counters;
+    if (!isOk(status)) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = status;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            status,
+            "CudaTsdfSurfaceState",
+            "resident CUDA reference kernel failed");
+        failure.value = result;
+        return failure;
+    }
+
+#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+    const auto transferStart = std::chrono::steady_clock::now();
+    if (cudaMemcpy(impl_->referencePositions.data(),
+                   impl_->residentReferencePositions,
+                   positionBytes,
+                   cudaMemcpyDeviceToHost) != cudaSuccess ||
+        cudaMemcpy(impl_->referenceNormals.data(),
+                   impl_->residentReferenceNormals,
+                   normalBytes,
+                   cudaMemcpyDeviceToHost) != cudaSuccess ||
+        cudaMemcpy(impl_->referenceValidity.data(),
+                   impl_->residentReferenceValidity,
+                   validityBytes,
+                   cudaMemcpyDeviceToHost) != cudaSuccess) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::DeviceUnavailable;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::DeviceUnavailable,
+            "CudaTsdfSurfaceState",
+            "resident CUDA reference readback failed");
+        failure.value = result;
+        return failure;
+    }
+    stats_.residentReferenceTransferSeconds += std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - transferStart).count();
+#endif
+
+    std::size_t validCount = 0U;
+    for (unsigned char valid : impl_->referenceValidity) {
+        if (valid != 0U) {
+            ++validCount;
+        }
+    }
+    result.orderedReferencePointCount = outputCapacity;
+    result.validReferencePointCount = validCount;
+    result.overlap =
+        outputCapacity > 0U
+            ? static_cast<double>(validCount) / static_cast<double>(outputCapacity)
+            : 0.0;
+    stats_.residentReferencePointCount = outputCapacity;
+    stats_.residentReferenceValidCount = validCount;
+
+    if (validCount < static_cast<std::size_t>(
+            std::max(options_.minResidentReferenceValidCount, 1))) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::InvalidInput;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "CudaTsdfSurfaceState",
+            "resident CUDA reference produced too few valid points");
+        failure.value = result;
+        return failure;
+    }
+
+    SurfaceFrameDescriptor descriptor = impl_->residentFrameDescriptor;
+    descriptor.frameId = request.frameId;
+    descriptor.timestampNs = request.guideFrame->timestampNs();
+    descriptor.extent = request.guideFrame->extent();
+    descriptor.extent.width = guideWidth;
+    descriptor.extent.height = guideHeight;
+    descriptor.extent.packedCount = 0;
+    descriptor.camera = request.guideFrame->camera();
+    descriptor.residency = FrameResidency::HostOnly;
+    descriptor.source = request.guideFrame->source();
+    descriptor.source.kind = SurfaceSourceKind::SurfaceTensor;
+    descriptor.source.sourceFrame = impl_->referencePositions.data();
+    descriptor.source.legacyFrame = nullptr;
+    descriptor.source.legacyPointImageFrame = nullptr;
+    descriptor.source.ownerToken = this;
+
+    SurfaceFrame frame(descriptor);
+    const SurfaceTensorShape shape =
+        SurfaceTensorShape::image(guideHeight, guideWidth, 3);
+    if (frame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Positions,
+            SurfaceScalarType::Float32,
+            shape,
+            impl_->referencePositions.data(),
+            FrameResidency::HostOnly)) != TrackingStatusCode::Ok ||
+        frame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Normals,
+            SurfaceScalarType::Float32,
+            shape,
+            impl_->referenceNormals.data(),
+            FrameResidency::HostOnly)) != TrackingStatusCode::Ok ||
+        frame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Validity,
+            SurfaceScalarType::UInt8,
+            SurfaceTensorShape::image(guideHeight, guideWidth, 1),
+            impl_->referenceValidity.data(),
+            FrameResidency::HostOnly)) != TrackingStatusCode::Ok) {
+        ++stats_.residentReferenceFallbackCount;
+        result.status = TrackingStatusCode::InvalidInput;
+        auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "CudaTsdfSurfaceState",
+            "resident CUDA reference surface frame could not be published");
+        failure.value = result;
+        return failure;
+    }
+
+    impl_->referenceFrame = std::move(frame);
+    impl_->referenceFrameValid = true;
+    result.status = TrackingStatusCode::Ok;
+    result.orderedReferenceFrame = &impl_->referenceFrame;
+    result.orderedReferencePose = request.raycastViewPose;
+    result.orderedReferencePoseValid = true;
+    stats_.usedForTrackingReference = true;
+    ++stats_.residentReferenceSuccessCount;
+    return TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::success(result);
 }
 
 TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
@@ -262,6 +753,9 @@ TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
     stats_.residentFrameBytes = 0U;
     stats_.residentNormalCapacity = 0U;
     stats_.residentNormalBytes = 0U;
+    stats_.referenceOutputSupported = options_.enableResidentReferenceOutput;
+    stats_.orderedReferenceOutputSupported = options_.enableResidentReferenceOutput;
+    stats_.raycastReferenceOutputSupported = options_.enableResidentReferenceOutput;
     impl_->originInitialized = false;
     impl_->origin = Eigen::Vector3f::Zero();
     stats_.originInitialized = false;
@@ -454,6 +948,8 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
         impl_ != nullptr ? impl_->residentValidityCapacityBytes : 0U;
     deviceInput.voxelCapacity = stats_.voxelCapacity;
     deviceInput.voxelSizeMm = options_.voxelSizeMm;
+    deviceInput.truncationDistanceMm =
+        std::max(options_.truncationDistanceMm, options_.voxelSizeMm);
     deviceInput.gridDimX = options_.gridDimX;
     deviceInput.gridDimY = options_.gridDimY;
     deviceInput.gridDimZ = options_.gridDimZ;
@@ -493,6 +989,15 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
                        sizeof(float))
                 : 0U;
         stats_.residentNormalBytes = impl_->residentNormalCapacityBytes;
+        impl_->residentFrameLayout = positionLayout;
+        impl_->residentFrameToMapPose = input.frameToMapPose;
+        impl_->residentFrameDescriptor = SurfaceFrameDescriptor{};
+        impl_->residentFrameDescriptor.frameId = input.frame->frameId();
+        impl_->residentFrameDescriptor.timestampNs = input.frame->timestampNs();
+        impl_->residentFrameDescriptor.extent = input.frame->extent();
+        impl_->residentFrameDescriptor.camera = input.frame->camera();
+        impl_->residentFrameDescriptor.residency = FrameResidency::HostOnly;
+        impl_->residentFrameDescriptor.source = input.frame->source();
     }
     stats_.status = status;
     if (isOk(status)) {
@@ -521,6 +1026,27 @@ void CudaTsdfSurfaceState::release() noexcept
         }
         if (impl_->residentValidity != nullptr) {
             cudaFree(impl_->residentValidity);
+        }
+        if (impl_->residentReferencePositions != nullptr) {
+            cudaFree(impl_->residentReferencePositions);
+        }
+        if (impl_->residentReferenceNormals != nullptr) {
+            cudaFree(impl_->residentReferenceNormals);
+        }
+        if (impl_->residentReferenceValidity != nullptr) {
+            cudaFree(impl_->residentReferenceValidity);
+        }
+        if (impl_->residentReferenceGuidePositions != nullptr) {
+            cudaFree(impl_->residentReferenceGuidePositions);
+        }
+        if (impl_->residentReferenceGuideNormals != nullptr) {
+            cudaFree(impl_->residentReferenceGuideNormals);
+        }
+        if (impl_->residentReferenceGuideValidity != nullptr) {
+            cudaFree(impl_->residentReferenceGuideValidity);
+        }
+        if (impl_->residentReferenceCounters != nullptr) {
+            cudaFree(impl_->residentReferenceCounters);
         }
     }
 #endif

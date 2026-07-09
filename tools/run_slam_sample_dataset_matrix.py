@@ -90,6 +90,21 @@ DEFAULT_RANGES = [
 ]
 
 
+RANGE_LABEL_RE = re.compile(r"^(\d+)_(\d+)$")
+
+
+def parse_range_label(label: str) -> Optional[RangeCase]:
+    match = RANGE_LABEL_RE.match(label)
+    if not match:
+        return None
+    start = int(match.group(1))
+    end = int(match.group(2))
+    if end < start:
+        return None
+    normalized = f"{start:03d}_{end:03d}"
+    return RangeCase(normalized, start, end)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run SlamSample V3/legacy matrix and summarize results."
@@ -120,6 +135,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--plot-script", type=Path, default=DEFAULT_PLOT_SCRIPT)
     parser.add_argument("--timeout-sec", type=int, default=600)
     parser.add_argument("--finish-timeout-ms", type=int, default=600000)
+    parser.add_argument(
+        "--legacy-feed-sleep-ms",
+        type=int,
+        default=None,
+        help=(
+            "Optional harness-only override passed as SlamSample's final "
+            "argument for legacy runs. Use 0 to run legacy without simulated "
+            "input-frame pacing; omit to keep SlamSample's default nFPS pacing."
+        ),
+    )
     parser.add_argument("--no-clean", action="store_true")
     parser.add_argument(
         "--skip-existing",
@@ -242,7 +267,17 @@ def parse_slam_sample_timing(run_dir: Path, mode: str) -> Dict[str, object]:
     empty: Dict[str, object] = {
         "harnessTimingSource": "",
         "harnessTotalSec": "",
+        "harnessTotalNoFeedSleepSec": "",
         "harnessRuntimeRunSec": "",
+        "harnessRuntimeRunSourceNeutralSec": "",
+        "harnessRuntimeRunNoFeedSleepSec": "",
+        "harnessInputProducerLoadSec": "",
+        "harnessInputConsumerWaitSec": "",
+        "harnessFedFrames": "",
+        "harnessFeedSleepMs": "",
+        "harnessFeedSleepCount": "",
+        "harnessFeedSleepExpectedSec": "",
+        "harnessFeedSleepSec": "",
         "harnessFinishSec": "",
         "harnessMeshExtractSec": "",
         "harnessMeshExportSec": "",
@@ -268,7 +303,17 @@ def parse_slam_sample_timing(run_dir: Path, mode: str) -> Dict[str, object]:
             row["harnessTimingSource"] = str(log_path)
             mapping = {
                 "totalSec": "harnessTotalSec",
+                "totalNoFeedSleepSec": "harnessTotalNoFeedSleepSec",
                 "runtimeRunSec": "harnessRuntimeRunSec",
+                "runtimeRunSourceNeutralSec": "harnessRuntimeRunSourceNeutralSec",
+                "runtimeRunNoFeedSleepSec": "harnessRuntimeRunNoFeedSleepSec",
+                "inputProducerLoadSec": "harnessInputProducerLoadSec",
+                "inputConsumerWaitSec": "harnessInputConsumerWaitSec",
+                "fedFrames": "harnessFedFrames",
+                "feedSleepMs": "harnessFeedSleepMs",
+                "feedSleepCount": "harnessFeedSleepCount",
+                "feedSleepExpectedSec": "harnessFeedSleepExpectedSec",
+                "feedSleepSec": "harnessFeedSleepSec",
                 "finishSec": "harnessFinishSec",
                 "meshExtractSec": "harnessMeshExtractSec",
                 "meshExportSec": "harnessMeshExportSec",
@@ -453,14 +498,20 @@ def selected_cases(
             dataset for dataset in DEFAULT_DATASETS if dataset.name in selected
         ]
     if args.ranges:
-        selected = set(args.ranges)
-        known = {range_case.label for range_case in DEFAULT_RANGES}
-        unknown = sorted(selected - known)
+        known = {range_case.label: range_case for range_case in DEFAULT_RANGES}
+        ranges = []
+        unknown = []
+        for label in args.ranges:
+            if label in known:
+                ranges.append(known[label])
+                continue
+            parsed = parse_range_label(label)
+            if parsed is None:
+                unknown.append(label)
+                continue
+            ranges.append(parsed)
         if unknown:
-            raise ValueError(f"unknown range label(s): {', '.join(unknown)}")
-        ranges = [
-            range_case for range_case in DEFAULT_RANGES if range_case.label in selected
-        ]
+            raise ValueError(f"unknown range label(s): {', '.join(sorted(unknown))}")
     return datasets, ranges
 
 
@@ -533,6 +584,8 @@ def run_case(
         log_tag,
         str(args.finish_timeout_ms),
     ]
+    if case.mode == "legacy" and args.legacy_feed_sleep_ms is not None:
+        cmd.append(str(args.legacy_feed_sleep_ms))
     env = os.environ.copy()
     env["SLAM_SAMPLE_ENABLE_VTK"] = "0"
     env["SLAM_SAMPLE_PRINT_PARAMS"] = "0"
@@ -765,9 +818,9 @@ def write_markdown(
     lines.append("## Run Efficiency")
     lines.append("")
     lines.append(
-        "| Dataset | Range | V3 status | V3 elapsed | V3 harness | V3 valid | Legacy status | Legacy elapsed | Legacy harness | Legacy valid | Harness ratio |"
+        "| Dataset | Range | V3 status | V3 elapsed | V3 harness | V3 runtime | V3 source-neutral runtime | V3 input wait | V3 valid | Legacy status | Legacy elapsed | Legacy harness | Legacy runtime | Legacy feed sleep | Legacy no-feed runtime | Legacy valid | Harness ratio | Runtime no-feed ratio | Source-neutral runtime ratio |"
     )
-    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for dataset in datasets:
         for range_case in ranges:
             v3 = get_row(run_rows, dataset.name, range_case.label, "v3") or {}
@@ -777,8 +830,20 @@ def write_markdown(
                 "timeout" if legacy.get("timedOut") else legacy.get("returnCode", "")
             )
             v3_harness = v3.get("harnessTotalSec", "")
+            v3_runtime = v3.get("harnessRuntimeRunSec", "")
+            v3_source_neutral_runtime = v3.get(
+                "harnessRuntimeRunSourceNeutralSec", ""
+            )
+            v3_consumer_wait = v3.get("harnessInputConsumerWaitSec", "")
             legacy_harness = legacy.get("harnessTotalSec", "")
-            ratio = ""
+            legacy_runtime = legacy.get("harnessRuntimeRunSec", "")
+            legacy_feed_sleep = legacy.get("harnessFeedSleepSec", "")
+            legacy_runtime_no_feed_sleep = legacy.get(
+                "harnessRuntimeRunNoFeedSleepSec", ""
+            )
+            harness_ratio = ""
+            runtime_no_feed_ratio = ""
+            source_neutral_runtime_ratio = ""
             v3_harness_value = parse_float(str(v3_harness))
             legacy_harness_value = parse_float(str(legacy_harness))
             if (
@@ -786,20 +851,51 @@ def write_markdown(
                 and legacy_harness_value is not None
                 and legacy_harness_value > 0.0
             ):
-                ratio = f"{v3_harness_value / legacy_harness_value:.3f}x"
+                harness_ratio = f"{v3_harness_value / legacy_harness_value:.3f}x"
+            v3_runtime_value = parse_float(str(v3_runtime))
+            legacy_runtime_no_feed_sleep_value = parse_float(
+                str(legacy_runtime_no_feed_sleep)
+            )
+            if (
+                v3_runtime_value is not None
+                and legacy_runtime_no_feed_sleep_value is not None
+                and legacy_runtime_no_feed_sleep_value > 0.0
+            ):
+                runtime_no_feed_ratio = (
+                    f"{v3_runtime_value / legacy_runtime_no_feed_sleep_value:.3f}x"
+                )
+            v3_source_neutral_runtime_value = parse_float(
+                str(v3_source_neutral_runtime)
+            )
+            if (
+                v3_source_neutral_runtime_value is not None
+                and legacy_runtime_no_feed_sleep_value is not None
+                and legacy_runtime_no_feed_sleep_value > 0.0
+            ):
+                source_neutral_runtime_ratio = (
+                    f"{v3_source_neutral_runtime_value / legacy_runtime_no_feed_sleep_value:.3f}x"
+                )
             lines.append(
-                "| {dataset} | {range} | {v3_status} | {v3_sec} | {v3_harness} | {v3_valid} | {legacy_status} | {legacy_sec} | {legacy_harness} | {legacy_valid} | {ratio} |".format(
+                "| {dataset} | {range} | {v3_status} | {v3_sec} | {v3_harness} | {v3_runtime} | {v3_source_neutral_runtime} | {v3_consumer_wait} | {v3_valid} | {legacy_status} | {legacy_sec} | {legacy_harness} | {legacy_runtime} | {legacy_feed_sleep} | {legacy_runtime_no_feed_sleep} | {legacy_valid} | {harness_ratio} | {runtime_no_feed_ratio} | {source_neutral_runtime_ratio} |".format(
                     dataset=dataset.name,
                     range=range_case.label,
                     v3_status=v3_status,
                     v3_sec=v3.get("elapsedSec", ""),
                     v3_harness=v3_harness,
+                    v3_runtime=v3_runtime,
+                    v3_source_neutral_runtime=v3_source_neutral_runtime,
+                    v3_consumer_wait=v3_consumer_wait,
                     v3_valid=v3.get("validWorldPoses", ""),
                     legacy_status=legacy_status,
                     legacy_sec=legacy.get("elapsedSec", ""),
                     legacy_harness=legacy_harness,
+                    legacy_runtime=legacy_runtime,
+                    legacy_feed_sleep=legacy_feed_sleep,
+                    legacy_runtime_no_feed_sleep=legacy_runtime_no_feed_sleep,
                     legacy_valid=legacy.get("validWorldPoses", ""),
-                    ratio=ratio,
+                    harness_ratio=harness_ratio,
+                    runtime_no_feed_ratio=runtime_no_feed_ratio,
+                    source_neutral_runtime_ratio=source_neutral_runtime_ratio,
                 )
             )
     lines.append("")

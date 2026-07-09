@@ -30,7 +30,9 @@
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
 #include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
+#include "TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
+#include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 #include "TrackingV3/TrackingFacade.h"
@@ -817,6 +819,26 @@ LoadTrackingV3ReferenceOptions(const std::string& jsonConfig)
         reference["skipFinalFusionConsistencyAfterTrackingReferenceReady"].is_boolean()) {
         options.skipFinalFusionConsistencyAfterTrackingReferenceReady =
             reference["skipFinalFusionConsistencyAfterTrackingReferenceReady"].get<bool>();
+    }
+    if (reference.contains("useTrackingReferenceMapForFinalMesh") &&
+        reference["useTrackingReferenceMapForFinalMesh"].is_boolean()) {
+        options.useTrackingReferenceMapForFinalMesh =
+            reference["useTrackingReferenceMapForFinalMesh"].get<bool>();
+    }
+    if (reference.contains("useTrackingReferenceMapForDeferredFinalMesh") &&
+        reference["useTrackingReferenceMapForDeferredFinalMesh"].is_boolean()) {
+        options.useTrackingReferenceMapForDeferredFinalMesh =
+            reference["useTrackingReferenceMapForDeferredFinalMesh"].get<bool>();
+    }
+    if (reference.contains("asyncFusionMapIntegration") &&
+        reference["asyncFusionMapIntegration"].is_boolean()) {
+        options.asyncFusionMapIntegration =
+            reference["asyncFusionMapIntegration"].get<bool>();
+    }
+    if (reference.contains("deferFinalFusionVolumeAfterTrackingReferenceReady") &&
+        reference["deferFinalFusionVolumeAfterTrackingReferenceReady"].is_boolean()) {
+        options.deferFinalFusionVolumeAfterTrackingReferenceReady =
+            reference["deferFinalFusionVolumeAfterTrackingReferenceReady"].get<bool>();
     }
     return options;
 }
@@ -1947,6 +1969,9 @@ struct SlamInterfaceTrackingV3Session {
     tracking_v3::LegacyOctreeTsdfBackend legacyOctreeMap;
     tracking_v3::LegacyOctreeTsdfBackend trackingReferenceOctreeMap;
     tracking_v3::TrackingFusionSurfaceMap surfaceMap;
+    tracking_v3::TrackingReferenceSurfaceMapServiceOptions
+        trackingReferenceServiceOptions;
+    tracking_v3::TrackingReferenceSurfaceMapService trackingReferenceService;
     tracking_v3::PassThroughPreprocessStage preprocessStage;
     tracking_v3::StaticFrameQualityEvaluator qualityEvaluator;
     tracking_v3::SurfaceMapReferenceProvider referenceProvider;
@@ -1990,7 +2015,14 @@ struct SlamInterfaceTrackingV3Session {
             trackingReferenceOctreeMap,
             LoadTrackingV3FusionEligibilityOptions(jsonConfig),
             MakeReferenceOptions(jsonConfig))
-        , referenceProvider(surfaceMap)
+        , trackingReferenceServiceOptions(
+            MakeTrackingReferenceServiceOptions(jsonConfig))
+        , trackingReferenceService(pointMap,
+                                   trackingReferenceOctreeMap,
+                                   legacyOctreeMap,
+                                   LoadTrackingV3FusionEligibilityOptions(jsonConfig),
+                                   trackingReferenceServiceOptions)
+        , referenceProvider(trackingReferenceService)
         , poseProviderOptions(MakePoseProviderOptions(jsonConfig))
         , poseProvider(poseProviderOptions)
         , motionPrior(poseProvider)
@@ -2018,8 +2050,9 @@ struct SlamInterfaceTrackingV3Session {
             facade.defaultComponents().metricsSink(),
             facade.defaultComponents().publisher(),
             facade.defaultComponents().scheduler(),
-            &surfaceMap,
-            MakePipelineOptions(jsonConfig))
+            nullptr,
+            MakePipelineOptions(jsonConfig),
+            &trackingReferenceService)
         , islandFilterOptions(MakeIslandFilterOptions(common))
         , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(jsonConfig))
     {
@@ -2123,6 +2156,20 @@ struct SlamInterfaceTrackingV3Session {
         return options;
     }
 
+    static tracking_v3::TrackingReferenceSurfaceMapServiceOptions
+    MakeTrackingReferenceServiceOptions(const std::string& jsonConfig)
+    {
+        const auto referenceOptions = MakeReferenceOptions(jsonConfig);
+        tracking_v3::TrackingReferenceSurfaceMapServiceOptions options;
+        options.pointMapUpdateFollowsTrackingMap =
+            referenceOptions.pointMapUpdateFollowsFusionMap;
+        options.updatePointMapInHotPath = false;
+        options.allowPointMapReferenceFallback = false;
+        options.updateFinalFusionInHotPath = false;
+        options.preferTrackingMapForFinalMesh = true;
+        return options;
+    }
+
     static tracking_v3::LegacyOctreeTsdfBackendOptions MakeTrackingReferenceOctreeOptions(
         const CommonParameter& common,
         const std::string& jsonConfig)
@@ -2131,6 +2178,7 @@ struct SlamInterfaceTrackingV3Session {
         const auto referenceOptions = MakeReferenceOptions(jsonConfig);
         options.enableFrameConsistencyFilter =
             referenceOptions.enableTrackingReferenceTsdfConsistencyFilter;
+        options.enableRaycastReferenceMapQuality = false;
         return options;
     }
 
@@ -2896,7 +2944,8 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
                         session->acceptedFrameCount,
                         session->realtimeMeshOptions)) {
                         realtimeMeshAttempted = true;
-                        auto mesh = session->surfaceMap.extractMesh();
+                        auto mesh =
+                            session->trackingReferenceService.extractFinalMesh();
                         realtimeMeshStatus = static_cast<int>(mesh.code);
                         if (mesh) {
                             realtimeMeshIntegratedFrames =
@@ -3336,7 +3385,8 @@ bool SlamInterface::GetFusionData(mastercontrol::MeshData& outData, bool isMesh,
                     std::get<3>(outData).size());
                 return true;
             }
-            auto mesh = state->session->surfaceMap.extractMesh();
+            auto mesh =
+                state->session->trackingReferenceService.extractFinalMesh();
             if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
                 const int integratedFrames = mesh.value.integratedFrameCount;
                 const std::size_t vertexCount = mesh.value.vertices.size();
@@ -3413,7 +3463,8 @@ bool SlamInterface::SaveTsdfVolume(const std::string& path)
         Eigen::Matrix4f resumePose = Eigen::Matrix4f::Identity();
         {
             std::lock_guard<std::mutex> lock(state->mutex);
-            auto mesh = state->session->surfaceMap.extractMesh();
+            auto mesh =
+                state->session->trackingReferenceService.extractFinalMesh();
             if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
                 meshData = BuildMeshDataFromTrackingV3Mesh(std::move(mesh.value));
             } else if (state->session->hasLoadedMeshCache) {
