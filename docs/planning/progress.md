@@ -786,3 +786,31 @@ python tools\run_slam_sample_dataset_matrix.py --output-root dist\tracking-v3-ef
   - keep `reuseRetainedFrameForMotionPriorNotify=true` as the accepted default after r29 visual confirmation, with the config switch retained for explicit A/B disabling;
   - do not keep recovery-block budget as an active option;
   - next optimization should return to structural fine-attempt topology, not parameter tuning.
+
+
+## 2026-07-09 r30-r32 default retained-notify validation
+
+- Backup commit created before this validation: `2714975 perf(tracking-v3): 默认复用 retained motion prior 通知`.
+- r30 default-path smoke confirmed the committed default logs `reuseRetainedFrameForMotionPriorNotify=true` on `bareEquip04_upper 000_300`.
+  - V3 source-neutral runtime `8.720s`, legacy no-feed runtime `10.223s`, ratio `0.853x`.
+  - `motionPriorNotifySec=0.183s`, confirming the retained notify cost cut remains active in the default path.
+- r31 pure-Tracking controls (`--skip-v3-tsdf-mesh`) showed two classes:
+  - Healthy rows: `bareEquip03_upper 000_300` ratio `0.768x`, `bareEquip04_upper 000_300` ratio `0.984x`.
+  - Attempt-explosion rows: `bareEquip01_upper 000_300` ratio `2.498x` with `fineCalls=688` / `coarseCalls=229`; `bareEquip02_lower 000_300` ratio `6.353x` with `fineCalls=1147` / `coarseCalls=526`.
+- r32 generated mesh-enabled visual check outputs for rows with large RT offsets:
+  - `bareEquip01_upper`: `dist\tracking-v3-default-retained-notify-meshcheck-controls-r32\bareEquip01_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply`
+  - `bareEquip02_lower`: `dist\tracking-v3-default-retained-notify-meshcheck-controls-r32\bareEquip02_lower\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply`
+  - `bareEquip03_upper`: `dist\tracking-v3-default-retained-notify-meshcheck-controls-r32\bareEquip03_upper\000_300\v3\TrackingV3OctreeTsdfFusionMesh.ply`
+- Current conclusion: retained-notify is accepted as a default cost cut. The next optimization target is repeated recovery/fine/coarse attempt topology on `bareEquip01_upper` and `bareEquip02_lower`, with mesh visual QA used before treating RT offset as a quality failure.
+- Detailed report: `docs/planning/tracking-v3-retained-notify-r30-r32-validation.md`.
+
+## 2026-07-10 r32 visual confirmation
+
+- User visually reviewed all three r32 V3 meshes and reported no issue:
+  - `bareEquip01_upper 000_300`
+  - `bareEquip02_lower 000_300`
+  - `bareEquip03_upper 000_300`
+- The large direct/adjacent RT differences on these rows are therefore diagnostic differences, not visible mesh-quality failures.
+- Keep retained-notify enabled by default.
+- The next optimization target is now unambiguous: reduce repeated recovery/fine/coarse attempt expansion on `bareEquip01_upper` and `bareEquip02_lower`.
+- Do not reopen strict adjacent-RT chasing unless a future change creates a visible reconstruction regression.
