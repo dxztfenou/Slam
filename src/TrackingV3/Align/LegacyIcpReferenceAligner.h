@@ -55,6 +55,10 @@ struct LegacyIcpReferenceAlignmentResult {
     bool candidateValid = false;
     double poseUpdateTranslationMm = 0.0;
     double poseUpdateRotationRad = 0.0;
+    double fixedPointImageSeconds = 0.0;
+    double movingPointImageSeconds = 0.0;
+    double icpCoreSeconds = 0.0;
+    double resultReadSeconds = 0.0;
 };
 
 class LegacyIcpReferenceAligner final {

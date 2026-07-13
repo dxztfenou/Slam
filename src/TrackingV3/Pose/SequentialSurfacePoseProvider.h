@@ -66,6 +66,31 @@ struct SequentialSurfacePoseProviderSummary {
     double lastResidual = 0.0;
     double lastConfidence = 0.0;
     MotionPriorSource lastPriorSource = MotionPriorSource::None;
+    double estimateCandidatesSeconds = 0.0;
+    double estimatePrimarySeconds = 0.0;
+    double estimateFromAnchorSeconds = 0.0;
+    double lkEstimateSeconds = 0.0;
+    double legacyParticleFallbackSeconds = 0.0;
+    int legacyParticleAttemptCount = 0;
+    int legacyParticleSuccessCount = 0;
+    int legacyParticleFailedCount = 0;
+    double legacyParticleFixedPointImageSeconds = 0.0;
+    double legacyParticleMovingPointImageSeconds = 0.0;
+    double legacyParticleTrackSeconds = 0.0;
+    double legacyParticleDataPrepareSeconds = 0.0;
+    double legacyParticleSeedSeconds = 0.0;
+    double legacyParticleRoughSearchSeconds = 0.0;
+    double legacyParticleRoughSelectSeconds = 0.0;
+    double legacyParticleResampleGenerateSeconds = 0.0;
+    double legacyParticleResampleSearchSeconds = 0.0;
+    double legacyParticleResampleSelectSeconds = 0.0;
+    double legacyParticleFineSearchSeconds = 0.0;
+    double legacyParticleFinalSelectSeconds = 0.0;
+    double constantVelocityFallbackSeconds = 0.0;
+    double centroidFallbackSeconds = 0.0;
+    double retainFrameSeconds = 0.0;
+    double centroidComputeSeconds = 0.0;
+    double notifyAcceptedSeconds = 0.0;
 };
 
 class SequentialSurfacePoseProvider final : public SurfacePoseProvider {
@@ -142,14 +167,21 @@ private:
                                const Eigen::Matrix4f& frameToMapPose);
     void advanceTransientFrame(RetainedSurfaceFrame frame,
                                const Eigen::Matrix4f& frameToMapPose);
+    void advanceTransientFrame(RetainedSurfaceFrame frame,
+                               const Eigen::Matrix4f& frameToMapPose,
+                               const std::optional<Eigen::Vector3f>& centroid);
     void advanceTrackingOnlyFrame(const SurfaceFrame& frame,
                                   const Eigen::Matrix4f& frameToMapPose);
     void advanceTrackingOnlyFrame(const RetainedSurfaceFrame& frame,
                                   const Eigen::Matrix4f& frameToMapPose);
+    void advanceTrackingOnlyFrame(const RetainedSurfaceFrame& frame,
+                                  const Eigen::Matrix4f& frameToMapPose,
+                                  const std::optional<Eigen::Vector3f>& centroid);
     void commitAcceptedFrame(const SurfaceFrame& frame,
                              const Eigen::Matrix4f& frameToMapPose);
     void commitAcceptedFrame(const RetainedSurfaceFrame& frame,
                              const Eigen::Matrix4f& frameToMapPose);
+    std::optional<Eigen::Vector3f> computeFrameCentroid(const SurfaceFrame& frame);
     void recordFailure() noexcept;
 
     SequentialSurfacePoseProviderOptions options_{};

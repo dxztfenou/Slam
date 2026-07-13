@@ -96,6 +96,7 @@ private:
     };
     std::vector<FinalMeshJournalEntry> finalMeshJournal_;
     bool finalMeshJournalFlushed_ = false;
+    std::size_t finalMeshJournalFlushedCount_ = 0;
 };
 
 } // namespace aidite::slam::tracking_v3

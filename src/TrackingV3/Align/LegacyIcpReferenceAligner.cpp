@@ -8,6 +8,7 @@
 #include <Eigen/Geometry>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <thread>
@@ -17,6 +18,24 @@ namespace aidite::slam::tracking_v3 {
 namespace {
 
 constexpr const char* kModule = "LegacyIcpReferenceAligner";
+
+struct ScopedSeconds {
+    explicit ScopedSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
+};
 
 double rotationAngleRad(const Eigen::Matrix3f& rotation)
 {
@@ -107,51 +126,59 @@ LegacyIcpReferenceAligner::align(
     const LegacyPointImageTensorBuildOptions buildOptions =
         pointImageBuildOptions(options_);
     LegacyPointImageTensorBuild fixedPointImage;
-    if (nativeFixedReference != nullptr) {
-        fixedPointImage.pointImage = *nativeFixedReference;
-        fixedPointImage.validPointCount =
-            std::max(nativeFixedReference->count_vaildNum(), 0);
-        if (fixedPointImage.validPointCount <= 0) {
-            auto failure =
-                TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
-                    TrackingStatusCode::InvalidInput,
-                    kModule,
-                    "native legacy ICP reference frame has no valid points");
-            failure.value = result;
-            return failure;
+    const PointImage* fixedPointImageForIcp = nullptr;
+    {
+        ScopedSeconds timer(result.fixedPointImageSeconds);
+        if (nativeFixedReference != nullptr) {
+            fixedPointImage.validPointCount =
+                std::max(nativeFixedReference->count_vaildNum(), 0);
+            if (fixedPointImage.validPointCount <= 0) {
+                auto failure =
+                    TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                        TrackingStatusCode::InvalidInput,
+                        kModule,
+                        "native legacy ICP reference frame has no valid points");
+                failure.value = result;
+                return failure;
+            }
+            fixedPointImageForIcp = nativeFixedReference;
+        } else {
+            auto builtFixedPointImage =
+                buildLegacyPointImageFromSurfaceFrame(*request.referenceFrame,
+                                                      buildOptions);
+            if (!builtFixedPointImage) {
+                auto failure =
+                    TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                        builtFixedPointImage.code,
+                        kModule,
+                        builtFixedPointImage.error.reason,
+                        builtFixedPointImage.error.legacyCode);
+                failure.value = result;
+                return failure;
+            }
+            fixedPointImage = std::move(builtFixedPointImage.value);
+            fixedPointImageForIcp = &fixedPointImage.pointImage;
         }
-    } else {
-        auto builtFixedPointImage =
-            buildLegacyPointImageFromSurfaceFrame(*request.referenceFrame,
-                                                  buildOptions);
-        if (!builtFixedPointImage) {
-            auto failure =
-                TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
-                    builtFixedPointImage.code,
-                    kModule,
-                    builtFixedPointImage.error.reason,
-                    builtFixedPointImage.error.legacyCode);
-            failure.value = result;
-            return failure;
-        }
-        fixedPointImage = std::move(builtFixedPointImage.value);
     }
 
-    auto builtMovingPointImage =
-        buildLegacyPointImageFromSurfaceFrame(*request.currentFrame,
-                                              buildOptions);
-    if (!builtMovingPointImage) {
-        auto failure =
-            TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
-                builtMovingPointImage.code,
-                kModule,
-                builtMovingPointImage.error.reason,
-                builtMovingPointImage.error.legacyCode);
-        failure.value = result;
-        return failure;
+    LegacyPointImageTensorBuild movingPointImage;
+    {
+        ScopedSeconds timer(result.movingPointImageSeconds);
+        auto builtMovingPointImage =
+            buildLegacyPointImageFromSurfaceFrame(*request.currentFrame,
+                                                  buildOptions);
+        if (!builtMovingPointImage) {
+            auto failure =
+                TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
+                    builtMovingPointImage.code,
+                    kModule,
+                    builtMovingPointImage.error.reason,
+                    builtMovingPointImage.error.legacyCode);
+            failure.value = result;
+            return failure;
+        }
+        movingPointImage = std::move(builtMovingPointImage.value);
     }
-    LegacyPointImageTensorBuild movingPointImage =
-        std::move(builtMovingPointImage.value);
 
     if (!icp_) {
         const int codeNum = static_cast<int>(
@@ -183,39 +210,47 @@ LegacyIcpReferenceAligner::align(
 
     RigidMatrix refinedCurrentToReference;
     refinedCurrentToReference.set_identity();
-    const RetVal ret = icp_->realTime_icp_and_check_teeth(
-        fixedPointImage.pointImage,
-        movingPointImage.pointImage,
-        refinedCurrentToReference,
-        initialCurrentToReference,
-        request.frameId,
-        options_.viewBoxMm,
-        false,
-        options_.useBoxDepth,
-        false);
+    RetVal ret = RetVal_OK;
+    {
+        ScopedSeconds timer(result.icpCoreSeconds);
+        ret = icp_->realTime_icp_and_check_teeth(
+            *fixedPointImageForIcp,
+            movingPointImage.pointImage,
+            refinedCurrentToReference,
+            initialCurrentToReference,
+            request.frameId,
+            options_.viewBoxMm,
+            false,
+            options_.useBoxDepth,
+            false);
+    }
 
-    const Eigen::Vector3f corrPar = icp_->get_corr_par();
-    const int corrCount =
-        std::max(0, static_cast<int>(std::lround(corrPar[0])));
-    const double residual = static_cast<double>(icp_->get_residual());
-    const bool stable = icp_->get_isStable_icp();
-    result.pose = request.referencePose * refinedCurrentToReference.matrixf();
-    result.residual = std::isfinite(residual) ? residual : 1.0e6;
-    result.correspondenceCount = corrCount;
-    result.overlap = movingPointImage.validPointCount > 0
-        ? static_cast<double>(corrCount) /
-              static_cast<double>(movingPointImage.validPointCount)
-        : 0.0;
-    result.iterationCount = std::max(options_.iterations, 1);
-    result.candidateValid = ret == RetVal_OK && stable;
-    result.retVal = static_cast<int>(ret);
-    result.stable = stable;
-    const PoseUpdateMetrics update =
-        poseUpdateMetricsFromInitial(result.pose, request.initialPose);
-    result.poseUpdateTranslationMm = update.translationMm;
-    result.poseUpdateRotationRad = update.rotationRad;
+    {
+        ScopedSeconds timer(result.resultReadSeconds);
+        const Eigen::Vector3f corrPar = icp_->get_corr_par();
+        const int corrCount =
+            std::max(0, static_cast<int>(std::lround(corrPar[0])));
+        const double residual = static_cast<double>(icp_->get_residual());
+        const bool stable = icp_->get_isStable_icp();
+        result.pose =
+            request.referencePose * refinedCurrentToReference.matrixf();
+        result.residual = std::isfinite(residual) ? residual : 1.0e6;
+        result.correspondenceCount = corrCount;
+        result.overlap = movingPointImage.validPointCount > 0
+            ? static_cast<double>(corrCount) /
+                  static_cast<double>(movingPointImage.validPointCount)
+            : 0.0;
+        result.iterationCount = std::max(options_.iterations, 1);
+        result.candidateValid = ret == RetVal_OK && stable;
+        result.retVal = static_cast<int>(ret);
+        result.stable = stable;
+        const PoseUpdateMetrics update =
+            poseUpdateMetricsFromInitial(result.pose, request.initialPose);
+        result.poseUpdateTranslationMm = update.translationMm;
+        result.poseUpdateRotationRad = update.rotationRad;
+    }
 
-    if (ret != RetVal_OK || !stable) {
+    if (ret != RetVal_OK || !result.stable) {
         auto failure =
             TrackingResult<LegacyIcpReferenceAlignmentResult>::failure(
                 TrackingStatusCode::ComputeFailed,

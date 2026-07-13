@@ -158,7 +158,8 @@ void TrackingReferenceSurfaceMapService::retainFinalMeshJournalFrame(
     finalMeshJournal_.push_back(std::move(entry));
     stats_.finalMeshJournalFrameCount =
         static_cast<int>(finalMeshJournal_.size());
-    finalMeshJournalFlushed_ = false;
+    finalMeshJournalFlushed_ =
+        finalMeshJournalFlushedCount_ >= finalMeshJournal_.size();
 }
 
 TrackingResult<SurfaceMapUpdateResult>
@@ -168,7 +169,8 @@ TrackingReferenceSurfaceMapService::flushFinalMeshJournalToTrackingMap()
         ++stats_.finalMeshJournalFlushSkippedCount;
         return makeSkippedUpdate({}, trackingMap_.backendKind());
     }
-    if (finalMeshJournalFlushed_ || finalMeshJournal_.empty()) {
+    if (finalMeshJournalFlushed_ ||
+        finalMeshJournalFlushedCount_ >= finalMeshJournal_.size()) {
         ++stats_.finalMeshJournalFlushSkippedCount;
         return makeSkippedUpdate({}, trackingMap_.backendKind());
     }
@@ -178,7 +180,10 @@ TrackingReferenceSurfaceMapService::flushFinalMeshJournalToTrackingMap()
     SurfaceMapUpdateResult lastUpdate;
     lastUpdate.backendKind = trackingMap_.backendKind();
     lastUpdate.status = TrackingStatusCode::Ok;
-    for (const FinalMeshJournalEntry& entry : finalMeshJournal_) {
+    for (std::size_t entryIndex = finalMeshJournalFlushedCount_;
+         entryIndex < finalMeshJournal_.size();
+         ++entryIndex) {
+        const FinalMeshJournalEntry& entry = finalMeshJournal_[entryIndex];
         SurfaceMapIntegrationRequest replayRequest;
         replayRequest.frame = &entry.frame.frame;
         replayRequest.frameToMapPose = entry.frameToMapPose;
@@ -214,6 +219,7 @@ TrackingReferenceSurfaceMapService::flushFinalMeshJournalToTrackingMap()
         lastUpdate = std::move(update.value);
     }
 
+    finalMeshJournalFlushedCount_ = finalMeshJournal_.size();
     finalMeshJournalFlushed_ = true;
     ++stats_.finalMeshJournalFlushSuccessCount;
     return TrackingResult<SurfaceMapUpdateResult>::success(std::move(lastUpdate));
@@ -344,7 +350,8 @@ TrackingReferenceSurfaceMapService::tryAcquireResidentCudaReference(
 {
     ScopedServiceSeconds timer(stats_.residentReferenceSeconds);
 
-    if (cudaTsdfSurfaceState_ == nullptr ||
+    if (request.requireNativeLegacyReference ||
+        cudaTsdfSurfaceState_ == nullptr ||
         !options_.preferResidentCudaReference ||
         !options_.allowResidentCudaReferenceAsPrimaryTsdf ||
         request.referenceSource != ReferenceSource::TsdfRaycast) {
@@ -417,13 +424,29 @@ TrackingReferenceSurfaceMapService::acquireReference(
     ++stats_.acquireReferenceCount;
     ScopedServiceSeconds timer(stats_.acquireReferenceSeconds);
 
-    if (cudaTsdfSurfaceState_ != nullptr &&
+    if (!request.requireNativeLegacyReference &&
+        cudaTsdfSurfaceState_ != nullptr &&
         options_.preferResidentCudaReference &&
         options_.allowResidentCudaReferenceAsPrimaryTsdf &&
         request.referenceSource == ReferenceSource::TsdfRaycast) {
         auto residentReference = tryAcquireResidentCudaReference(request);
         if (residentReference) {
             return residentReference;
+        }
+    }
+
+    if (request.requireNativeLegacyReference &&
+        finalMeshJournalFlushedCount_ < finalMeshJournal_.size()) {
+        auto flush = flushFinalMeshJournalToTrackingMap();
+        if (!flush) {
+            auto failure = TrackingResult<ReferenceResult>::failure(
+                flush.code,
+                name(),
+                flush.error.reason,
+                flush.error.legacyCode);
+            failure.value.frameId = request.frameId;
+            failure.value.source = request.referenceSource;
+            return failure;
         }
     }
 

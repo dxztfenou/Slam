@@ -8,6 +8,8 @@
 namespace aidite::slam::tracking_v3 {
 
 class LegacyIcpReferenceAligner;
+struct LegacyIcpReferenceResultCache;
+struct OrderedReferencePixelCache;
 
 struct PriorPoseFineAlignerOptions {
     int maxIterations = 4;
@@ -29,7 +31,7 @@ struct PriorPoseFineAlignerOptions {
     bool enableOrderedReferenceIcp = false;
     bool adoptOrderedReferenceIcp = false;
     bool evaluateNonPreferredOrderedReferenceIcp = true;
-    bool enableLegacyProjectiveGuideAlignment = true;
+    bool enableLegacyProjectiveGuideAlignment = false;
     bool adoptLegacyProjectiveGuideAlignment = true;
     bool legacyProjectiveFallbackToPointToPoint = true;
     int legacyProjectiveStridePx = 2;
@@ -162,13 +164,28 @@ struct PriorPoseFineAlignerSummary {
     double orderedReferenceSelectionSeconds = 0.0;
     double initialGeometrySeconds = 0.0;
     double orderedReferenceIcpSeconds = 0.0;
+    double orderedReferenceIcpPrepareSeconds = 0.0;
+    double orderedReferenceIcpAccessSeconds = 0.0;
+    double orderedReferenceIcpSampleSeconds = 0.0;
+    double orderedReferenceIcpReferencePixelSeconds = 0.0;
+    double orderedReferenceIcpCollectSeconds = 0.0;
+    double orderedReferenceIcpTrimSeconds = 0.0;
+    double orderedReferenceIcpSolveSeconds = 0.0;
+    double orderedReferenceIcpResidualSeconds = 0.0;
     double legacyProjectiveSeconds = 0.0;
     double legacyIcpSeconds = 0.0;
+    double legacyIcpFixedPointImageSeconds = 0.0;
+    double legacyIcpMovingPointImageSeconds = 0.0;
+    double legacyIcpCoreSeconds = 0.0;
+    double legacyIcpResultReadSeconds = 0.0;
     double competingRefinementSeconds = 0.0;
 };
 
 struct PriorPoseFineAlignerFrameDiagnostic {
     int frameId = -1;
+    int attemptKind = 0;
+    int parentAttemptKind = 0;
+    bool alternatePriorHypothesis = false;
     TrackingStatusCode status = TrackingStatusCode::NotImplemented;
     MotionPriorSource priorSource = MotionPriorSource::None;
     Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
@@ -266,7 +283,7 @@ struct PriorPoseFineAlignerFrameDiagnostic {
 
 class PriorPoseFineAligner final : public FineAligner {
 public:
-    PriorPoseFineAligner() = default;
+    PriorPoseFineAligner();
     explicit PriorPoseFineAligner(PriorPoseFineAlignerOptions options);
     ~PriorPoseFineAligner() override;
 
@@ -284,6 +301,8 @@ private:
     PriorPoseFineAlignerSummary summary_{};
     std::vector<PriorPoseFineAlignerFrameDiagnostic> frameDiagnostics_{};
     std::unique_ptr<LegacyIcpReferenceAligner> legacyIcpReferenceAligner_{};
+    std::unique_ptr<LegacyIcpReferenceResultCache> legacyIcpReferenceResultCache_{};
+    std::unique_ptr<OrderedReferencePixelCache> orderedReferencePixelCache_{};
 };
 
 } // namespace aidite::slam::tracking_v3

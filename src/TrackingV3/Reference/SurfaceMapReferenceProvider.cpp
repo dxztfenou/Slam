@@ -31,6 +31,8 @@ TrackingResult<ReferenceResult> SurfaceMapReferenceProvider::buildReference(cons
     mapRequest.guideFrameAvailable = request.guideFrameAvailable;
     mapRequest.forceUnguidedRaycast = request.forceUnguidedRaycast;
     mapRequest.allowReferenceRescue = request.allowReferenceRescue;
+    mapRequest.requireNativeLegacyReference =
+        request.requireNativeLegacyReference;
     mapRequest.referenceSource = request.source == ReferenceSource::None
         ? ReferenceSource::ProjectiveMapAssociation
         : request.source;

@@ -37,6 +37,7 @@ struct BasicTrackingPipelineOptions {
     bool arbitrateAcceptedUngroundedReference = false;
     bool diagnoseLegacyIcpReferenceForRelocTrigger = false;
     bool triggerRelocOnSustainedLegacyIcpFailure = false;
+    bool boundFeatureRelocToLostRecoveryEpisode = true;
     bool dropAcceptedPoseOnRelocFailure = false;
     bool deferPrimaryCoarseAlignment = false;
     bool suppressLkWhenPrimaryCoarseAlignment = false;
@@ -49,6 +50,17 @@ struct BasicTrackingPipelineOptions {
     bool reuseRetainedFrameForMotionPriorNotify = true;
     bool probeAcceptedLocalBasinWithCoarseAlignment = false;
     bool probeLowObservableLegacyIcpWithCoarseAlignment = false;
+    bool enableLostRecoveryFastReject = false;
+    bool enableLostRecoveryLightweightReacquisition = false;
+    bool suppressLegacyIcpInLostRecoveryLightweightReacquisition = true;
+    bool prioritizePendingRecoveryConfirmation = true;
+    bool suppressAcceptedOrderedPrimaryPriorHypothesis = true;
+    bool suppressLegacyIcpInParticlePriorRetry = true;
+    bool suppressLegacyIcpInRescuePriorHypothesis = true;
+    bool suppressOrderedIcpInParticlePriorRetry = false;
+    bool suppressOrderedIcpInRescuePriorHypothesis = false;
+    int lostRecoveryLightweightReacquisitionStride = 8;
+    int lostRecoveryLightweightReacquisitionMinSuppressedFrames = 16;
     int legacyIcpFailureRelocThreshold = 2;
     std::size_t legacyIcpFailureRelocMinValidPoints = 10000;
 };
@@ -58,6 +70,24 @@ struct BasicTrackingPipelineRuntimeSummary {
     int referenceBuildCount = 0;
     int coarseAlignCount = 0;
     int coarseDeferredCount = 0;
+    int lostRecoveryEpisodeFrameCount = 0;
+    int lostRecoveryEscalationAllowedCount = 0;
+    int lostRecoveryEscalationSuppressedCount = 0;
+    int featureRelocAttemptAllowedCount = 0;
+    int featureRelocAttemptSuppressedCount = 0;
+    int featureRelocAttemptDeferredCount = 0;
+    int lostRecoveryLightweightSkippedCount = 0;
+    int lostRecoveryLightweightReacquisitionAllowedCount = 0;
+    int lostRecoveryLightweightLegacyIcpSuppressedCount = 0;
+    int pendingRecoveryConfirmationPrioritizedCount = 0;
+    int pendingRecoveryConfirmationShortCircuitCount = 0;
+    int pendingRecoveryConfirmationFallbackToPrimaryCount = 0;
+    int acceptedOrderedPrimaryPriorHypothesisSuppressedCount = 0;
+    int legacyIcpRescuePriorHypothesisSuppressedCount = 0;
+    int particlePriorRetryLegacyIcpSuppressedCount = 0;
+    int rescuePriorHypothesisLegacyIcpSuppressedCount = 0;
+    int particlePriorRetryOrderedIcpSuppressedCount = 0;
+    int rescuePriorHypothesisOrderedIcpSuppressedCount = 0;
     std::array<int, 6> coarseAttemptCountByKind{};
     std::array<int, 6> coarseAttemptSuccessCountByKind{};
     std::array<int, 6> coarseAttemptFailureCountByKind{};
@@ -197,7 +227,8 @@ public:
                           SurfaceMap* surfaceMap = nullptr,
                           BasicTrackingPipelineOptions options = {},
                           TrackingReferenceMapService* trackingMapService =
-                              nullptr);
+                              nullptr,
+                          SurfaceMap* recoverySurfaceMap = nullptr);
 
     TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override;
     const BasicTrackingPipelineOptions& options() const noexcept;
@@ -219,6 +250,7 @@ private:
     OptimizationScheduler& optimizationScheduler_;
     SurfaceMap* surfaceMap_ = nullptr;
     TrackingReferenceMapService* trackingMapService_ = nullptr;
+    SurfaceMap* recoverySurfaceMap_ = nullptr;
     BasicTrackingPipelineOptions options_{};
     Eigen::Matrix4f lastAcceptedPose_ = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid_ = false;
@@ -241,6 +273,13 @@ private:
         std::optional<RetainedSurfaceFrame> frame{};
     };
     std::optional<PendingRecoveryBranch> pendingRecoveryBranch_{};
+    int lostRecoveryEscalationAnchorFrameId_ = -1;
+    int lostRecoveryEscalationSuppressedAnchorFrameCount_ = 0;
+    int lostRecoveryLightweightAnchorFrameId_ = -1;
+    int lostRecoveryLightweightAnchorAttemptCount_ = 0;
+    int featureRelocAttemptAnchorFrameId_ = -1;
+    int featureRelocFailureAnchorFrameId_ = -1;
+    int featureRelocFailureCount_ = 0;
     int legacyIcpFailureCount_ = 0;
     BasicTrackingPipelineRuntimeSummary runtimeSummary_{};
 };

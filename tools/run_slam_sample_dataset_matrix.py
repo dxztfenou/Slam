@@ -145,11 +145,19 @@ def parse_args() -> argparse.Namespace:
             "input-frame pacing; omit to keep SlamSample's default nFPS pacing."
         ),
     )
-    parser.add_argument("--no-clean", action="store_true")
+    parser.add_argument(
+        "--no-clean",
+        action="store_true",
+        help="Preserve the output root before running.",
+    )
     parser.add_argument(
         "--skip-existing",
         action="store_true",
-        help="Reuse completed run_summary.json files instead of rerunning.",
+        help=(
+            "Reuse completed run_summary.json files instead of rerunning. "
+            "This also preserves the output root so existing summaries are not "
+            "deleted before they can be reused."
+        ),
     )
     parser.add_argument(
         "--mode-set",
@@ -1004,7 +1012,14 @@ def main() -> int:
             print(f"missing dataset path: {dataset.path}", file=sys.stderr)
             return 2
 
-    ensure_clean_output(args.output_root, not args.no_clean)
+    preserve_existing_output = args.no_clean or args.skip_existing
+    if args.skip_existing and args.output_root.exists() and not args.no_clean:
+        print(
+            "[INFO] --skip-existing preserves the existing output root; "
+            "omit --skip-existing to force a clean rerun.",
+            flush=True,
+        )
+    ensure_clean_output(args.output_root, not preserve_existing_output)
 
     cases = [
         RunCase(dataset, range_case, mode)

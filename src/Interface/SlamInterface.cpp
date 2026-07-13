@@ -32,6 +32,7 @@
 #include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
 #include "TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
+#include "TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
@@ -1972,6 +1973,7 @@ struct SlamInterfaceTrackingV3Session {
     tracking_v3::TrackingReferenceSurfaceMapServiceOptions
         trackingReferenceServiceOptions;
     tracking_v3::TrackingReferenceSurfaceMapService trackingReferenceService;
+    tracking_v3::TrackingReferenceRecoverySurfaceMap recoverySurfaceMap;
     tracking_v3::PassThroughPreprocessStage preprocessStage;
     tracking_v3::StaticFrameQualityEvaluator qualityEvaluator;
     tracking_v3::SurfaceMapReferenceProvider referenceProvider;
@@ -2022,6 +2024,7 @@ struct SlamInterfaceTrackingV3Session {
                                    legacyOctreeMap,
                                    LoadTrackingV3FusionEligibilityOptions(jsonConfig),
                                    trackingReferenceServiceOptions)
+        , recoverySurfaceMap(trackingReferenceService)
         , referenceProvider(trackingReferenceService)
         , poseProviderOptions(MakePoseProviderOptions(jsonConfig))
         , poseProvider(poseProviderOptions)
@@ -2052,7 +2055,8 @@ struct SlamInterfaceTrackingV3Session {
             facade.defaultComponents().scheduler(),
             nullptr,
             MakePipelineOptions(jsonConfig),
-            &trackingReferenceService)
+            &trackingReferenceService,
+            &recoverySurfaceMap)
         , islandFilterOptions(MakeIslandFilterOptions(common))
         , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(jsonConfig))
     {
@@ -2084,7 +2088,7 @@ struct SlamInterfaceTrackingV3Session {
         LogInfo("TRACKING_V3_INTERFACE_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={} suppressFinalFusionGuideRefreshWhenTrackingReferenceReady={}",
             referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh,
             referenceOptions.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady);
-        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} confirmAcceptedLowObservableLegacyIcpWithParticlePrior={} reuseRetainedFrameForMotionPriorNotify={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={}",
+        LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} boundFeatureRelocToLostRecoveryEpisode={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} confirmAcceptedLowObservableLegacyIcpWithParticlePrior={} reuseRetainedFrameForMotionPriorNotify={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={} enableLostRecoveryFastReject={} enableLostRecoveryLightweightReacquisition={} suppressLegacyIcpInLostRecoveryLightweightReacquisition={} prioritizePendingRecoveryConfirmation={} suppressAcceptedOrderedPrimaryPriorHypothesis={} suppressLegacyIcpInParticlePriorRetry={} suppressLegacyIcpInRescuePriorHypothesis={} suppressOrderedIcpInParticlePriorRetry={} suppressOrderedIcpInRescuePriorHypothesis={} lostRecoveryLightweightReacquisitionStride={} lostRecoveryLightweightReacquisitionMinSuppressedFrames={}",
             pipeline.options().preferTsdfRaycastReference,
             pipeline.options().retryRecoverableWithTsdfRaycastReference,
             pipeline.options().retryRecoverableWithLegacyIcpReference,
@@ -2093,6 +2097,7 @@ struct SlamInterfaceTrackingV3Session {
             pipeline.options().arbitrateAcceptedUngroundedReference,
             pipeline.options().diagnoseLegacyIcpReferenceForRelocTrigger,
             pipeline.options().triggerRelocOnSustainedLegacyIcpFailure,
+            pipeline.options().boundFeatureRelocToLostRecoveryEpisode,
             pipeline.options().legacyIcpFailureRelocThreshold,
             pipeline.options().legacyIcpFailureRelocMinValidPoints,
             pipeline.options().dropAcceptedPoseOnRelocFailure,
@@ -2104,7 +2109,18 @@ struct SlamInterfaceTrackingV3Session {
             pipeline.options().confirmAcceptedLowObservableLegacyIcpWithParticlePrior,
             pipeline.options().reuseRetainedFrameForMotionPriorNotify,
             pipeline.options().probeAcceptedLocalBasinWithCoarseAlignment,
-            pipeline.options().probeLowObservableLegacyIcpWithCoarseAlignment);
+            pipeline.options().probeLowObservableLegacyIcpWithCoarseAlignment,
+            pipeline.options().enableLostRecoveryFastReject,
+            pipeline.options().enableLostRecoveryLightweightReacquisition,
+            pipeline.options().suppressLegacyIcpInLostRecoveryLightweightReacquisition,
+            pipeline.options().prioritizePendingRecoveryConfirmation,
+            pipeline.options().suppressAcceptedOrderedPrimaryPriorHypothesis,
+            pipeline.options().suppressLegacyIcpInParticlePriorRetry,
+            pipeline.options().suppressLegacyIcpInRescuePriorHypothesis,
+            pipeline.options().suppressOrderedIcpInParticlePriorRetry,
+            pipeline.options().suppressOrderedIcpInRescuePriorHypothesis,
+            pipeline.options().lostRecoveryLightweightReacquisitionStride,
+            pipeline.options().lostRecoveryLightweightReacquisitionMinSuppressedFrames);
         LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
             coarseAlignerOptions.pointSampleCount,
             coarseAlignerOptions.interDistanceMm,
@@ -2278,6 +2294,11 @@ struct SlamInterfaceTrackingV3Session {
                 options.triggerRelocOnSustainedLegacyIcpFailure =
                     pipeline["triggerRelocOnSustainedLegacyIcpFailure"].get<bool>();
             }
+            if (pipeline.contains("boundFeatureRelocToLostRecoveryEpisode") &&
+                pipeline["boundFeatureRelocToLostRecoveryEpisode"].is_boolean()) {
+                options.boundFeatureRelocToLostRecoveryEpisode =
+                    pipeline["boundFeatureRelocToLostRecoveryEpisode"].get<bool>();
+            }
             if (pipeline.contains("dropAcceptedPoseOnRelocFailure") &&
                 pipeline["dropAcceptedPoseOnRelocFailure"].is_boolean()) {
                 options.dropAcceptedPoseOnRelocFailure =
@@ -2317,6 +2338,61 @@ struct SlamInterfaceTrackingV3Session {
                 pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].is_boolean()) {
                 options.probeLowObservableLegacyIcpWithCoarseAlignment =
                     pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].get<bool>();
+            }
+            if (pipeline.contains("enableLostRecoveryFastReject") &&
+                pipeline["enableLostRecoveryFastReject"].is_boolean()) {
+                options.enableLostRecoveryFastReject =
+                    pipeline["enableLostRecoveryFastReject"].get<bool>();
+            }
+            if (pipeline.contains("enableLostRecoveryLightweightReacquisition") &&
+                pipeline["enableLostRecoveryLightweightReacquisition"].is_boolean()) {
+                options.enableLostRecoveryLightweightReacquisition =
+                    pipeline["enableLostRecoveryLightweightReacquisition"].get<bool>();
+            }
+            if (pipeline.contains("suppressLegacyIcpInLostRecoveryLightweightReacquisition") &&
+                pipeline["suppressLegacyIcpInLostRecoveryLightweightReacquisition"].is_boolean()) {
+                options.suppressLegacyIcpInLostRecoveryLightweightReacquisition =
+                    pipeline["suppressLegacyIcpInLostRecoveryLightweightReacquisition"].get<bool>();
+            }
+            if (pipeline.contains("prioritizePendingRecoveryConfirmation") &&
+                pipeline["prioritizePendingRecoveryConfirmation"].is_boolean()) {
+                options.prioritizePendingRecoveryConfirmation =
+                    pipeline["prioritizePendingRecoveryConfirmation"].get<bool>();
+            }
+            if (pipeline.contains("suppressAcceptedOrderedPrimaryPriorHypothesis") &&
+                pipeline["suppressAcceptedOrderedPrimaryPriorHypothesis"].is_boolean()) {
+                options.suppressAcceptedOrderedPrimaryPriorHypothesis =
+                    pipeline["suppressAcceptedOrderedPrimaryPriorHypothesis"].get<bool>();
+            }
+            if (pipeline.contains("suppressLegacyIcpInParticlePriorRetry") &&
+                pipeline["suppressLegacyIcpInParticlePriorRetry"].is_boolean()) {
+                options.suppressLegacyIcpInParticlePriorRetry =
+                    pipeline["suppressLegacyIcpInParticlePriorRetry"].get<bool>();
+            }
+            if (pipeline.contains("suppressLegacyIcpInRescuePriorHypothesis") &&
+                pipeline["suppressLegacyIcpInRescuePriorHypothesis"].is_boolean()) {
+                options.suppressLegacyIcpInRescuePriorHypothesis =
+                    pipeline["suppressLegacyIcpInRescuePriorHypothesis"].get<bool>();
+            }
+            if (pipeline.contains("suppressOrderedIcpInParticlePriorRetry") &&
+                pipeline["suppressOrderedIcpInParticlePriorRetry"].is_boolean()) {
+                options.suppressOrderedIcpInParticlePriorRetry =
+                    pipeline["suppressOrderedIcpInParticlePriorRetry"].get<bool>();
+            }
+            if (pipeline.contains("suppressOrderedIcpInRescuePriorHypothesis") &&
+                pipeline["suppressOrderedIcpInRescuePriorHypothesis"].is_boolean()) {
+                options.suppressOrderedIcpInRescuePriorHypothesis =
+                    pipeline["suppressOrderedIcpInRescuePriorHypothesis"].get<bool>();
+            }
+            if (pipeline.contains("lostRecoveryLightweightReacquisitionStride") &&
+                pipeline["lostRecoveryLightweightReacquisitionStride"].is_number_integer()) {
+                options.lostRecoveryLightweightReacquisitionStride =
+                    pipeline["lostRecoveryLightweightReacquisitionStride"].get<int>();
+            }
+            if (pipeline.contains("lostRecoveryLightweightReacquisitionMinSuppressedFrames") &&
+                pipeline["lostRecoveryLightweightReacquisitionMinSuppressedFrames"].is_number_integer()) {
+                options.lostRecoveryLightweightReacquisitionMinSuppressedFrames =
+                    pipeline["lostRecoveryLightweightReacquisitionMinSuppressedFrames"].get<int>();
             }
             if (pipeline.contains("confirmAcceptedLowObservableLegacyIcpWithParticlePrior") &&
                 pipeline["confirmAcceptedLowObservableLegacyIcpWithParticlePrior"].is_boolean()) {

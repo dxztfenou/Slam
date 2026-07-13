@@ -6,6 +6,7 @@
 #include "TrackingV3/Surface/SurfaceFrame.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <string>
 #include <thread>
@@ -14,6 +15,24 @@ namespace aidite::slam::tracking_v3 {
 namespace {
 
 constexpr const char* kModule = "LegacyParticlePoseAdapter";
+
+struct ScopedSeconds {
+    explicit ScopedSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
+};
 
 LegacyPointImageTensorBuildOptions pointImageBuildOptions(
     const LegacyParticlePoseAdapterOptions& options)
@@ -90,9 +109,16 @@ LegacyParticlePoseAdapter::LegacyParticlePoseAdapter(
 
 LegacyParticlePoseAdapter::~LegacyParticlePoseAdapter() = default;
 
+const LegacyParticlePoseAdapterSummary&
+LegacyParticlePoseAdapter::summary() const noexcept
+{
+    return summary_;
+}
+
 TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
     const LegacyParticlePoseRequest& request)
 {
+    ++summary_.attemptCount;
     SurfacePoseResult result;
     result.frameId = request.frameId;
     result.priorSource = MotionPriorSource::ParticleFallback;
@@ -104,6 +130,7 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
             kModule,
             "legacy particle fallback requires current and previous frames");
         failure.value = result;
+        ++summary_.failedCount;
         return failure;
     }
     if (request.previousFrame->frameId() < 0) {
@@ -112,34 +139,47 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
             kModule,
             "legacy particle fallback has no previous accepted frame");
         failure.value = result;
+        ++summary_.failedCount;
         return failure;
     }
 
     const LegacyPointImageTensorBuildOptions buildOptions =
         pointImageBuildOptions(options_);
-    auto fixedPointImage =
-        buildLegacyPointImageFromSurfaceFrame(*request.previousFrame,
-                                              buildOptions);
-    if (!fixedPointImage) {
-        auto failure = TrackingResult<SurfacePoseResult>::failure(
-            fixedPointImage.code,
-            kModule,
-            fixedPointImage.error.reason,
-            fixedPointImage.error.legacyCode);
-        failure.value = result;
-        return failure;
+    LegacyPointImageTensorBuild fixedPointImage;
+    {
+        ScopedSeconds timer(summary_.fixedPointImageSeconds);
+        auto builtFixedPointImage =
+            buildLegacyPointImageFromSurfaceFrame(*request.previousFrame,
+                                                  buildOptions);
+        if (!builtFixedPointImage) {
+            auto failure = TrackingResult<SurfacePoseResult>::failure(
+                builtFixedPointImage.code,
+                kModule,
+                builtFixedPointImage.error.reason,
+                builtFixedPointImage.error.legacyCode);
+            failure.value = result;
+            ++summary_.failedCount;
+            return failure;
+        }
+        fixedPointImage = std::move(builtFixedPointImage.value);
     }
-    auto movingPointImage =
-        buildLegacyPointImageFromSurfaceFrame(*request.currentFrame,
-                                              buildOptions);
-    if (!movingPointImage) {
-        auto failure = TrackingResult<SurfacePoseResult>::failure(
-            movingPointImage.code,
-            kModule,
-            movingPointImage.error.reason,
-            movingPointImage.error.legacyCode);
-        failure.value = result;
-        return failure;
+    LegacyPointImageTensorBuild movingPointImage;
+    {
+        ScopedSeconds timer(summary_.movingPointImageSeconds);
+        auto builtMovingPointImage =
+            buildLegacyPointImageFromSurfaceFrame(*request.currentFrame,
+                                                  buildOptions);
+        if (!builtMovingPointImage) {
+            auto failure = TrackingResult<SurfacePoseResult>::failure(
+                builtMovingPointImage.code,
+                kModule,
+                builtMovingPointImage.error.reason,
+                builtMovingPointImage.error.legacyCode);
+            failure.value = result;
+            ++summary_.failedCount;
+            return failure;
+        }
+        movingPointImage = std::move(builtMovingPointImage.value);
     }
 
     if (!particleTrack_) {
@@ -148,13 +188,20 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
 
     RigidMatrix currentToPreviousRt;
     currentToPreviousRt.set_identity();
-    particleTrack_->partical_track_teeth(fixedPointImage.value.pointImage,
-                                         movingPointImage.value.pointImage,
-                                         currentToPreviousRt,
-                                         request.frameId);
-    const Eigen::Matrix4f currentToPrevious = currentToPreviousRt.matrixf();
-    const double residual =
-        static_cast<double>(particleTrack_->get_the_min_residual());
+    {
+        ScopedSeconds timer(summary_.particleTrackSeconds);
+        particleTrack_->partical_track_teeth(fixedPointImage.pointImage,
+                                             movingPointImage.pointImage,
+                                             currentToPreviousRt,
+                                             request.frameId);
+    }
+    Eigen::Matrix4f currentToPrevious = Eigen::Matrix4f::Identity();
+    double residual = 0.0;
+    {
+        ScopedSeconds timer(summary_.particleFinalSelectSeconds);
+        currentToPrevious = currentToPreviousRt.matrixf();
+        residual = static_cast<double>(particleTrack_->get_the_min_residual());
+    }
     if (!std::isfinite(residual) ||
         (residual <= 0.0 &&
          currentToPrevious.isApprox(Eigen::Matrix4f::Identity(), 1.0e-6F))) {
@@ -163,6 +210,7 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
             kModule,
             "legacy particle fallback did not produce a valid pose");
         failure.value = result;
+        ++summary_.failedCount;
         return failure;
     }
 
@@ -186,6 +234,7 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
                                       maxTranslationMm,
                                       maxRotationRad));
         failure.value = result;
+        ++summary_.failedCount;
         return failure;
     }
 
@@ -200,11 +249,12 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
     result.confidence = std::max(options_.minAcceptedConfidence, residualScore);
     result.residual = residual;
     result.overlap = 0.0;
-    result.correspondenceCount = std::min(fixedPointImage.value.validPointCount,
-                                          movingPointImage.value.validPointCount);
+    result.correspondenceCount = std::min(fixedPointImage.validPointCount,
+                                          movingPointImage.validPointCount);
     result.lkTrackedCount = 0;
     result.lkInlierCount = 0;
 
+    ++summary_.successCount;
     return TrackingResult<SurfacePoseResult>::success(result);
 }
 

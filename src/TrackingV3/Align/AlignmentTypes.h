@@ -27,6 +27,9 @@ enum class AlignmentCandidateDecision : int {
 
 struct AlignmentRequest {
     int frameId = -1;
+    int attemptKind = 0;
+    int parentAttemptKind = 0;
+    bool alternatePriorHypothesis = false;
     const SurfaceFrame* frame = nullptr;
     ReferenceResult reference{};
     Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
@@ -39,6 +42,8 @@ struct AlignmentRequest {
     ReferenceSource referenceSource = ReferenceSource::None;
     bool allowLegacyIcpReferenceRescue = false;
     bool diagnoseLegacyIcpReferenceAlignment = false;
+    bool suppressOrderedReferenceIcp = false;
+    bool suppressLegacyIcpReferenceAlignment = false;
     double initialConfidence = 0.0;
     double initialResidual = 0.0;
     double initialOverlap = 0.0;

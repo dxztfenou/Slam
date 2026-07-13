@@ -9,6 +9,7 @@
 #include <Eigen/SVD>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -19,6 +20,24 @@ namespace aidite::slam::tracking_v3 {
 namespace {
 
 constexpr const char* kModule = "SequentialSurfacePoseProvider";
+
+struct ScopedSeconds {
+    explicit ScopedSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
+};
 
 struct ImageSurfaceAccess {
     const SurfaceTensor* positions = nullptr;
@@ -721,6 +740,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimate(
 TrackingResult<std::vector<SurfacePoseResult>> SequentialSurfacePoseProvider::estimateCandidates(
     const SurfacePoseRequest& request)
 {
+    ScopedSeconds estimateTimer(summary_.estimateCandidatesSeconds);
     auto primaryResult = estimatePrimary(request, true);
     std::vector<SurfacePoseResult> candidates;
     if (primaryResult) {
@@ -789,6 +809,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimatePrimary
     const SurfacePoseRequest& request,
     bool countProcessed)
 {
+    ScopedSeconds estimateTimer(summary_.estimatePrimarySeconds);
     if (countProcessed) {
         ++summary_.processedFrameCount;
     }
@@ -835,6 +856,7 @@ TrackingStatusCode SequentialSurfacePoseProvider::notifyFrameAccepted(
     const SurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
+    ScopedSeconds timer(summary_.notifyAcceptedSeconds);
     commitAcceptedFrame(frame, frameToMapPose);
     return TrackingStatusCode::Ok;
 }
@@ -843,6 +865,7 @@ TrackingStatusCode SequentialSurfacePoseProvider::notifyFrameAccepted(
     const RetainedSurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
+    ScopedSeconds timer(summary_.notifyAcceptedSeconds);
     commitAcceptedFrame(frame, frameToMapPose);
     return TrackingStatusCode::Ok;
 }
@@ -918,12 +941,14 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnc
     bool allowLowConfidenceParticleFallback,
     bool recordSummary)
 {
+    ScopedSeconds anchorTimer(summary_.estimateFromAnchorSeconds);
     TrackingResult<RigidPoseEstimate> lkEstimate =
         TrackingResult<RigidPoseEstimate>::failure(
             TrackingStatusCode::NotImplemented,
             kModule,
             "LK candidate disabled by motion-prior request");
     if (enableLkCandidate) {
+        ScopedSeconds lkTimer(summary_.lkEstimateSeconds);
         lkEstimate = estimateLkRigidMotion(previousFrame, frame, options_);
     }
     if (enableLkCandidate && lkEstimate) {
@@ -1118,6 +1143,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
     bool forcedRecovery,
     bool recordSummary)
 {
+    ScopedSeconds timer(summary_.legacyParticleFallbackSeconds);
     (void)reason;
     if (!legacyParticleAdapter_) {
         legacyParticleAdapter_ =
@@ -1133,6 +1159,32 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateLegacyP
     particleRequest.forcedRecovery = forcedRecovery;
 
     auto particleResult = legacyParticleAdapter_->estimate(particleRequest);
+    const auto& adapterSummary = legacyParticleAdapter_->summary();
+    summary_.legacyParticleAttemptCount = adapterSummary.attemptCount;
+    summary_.legacyParticleSuccessCount = adapterSummary.successCount;
+    summary_.legacyParticleFailedCount = adapterSummary.failedCount;
+    summary_.legacyParticleFixedPointImageSeconds =
+        adapterSummary.fixedPointImageSeconds;
+    summary_.legacyParticleMovingPointImageSeconds =
+        adapterSummary.movingPointImageSeconds;
+    summary_.legacyParticleTrackSeconds = adapterSummary.particleTrackSeconds;
+    summary_.legacyParticleDataPrepareSeconds =
+        adapterSummary.particleDataPrepareSeconds;
+    summary_.legacyParticleSeedSeconds = adapterSummary.particleSeedSeconds;
+    summary_.legacyParticleRoughSearchSeconds =
+        adapterSummary.particleRoughSearchSeconds;
+    summary_.legacyParticleRoughSelectSeconds =
+        adapterSummary.particleRoughSelectSeconds;
+    summary_.legacyParticleResampleGenerateSeconds =
+        adapterSummary.particleResampleGenerateSeconds;
+    summary_.legacyParticleResampleSearchSeconds =
+        adapterSummary.particleResampleSearchSeconds;
+    summary_.legacyParticleResampleSelectSeconds =
+        adapterSummary.particleResampleSelectSeconds;
+    summary_.legacyParticleFineSearchSeconds =
+        adapterSummary.particleFineSearchSeconds;
+    summary_.legacyParticleFinalSelectSeconds =
+        adapterSummary.particleFinalSelectSeconds;
     if (!particleResult) {
         if (recordSummary &&
             particleResult.error.reason.find("exceeds") != std::string::npos) {
@@ -1165,6 +1217,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateConstan
     const char* reason,
     bool recordSummary)
 {
+    ScopedSeconds timer(summary_.constantVelocityFallbackSeconds);
     (void)reason;
     const Eigen::Matrix4f currentToPrevious = hasLastAcceptedRelativeMotion_
         ? lastAcceptedCurrentToPrevious_
@@ -1226,8 +1279,17 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateCentroi
     const char* reason,
     bool recordSummary)
 {
+    ScopedSeconds timer(summary_.centroidFallbackSeconds);
     (void)reason;
-    auto currentCentroid = computeCentroid(frame);
+    TrackingResult<Eigen::Vector3f> currentCentroid =
+        TrackingResult<Eigen::Vector3f>::failure(
+            TrackingStatusCode::NotImplemented,
+            kModule,
+            "centroid fallback not evaluated");
+    {
+        ScopedSeconds centroidTimer(summary_.centroidComputeSeconds);
+        currentCentroid = computeCentroid(frame);
+    }
     if (!currentCentroid) {
         if (recordSummary) {
             recordFailure();
@@ -1288,7 +1350,11 @@ void SequentialSurfacePoseProvider::advanceTransientFrame(
     const SurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
-    auto retainedFrame = retainSurfaceFrame(frame);
+    std::optional<RetainedSurfaceFrame> retainedFrame;
+    {
+        ScopedSeconds timer(summary_.retainFrameSeconds);
+        retainedFrame = retainSurfaceFrame(frame);
+    }
     if (!retainedFrame.has_value()) {
         previousFrame_.reset();
         hasPreviousFrame_ = false;
@@ -1298,10 +1364,10 @@ void SequentialSurfacePoseProvider::advanceTransientFrame(
 
     previousFrame_ = std::move(retainedFrame);
     previousFrameToMapPose_ = frameToMapPose;
-    auto centroid = computeCentroid(frame);
-    hasPreviousCentroid_ = static_cast<bool>(centroid);
-    if (centroid) {
-        previousCentroid_ = centroid.value;
+    const std::optional<Eigen::Vector3f> centroid = computeFrameCentroid(frame);
+    hasPreviousCentroid_ = centroid.has_value();
+    if (centroid.has_value()) {
+        previousCentroid_ = centroid.value();
     }
     hasPreviousFrame_ = true;
 }
@@ -1310,13 +1376,21 @@ void SequentialSurfacePoseProvider::advanceTransientFrame(
     RetainedSurfaceFrame frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
-    const SurfaceFrame& surfaceFrame = frame.frame;
+    const std::optional<Eigen::Vector3f> centroid =
+        computeFrameCentroid(frame.frame);
+    advanceTransientFrame(std::move(frame), frameToMapPose, centroid);
+}
+
+void SequentialSurfacePoseProvider::advanceTransientFrame(
+    RetainedSurfaceFrame frame,
+    const Eigen::Matrix4f& frameToMapPose,
+    const std::optional<Eigen::Vector3f>& centroid)
+{
     previousFrame_ = std::move(frame);
     previousFrameToMapPose_ = frameToMapPose;
-    auto centroid = computeCentroid(surfaceFrame);
-    hasPreviousCentroid_ = static_cast<bool>(centroid);
-    if (centroid) {
-        previousCentroid_ = centroid.value;
+    hasPreviousCentroid_ = centroid.has_value();
+    if (centroid.has_value()) {
+        previousCentroid_ = centroid.value();
     }
     hasPreviousFrame_ = true;
 }
@@ -1325,7 +1399,11 @@ void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
     const SurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
-    auto retainedFrame = retainSurfaceFrame(frame);
+    std::optional<RetainedSurfaceFrame> retainedFrame;
+    {
+        ScopedSeconds timer(summary_.retainFrameSeconds);
+        retainedFrame = retainSurfaceFrame(frame);
+    }
     if (!retainedFrame.has_value()) {
         trackingOnlyPreviousFrame_.reset();
         hasTrackingOnlyPreviousFrame_ = false;
@@ -1335,10 +1413,10 @@ void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
 
     trackingOnlyPreviousFrame_ = std::move(retainedFrame);
     trackingOnlyPreviousFrameToMapPose_ = frameToMapPose;
-    auto centroid = computeCentroid(frame);
-    hasTrackingOnlyPreviousCentroid_ = static_cast<bool>(centroid);
-    if (centroid) {
-        trackingOnlyPreviousCentroid_ = centroid.value;
+    const std::optional<Eigen::Vector3f> centroid = computeFrameCentroid(frame);
+    hasTrackingOnlyPreviousCentroid_ = centroid.has_value();
+    if (centroid.has_value()) {
+        trackingOnlyPreviousCentroid_ = centroid.value();
     }
     hasTrackingOnlyPreviousFrame_ = true;
 }
@@ -1347,12 +1425,21 @@ void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
     const RetainedSurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
+    const std::optional<Eigen::Vector3f> centroid =
+        computeFrameCentroid(frame.frame);
+    advanceTrackingOnlyFrame(frame, frameToMapPose, centroid);
+}
+
+void SequentialSurfacePoseProvider::advanceTrackingOnlyFrame(
+    const RetainedSurfaceFrame& frame,
+    const Eigen::Matrix4f& frameToMapPose,
+    const std::optional<Eigen::Vector3f>& centroid)
+{
     trackingOnlyPreviousFrame_ = frame;
     trackingOnlyPreviousFrameToMapPose_ = frameToMapPose;
-    auto centroid = computeCentroid(frame.frame);
-    hasTrackingOnlyPreviousCentroid_ = static_cast<bool>(centroid);
-    if (centroid) {
-        trackingOnlyPreviousCentroid_ = centroid.value;
+    hasTrackingOnlyPreviousCentroid_ = centroid.has_value();
+    if (centroid.has_value()) {
+        trackingOnlyPreviousCentroid_ = centroid.value();
     }
     hasTrackingOnlyPreviousFrame_ = true;
 }
@@ -1391,10 +1478,30 @@ void SequentialSurfacePoseProvider::commitAcceptedFrame(
     }
     lastAcceptedFrameToMapPose_ = frameToMapPose;
     hasAcceptedFrame_ = true;
-    advanceTransientFrame(frame, frameToMapPose);
+    const std::optional<Eigen::Vector3f> centroid =
+        computeFrameCentroid(frame.frame);
+    advanceTransientFrame(frame, frameToMapPose, centroid);
     if (options_.enableTrackingOnlyPriorChain) {
-        advanceTrackingOnlyFrame(frame, frameToMapPose);
+        advanceTrackingOnlyFrame(frame, frameToMapPose, centroid);
     }
+}
+
+std::optional<Eigen::Vector3f> SequentialSurfacePoseProvider::computeFrameCentroid(
+    const SurfaceFrame& frame)
+{
+    TrackingResult<Eigen::Vector3f> centroid =
+        TrackingResult<Eigen::Vector3f>::failure(
+            TrackingStatusCode::NotImplemented,
+            kModule,
+            "centroid not evaluated");
+    {
+        ScopedSeconds timer(summary_.centroidComputeSeconds);
+        centroid = computeCentroid(frame);
+    }
+    if (!centroid) {
+        return std::nullopt;
+    }
+    return centroid.value;
 }
 
 void SequentialSurfacePoseProvider::recordFailure() noexcept

@@ -26,6 +26,7 @@ struct ReferenceRequest {
     bool guideFrameAvailable = false;
     bool forceUnguidedRaycast = false;
     bool allowReferenceRescue = true;
+    bool requireNativeLegacyReference = false;
     ReferenceSource source = ReferenceSource::None;
 };
 

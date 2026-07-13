@@ -36,6 +36,24 @@ struct LegacyParticlePoseRequest {
     bool forcedRecovery = false;
 };
 
+struct LegacyParticlePoseAdapterSummary {
+    int attemptCount = 0;
+    int successCount = 0;
+    int failedCount = 0;
+    double fixedPointImageSeconds = 0.0;
+    double movingPointImageSeconds = 0.0;
+    double particleTrackSeconds = 0.0;
+    double particleDataPrepareSeconds = 0.0;
+    double particleSeedSeconds = 0.0;
+    double particleRoughSearchSeconds = 0.0;
+    double particleRoughSelectSeconds = 0.0;
+    double particleResampleGenerateSeconds = 0.0;
+    double particleResampleSearchSeconds = 0.0;
+    double particleResampleSelectSeconds = 0.0;
+    double particleFineSearchSeconds = 0.0;
+    double particleFinalSelectSeconds = 0.0;
+};
+
 class LegacyParticlePoseAdapter final {
 public:
     explicit LegacyParticlePoseAdapter(LegacyParticlePoseAdapterOptions options);
@@ -44,9 +62,12 @@ public:
     TrackingResult<SurfacePoseResult> estimate(
         const LegacyParticlePoseRequest& request);
 
+    const LegacyParticlePoseAdapterSummary& summary() const noexcept;
+
 private:
     LegacyParticlePoseAdapterOptions options_{};
     std::unique_ptr<ParticleTrack> particleTrack_{};
+    LegacyParticlePoseAdapterSummary summary_{};
 };
 
 } // namespace aidite::slam::tracking_v3

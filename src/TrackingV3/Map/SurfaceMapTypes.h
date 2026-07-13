@@ -90,6 +90,7 @@ struct SurfaceMapReferenceRequest {
     bool guideFrameAvailable = false;
     bool forceUnguidedRaycast = false;
     bool allowReferenceRescue = true;
+    bool requireNativeLegacyReference = false;
     ReferenceSource referenceSource = ReferenceSource::None;
 };
 

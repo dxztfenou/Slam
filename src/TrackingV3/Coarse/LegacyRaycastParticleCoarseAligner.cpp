@@ -187,6 +187,9 @@ TrackingResult<CoarseAlignmentResult> LegacyRaycastParticleCoarseAligner::align(
         fixedReference = &fixedPointImage.pointImage;
         fixedValidPointCount = fixedPointImage.validPointCount;
     }
+    LegacyPointImageTensorBuild movingPointImage;
+    const PointImage* movingFrame = nullptr;
+    int movingValidPointCount = 0;
     TrackingResult<LegacyPointImageTensorBuild> builtMovingPointImage;
     {
         ScopedSeconds timer(summary_.buildPointImageSeconds);
@@ -201,10 +204,9 @@ TrackingResult<CoarseAlignmentResult> LegacyRaycastParticleCoarseAligner::align(
                              builtMovingPointImage.code,
                              builtMovingPointImage.error.reason.c_str());
     }
-    LegacyPointImageTensorBuild movingPointImage =
-        std::move(builtMovingPointImage.value);
-    const PointImage* movingFrame = &movingPointImage.pointImage;
-    const int movingValidPointCount = movingPointImage.validPointCount;
+    movingPointImage = std::move(builtMovingPointImage.value);
+    movingFrame = &movingPointImage.pointImage;
+    movingValidPointCount = movingPointImage.validPointCount;
 
     if (!particleTrack_) {
         particleTrack_ = makeLegacyParticleTrack(options_);

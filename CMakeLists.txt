@@ -521,6 +521,8 @@ set(SOURCE_FILES
     src/TrackingV3/Reference/ReferenceTypes.h
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.h
+    src/TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.cpp
+    src/TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.h
     src/TrackingV3/Reference/TrackingReferenceMapService.h
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h
@@ -856,6 +858,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Reference/NullReferenceProvider.cpp
         src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
         src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
+        src/TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.cpp
         src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
         src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
         src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
