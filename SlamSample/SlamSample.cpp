@@ -4314,6 +4314,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   trackingReferenceOctreeOptions.enableRaycastReferenceMapQuality = false;
   LegacyOctreeTsdfBackend trackingReferenceOctreeMap(
       trackingReferenceOctreeOptions);
+  LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap(
+      trackingReferenceOctreeOptions);
   SurfaceMap& trackingReferenceMap = trackingReferenceOctreeMap;
   TrackingFusionSurfaceMap surfaceMap(pointMap,
                                       legacyOctreeMap,
@@ -4503,7 +4505,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
       legacyOctreeMap,
       fusionEligibilityOptions,
       trackingReferenceServiceOptions,
-      cudaTsdfStateOptions.enabled ? &cudaTsdfState : nullptr);
+      cudaTsdfStateOptions.enabled ? &cudaTsdfState : nullptr,
+      &nativeReferenceRecoveryOctreeMap);
   TrackingReferenceRecoverySurfaceMap recoverySurfaceMap(
       trackingReferenceService);
   SurfaceMapReferenceProvider referenceProvider(trackingReferenceService);
@@ -4948,7 +4951,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineRuntimeSummary.schedulerSeconds,
           pipelineRuntimeSummary.metricsSeconds,
           pipelineRuntimeSummary.publishSeconds);
-  LogInfo("TRACKING_V3_REFERENCE_MAP_SERVICE_SUMMARY backend={} updateAcceptedFrames={} trackingOnlyUpdates={} compatibilityUpdates={} pointMapUpdateAttempts={} pointMapUpdateSuccess={} pointMapUpdateSkipped={} trackingMapUpdateAttempts={} trackingMapUpdateSuccess={} trackingMapUpdateSkipped={} finalFusionHotPathAttempts={} finalFusionHotPathSuccess={} finalFusionHotPathSkipped={} acquireReferences={} trackingReferenceAcquireSuccess={} pointMapFallbackAcquireSuccess={} bootstrapReferenceAcquire={} extractFinalMeshes={} extractTrackingMapAttempts={} extractTrackingMapSuccess={} extractFallbackAttempts={} extractFallbackSuccess={} finalMeshJournalFrames={} finalMeshJournalFlushAttempts={} finalMeshJournalFlushSuccess={} finalMeshJournalFlushSkipped={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferenceValid={} updateAcceptedSec={:.3f} pointMapUpdateSec={:.3f} trackingMapUpdateSec={:.3f} finalFusionHotPathSec={:.3f} acquireReferenceSec={:.3f} trackingReferenceAcquireSec={:.3f} pointMapFallbackAcquireSec={:.3f} residentReferenceSec={:.3f} extractFinalMeshSec={:.3f} extractTrackingMapSec={:.3f} extractFallbackSec={:.3f} finalMeshJournalFlushSec={:.3f}",
+  LogInfo("TRACKING_V3_REFERENCE_MAP_SERVICE_SUMMARY backend={} updateAcceptedFrames={} trackingOnlyUpdates={} compatibilityUpdates={} pointMapUpdateAttempts={} pointMapUpdateSuccess={} pointMapUpdateSkipped={} trackingMapUpdateAttempts={} trackingMapUpdateSuccess={} trackingMapUpdateSkipped={} finalFusionHotPathAttempts={} finalFusionHotPathSuccess={} finalFusionHotPathSkipped={} acquireReferences={} trackingReferenceAcquireSuccess={} pointMapFallbackAcquireSuccess={} bootstrapReferenceAcquire={} extractFinalMeshes={} extractTrackingMapAttempts={} extractTrackingMapSuccess={} extractFallbackAttempts={} extractFallbackSuccess={} finalMeshJournalFrames={} finalMeshJournalFlushAttempts={} finalMeshJournalFlushSuccess={} finalMeshJournalFlushSkipped={} nativeReferenceCacheHits={} nativeReferenceReplayAttempts={} nativeReferenceReplaySuccess={} nativeReferenceReplaySkipped={} nativeReferenceReplayFrames={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferenceValid={} updateAcceptedSec={:.3f} pointMapUpdateSec={:.3f} trackingMapUpdateSec={:.3f} finalFusionHotPathSec={:.3f} acquireReferenceSec={:.3f} trackingReferenceAcquireSec={:.3f} pointMapFallbackAcquireSec={:.3f} residentReferenceSec={:.3f} extractFinalMeshSec={:.3f} extractTrackingMapSec={:.3f} extractFallbackSec={:.3f} finalMeshJournalFlushSec={:.3f} nativeReferenceReplaySec={:.3f}",
           static_cast<int>(trackingReferenceServiceStats.backendKind),
           trackingReferenceServiceStats.updateAcceptedFrameCount,
           trackingReferenceServiceStats.trackingReferenceOnlyUpdateCount,
@@ -4975,6 +4978,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           trackingReferenceServiceStats.finalMeshJournalFlushAttemptCount,
           trackingReferenceServiceStats.finalMeshJournalFlushSuccessCount,
           trackingReferenceServiceStats.finalMeshJournalFlushSkippedCount,
+          trackingReferenceServiceStats.nativeReferenceCacheHitCount,
+          trackingReferenceServiceStats.nativeReferenceJournalReplayAttemptCount,
+          trackingReferenceServiceStats.nativeReferenceJournalReplaySuccessCount,
+          trackingReferenceServiceStats.nativeReferenceJournalReplaySkippedCount,
+          trackingReferenceServiceStats.nativeReferenceJournalReplayFrameCount,
           trackingReferenceServiceStats.residentReferenceAttemptCount,
           trackingReferenceServiceStats.residentReferenceSuccessCount,
           trackingReferenceServiceStats.residentReferenceFallbackCount,
@@ -4990,7 +4998,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           trackingReferenceServiceStats.extractFinalMeshSeconds,
           trackingReferenceServiceStats.extractFinalMeshTrackingMapSeconds,
           trackingReferenceServiceStats.extractFinalMeshFallbackSeconds,
-          trackingReferenceServiceStats.finalMeshJournalFlushSeconds);
+          trackingReferenceServiceStats.finalMeshJournalFlushSeconds,
+          trackingReferenceServiceStats.nativeReferenceJournalReplaySeconds);
   constexpr std::size_t kPrimaryCoarseIndex = 0;
   constexpr std::size_t kTsdfRetryCoarseIndex = 1;
   constexpr std::size_t kParticlePriorRetryCoarseIndex = 2;

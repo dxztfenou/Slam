@@ -494,3 +494,108 @@ Next implementation target:
    cost or used a warm cache.
 4. Re-run the full 12-row no-mesh matrix on an idle machine after this change,
    with `bareEquip04_upper 000_300` as the primary speed sentinel.
+
+## R143 Dedicated Native Reference Cache
+
+Date: 2026-07-13
+
+Pre-change checkpoint:
+
+- Backup commit before implementation: `64d12b9 feat(tracking-v3): 修复恢复尾丢并记录效率瓶颈`.
+- A background `D:\code\slam-framework\dist\bin\Release\SlamSample.exe` was
+  active during the focused timing run, so R143 focused timing is useful
+  same-machine evidence but not a clean idle baseline.
+
+Implemented change:
+
+- `TrackingReferenceSurfaceMapService` now accepts an optional dedicated
+  `nativeReferenceMap` for `requireNativeLegacyReference` retry acquisition.
+- `SlamSample` and `SlamInterface` instantiate a separate
+  `nativeReferenceRecoveryOctreeMap` and pass it into the service.
+- Native retry no longer flushes the accepted-frame journal into the tracking
+  map used for final mesh extraction. It replays a demand-driven warm suffix
+  into the recovery-native map, then only replays new accepted frames on later
+  native retry requests.
+- Final mesh extraction semantics are preserved: `extractFinalMesh()` still
+  flushes the complete accepted-frame journal into the tracking map when
+  `preferTrackingMapForFinalMesh=true`.
+- Added counters:
+  `nativeReferenceCacheHits`, `nativeReferenceReplayAttempts`,
+  `nativeReferenceReplaySuccess`, `nativeReferenceReplaySkipped`,
+  `nativeReferenceReplayFrames`, and `nativeReferenceReplaySec`.
+
+Verification:
+
+- `cmake --build dist\build\x64-cuda --config Release --target TrackingV3ContractTest SlamSample` passed.
+- `dist\bin\Release\TrackingV3ContractTest.exe` passed.
+- `git diff --check` passed.
+- New contract coverage proves:
+  - native retry with a dedicated recovery map replays only the warm suffix
+    before first native acquisition;
+  - repeated native acquisition with no new accepted frames is a cache hit;
+  - a later accepted frame replays only the incremental tail;
+  - final mesh extraction still flushes the full journal into the tracking map.
+
+Focused R143 sentinel:
+
+```text
+D:\code\slam-refactor\dist\tracking-v3-r143-native-cache-bareEquip04-000-300-no-mesh
+```
+
+`bareEquip04_upper 000_300` timing:
+
+| Version | V3 source-neutral | Legacy no-feed | Ratio | V3 valid | Legacy valid |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| R142 on-demand native bridge | `11.349s` | `9.055s` | `1.253x` | `300/301` | `277/301` |
+| R143 dedicated native cache | `7.818s` | `6.726s` | `1.162x` | `301/301` | `275/301` |
+
+Pipeline / service deltas for `bareEquip04_upper 000_300`:
+
+| Metric | R142 | R143 |
+| --- | ---: | ---: |
+| `pipeline totalSec` | `11.176s` | `7.676s` |
+| `referenceSec` | `5.541s` | `2.943s` |
+| `finalMeshJournalFlushSec` | `4.249s` | `0.000s` |
+| `nativeReferenceReplaySec` | n/a | `1.818s` |
+| native replay / flush attempts | `17` full tracking-map flushes | `15` recovery-map replays |
+| replayed accepted frames | full cold-prefix path | `171` frames total |
+
+RT / quality note:
+
+- Focused no-mesh RT comparison remains diagnostic rather than a hard visual
+  rejection gate.
+- R143 direct mean is `5.437mm / 2.777deg`; adjacent relative p95 is
+  `1.319mm / 0.276deg`; first adjacent hit is `274->275 @sourceIndex 274`
+  with `2.206mm / 0.000deg`.
+- The run did not export a V3 mesh because it used `--skip-v3-tsdf-mesh`.
+  Previous R141 visual meshes for this target were accepted by the user; rerun
+  mesh export only if the next quality gate needs visual review.
+
+Conclusion:
+
+- The intended structural bottleneck was real: removing full tracking-map
+  journal flush from native retry cut the sentinel V3 source-neutral runtime by
+  about `31%` (`11.349s -> 7.818s`) and reduced `referenceSec` by about `47%`.
+- The benefit is smaller than a return to the old R135/R126 `0.8x` aggregate
+  state because the quality-preserving native retry still spends `1.818s` in
+  recovery-map replay and the same-run legacy row was also faster
+  (`9.055s -> 6.726s`) under the current machine state.
+- Current R143 focused row satisfies the hard `1.5x` gate (`1.162x`) but does
+  not satisfy the preferred `0.8x` target on this sentinel.
+
+Next optimization direction:
+
+1. Re-run the 12-row no-mesh matrix when the machine is idle; do not over-read
+   the focused R143 ratio while an external SlamSample is running.
+2. If the matrix still misses `0.8x`, the next real bucket is not full journal
+   flush anymore. On the sentinel, remaining V3 pipeline time is roughly:
+   `referenceSec=2.943s`, `fineSec=2.504s`, `mapUpdateSec=0.783s`,
+   `residentReferenceSec=0.755s`, `motionPriorSec=0.515s`.
+3. Attack native replay only if logs show replay frames remain high across the
+   matrix. The likely structural options are:
+   - keep a recovery-native map incrementally warm from accepted frames only
+     during active risk windows, rather than cold-starting at native request;
+   - or move native recovery reference acquisition toward resident CUDA output
+     so retry does not need CPU octree replay.
+4. Avoid threshold tuning or RT-only rejection. Mesh/visual review remains the
+   quality gate when RT differs but tracking output is visually complete.

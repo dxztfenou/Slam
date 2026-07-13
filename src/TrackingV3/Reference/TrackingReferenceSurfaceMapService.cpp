@@ -73,10 +73,12 @@ TrackingReferenceSurfaceMapService::TrackingReferenceSurfaceMapService(
     SurfaceMap& finalFusionMap,
     FusionEligibilityOptions eligibilityOptions,
     TrackingReferenceSurfaceMapServiceOptions options,
-    CudaTsdfSurfaceState* cudaTsdfSurfaceState)
+    CudaTsdfSurfaceState* cudaTsdfSurfaceState,
+    SurfaceMap* nativeReferenceMap)
     : pointMap_(pointMap)
     , trackingMap_(trackingMap)
     , finalFusionMap_(finalFusionMap)
+    , nativeReferenceMap_(nativeReferenceMap)
     , fusionEligibility_(eligibilityOptions)
     , options_(options)
     , cudaTsdfSurfaceState_(cudaTsdfSurfaceState)
@@ -160,6 +162,41 @@ void TrackingReferenceSurfaceMapService::retainFinalMeshJournalFrame(
         static_cast<int>(finalMeshJournal_.size());
     finalMeshJournalFlushed_ =
         finalMeshJournalFlushedCount_ >= finalMeshJournal_.size();
+    nativeReferenceJournalCacheInitialized_ =
+        nativeReferenceJournalCacheInitialized_ &&
+        nativeReferenceJournalFlushedCount_ <= finalMeshJournal_.size();
+}
+
+SurfaceMapIntegrationRequest
+TrackingReferenceSurfaceMapService::makeJournalReplayRequest(
+    const FinalMeshJournalEntry& entry) const
+{
+    SurfaceMapIntegrationRequest replayRequest;
+    replayRequest.frame = &entry.frame.frame;
+    replayRequest.frameToMapPose = entry.frameToMapPose;
+    replayRequest.poseValid = true;
+    replayRequest.integrationMode = SurfaceMapIntegrationMode::Full;
+    replayRequest.attribution = entry.attribution;
+    replayRequest.frameValidPointCount = entry.frameValidPointCount;
+    replayRequest.frameTotalPointCount = entry.frameTotalPointCount;
+    replayRequest.frameValidRatio = entry.frameValidRatio;
+    replayRequest.priorSource = entry.priorSource;
+    replayRequest.referenceSource = entry.referenceSource;
+    replayRequest.alignmentResidual = entry.alignmentResidual;
+    replayRequest.alignmentOverlap = entry.alignmentOverlap;
+    replayRequest.alignmentCorrespondenceCount =
+        entry.alignmentCorrespondenceCount;
+    replayRequest.alignmentIterationCount = entry.alignmentIterationCount;
+    replayRequest.alignmentConfidence = entry.alignmentConfidence;
+    replayRequest.poseUpdateTranslationMm = entry.poseUpdateTranslationMm;
+    replayRequest.poseUpdateRotationRad = entry.poseUpdateRotationRad;
+    replayRequest.alignmentLargeUpdateRecovery =
+        entry.alignmentLargeUpdateRecovery;
+    replayRequest.alignmentStable = entry.alignmentStable;
+    replayRequest.selectedFromGuideFrame = entry.selectedFromGuideFrame;
+    replayRequest.skipFrameConsistencyFilter = entry.skipFrameConsistencyFilter;
+    replayRequest.bootstrapFrame = entry.bootstrapFrame;
+    return replayRequest;
 }
 
 TrackingResult<SurfaceMapUpdateResult>
@@ -184,33 +221,8 @@ TrackingReferenceSurfaceMapService::flushFinalMeshJournalToTrackingMap()
          entryIndex < finalMeshJournal_.size();
          ++entryIndex) {
         const FinalMeshJournalEntry& entry = finalMeshJournal_[entryIndex];
-        SurfaceMapIntegrationRequest replayRequest;
-        replayRequest.frame = &entry.frame.frame;
-        replayRequest.frameToMapPose = entry.frameToMapPose;
-        replayRequest.poseValid = true;
-        replayRequest.integrationMode = SurfaceMapIntegrationMode::Full;
-        replayRequest.attribution = entry.attribution;
-        replayRequest.frameValidPointCount = entry.frameValidPointCount;
-        replayRequest.frameTotalPointCount = entry.frameTotalPointCount;
-        replayRequest.frameValidRatio = entry.frameValidRatio;
-        replayRequest.priorSource = entry.priorSource;
-        replayRequest.referenceSource = entry.referenceSource;
-        replayRequest.alignmentResidual = entry.alignmentResidual;
-        replayRequest.alignmentOverlap = entry.alignmentOverlap;
-        replayRequest.alignmentCorrespondenceCount =
-            entry.alignmentCorrespondenceCount;
-        replayRequest.alignmentIterationCount = entry.alignmentIterationCount;
-        replayRequest.alignmentConfidence = entry.alignmentConfidence;
-        replayRequest.poseUpdateTranslationMm =
-            entry.poseUpdateTranslationMm;
-        replayRequest.poseUpdateRotationRad = entry.poseUpdateRotationRad;
-        replayRequest.alignmentLargeUpdateRecovery =
-            entry.alignmentLargeUpdateRecovery;
-        replayRequest.alignmentStable = entry.alignmentStable;
-        replayRequest.selectedFromGuideFrame = entry.selectedFromGuideFrame;
-        replayRequest.skipFrameConsistencyFilter =
-            entry.skipFrameConsistencyFilter;
-        replayRequest.bootstrapFrame = entry.bootstrapFrame;
+        SurfaceMapIntegrationRequest replayRequest =
+            makeJournalReplayRequest(entry);
 
         auto update = trackingMap_.integrate(replayRequest);
         if (!update) {
@@ -222,6 +234,66 @@ TrackingReferenceSurfaceMapService::flushFinalMeshJournalToTrackingMap()
     finalMeshJournalFlushedCount_ = finalMeshJournal_.size();
     finalMeshJournalFlushed_ = true;
     ++stats_.finalMeshJournalFlushSuccessCount;
+    return TrackingResult<SurfaceMapUpdateResult>::success(std::move(lastUpdate));
+}
+
+TrackingResult<SurfaceMapUpdateResult>
+TrackingReferenceSurfaceMapService::flushFinalMeshJournalToNativeReferenceMap()
+{
+    if (nativeReferenceMap_ == nullptr) {
+        ++stats_.nativeReferenceJournalReplaySkippedCount;
+        return makeSkippedUpdate({}, trackingMap_.backendKind());
+    }
+    if (!options_.flushAcceptedFrameJournalForFinalMesh ||
+        finalMeshJournal_.empty()) {
+        ++stats_.nativeReferenceJournalReplaySkippedCount;
+        return makeSkippedUpdate({}, nativeReferenceMap_->backendKind());
+    }
+    if (nativeReferenceJournalCacheInitialized_ &&
+        nativeReferenceJournalFlushedCount_ >= finalMeshJournal_.size()) {
+        ++stats_.nativeReferenceCacheHitCount;
+        ++stats_.nativeReferenceJournalReplaySkippedCount;
+        return makeSkippedUpdate({}, nativeReferenceMap_->backendKind());
+    }
+
+    const std::size_t journalSize = finalMeshJournal_.size();
+    const std::size_t warmFrameCount = static_cast<std::size_t>(
+        std::max(options_.nativeReferenceJournalWarmFrameCount, 1));
+    const std::size_t replayStart =
+        nativeReferenceJournalCacheInitialized_
+            ? std::min(nativeReferenceJournalFlushedCount_, journalSize)
+            : (journalSize > warmFrameCount ? journalSize - warmFrameCount
+                                            : 0U);
+    if (replayStart >= journalSize) {
+        nativeReferenceJournalCacheInitialized_ = true;
+        nativeReferenceJournalFlushedCount_ = journalSize;
+        ++stats_.nativeReferenceCacheHitCount;
+        ++stats_.nativeReferenceJournalReplaySkippedCount;
+        return makeSkippedUpdate({}, nativeReferenceMap_->backendKind());
+    }
+
+    ++stats_.nativeReferenceJournalReplayAttemptCount;
+    ScopedServiceSeconds replayTimer(
+        stats_.nativeReferenceJournalReplaySeconds);
+    SurfaceMapUpdateResult lastUpdate;
+    lastUpdate.backendKind = nativeReferenceMap_->backendKind();
+    lastUpdate.status = TrackingStatusCode::Ok;
+    for (std::size_t entryIndex = replayStart;
+         entryIndex < journalSize;
+         ++entryIndex) {
+        SurfaceMapIntegrationRequest replayRequest =
+            makeJournalReplayRequest(finalMeshJournal_[entryIndex]);
+        auto update = nativeReferenceMap_->integrate(replayRequest);
+        if (!update) {
+            return update;
+        }
+        lastUpdate = std::move(update.value);
+        ++stats_.nativeReferenceJournalReplayFrameCount;
+    }
+
+    nativeReferenceJournalCacheInitialized_ = true;
+    nativeReferenceJournalFlushedCount_ = journalSize;
+    ++stats_.nativeReferenceJournalReplaySuccessCount;
     return TrackingResult<SurfaceMapUpdateResult>::success(std::move(lastUpdate));
 }
 
@@ -435,8 +507,24 @@ TrackingReferenceSurfaceMapService::acquireReference(
         }
     }
 
-    if (request.requireNativeLegacyReference &&
-        finalMeshJournalFlushedCount_ < finalMeshJournal_.size()) {
+    SurfaceMap* referenceMap = &trackingMap_;
+    bool usedDedicatedNativeReferenceMap = false;
+    if (request.requireNativeLegacyReference && nativeReferenceMap_ != nullptr) {
+        auto flush = flushFinalMeshJournalToNativeReferenceMap();
+        if (!flush) {
+            auto failure = TrackingResult<ReferenceResult>::failure(
+                flush.code,
+                name(),
+                flush.error.reason,
+                flush.error.legacyCode);
+            failure.value.frameId = request.frameId;
+            failure.value.source = request.referenceSource;
+            return failure;
+        }
+        referenceMap = nativeReferenceMap_;
+        usedDedicatedNativeReferenceMap = true;
+    } else if (request.requireNativeLegacyReference &&
+               finalMeshJournalFlushedCount_ < finalMeshJournal_.size()) {
         auto flush = flushFinalMeshJournalToTrackingMap();
         if (!flush) {
             auto failure = TrackingResult<ReferenceResult>::failure(
@@ -453,8 +541,28 @@ TrackingReferenceSurfaceMapService::acquireReference(
     auto trackingReference = [&]() {
         ScopedServiceSeconds trackingReferenceTimer(
             stats_.trackingReferenceAcquireSeconds);
-        return trackingMap_.buildReference(request);
+        return referenceMap->buildReference(request);
     }();
+    if (!trackingReference && usedDedicatedNativeReferenceMap) {
+        if (finalMeshJournalFlushedCount_ < finalMeshJournal_.size()) {
+            auto flush = flushFinalMeshJournalToTrackingMap();
+            if (!flush) {
+                auto failure = TrackingResult<ReferenceResult>::failure(
+                    flush.code,
+                    name(),
+                    flush.error.reason,
+                    flush.error.legacyCode);
+                failure.value.frameId = request.frameId;
+                failure.value.source = request.referenceSource;
+                return failure;
+            }
+        }
+        trackingReference = [&]() {
+            ScopedServiceSeconds trackingReferenceTimer(
+                stats_.trackingReferenceAcquireSeconds);
+            return trackingMap_.buildReference(request);
+        }();
+    }
     if (trackingReference) {
         ++stats_.trackingReferenceAcquireSuccessCount;
         return TrackingResult<ReferenceResult>::success(

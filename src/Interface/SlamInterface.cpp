@@ -1969,6 +1969,7 @@ struct SlamInterfaceTrackingV3Session {
     tracking_v3::PointCloudSurfaceMap pointMap;
     tracking_v3::LegacyOctreeTsdfBackend legacyOctreeMap;
     tracking_v3::LegacyOctreeTsdfBackend trackingReferenceOctreeMap;
+    tracking_v3::LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap;
     tracking_v3::TrackingFusionSurfaceMap surfaceMap;
     tracking_v3::TrackingReferenceSurfaceMapServiceOptions
         trackingReferenceServiceOptions;
@@ -2012,6 +2013,8 @@ struct SlamInterfaceTrackingV3Session {
         : legacyOctreeMap(MakeLegacyOctreeOptions(common, jsonConfig))
         , trackingReferenceOctreeMap(
             MakeTrackingReferenceOctreeOptions(common, jsonConfig))
+        , nativeReferenceRecoveryOctreeMap(
+            MakeTrackingReferenceOctreeOptions(common, jsonConfig))
         , surfaceMap(pointMap,
             legacyOctreeMap,
             trackingReferenceOctreeMap,
@@ -2023,7 +2026,9 @@ struct SlamInterfaceTrackingV3Session {
                                    trackingReferenceOctreeMap,
                                    legacyOctreeMap,
                                    LoadTrackingV3FusionEligibilityOptions(jsonConfig),
-                                   trackingReferenceServiceOptions)
+                                   trackingReferenceServiceOptions,
+                                   nullptr,
+                                   &nativeReferenceRecoveryOctreeMap)
         , recoverySurfaceMap(trackingReferenceService)
         , referenceProvider(trackingReferenceService)
         , poseProviderOptions(MakePoseProviderOptions(jsonConfig))

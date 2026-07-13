@@ -24,6 +24,7 @@ struct TrackingReferenceSurfaceMapServiceOptions {
     bool retainAcceptedFramesForFinalMesh = true;
     bool flushAcceptedFrameJournalForFinalMesh = true;
     int bootstrapFrameCount = 16;
+    int nativeReferenceJournalWarmFrameCount = 64;
 };
 
 class TrackingReferenceSurfaceMapService final
@@ -34,7 +35,8 @@ public:
                                        SurfaceMap& finalFusionMap,
                                        FusionEligibilityOptions eligibilityOptions,
                                        TrackingReferenceSurfaceMapServiceOptions options = {},
-                                       CudaTsdfSurfaceState* cudaTsdfSurfaceState = nullptr);
+                                       CudaTsdfSurfaceState* cudaTsdfSurfaceState = nullptr,
+                                       SurfaceMap* nativeReferenceMap = nullptr);
 
     TrackingReferenceMapBackendKind backendKind() const noexcept override;
     const char* name() const noexcept override;
@@ -61,11 +63,11 @@ private:
         const SurfaceMapIntegrationRequest& request,
         const FusionEligibilityDecision& eligibility,
         bool trackingEligible);
-    TrackingResult<SurfaceMapUpdateResult> flushFinalMeshJournalToTrackingMap();
 
     PointCloudSurfaceMap& pointMap_;
     SurfaceMap& trackingMap_;
     SurfaceMap& finalFusionMap_;
+    SurfaceMap* nativeReferenceMap_ = nullptr;
     FusionEligibilityPolicy fusionEligibility_;
     TrackingReferenceSurfaceMapServiceOptions options_{};
     CudaTsdfSurfaceState* cudaTsdfSurfaceState_ = nullptr;
@@ -94,9 +96,17 @@ private:
         bool skipFrameConsistencyFilter = false;
         bool bootstrapFrame = false;
     };
+    SurfaceMapIntegrationRequest makeJournalReplayRequest(
+        const FinalMeshJournalEntry& entry) const;
+    TrackingResult<SurfaceMapUpdateResult> flushFinalMeshJournalToTrackingMap();
+    TrackingResult<SurfaceMapUpdateResult>
+    flushFinalMeshJournalToNativeReferenceMap();
+
     std::vector<FinalMeshJournalEntry> finalMeshJournal_;
     bool finalMeshJournalFlushed_ = false;
     std::size_t finalMeshJournalFlushedCount_ = 0;
+    bool nativeReferenceJournalCacheInitialized_ = false;
+    std::size_t nativeReferenceJournalFlushedCount_ = 0;
 };
 
 } // namespace aidite::slam::tracking_v3

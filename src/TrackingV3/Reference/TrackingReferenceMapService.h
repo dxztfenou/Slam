@@ -47,6 +47,11 @@ struct TrackingReferenceServiceStats {
     int finalMeshJournalFlushAttemptCount = 0;
     int finalMeshJournalFlushSuccessCount = 0;
     int finalMeshJournalFlushSkippedCount = 0;
+    int nativeReferenceCacheHitCount = 0;
+    int nativeReferenceJournalReplayAttemptCount = 0;
+    int nativeReferenceJournalReplaySuccessCount = 0;
+    int nativeReferenceJournalReplaySkippedCount = 0;
+    int nativeReferenceJournalReplayFrameCount = 0;
     int residentReferenceAttemptCount = 0;
     int residentReferenceSuccessCount = 0;
     int residentReferenceFallbackCount = 0;
@@ -63,6 +68,7 @@ struct TrackingReferenceServiceStats {
     double extractFinalMeshTrackingMapSeconds = 0.0;
     double extractFinalMeshFallbackSeconds = 0.0;
     double finalMeshJournalFlushSeconds = 0.0;
+    double nativeReferenceJournalReplaySeconds = 0.0;
 };
 
 class TrackingReferenceMapService {

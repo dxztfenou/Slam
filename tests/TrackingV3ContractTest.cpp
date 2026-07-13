@@ -43,6 +43,7 @@
 #include "TrackingV3/Recovery/NullReLOCAdapter.h"
 #include "TrackingV3/Reference/NullReferenceProvider.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
+#include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/RetValAdapter.h"
 #include "TrackingV3/Runner/TrackingV3ContractRunner.h"
 #include "TrackingV3/Runner/TrackingV3ContractRunnerCli.h"
@@ -305,6 +306,7 @@ public:
     {
         ++buildReferenceCount;
         lastReferenceSource = request.referenceSource;
+        lastRequireNativeLegacyReference = request.requireNativeLegacyReference;
         SurfaceMapReferenceResult result;
         result.backendKind = backendKind();
         result.status = TrackingStatusCode::Ok;
@@ -333,6 +335,7 @@ public:
     int extractMeshCount = 0;
     int buildReferenceCount = 0;
     ReferenceSource lastReferenceSource = ReferenceSource::None;
+    bool lastRequireNativeLegacyReference = false;
     SurfaceMapBackendKind backendKindValue = SurfaceMapBackendKind::PointCloud;
     std::vector<int> integratedFrameIds;
     std::vector<SurfaceMapIntegrationMode> integrationModes;
@@ -9390,6 +9393,133 @@ int main()
     assert(std::abs(fallbackRaycastNormal.x()) < 1.0e-6F);
     assert(std::abs(fallbackRaycastNormal.y()) < 1.0e-6F);
     assert(std::abs(fallbackRaycastNormal.z() - 1.0F) < 1.0e-6F);
+
+    PointCloudSurfaceMap nativeCachePointMap;
+    CountingSurfaceMap nativeCacheTrackingMap;
+    CountingSurfaceMap nativeCacheFinalFusionMap;
+    CountingSurfaceMap nativeCacheRecoveryMap;
+    nativeCacheTrackingMap.backendKindValue =
+        SurfaceMapBackendKind::LegacyOctreeTsdf;
+    nativeCacheFinalFusionMap.backendKindValue =
+        SurfaceMapBackendKind::LegacyOctreeTsdf;
+    nativeCacheRecoveryMap.backendKindValue =
+        SurfaceMapBackendKind::LegacyOctreeTsdf;
+    FusionEligibilityOptions nativeCacheEligibility;
+    nativeCacheEligibility.minValidPointCount = 1U;
+    nativeCacheEligibility.minValidRatio = 0.0;
+    nativeCacheEligibility.requireFineAlignmentAfterBootstrap = false;
+    nativeCacheEligibility.requireStableAlignmentAfterBootstrap = false;
+    nativeCacheEligibility.minOverlap = 0.0;
+    nativeCacheEligibility.minCorrespondenceCount = 1;
+    TrackingReferenceSurfaceMapServiceOptions nativeCacheOptions;
+    nativeCacheOptions.updatePointMapInHotPath = false;
+    nativeCacheOptions.updateTrackingMapInHotPath = false;
+    nativeCacheOptions.preferTrackingMapForFinalMesh = true;
+    nativeCacheOptions.retainAcceptedFramesForFinalMesh = true;
+    nativeCacheOptions.flushAcceptedFrameJournalForFinalMesh = true;
+    nativeCacheOptions.nativeReferenceJournalWarmFrameCount = 2;
+    TrackingReferenceSurfaceMapService nativeCacheService(
+        nativeCachePointMap,
+        nativeCacheTrackingMap,
+        nativeCacheFinalFusionMap,
+        nativeCacheEligibility,
+        nativeCacheOptions,
+        nullptr,
+        &nativeCacheRecoveryMap);
+    std::vector<TestOrderedSurfaceFrame> nativeCacheFrames(6);
+    for (int i = 0; i < 5; ++i) {
+        buildShiftedLkSurfaceFrame(nativeCacheFrames[static_cast<std::size_t>(i)],
+                                   700 + i,
+                                   8,
+                                   8,
+                                   0,
+                                   Eigen::Vector3f::Zero());
+        SurfaceMapIntegrationRequest nativeCacheMapRequest;
+        nativeCacheMapRequest.frame =
+            &nativeCacheFrames[static_cast<std::size_t>(i)].frame;
+        nativeCacheMapRequest.poseValid = true;
+        nativeCacheMapRequest.frameToMapPose = Eigen::Matrix4f::Identity();
+        nativeCacheMapRequest.frameValidPointCount = 64U;
+        nativeCacheMapRequest.frameTotalPointCount = 64U;
+        nativeCacheMapRequest.frameValidRatio = 1.0;
+        nativeCacheMapRequest.alignmentOverlap = 1.0;
+        nativeCacheMapRequest.alignmentCorrespondenceCount = 64;
+        nativeCacheMapRequest.alignmentStable = true;
+        TrackingReferenceUpdateRequest nativeCacheUpdate;
+        nativeCacheUpdate.mapRequest = nativeCacheMapRequest;
+        nativeCacheUpdate.poseAccepted = true;
+        nativeCacheUpdate.fusionEligible = true;
+        auto update = nativeCacheService.updateAcceptedFrame(nativeCacheUpdate);
+        assert(update);
+    }
+    assert(nativeCacheTrackingMap.integrateCount == 0);
+    assert(nativeCacheRecoveryMap.integrateCount == 0);
+    SurfaceMapReferenceRequest nativeCacheReferenceRequest;
+    nativeCacheReferenceRequest.frameId = 800;
+    nativeCacheReferenceRequest.frame = &nativeCacheFrames[4].frame;
+    nativeCacheReferenceRequest.referenceSource = ReferenceSource::TsdfRaycast;
+    nativeCacheReferenceRequest.requireNativeLegacyReference = true;
+    auto nativeCacheReference0 =
+        nativeCacheService.acquireReference(nativeCacheReferenceRequest);
+    assert(nativeCacheReference0);
+    assert(nativeCacheRecoveryMap.integrateCount == 2);
+    assert(nativeCacheRecoveryMap.integratedFrameIds[0] == 703);
+    assert(nativeCacheRecoveryMap.integratedFrameIds[1] == 704);
+    assert(nativeCacheRecoveryMap.buildReferenceCount == 1);
+    assert(nativeCacheRecoveryMap.lastRequireNativeLegacyReference);
+    assert(nativeCacheTrackingMap.integrateCount == 0);
+    auto nativeCacheReference1 =
+        nativeCacheService.acquireReference(nativeCacheReferenceRequest);
+    assert(nativeCacheReference1);
+    assert(nativeCacheRecoveryMap.integrateCount == 2);
+    assert(nativeCacheRecoveryMap.buildReferenceCount == 2);
+    assert(nativeCacheService.stats().nativeReferenceCacheHitCount == 1);
+    assert(nativeCacheService.stats().nativeReferenceJournalReplayAttemptCount ==
+           1);
+    assert(nativeCacheService.stats().nativeReferenceJournalReplaySuccessCount ==
+           1);
+    assert(nativeCacheService.stats().nativeReferenceJournalReplayFrameCount ==
+           2);
+
+    buildShiftedLkSurfaceFrame(nativeCacheFrames[5],
+                               705,
+                               8,
+                               8,
+                               0,
+                               Eigen::Vector3f::Zero());
+    SurfaceMapIntegrationRequest nativeCacheTailRequest;
+    nativeCacheTailRequest.frame = &nativeCacheFrames[5].frame;
+    nativeCacheTailRequest.poseValid = true;
+    nativeCacheTailRequest.frameToMapPose = Eigen::Matrix4f::Identity();
+    nativeCacheTailRequest.frameValidPointCount = 64U;
+    nativeCacheTailRequest.frameTotalPointCount = 64U;
+    nativeCacheTailRequest.frameValidRatio = 1.0;
+    nativeCacheTailRequest.alignmentOverlap = 1.0;
+    nativeCacheTailRequest.alignmentCorrespondenceCount = 64;
+    nativeCacheTailRequest.alignmentStable = true;
+    TrackingReferenceUpdateRequest nativeCacheTailUpdate;
+    nativeCacheTailUpdate.mapRequest = nativeCacheTailRequest;
+    nativeCacheTailUpdate.poseAccepted = true;
+    nativeCacheTailUpdate.fusionEligible = true;
+    auto tailUpdate = nativeCacheService.updateAcceptedFrame(nativeCacheTailUpdate);
+    assert(tailUpdate);
+    auto nativeCacheReference2 =
+        nativeCacheService.acquireReference(nativeCacheReferenceRequest);
+    assert(nativeCacheReference2);
+    assert(nativeCacheRecoveryMap.integrateCount == 3);
+    assert(nativeCacheRecoveryMap.integratedFrameIds[2] == 705);
+    assert(nativeCacheTrackingMap.integrateCount == 0);
+    assert(nativeCacheService.stats().nativeReferenceJournalReplayAttemptCount ==
+           2);
+    assert(nativeCacheService.stats().nativeReferenceJournalReplayFrameCount ==
+           3);
+
+    auto nativeCacheFinalMesh = nativeCacheService.extractFinalMesh();
+    assert(nativeCacheFinalMesh);
+    assert(nativeCacheTrackingMap.integrateCount == 6);
+    assert(nativeCacheTrackingMap.extractMeshCount == 1);
+    assert(nativeCacheService.stats().finalMeshJournalFlushAttemptCount == 1);
+    assert(nativeCacheService.stats().finalMeshJournalFlushSuccessCount == 1);
 
     LegacyOctreeTsdfBackend legacyOctreeBackend;
     assert(legacyOctreeBackend.backendKind() == SurfaceMapBackendKind::LegacyOctreeTsdf);

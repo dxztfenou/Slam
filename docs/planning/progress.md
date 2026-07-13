@@ -2375,6 +2375,66 @@ Next direction:
 - Current accepted baseline already clears the `1.5x` target on the R110 12-row matrix; additional work should prioritize mesh-confirmed quality plus broader current-code validation, not more no-hit cache experiments.
 - The next structural speed candidates are: reduce legacy ICP candidate generation by attempt class where logs show low acceptance, improve resident reference acquisition/transfer counters, or use a matrix-wide current rerun under idle conditions to identify the next real multi-second bucket.
 
+## 2026-07-13 R143 Dedicated Native Reference Cache Implemented
+
+Context:
+- R141/R142 fixed the persistent missing-tail quality issue by allowing
+  same-frame native TSDF retry, but R142 showed the speed cost moved to
+  reference acquisition: `referenceSec=41.172s` across the 12-row matrix, with
+  `finalMeshJournalFlushSec=30.047s` from replaying accepted-frame journal
+  history into the CPU tracking map.
+- User asked to checkpoint first, then implement the documented structural
+  native-reference cache plan.
+
+Checkpoint:
+- Backup commit created before implementation:
+  `64d12b9 feat(tracking-v3): 修复恢复尾丢并记录效率瓶颈`.
+
+Implemented:
+- Added an optional dedicated `nativeReferenceMap` to
+  `TrackingReferenceSurfaceMapService`.
+- `SlamSample` and `SlamInterface` now provide a separate
+  `nativeReferenceRecoveryOctreeMap` for native retry.
+- Native retry replays a warm accepted-frame suffix into the recovery-native
+  map and then only replays new journal entries. It no longer flushes the full
+  journal into the tracking map during reference acquisition.
+- Final mesh extraction remains complete: `extractFinalMesh()` still flushes
+  the full journal into the tracking map.
+- Added summary counters for cache hits, replay attempts, replayed frames, and
+  replay seconds.
+
+Verification:
+- `cmake --build dist\build\x64-cuda --config Release --target TrackingV3ContractTest SlamSample` passed.
+- `dist\bin\Release\TrackingV3ContractTest.exe` passed.
+- `git diff --check` passed.
+- Focused sentinel output:
+  `dist/tracking-v3-r143-native-cache-bareEquip04-000-300-no-mesh`.
+
+Focused evidence:
+- `bareEquip04_upper 000_300`: R142 V3 source-neutral `11.349s`, legacy no-feed
+  `9.055s`, ratio `1.253x`; R143 V3 source-neutral `7.818s`, legacy no-feed
+  `6.726s`, ratio `1.162x`.
+- R143 service counters show the intended structural change:
+  `finalMeshJournalFlushAttempts=0`, `finalMeshJournalFlushSec=0.000`,
+  `nativeReferenceReplayAttempts=15`, `nativeReferenceReplayFrames=171`,
+  `nativeReferenceReplaySec=1.818`.
+- R143 pipeline buckets on the sentinel: `referenceSec=2.943s`,
+  `fineSec=2.504s`, `mapUpdateSec=0.783s`, `residentReferenceSec=0.755s`,
+  `motionPriorSec=0.515s`.
+- Machine-load caveat: an external
+  `D:\code\slam-framework\dist\bin\Release\SlamSample.exe` was active, so this
+  is focused structural evidence rather than a final idle 12-row benchmark.
+
+Decision:
+- Keep R143. It removes the full journal-flush bottleneck without putting
+  `PointImage` / `RangeImage` into V3 core and without changing final mesh
+  completeness semantics.
+- The hard `1.5x` target is satisfied on the focused sentinel (`1.162x`), but
+  the preferred `0.8x` target is not yet satisfied on this row.
+- Next pass should rerun the full matrix on an idle machine, then attack the
+  remaining multi-second buckets: native replay, resident reference transfer,
+  and fine alignment. Do not restart threshold trial-and-error.
+
 
 ## 2026-07-12 R126 Current-Code Matrix12 Timing Baseline
 
