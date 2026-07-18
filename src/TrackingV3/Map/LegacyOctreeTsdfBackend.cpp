@@ -90,7 +90,7 @@ namespace {
 constexpr const char* kModuleName = "LegacyOctreeTsdfBackend";
 constexpr int kRaycastReferenceQualityMaxFrameSamples = 4000;
 constexpr double kRaycastReferenceQualityMaxDistanceMm = 3.0;
-constexpr bool kEnableRaycastGeometryCache = false;
+constexpr bool kUseRaycastGeometryCache = false;
 
 std::uint64_t compactTsdfLeafKey(int x, int y, int z) noexcept
 {
@@ -283,7 +283,7 @@ bool poseAlmostEqual(const Eigen::Matrix4f& lhs,
 
 bool hasFiniteDepthRange(const LegacyOctreeTsdfBackendOptions& options) noexcept
 {
-    return options.enableDepthRangeFilter &&
+    return options.useDepthRangeFilter &&
            std::isfinite(options.minDepthMm) &&
            std::isfinite(options.maxDepthMm) &&
            options.maxDepthMm > options.minDepthMm;
@@ -683,7 +683,7 @@ FrameConsistencyFilterResult filterInconsistentDepth(PointImage& currentFrame,
     const int queueSize = std::max(options.consistencyQueueSize, 2);
     const int width = currentFrame.get_image_width();
     const int height = currentFrame.get_image_height();
-    if (!options.enableFrameConsistencyFilter || width <= 0 || height <= 0) {
+    if (!options.useFrameConsistencyFilter || width <= 0 || height <= 0) {
         return result;
     }
 
@@ -1089,7 +1089,7 @@ RaycastReferenceQualityEstimate estimateOrderedRaycastReferenceQuality(
         kRaycastReferenceQualityMaxDistanceMm *
         kRaycastReferenceQualityMaxDistanceMm;
 
-    if (options.enableCudaOrderedReferenceQuality) {
+    if (options.useCudaOrderedReferenceQuality) {
         ++stats.raycastCudaOrderedQualityAttemptCount;
 
         const auto validityLayout =
@@ -1640,7 +1640,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         return failure;
     }
 
-    if (options_.enableSpaceContributionStats) {
+    if (options_.useSpaceContributionStats) {
         const int spaceContribution = [&]() {
             ScopedBackendSeconds timer(stats_.integrateSpaceContributionSeconds);
             return impl_->volume->_pFusion->get_space_contribution(pointImage.value,
@@ -1666,7 +1666,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
         ScopedBackendSeconds timer(stats_.integrateFusionSeconds);
         impl_->volume->_pFusion->reset_integration_timing_stats();
         impl_->volume->_pFusion->set_cuda_tsdf_integration_prepass_enabled(
-            options_.enableCudaTsdfIntegrationPrepass);
+            options_.useCudaTsdfIntegrationPrepass);
         return impl_->volume->_pFusion->fusion_one_frame_speckle_parallel_teeth(
             pointImage.value,
             frameToMap,
@@ -1836,7 +1836,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::prepareDeferredF
         return failure;
     }
 
-    if (options_.enableSpaceContributionStats) {
+    if (options_.useSpaceContributionStats) {
         const int spaceContribution = [&]() {
             ScopedBackendSeconds timer(stats_.integrateSpaceContributionSeconds);
             return impl_->volume->_pFusion->get_space_contribution(
@@ -1962,7 +1962,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::flushDeferredFus
             return failure;
         }
 
-        if (options_.enableSpaceContributionStats) {
+        if (options_.useSpaceContributionStats) {
             const int spaceContribution = [&]() {
                 ScopedBackendSeconds timer(
                     stats_.integrateSpaceContributionSeconds);
@@ -1992,7 +1992,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::flushDeferredFus
         ScopedBackendSeconds timer(stats_.integrateFusionSeconds);
         impl_->volume->_pFusion->reset_integration_timing_stats();
         impl_->volume->_pFusion->set_cuda_tsdf_integration_prepass_enabled(
-            options_.enableCudaTsdfIntegrationPrepass);
+            options_.useCudaTsdfIntegrationPrepass);
         return impl_->volume->_pFusion->fusion_one_frame_speckle_parallel_teeth(
             pending.pointImage,
             pending.frameToMap,
@@ -2109,7 +2109,7 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
 
     const auto& cachedGeometry = impl_->raycastGeometryCache;
     const bool cacheHit =
-        kEnableRaycastGeometryCache &&
+        kUseRaycastGeometryCache &&
         cachedGeometry.valid &&
         cachedGeometry.requestFrameId == request.frameId &&
         cachedGeometry.lastAcceptedFrameId == request.lastAcceptedFrameId &&
@@ -2276,9 +2276,9 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         }
         {
             ScopedBackendSeconds timer(stats_.raycastNativeFramePrepareSeconds);
-            if constexpr (kEnableRaycastGeometryCache) {
+            if constexpr (kUseRaycastGeometryCache) {
                 localRaycastFrame = resultFrame;
-            } else if (options_.enableRaycastReferenceMapQuality) {
+            } else if (options_.useRaycastReferenceMapQuality) {
                 localRaycastFrame = std::move(resultFrame);
             } else {
                 localRaycastFrame = resultFrame;
@@ -2293,8 +2293,8 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
             stats_.raycastReferenceNativeValidPointCount =
                 std::max(localRaycastFrame.count_vaildNum(), 0);
         }
-        if (options_.enableRaycastReferenceMapQuality ||
-            kEnableRaycastGeometryCache) {
+        if (options_.useRaycastReferenceMapQuality ||
+            kUseRaycastGeometryCache) {
             snapshot = [&]() {
                 ScopedBackendSeconds timer(stats_.raycastSnapshotSeconds);
                 return snapshotFromRaycastFrame(localRaycastFrame,
@@ -2303,7 +2303,7 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         }
     }
     stats_.raycastReferenceValidPointCount =
-        options_.enableRaycastReferenceMapQuality || kEnableRaycastGeometryCache
+        options_.useRaycastReferenceMapQuality || kUseRaycastGeometryCache
             ? static_cast<int>(snapshot.vertices.size())
             : countRaycastReferenceCoordinates(resultFrame);
     if (stats_.raycastReferenceValidPointCount <
@@ -2320,7 +2320,7 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         return failure;
     }
 
-    if constexpr (kEnableRaycastGeometryCache) {
+    if constexpr (kUseRaycastGeometryCache) {
         ScopedBackendSeconds timer(stats_.raycastGeometryCacheStoreSeconds);
         auto& mutableCache = impl_->raycastGeometryCache;
         mutableCache.valid = true;
@@ -2344,7 +2344,7 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
     SurfaceMapReferenceRequest pointMapRequest = request;
     pointMapRequest.referenceSource = ReferenceSource::TsdfRaycast;
     TrackingResult<SurfaceMapReferenceResult> raycastReference;
-    if (options_.enableRaycastReferenceMapQuality) {
+    if (options_.useRaycastReferenceMapQuality) {
         raycastReference = [&]() {
             ScopedBackendSeconds timer(stats_.raycastReferenceMapSeconds);
             impl_->raycastReferenceMap.replaceWithSnapshot(std::move(snapshot));
@@ -2396,7 +2396,7 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
     reference.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
     reference.status = TrackingStatusCode::Ok;
     reference.reference.source = ReferenceSource::TsdfRaycast;
-    if (options_.enableRaycastReferenceMapQuality) {
+    if (options_.useRaycastReferenceMapQuality) {
         reference.reference.referenceView = &impl_->raycastReferenceMap;
         reference.reference.surfaceMap = &impl_->raycastReferenceMap;
     }

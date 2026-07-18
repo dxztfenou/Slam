@@ -1,0 +1,117 @@
+#include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
+
+#include <utility>
+
+namespace aidite::slam::tracking_v3 {
+
+CudaResidentTrackingMapBackend::CudaResidentTrackingMapBackend(
+    CudaTsdfSurfaceState& state)
+    : state_(state)
+{
+}
+
+TrackingReferenceMapBackendKind
+CudaResidentTrackingMapBackend::backendKind() const noexcept
+{
+    return TrackingReferenceMapBackendKind::CudaResidentTsdf;
+}
+
+const char* CudaResidentTrackingMapBackend::name() const noexcept
+{
+    return "CudaResidentTrackingMapBackend";
+}
+
+bool CudaResidentTrackingMapBackend::available() const noexcept
+{
+    return state_.options().useCudaTsdfSurfaceState && state_.stats().available;
+}
+
+TrackingResult<SurfaceMapUpdateResult>
+CudaResidentTrackingMapBackend::integrateAcceptedFrame(
+    const SurfaceMapIntegrationRequest& request)
+{
+    SurfaceMapUpdateResult update;
+    update.backendKind = SurfaceMapBackendKind::CudaTsdf;
+    update.frameId = request.frame != nullptr ? request.frame->frameId() : -1;
+    update.totalPointCount = request.frameTotalPointCount;
+    if (request.frame == nullptr || !request.poseValid) {
+        update.status = TrackingStatusCode::InvalidInput;
+        return TrackingResult<SurfaceMapUpdateResult>::failure(
+            update.status,
+            name(),
+            "resident CUDA map integration requires a frame and valid pose");
+    }
+
+    CudaTsdfSurfaceStateIntegrationInput input;
+    input.frame = request.frame;
+    input.frameToMapPose = request.frameToMapPose;
+    input.poseValid = request.poseValid;
+    const TrackingStatusCode status = state_.integrateAcceptedFrame(input);
+    update.status = status;
+    update.integrated = isOk(status);
+    update.integratedPointCount = state_.stats().integratedPointCount;
+    if (!isOk(status)) {
+        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
+            status,
+            name(),
+            "resident CUDA map integration failed");
+        failure.value = std::move(update);
+        return failure;
+    }
+    return TrackingResult<SurfaceMapUpdateResult>::success(std::move(update));
+}
+
+TrackingResult<ReferenceResult>
+CudaResidentTrackingMapBackend::acquireReference(
+    const SurfaceMapReferenceRequest& request)
+{
+    CudaTsdfGuidedRaycastReferenceRequest cudaRequest;
+    cudaRequest.frameId = request.frameId;
+    cudaRequest.guideFrame =
+        request.lastAcceptedFrame != nullptr ? request.lastAcceptedFrame
+                                             : request.frame;
+    cudaRequest.raycastViewPose =
+        request.lastAcceptedPoseValid ? request.lastAcceptedPose
+                                      : request.predictedPose;
+    cudaRequest.raycastViewPoseValid =
+        request.lastAcceptedPoseValid || request.predictedPoseValid;
+    cudaRequest.forceUnguidedRaycast = request.forceUnguidedRaycast;
+
+    auto residentReference =
+        state_.buildGuidedRaycastReference(cudaRequest);
+    if (!residentReference ||
+        residentReference.value.orderedReferenceFrame == nullptr ||
+        !residentReference.value.orderedReferencePoseValid) {
+        auto failure = TrackingResult<ReferenceResult>::failure(
+            residentReference.code,
+            name(),
+            residentReference.error.reason,
+            residentReference.error.legacyCode);
+        failure.value.frameId = request.frameId;
+        failure.value.source = ReferenceSource::TsdfRaycast;
+        return failure;
+    }
+
+    ReferenceResult result;
+    result.frameId = request.frameId;
+    result.source = ReferenceSource::TsdfRaycast;
+    result.quality.validCount =
+        static_cast<int>(residentReference.value.validReferencePointCount);
+    result.quality.sourceValidCount =
+        static_cast<int>(residentReference.value.orderedReferencePointCount);
+    result.quality.overlap = residentReference.value.overlap;
+    result.provenance.requestedSource = request.referenceSource;
+    result.provenance.selectionKind = ReferenceSelectionKind::Requested;
+    result.provenance.pointCount =
+        residentReference.value.orderedReferencePointCount;
+    result.orderedReferenceFrame =
+        residentReference.value.orderedReferenceFrame;
+    result.orderedReferencePose =
+        residentReference.value.orderedReferencePose;
+    result.orderedReferencePoseValid =
+        residentReference.value.orderedReferencePoseValid;
+    result.supportsLargeUpdateRecovery = true;
+    return TrackingResult<ReferenceResult>::success(std::move(result));
+}
+
+} // namespace aidite::slam::tracking_v3

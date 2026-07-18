@@ -12,7 +12,7 @@ namespace aidite::slam::tracking_v3 {
 struct MotionPriorRequest {
     int frameId = -1;
     const SurfaceFrame* frame = nullptr;
-    bool enableLkCandidate = true;
+    bool useLkCandidate = true;
     bool allowParticleFallback = true;
     bool allowLargeStepParticleFallback = true;
     bool allowLowConfidenceParticleFallback = true;

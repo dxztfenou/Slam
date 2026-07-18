@@ -12,6 +12,7 @@ enum class ScanLifecycleState {
     Ready,
     Running,
     Paused,
+    Degraded,
     Finishing,
     Stopping,
 };
@@ -20,6 +21,8 @@ enum class ScanLifecycleEvent {
     Init,
     Start,
     Pause,
+    Degrade,
+    Replay,
     Finish,
     Stop,
 };
@@ -39,6 +42,8 @@ public:
     TrackingStatusCode init();
     TrackingStatusCode start();
     TrackingStatusCode pause();
+    TrackingStatusCode degrade();
+    TrackingStatusCode replay();
     TrackingStatusCode finish(int timeoutMs);
     TrackingStatusCode stop();
 

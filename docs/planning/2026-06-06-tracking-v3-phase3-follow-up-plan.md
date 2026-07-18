@@ -69,8 +69,8 @@ or actively used:
   not yet solve direct RT parity.
 - V3 is still much slower than legacy. Efficiency is explicitly lower priority
   until accuracy and stability converge.
-- V3 `GlobalOptimization()` is still tracking-only/noop; optimization backend
-  work is not implemented.
+- V3 `GlobalOptimization()` no longer reports successful tracking-only placeholder work;
+  until an optimization backend is installed it returns unsupported/failure.
 - Fusion ownership after recovery is still incomplete: tracking continuity can
   recover before TSDF/reference ownership is safe to promote.
 

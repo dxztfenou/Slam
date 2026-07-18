@@ -21,7 +21,7 @@ struct LegacyRaycastParticleCoarseAlignerOptions {
     int sampleY = 2;
     Eigen::Vector2f leftUpCoor = Eigen::Vector2f(-0.5F, -0.5F);
     double residualConfidenceScaleMm = 12.0;
-    bool enablePredictedPoseSearchCenter = false;
+    bool usePredictedPoseSearchCenter = false;
     bool allowParticleFallbackPredictedPoseSearchCenter = true;
     bool allowNonContiguousParticleFallbackPredictedPoseSearchCenter = true;
 };

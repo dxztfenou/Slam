@@ -1,0 +1,383 @@
+#include "TrackingV3/Workflow/RecoveryAttemptWorkflow.h"
+
+#include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
+
+#include <chrono>
+
+namespace aidite::slam::tracking_v3 {
+namespace {
+
+constexpr int kAttemptKindTsdfRetry = 1;
+constexpr int kAttemptKindParticlePriorRetry = 2;
+constexpr int kAttemptKindLegacyIcpReferenceRescue = 3;
+constexpr int kLowObservableOrderedReferenceIcpMaxCorrespondence = 512;
+
+struct ScopedPipelineSeconds {
+    explicit ScopedPipelineSeconds(double& targetSeconds)
+        : target(targetSeconds)
+        , start(std::chrono::steady_clock::now())
+    {
+    }
+
+    ~ScopedPipelineSeconds()
+    {
+        target += std::chrono::duration<double>(
+                      std::chrono::steady_clock::now() - start)
+                      .count();
+    }
+
+    double& target;
+    std::chrono::steady_clock::time_point start;
+};
+
+void appendStageStatus(TrackingPipelineResult& result,
+                       TrackingPipelineStage stage,
+                       TrackingStatusCode status,
+                       TrackingStatusCode& firstFailure,
+                       bool blocking)
+{
+    result.stageStatuses.push_back({stage, status});
+    if (blocking && isOk(firstFailure) && isFailure(status)) {
+        firstFailure = status;
+    }
+}
+
+bool accepted(const TrackingPoseAttempt& attempt) noexcept
+{
+    return attempt.validationResult.value.type == TrackingDecisionType::Accepted &&
+           attempt.validationResult.value.poseValid;
+}
+
+bool usesRaycastOrderedReference(const ReferenceResult& reference) noexcept
+{
+    return reference.source == ReferenceSource::TsdfRaycast &&
+           reference.orderedReferencePoseValid &&
+           (reference.orderedReferenceFrame != nullptr ||
+            (reference.nativeReferenceViewKind ==
+                 ReferenceNativeViewKind::LegacyPointImage &&
+             reference.nativeReferenceView != nullptr));
+}
+
+bool selectedDirectParticlePrior(const TrackingPoseAttempt& attempt) noexcept
+{
+    return attempt.initializerResult &&
+           !attempt.initializerResult.value.coarseAlignmentUsed &&
+           attempt.initializerResult.value.selectedPriorSource ==
+               MotionPriorSource::ParticleFallback;
+}
+
+MotionPriorSource firstPriorSource(const MotionPriorCandidateSet& candidates)
+{
+    for (const MotionPriorCandidate& candidate : candidates) {
+        if (candidate.source != MotionPriorSource::None) {
+            return candidate.source;
+        }
+    }
+    return MotionPriorSource::None;
+}
+
+bool acceptedLowObservableLegacyIcpNeedsParticlePrior(
+    const TrackingPoseAttempt& attempt,
+    const TrackingWorkflowState& workflow) noexcept
+{
+    if (!accepted(attempt) || !workflow.accepted.poseValid ||
+        !attempt.referenceResult || !attempt.initializerResult ||
+        !attempt.alignmentResult ||
+        attempt.referenceResult.value.source != ReferenceSource::TsdfRaycast ||
+        attempt.initializerResult.value.selectedPriorSource ==
+            MotionPriorSource::ParticleFallback) {
+        return false;
+    }
+
+    const AlignmentResult& alignment = attempt.alignmentResult.value;
+    return alignment.legacyIcpUsed && alignment.orderedReferenceIcpAttempted &&
+           alignment.orderedReferenceIcpCandidateCorrespondenceCount <=
+               kLowObservableOrderedReferenceIcpMaxCorrespondence;
+}
+
+} // namespace
+
+RecoveryAttemptWorkflow::RecoveryAttemptWorkflow(
+    AttemptPlanner& planner,
+    AttemptExecutor& executor,
+    CandidateSelector& selector,
+    MotionPriorEstimator& motionPrior,
+    TrackingReferenceRequestFactory& referenceRequests)
+    : planner_(planner)
+    , executor_(executor)
+    , selector_(selector)
+    , motionPrior_(motionPrior)
+    , referenceRequests_(referenceRequests)
+{
+}
+
+bool RecoveryAttemptWorkflow::hasRecoveryWork(
+    const TrackingPoseAttempt& attempt,
+    const RecoveryAttemptWorkflowContext& context) const noexcept
+{
+    const RecoveryAttemptEligibility eligibility = eligibilityEvaluator_.evaluate({
+        attempt,
+        context.workflow.accepted,
+        context.options.arbitrateAcceptedUngroundedReference,
+        context.options.retryRecoverableWithLegacyIcpReference,
+        context.options.retryRecoverableWithTsdfRaycastReference});
+    const bool particleRetryAllowed =
+        context.options.retryRecoverableWithParticlePrior &&
+        (eligibility.needsAlternativeHypothesis ||
+         (context.options.validateAcceptedLowObservableLegacyIcpWithParticlePrior &&
+          acceptedLowObservableLegacyIcpNeedsParticlePrior(attempt,
+                                                            context.workflow))) &&
+        !selectedDirectParticlePrior(attempt);
+    return eligibility.legacyIcpReferenceRescueAllowed ||
+           eligibility.tsdfRetryAllowed || eligibility.nativeTsdfRetryRequired ||
+           particleRetryAllowed;
+}
+
+bool RecoveryAttemptWorkflow::needsLostRecoveryEscalation(
+    const TrackingPoseAttempt& attempt,
+    const RecoveryAttemptWorkflowContext& context) const noexcept
+{
+    return eligibilityEvaluator_.evaluate({
+        attempt,
+        context.workflow.accepted,
+        context.options.arbitrateAcceptedUngroundedReference,
+        context.options.retryRecoverableWithLegacyIcpReference,
+        context.options.retryRecoverableWithTsdfRaycastReference})
+        .needsAlternativeHypothesis;
+}
+
+RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
+    TrackingPoseAttempt initialAttempt,
+    const RecoveryAttemptWorkflowContext& context)
+{
+    RecoveryAttemptWorkflowOutcome outcome;
+    outcome.selectedAttempt = std::move(initialAttempt);
+    if (!hasRecoveryWork(outcome.selectedAttempt, context)) {
+        return outcome;
+    }
+
+    const auto eligibilityFor = [&](const TrackingPoseAttempt& attempt) {
+        return eligibilityEvaluator_.evaluate({
+            attempt,
+            context.workflow.accepted,
+            context.options.arbitrateAcceptedUngroundedReference,
+            context.options.retryRecoverableWithLegacyIcpReference,
+            context.options.retryRecoverableWithTsdfRaycastReference});
+    };
+    const auto executeWithReference =
+        [&](TrackingResult<ReferenceResult> reference,
+            const MotionPriorCandidateSet& priors,
+            int attemptKind,
+            bool allowLegacyIcpReferenceRescue,
+            bool diagnoseLegacyIcpReferenceAlignment) {
+            if (reference && usesRaycastOrderedReference(reference.value)) {
+                outcome.latestRaycastReference = reference.value;
+            }
+            TrackingPoseAttempt attempt;
+            attempt.attemptKind = attemptKind;
+            attempt.referenceResult = std::move(reference);
+            const AttemptExecutionContext executionContext{
+                context.frameId,
+                context.frame,
+                priors,
+                context.workflow,
+                context.frameQuality,
+                attemptKind,
+                false,
+                allowLegacyIcpReferenceRescue,
+                diagnoseLegacyIcpReferenceAlignment,
+                true,
+                context.lostRecoveryLightweightReacquisitionActive,
+                context.sustainedLostRecoveryNeedsDenseLegacyIcp,
+                context.options,
+                context.runtimeSummary,
+                context.pipelineResult,
+                context.firstFailure};
+            return executor_.execute(std::move(attempt), executionContext);
+        };
+    const auto buildReference =
+        [&](ReferenceSource source,
+            const MotionPriorCandidateSet& priors,
+            bool requireNativeLegacyReference) {
+            ReferenceRequest request = referenceRequests_.make(
+                context.referenceRequestContext,
+                context.workflow,
+                source,
+                priors,
+                false,
+                requireNativeLegacyReference);
+            return executor_.buildReference(std::move(request),
+                                            false,
+                                            context.runtimeSummary,
+                                            context.pipelineResult,
+                                            context.firstFailure);
+        };
+    const auto replaceIfPreferred = [&](TrackingPoseAttempt candidate) {
+        if (accepted(candidate) &&
+            selector_.prefers(candidate,
+                              outcome.selectedAttempt,
+                              context.workflow.accepted)) {
+            outcome.selectedAttempt = std::move(candidate);
+        }
+    };
+    const auto runParticlePriorRetry = [&]() {
+        const RecoveryAttemptEligibility eligibility =
+            eligibilityFor(outcome.selectedAttempt);
+        const bool particleRetryAllowed =
+            context.options.retryRecoverableWithParticlePrior &&
+            (eligibility.needsAlternativeHypothesis ||
+             (context.options.validateAcceptedLowObservableLegacyIcpWithParticlePrior &&
+              acceptedLowObservableLegacyIcpNeedsParticlePrior(
+                  outcome.selectedAttempt, context.workflow))) &&
+            !selectedDirectParticlePrior(outcome.selectedAttempt);
+        if (!particleRetryAllowed) {
+            return;
+        }
+
+        outcome.telemetry.particlePriorRetryAttempted = true;
+        MotionPriorRequest request;
+        request.frameId = context.frameId;
+        request.frame = context.frame;
+        request.useLkCandidate = false;
+        request.allowParticleFallback = true;
+        request.allowLargeStepParticleFallback = true;
+        request.allowLowConfidenceParticleFallback = true;
+        request.forceParticleFallback = true;
+        const auto particlePrior = [&]() {
+            ScopedPipelineSeconds timer(context.runtimeSummary.motionPriorSeconds);
+            return motionPrior_.estimate(request);
+        }();
+        outcome.telemetry.particlePriorRetryStatus = particlePrior.code;
+        outcome.telemetry.particlePriorRetryLegacyCode =
+            particlePrior.error.legacyCode;
+        outcome.telemetry.particlePriorRetryFailureReason =
+            particlePrior.error.reason;
+        appendStageStatus(context.pipelineResult,
+                          TrackingPipelineStage::MotionPrior,
+                          particlePrior.code,
+                          context.firstFailure,
+                          false);
+        if (!particlePrior) {
+            return;
+        }
+
+        outcome.telemetry.particlePriorRetryPriorAvailable =
+            !particlePrior.value.empty();
+        outcome.telemetry.particlePriorRetryPriorSource =
+            firstPriorSource(particlePrior.value);
+        const ReferenceSource source =
+            context.options.preferTsdfRaycastReference &&
+                    context.workflow.accepted.poseValid
+                ? ReferenceSource::TsdfRaycast
+                : ReferenceSource::ProjectiveMapAssociation;
+        auto reference = buildReference(source, particlePrior.value, false);
+        if (!reference) {
+            return;
+        }
+        outcome.telemetry.particlePriorRetryReferenceAvailable = true;
+        outcome.telemetry.particlePriorRetryReferenceSource = reference.value.source;
+        TrackingPoseAttempt candidate = executeWithReference(
+            std::move(reference),
+            particlePrior.value,
+            kAttemptKindParticlePriorRetry,
+            false,
+            context.options.diagnoseLegacyIcpReferenceForRelocTrigger);
+        outcome.telemetry.particlePriorRetryDecision =
+            candidate.validationResult.value;
+        outcome.telemetry.particlePriorRetryResidual =
+            candidate.alignmentResult.value.residual;
+        outcome.telemetry.particlePriorRetryOverlap =
+            candidate.alignmentResult.value.overlap;
+        outcome.telemetry.particlePriorRetryCorrespondenceCount =
+            candidate.alignmentResult.value.correspondenceCount;
+        if (accepted(candidate) &&
+            selector_.prefers(candidate,
+                              outcome.selectedAttempt,
+                              context.workflow.accepted)) {
+            outcome.telemetry.particlePriorRetryAccepted = true;
+            outcome.selectedAttempt = std::move(candidate);
+        }
+    };
+
+    const RecoveryRetryOrder retryOrder =
+        context.options.retryParticlePriorBeforeReferenceRescue
+            ? RecoveryRetryOrder::ParticleBeforeReference
+            : RecoveryRetryOrder::ReferenceBeforeParticle;
+    const RecoveryAttemptPlan plan = planner_.planRecoveryAttempts(retryOrder);
+    for (std::size_t index = 0; index < plan.size; ++index) {
+        switch (plan[index]) {
+        case RecoveryAttemptKind::NativeTsdfRetry: {
+            if (!eligibilityFor(outcome.selectedAttempt).nativeTsdfRetryRequired) {
+                break;
+            }
+            outcome.telemetry.tsdfRetryAttempted = true;
+            auto reference = buildReference(ReferenceSource::TsdfRaycast,
+                                            context.priorCandidates,
+                                            true);
+            if (reference) {
+                TrackingPoseAttempt candidate = executeWithReference(
+                    std::move(reference),
+                    context.priorCandidates,
+                    kAttemptKindTsdfRetry,
+                    false,
+                    context.options.diagnoseLegacyIcpReferenceForRelocTrigger);
+                outcome.telemetry.tsdfRetryDecision = candidate.validationResult.value;
+                if (accepted(candidate) &&
+                    selector_.prefers(candidate,
+                                      outcome.selectedAttempt,
+                                      context.workflow.accepted)) {
+                    outcome.telemetry.tsdfRetryAccepted = true;
+                    outcome.selectedAttempt = std::move(candidate);
+                }
+            }
+            break;
+        }
+        case RecoveryAttemptKind::LegacyIcpReferenceRescue: {
+            if (!eligibilityFor(outcome.selectedAttempt)
+                     .legacyIcpReferenceRescueAllowed) {
+                break;
+            }
+            TrackingPoseAttempt candidate = executeWithReference(
+                outcome.selectedAttempt.referenceResult,
+                context.priorCandidates,
+                kAttemptKindLegacyIcpReferenceRescue,
+                true,
+                false);
+            replaceIfPreferred(std::move(candidate));
+            break;
+        }
+        case RecoveryAttemptKind::TsdfRetry: {
+            if (!eligibilityFor(outcome.selectedAttempt).tsdfRetryAllowed) {
+                break;
+            }
+            outcome.telemetry.tsdfRetryAttempted = true;
+            auto reference = buildReference(ReferenceSource::TsdfRaycast,
+                                            context.priorCandidates,
+                                            false);
+            if (reference) {
+                TrackingPoseAttempt candidate = executeWithReference(
+                    std::move(reference),
+                    context.priorCandidates,
+                    kAttemptKindTsdfRetry,
+                    false,
+                    context.options.diagnoseLegacyIcpReferenceForRelocTrigger);
+                outcome.telemetry.tsdfRetryDecision = candidate.validationResult.value;
+                if (accepted(candidate) &&
+                    selector_.prefers(candidate,
+                                      outcome.selectedAttempt,
+                                      context.workflow.accepted)) {
+                    outcome.telemetry.tsdfRetryAccepted = true;
+                    outcome.selectedAttempt = std::move(candidate);
+                }
+            }
+            break;
+        }
+        case RecoveryAttemptKind::ParticlePriorRetry:
+            runParticlePriorRetry();
+            break;
+        }
+    }
+    return outcome;
+}
+
+} // namespace aidite::slam::tracking_v3

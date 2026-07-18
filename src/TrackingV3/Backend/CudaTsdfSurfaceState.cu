@@ -290,7 +290,7 @@ __global__ void buildResidentReferenceKernel(const float* guidePositions,
                                              std::size_t guideNormalStrideFloats,
                                              int guideWidth,
                                              int guideHeight,
-                                             bool enableOccupancyFirstHitRaycast,
+                                             bool useOccupancyFirstHitRaycast,
                                              bool cameraValid,
                                              float fx,
                                              float fy,
@@ -427,7 +427,7 @@ __global__ void buildResidentReferenceKernel(const float* guidePositions,
                                   voxelCapacity,
                                   voxelIndex) &&
                     weight[voxelIndex] > 0.0F;
-                if (enableOccupancyFirstHitRaycast && occupied) {
+                if (useOccupancyFirstHitRaycast && occupied) {
                     outX = candidateX;
                     outY = candidateY;
                     outZ = candidateZ;
@@ -438,7 +438,7 @@ __global__ void buildResidentReferenceKernel(const float* guidePositions,
                     break;
                 }
                 float currentTsdf = 0.0F;
-                if (!enableOccupancyFirstHitRaycast &&
+                if (!useOccupancyFirstHitRaycast &&
                     occupied &&
                     averageTsdfAtVoxel(tsdf,
                                        weight,
@@ -485,7 +485,7 @@ __global__ void buildResidentReferenceKernel(const float* guidePositions,
                     hasPreviousTsdf = true;
                 }
             }
-            if (!hit && !enableOccupancyFirstHitRaycast && hasBest && bestAbsTsdf <= 0.35F) {
+            if (!hit && !useOccupancyFirstHitRaycast && hasBest && bestAbsTsdf <= 0.35F) {
                 outX = bestX;
                 outY = bestY;
                 outZ = bestZ;
@@ -773,7 +773,7 @@ TrackingStatusCode buildResidentReferenceCuda(CudaTsdfResidentReferenceDeviceInp
         input.guideNormalStrideFloats,
         input.guideWidth,
         input.guideHeight,
-        input.enableOccupancyFirstHitRaycast,
+        input.useOccupancyFirstHitRaycast,
         input.cameraValid,
         input.fx,
         input.fy,

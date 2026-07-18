@@ -124,7 +124,7 @@ Temporary config:
 ```json
 "trackingV3.reference.deferFinalFusionVolumeAfterTrackingReferenceReady": true,
 "trackingV3.reference.useTrackingReferenceMapForDeferredFinalMesh": true,
-"trackingV3.reference.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady": true
+"trackingV3.reference.deferFinalFusionGuideRefreshWhenTrackingReferenceReady": true
 ```
 
 Focused `bareEquip04_upper 201_500`:
@@ -153,7 +153,7 @@ Decision: rejected. The focused row points toward the desired `0.8x` direction, 
 "useTrackingReferenceMapForDeferredFinalMesh": true,
 "asyncFusionMapIntegration": false,
 "useTrackingReferenceMapForFinalMesh": false,
-"suppressFinalFusionGuideRefreshWhenTrackingReferenceReady": false
+"deferFinalFusionGuideRefreshWhenTrackingReferenceReady": false
 ```
 
 Expected result:

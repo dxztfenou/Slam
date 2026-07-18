@@ -9,7 +9,7 @@ namespace aidite::slam::tracking_v3 {
 
 struct RetainedSurfaceFrame {
     SurfaceFrame frame;
-    std::shared_ptr<const void> storage;
+    FrameHandle storage;
 };
 
 std::optional<RetainedSurfaceFrame> retainSurfaceFrame(

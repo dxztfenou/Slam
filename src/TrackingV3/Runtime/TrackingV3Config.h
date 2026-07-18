@@ -1,0 +1,79 @@
+#pragma once
+
+#include "TrackingV3/Align/PriorPoseFineAligner.h"
+#include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
+#include "TrackingV3/Map/FusionEligibilityPolicy.h"
+#include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
+#include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
+#include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
+#include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
+#include "TrackingV3/Preprocess/SurfaceFrameIslandFilter.h"
+#include "TrackingV3/Prior/LkMotionPriorEstimator.h"
+#include "TrackingV3/TrackingResult.h"
+#include "TrackingV3/Validate/SurfacePoseValidator.h"
+#include "Utils/json.hpp"
+
+#include <cstdint>
+#include <string>
+
+namespace aidite::slam::tracking_v3 {
+
+enum class TrackingV3FallbackPolicy {
+    Default,
+    LegacyTsdfReferenceRescue,
+    LegacyGuideFrameReferenceRescue,
+    LegacyRaycastParticleReferenceRescue,
+};
+
+const char* trackingV3FallbackPolicyName(TrackingV3FallbackPolicy policy) noexcept;
+
+// Immutable parsed configuration shared by every Tracking V3 host.
+class TrackingV3Config final {
+public:
+    const nlohmann::json& root() const noexcept;
+    const nlohmann::json* trackingV3() const noexcept;
+    const std::string& sourceJson() const noexcept;
+    const std::string& digest() const noexcept;
+    const std::string& componentGraphDigest() const noexcept;
+    bool usesSlamInterface() const noexcept;
+    TrackingV3FallbackPolicy fallbackPolicy() const noexcept;
+    const FusionEligibilityOptions& fusionEligibilityOptions() const noexcept;
+    const TrackingFusionReferenceOptions& referenceOptions() const noexcept;
+    const SequentialSurfacePoseProviderOptions& motionPriorOptions() const noexcept;
+    const LkMotionPriorEstimatorOptions& diagnosticLkMotionPriorOptions() const noexcept;
+    bool usesDiagnosticLkMotionPrior() const noexcept;
+    const PriorPoseFineAlignerOptions& fineAlignerOptions() const noexcept;
+    const BasicTrackingPipelineOptions& pipelineOptions() const noexcept;
+    const SurfacePoseValidatorOptions& poseValidatorOptions() const noexcept;
+    const SurfaceFrameIslandFilterOptions& islandFilterOptions() const noexcept;
+    const LegacyOctreeTsdfBackendOptions& legacyOctreeOptions() const noexcept;
+    const CudaTsdfSurfaceStateOptions& cudaTsdfSurfaceStateOptions() const noexcept;
+
+private:
+    friend class TrackingV3ConfigLoader;
+
+    nlohmann::json root_ = nlohmann::json::object();
+    std::string sourceJson_;
+    std::string digest_;
+    std::string componentGraphDigest_;
+    bool usesSlamInterface_ = false;
+    TrackingV3FallbackPolicy fallbackPolicy_ = TrackingV3FallbackPolicy::Default;
+    FusionEligibilityOptions fusionEligibilityOptions_{};
+    TrackingFusionReferenceOptions referenceOptions_{};
+    SequentialSurfacePoseProviderOptions motionPriorOptions_{};
+    LkMotionPriorEstimatorOptions diagnosticLkMotionPriorOptions_{};
+    bool usesDiagnosticLkMotionPrior_ = false;
+    PriorPoseFineAlignerOptions fineAlignerOptions_{};
+    BasicTrackingPipelineOptions pipelineOptions_{};
+    SurfacePoseValidatorOptions poseValidatorOptions_{};
+    SurfaceFrameIslandFilterOptions islandFilterOptions_{};
+    LegacyOctreeTsdfBackendOptions legacyOctreeOptions_{};
+    CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions_{};
+};
+
+class TrackingV3ConfigLoader final {
+public:
+    static TrackingResult<TrackingV3Config> load(std::string jsonConfig);
+};
+
+} // namespace aidite::slam::tracking_v3

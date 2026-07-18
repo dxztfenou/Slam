@@ -25,15 +25,10 @@ public:
     TrackingResult<SourceDrivenTrackingRuntimeSummary> run(TrackingFacade& facade,
                                                            SurfaceFrameSource& source,
                                                            const ComputeContext& context) const;
-    TrackingResult<SourceDrivenTrackingRuntimeSummary> run(TrackingFacade& facade,
-                                                           SurfaceFrameSource& source,
-                                                           TrackingPipeline& pipeline,
-                                                           const ComputeContext& context) const;
 
 private:
     TrackingResult<SourceDrivenTrackingRuntimeSummary> runInternal(TrackingFacade& facade,
                                                                    SurfaceFrameSource& source,
-                                                                   TrackingPipeline* pipeline,
                                                                    const ComputeContext& context) const;
     TrackingStatusCode publishSourceSummary(TrackingFacade& facade,
                                             const FrameSourceDiagnostics& diagnostics) const;

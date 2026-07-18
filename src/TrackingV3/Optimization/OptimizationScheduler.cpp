@@ -41,7 +41,10 @@ TrackingStatusCode OptimizationScheduler::notifyStopRequested()
 
 TrackingResult<OptionalOptimizationRequest> OptimizationScheduler::pollRequest() const
 {
-    return TrackingResult<OptionalOptimizationRequest>::success(std::nullopt);
+    return TrackingResult<OptionalOptimizationRequest>::failure(
+        TrackingStatusCode::NotImplemented,
+        "OptimizationScheduler",
+        "optimization request scheduling backend is not installed");
 }
 
 TrackingStatusCode OptimizationScheduler::markOptimizationStarted(const OptimizationRequest& request)

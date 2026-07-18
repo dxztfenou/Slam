@@ -15,8 +15,8 @@ The safe baseline remains the native-primary initializer arbiter plus final-fusi
 Current config is back in the safe state:
 
 ```json
-"suppressRoutineCadenceTrackingReferenceGuideRefresh": false,
-"suppressFinalFusionGuideRefreshWhenTrackingReferenceReady": false
+"deferRoutineCadenceTrackingReferenceGuideRefresh": false,
+"deferFinalFusionGuideRefreshWhenTrackingReferenceReady": false
 ```
 
 The rejected `skipPointMapUpdateAfterTrackingReferenceReady` experiment was removed from source/config after validation.
@@ -42,7 +42,7 @@ Decision: rejected. The speed win is real, but point-map maintenance still acts 
 Implementation attempted using existing switch only:
 
 ```json
-"suppressRoutineCadenceTrackingReferenceGuideRefresh": true
+"deferRoutineCadenceTrackingReferenceGuideRefresh": true
 ```
 
 Focused `bareEquip04_upper 201_500` passed speed and RT:
@@ -335,7 +335,7 @@ Decision: rejected and reverted. The focused speed win exists, but the four-row 
 
 Implementation:
 
-- `SlamSample` now only wires `CudaTsdfSurfaceState` into `TrackingFusionSurfaceMap` when `trackingV3.cudaTsdfSurfaceState.enabled=true`.
+- `SlamSample` now only wires `CudaTsdfSurfaceState` into `TrackingFusionSurfaceMap` when `trackingV3.cudaTsdfSurfaceState.useCudaTsdfSurfaceState=true`.
 - With the default config (`enabled=false`), `TrackingFusionSurfaceMap::integrate()` no longer enters the disabled CUDA-state no-op for every full integration.
 - This does not change reference selection, guide cadence, TSDF raycast geometry, point-map maintenance, or final fusion; it only removes a default-off diagnostic/prototype hook from the hot per-frame path.
 
@@ -639,7 +639,7 @@ Implementation scope:
 
 - Extend the default-off `CudaTsdfSurfaceState` scaffold so accepted-frame positions / validity are retained in owned CUDA buffers while the CUDA state is enabled.
 - Add explicit resident-frame capacity, byte, upload, and point-count counters to the CUDA TSDF state summaries.
-- Keep `trackingV3.cudaTsdfSurfaceState.enabled=false` in the default config, so the normal CPU Tracking V3 path is not routed through this state.
+- Keep `trackingV3.cudaTsdfSurfaceState.useCudaTsdfSurfaceState=false` in the default config, so the normal CPU Tracking V3 path is not routed through this state.
 - Avoid adding another public tuning switch: the existing `enabled=false` CUDA state gate remains the only runtime control for this scaffold.
 - Do not change tracking-reference cadence, reference-source thresholds, final-fusion timing, or any `PointImage` / `RangeImage` ownership boundary.
 

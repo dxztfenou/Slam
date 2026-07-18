@@ -19,8 +19,6 @@ public:
     TrackingResult<ReferenceResult> acquireReference(
         const SurfaceMapReferenceRequest& request) override;
 
-    TrackingResult<SurfaceMapMeshResult> extractFinalMesh() override;
-
     const TrackingReferenceServiceStats& stats() const noexcept override;
 
 private:

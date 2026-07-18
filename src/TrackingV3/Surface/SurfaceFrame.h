@@ -1,7 +1,9 @@
 #pragma once
 
-#include "TrackingV3/Surface/SurfaceStorage.h"
+#include "TrackingV3/Surface/FrameStorage.h"
 #include "TrackingV3/Surface/SurfaceView.h"
+
+#include <memory>
 
 namespace aidite::slam::tracking_v3 {
 
@@ -9,6 +11,9 @@ class SurfaceFrame {
 public:
     SurfaceFrame() = default;
     explicit SurfaceFrame(SurfaceFrameDescriptor descriptor);
+    explicit SurfaceFrame(FrameHandle storage);
+    SurfaceFrame(SurfaceFrameDescriptor descriptor,
+                 std::shared_ptr<const void> payloadOwner);
 
     int frameId() const noexcept;
     int64_t timestampNs() const noexcept;
@@ -20,11 +25,13 @@ public:
 
     SurfaceStorage& storage() noexcept;
     const SurfaceStorage& storage() const noexcept;
+    const FrameHandle& handle() const noexcept;
     SurfaceView view(FrameResidency requestedResidency) const noexcept;
 
 private:
     SurfaceFrameDescriptor descriptor_{};
     SurfaceStorage storage_{};
+    FrameHandle handle_{};
 };
 
 } // namespace aidite::slam::tracking_v3

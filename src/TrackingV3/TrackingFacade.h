@@ -7,6 +7,7 @@
 #include "TrackingV3/TrackingSession.h"
 
 #include <cstddef>
+#include <memory>
 
 namespace aidite::slam::tracking_v3 {
 
@@ -32,16 +33,12 @@ public:
     TrackingStatusCode pause();
     TrackingStatusCode finish(int timeoutMs);
     TrackingStatusCode stop();
-    TrackingResult<TrackingPipelineResult> processFrame(const FrameIngressInput& input,
-                                                        TrackingPipeline& pipeline,
-                                                        const ComputeContext& context);
+    TrackingStatusCode installPipeline(std::unique_ptr<TrackingPipeline> pipeline);
     TrackingResult<TrackingPipelineResult> processFrame(const FrameIngressInput& input,
                                                         const ComputeContext& context);
     TrackingResult<TrackingPipelineResult> processFrame(const SurfaceFrame& frame,
-                                                        TrackingPipeline& pipeline,
                                                         const ComputeContext& context);
-    TrackingResult<TrackingPipelineResult> processFrame(const SurfaceFrame& frame,
-                                                        const ComputeContext& context);
+    TrackingStatusCode replayDegradedAcceptedFrame();
 
     TrackingStatusCode setOptimizationMode(OptimizationMode mode);
     TrackingStatusCode publishFrameSourceSummary(const FrameSourceDiagnostics& diagnostics);
@@ -51,6 +48,9 @@ public:
 
     const ScanLifecycleStateMachine& lifecycle() const noexcept;
     const OptimizationScheduler& scheduler() const noexcept;
+    AcceptedFrameStore& acceptedFrames() noexcept;
+    const AcceptedFrameStore& acceptedFrames() const noexcept;
+    AcceptedFrameCommitCoordinator& acceptedFrameCommitCoordinator() noexcept;
     const TrackingSession& session() const noexcept;
     DefaultTrackingPipelineComponents& defaultComponents() noexcept;
     const DefaultTrackingPipelineComponents& defaultComponents() const noexcept;

@@ -7,12 +7,14 @@ StateCommitResult makeResult(const StateCommitInput& input,
                              TrackingStatusCode status,
                              bool committed,
                              StateCommitLogEvent event,
-                             StateCommitLogLevel level)
+                             StateCommitLogLevel level,
+                             std::size_t historySize = 0)
 {
     StateCommitResult result;
     result.frameId = input.frameId;
     result.status = status;
     result.committed = committed;
+    result.historySize = historySize;
     result.frameRecord.frameId = input.frameId;
     result.frameRecord.pose = input.decision.pose;
     result.frameRecord.poseValid = committed && input.decision.poseValid;
@@ -68,7 +70,8 @@ TrackingResult<StateCommitResult> HistoryStateCommitStage::commit(const StateCom
                                                                  TrackingStatusCode::Ok,
                                                                  true,
                                                                  StateCommitLogEvent::CommitAccepted,
-                                                                 StateCommitLogLevel::Info));
+                                                                 StateCommitLogLevel::Info,
+                                                                 history_.size()));
 }
 
 } // namespace aidite::slam::tracking_v3

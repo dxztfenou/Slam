@@ -44,6 +44,33 @@ TrackingStatusCode ScanLifecycleStateMachine::pause()
     }
 }
 
+TrackingStatusCode ScanLifecycleStateMachine::degrade()
+{
+    switch (state_) {
+    case ScanLifecycleState::Running:
+    case ScanLifecycleState::Paused:
+        return transition(ScanLifecycleEvent::Degrade,
+                          ScanLifecycleState::Degraded,
+                          TrackingStatusCode::Ok);
+    default:
+        return transition(ScanLifecycleEvent::Degrade,
+                          state_,
+                          TrackingStatusCode::InvalidInput);
+    }
+}
+
+TrackingStatusCode ScanLifecycleStateMachine::replay()
+{
+    if (state_ != ScanLifecycleState::Degraded) {
+        return transition(ScanLifecycleEvent::Replay,
+                          state_,
+                          TrackingStatusCode::InvalidInput);
+    }
+    return transition(ScanLifecycleEvent::Replay,
+                      ScanLifecycleState::Running,
+                      TrackingStatusCode::Ok);
+}
+
 TrackingStatusCode ScanLifecycleStateMachine::finish(int timeoutMs)
 {
     if (state_ != ScanLifecycleState::Running && state_ != ScanLifecycleState::Paused) {

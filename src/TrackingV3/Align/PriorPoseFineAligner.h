@@ -26,13 +26,13 @@ struct PriorPoseFineAlignerOptions {
     bool preferPointToPlane = true;
     bool fallbackToPointToPoint = false;
     double pointToPlaneRequiredResidualRatio = 0.98;
-    bool enableInitialGeometryFastAccept = false;
-    bool enableCoarseInitialGeometryFastAccept = false;
-    bool enableOrderedReferenceIcp = false;
-    bool adoptOrderedReferenceIcp = false;
+    bool useInitialGeometryFastAccept = false;
+    bool useCoarseInitialGeometryFastAccept = false;
+    bool useOrderedReferenceIcp = false;
+    bool selectOrderedReferenceIcp = false;
     bool evaluateNonPreferredOrderedReferenceIcp = true;
-    bool enableLegacyProjectiveGuideAlignment = false;
-    bool adoptLegacyProjectiveGuideAlignment = true;
+    bool useLegacyProjectiveGuideAlignment = false;
+    bool selectLegacyProjectiveGuideAlignment = true;
     bool legacyProjectiveFallbackToPointToPoint = true;
     int legacyProjectiveStridePx = 2;
     int legacyProjectiveSearchRadiusPx = 2;
@@ -46,8 +46,8 @@ struct PriorPoseFineAlignerOptions {
     double legacyProjectiveMaxStepFromLastAcceptedTranslationMm = 1.5;
     double legacyProjectiveMaxStepFromLastAcceptedRotationRad = 0.035;
     int legacyProjectiveMaxStepFromLastAcceptedFrameGap = 1;
-    bool enableLegacyIcpReferenceAlignment = false;
-    bool adoptLegacyIcpReferenceAlignment = true;
+    bool useLegacyIcpReferenceAlignment = false;
+    bool selectLegacyIcpReferenceAlignment = true;
     int legacyIcpIterations = 15;
     int legacyIcpFixedIterations = 1;
     Eigen::Vector2f legacyIcpDistanceMm = Eigen::Vector2f(5.0F, 5.0F);
@@ -76,12 +76,12 @@ struct PriorPoseFineAlignerOptions {
         true;
     bool legacyParticleReferenceAllowNonContiguousParticleFallbackPredictedPoseSearchCenter =
         true;
-    bool enablePclGicp = false;
-    bool adoptPclGicp = false;
+    bool usePclGicp = false;
+    bool selectPclGicp = false;
     bool pclGicpRequireGroundedReference = true;
-    bool adoptPclGicpOnLargeInternalUpdate = false;
-    bool adoptPclGicpRecovery = false;
-    bool adoptGroundedLargeUpdateRecovery = true;
+    bool selectPclGicpOnLargeInternalUpdate = false;
+    bool selectPclGicpRecovery = false;
+    bool selectGroundedLargeUpdateRecovery = true;
     double groundedLargeUpdateMaxResidualMm = 1.2;
     double groundedLargeUpdateMinOverlap = 0.20;
     int groundedLargeUpdateMinCorrespondences = 160;
@@ -288,6 +288,8 @@ public:
     ~PriorPoseFineAligner() override;
 
     TrackingResult<AlignmentResult> align(const AlignmentRequest& request) override;
+    TrackingResult<std::vector<AlignmentResult>> alignCandidates(
+        const AlignmentRequest& request) override;
 
     const PriorPoseFineAlignerSummary& summary() const noexcept;
     const std::vector<PriorPoseFineAlignerFrameDiagnostic>& frameDiagnostics() const noexcept;
@@ -300,6 +302,7 @@ private:
     PriorPoseFineAlignerOptions options_{};
     PriorPoseFineAlignerSummary summary_{};
     std::vector<PriorPoseFineAlignerFrameDiagnostic> frameDiagnostics_{};
+    std::vector<AlignmentResult> lastAlignmentCandidates_{};
     std::unique_ptr<LegacyIcpReferenceAligner> legacyIcpReferenceAligner_{};
     std::unique_ptr<LegacyIcpReferenceResultCache> legacyIcpReferenceResultCache_{};
     std::unique_ptr<OrderedReferencePixelCache> orderedReferencePixelCache_{};

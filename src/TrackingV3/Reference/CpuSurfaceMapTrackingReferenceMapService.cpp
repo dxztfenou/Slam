@@ -77,7 +77,6 @@ CpuSurfaceMapTrackingReferenceMapService::updateAcceptedFrame(
         return trackingFusionMap->updateTrackingReferenceOnly(
             request.mapRequest);
     }
-    ++stats_.compatibilitySurfaceMapUpdateCount;
     return surfaceMap_.integrate(request.mapRequest);
 }
 
@@ -106,14 +105,6 @@ CpuSurfaceMapTrackingReferenceMapService::acquireReference(
         mapReference.error.legacyCode);
     failure.value = std::move(mapReference.value.reference);
     return failure;
-}
-
-TrackingResult<SurfaceMapMeshResult>
-CpuSurfaceMapTrackingReferenceMapService::extractFinalMesh()
-{
-    ++stats_.extractFinalMeshCount;
-    ScopedServiceSeconds timer(stats_.extractFinalMeshSeconds);
-    return surfaceMap_.extractMesh();
 }
 
 const TrackingReferenceServiceStats&

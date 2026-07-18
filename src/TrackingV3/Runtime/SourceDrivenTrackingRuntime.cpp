@@ -13,22 +13,12 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
     SurfaceFrameSource& source,
     const ComputeContext& context) const
 {
-    return runInternal(facade, source, nullptr, context);
-}
-
-TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::run(
-    TrackingFacade& facade,
-    SurfaceFrameSource& source,
-    TrackingPipeline& pipeline,
-    const ComputeContext& context) const
-{
-    return runInternal(facade, source, &pipeline, context);
+    return runInternal(facade, source, context);
 }
 
 TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::runInternal(
     TrackingFacade& facade,
     SurfaceFrameSource& source,
-    TrackingPipeline* pipeline,
     const ComputeContext& context) const
 {
     SourceDrivenTrackingRuntimeSummary summary;
@@ -91,9 +81,7 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
         processedAnyFrame = true;
         summary.frameId = sourceFrame.value.frameId;
 
-        frameResult = pipeline != nullptr
-            ? facade.processFrame(*sourceFrame.value.frame, *pipeline, context)
-            : facade.processFrame(*sourceFrame.value.frame, context);
+        frameResult = facade.processFrame(*sourceFrame.value.frame, context);
         summary.frameStatus = frameResult.value.status;
         summary.frameCompleted = frameResult.value.completed;
         summary.lastPipelineResult = frameResult.value;

@@ -2,6 +2,15 @@
 
 namespace aidite::slam::tracking_v3 {
 
+TrackingStatusCode TrackingSession::installPipeline(std::unique_ptr<TrackingPipeline> pipeline)
+{
+    if (!pipeline) {
+        return TrackingStatusCode::InvalidInput;
+    }
+    pipeline_ = std::move(pipeline);
+    return TrackingStatusCode::Ok;
+}
+
 TrackingResult<SurfaceFrame> TrackingSession::processIngress(const FrameIngressInput& input)
 {
     auto frame = ingress_.buildSurfaceFrame(input);
@@ -15,9 +24,14 @@ TrackingResult<SurfaceFrame> TrackingSession::processIngress(const FrameIngressI
 }
 
 TrackingResult<TrackingPipelineResult> TrackingSession::processFrame(const FrameIngressInput& input,
-                                                                     TrackingPipeline& pipeline,
                                                                      const ComputeContext& context)
 {
+    if (!pipeline_) {
+        return TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "TrackingSession",
+            "tracking pipeline is not installed");
+    }
     auto frame = processIngress(input);
     if (!frame) {
         TrackingPipelineResult result;
@@ -39,20 +53,30 @@ TrackingResult<TrackingPipelineResult> TrackingSession::processFrame(const Frame
     TrackingPipelineInput pipelineInput;
     pipelineInput.frame = &frame.value;
     pipelineInput.context = context;
-    return pipeline.process(pipelineInput);
+    return pipeline_->process(pipelineInput);
 }
 
 TrackingResult<TrackingPipelineResult> TrackingSession::processFrame(const SurfaceFrame& frame,
-                                                                     TrackingPipeline& pipeline,
                                                                      const ComputeContext& context)
 {
+    if (!pipeline_) {
+        return TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "TrackingSession",
+            "tracking pipeline is not installed");
+    }
     ++processedFrameCount_;
     lastFrameId_ = frame.frameId();
 
     TrackingPipelineInput pipelineInput;
     pipelineInput.frame = &frame;
     pipelineInput.context = context;
-    return pipeline.process(pipelineInput);
+    return pipeline_->process(pipelineInput);
+}
+
+TrackingResult<AcceptedFrameRecord> TrackingSession::replayDegradedAcceptedFrame()
+{
+    return acceptedFrameCommitCoordinator_.replayPending();
 }
 
 std::size_t TrackingSession::processedFrameCount() const noexcept
@@ -63,6 +87,26 @@ std::size_t TrackingSession::processedFrameCount() const noexcept
 int TrackingSession::lastFrameId() const noexcept
 {
     return lastFrameId_;
+}
+
+bool TrackingSession::hasPipeline() const noexcept
+{
+    return pipeline_ != nullptr;
+}
+
+AcceptedFrameStore& TrackingSession::acceptedFrames() noexcept
+{
+    return acceptedFrames_;
+}
+
+const AcceptedFrameStore& TrackingSession::acceptedFrames() const noexcept
+{
+    return acceptedFrames_;
+}
+
+AcceptedFrameCommitCoordinator& TrackingSession::acceptedFrameCommitCoordinator() noexcept
+{
+    return acceptedFrameCommitCoordinator_;
 }
 
 } // namespace aidite::slam::tracking_v3

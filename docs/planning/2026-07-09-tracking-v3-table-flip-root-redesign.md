@@ -621,7 +621,7 @@ occupied voxel along a ray is therefore not equivalent to legacy
 
 ### Code decision
 
-`trackingV3.cudaTsdfSurfaceState.enableOccupancyFirstHitRaycast` is now an
+`trackingV3.cudaTsdfSurfaceState.useOccupancyFirstHitRaycast` is now an
 explicit option and defaults to `false`. The bad first-hit raycast path remains
 only as a disabled diagnostic mode. The default resident output uses the
 guide-point ordered occupancy contract, which is still incomplete but is less

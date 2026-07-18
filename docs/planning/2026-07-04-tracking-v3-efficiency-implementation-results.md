@@ -60,17 +60,14 @@ Decision:
 Implemented a default-off reference option:
 
 ```text
-trackingV3.reference.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady
+trackingV3.reference.deferFinalFusionGuideRefreshWhenTrackingReferenceReady
 ```
 
 It suppresses final-fusion map guide refresh after the dedicated
 tracking-reference TSDF map is ready. The tracking-reference map still owns the
 tracking guide/reference lifecycle; the final-fusion map stops paying a second
-guide-refresh cost. A compatibility spelling is also accepted:
-
-```text
-trackingV3.reference.suppressFinalFusionGuideAfterTrackingReferenceReady
-```
+guide-refresh cost. The older compatibility spelling was removed during Phase 6
+cleanup; use the canonical key above.
 
 Focused baseline-only result:
 

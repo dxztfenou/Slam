@@ -2,16 +2,16 @@
 
 #include "Log.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
-#include "TrackingV3/Backend/CudaRuntimeProbe.h"
+#include "TrackingV3/Backend/CudaRuntimeAvailability.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
-#include "TrackingV3/Commit/HistoryStateCommitStage.h"
-#include "TrackingV3/History/InMemoryFrameHistory.h"
+#include "TrackingV3/Commit/AcceptedFrameMapProjections.h"
+#include "TrackingV3/Commit/AcceptedFrameStore.h"
 #include "TrackingV3/Init/HighestConfidencePoseInitializer.h"
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
-#include "TrackingV3/Metrics/NullTrackingMetricsSink.h"
+#include "TrackingV3/Metrics/CollectingTrackingMetricsSink.h"
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
@@ -20,14 +20,15 @@
 #include "TrackingV3/Prior/DiagnosticMotionPriorEstimator.h"
 #include "TrackingV3/Prior/LkMotionPriorEstimator.h"
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
-#include "TrackingV3/Publish/NullResultPublisher.h"
 #include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
 #include "TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h"
+#include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
-#include "TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Runtime/SourceDrivenTrackingRuntime.h"
+#include "TrackingV3/Runtime/TrackingV3Config.h"
+#include "TrackingV3/Runtime/TrackingV3SessionFactory.h"
 #include "TrackingV3/Source/SurfaceFrameSource.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
@@ -114,10 +115,48 @@ constexpr const char *kTrackingV3ReferenceDiagnosticsCsv =
     "TrackingV3ReferenceDiagnostics.csv";
 constexpr const char *kLegacyWorldPoseDiagnosticsCsv =
     "LegacyWorldPoseDiagnostics.csv";
-constexpr const char *kLegacyFramePoseDiagnosticsCsv =
-    "LegacyFramePoseDiagnostics.csv";
 constexpr const char *kLegacyWorldPoseTextDump =
     "LegacyWorldPoses.txt";
+
+class TrackingV3DiagnosticMetricsTee final
+    : public aidite::slam::tracking_v3::TrackingMetricsSink {
+public:
+  TrackingV3DiagnosticMetricsTee(
+      aidite::slam::tracking_v3::TrackingMetricsSink &primary,
+      aidite::slam::tracking_v3::CollectingTrackingMetricsSink &diagnostics)
+      : primary_(primary), diagnostics_(diagnostics) {}
+
+  aidite::slam::tracking_v3::TrackingStatusCode publishFrameSummary(
+      const aidite::slam::tracking_v3::TrackingFrameSummary &summary) override {
+    const auto primaryStatus = primary_.publishFrameSummary(summary);
+    const auto diagnosticStatus = diagnostics_.publishFrameSummary(summary);
+    return primaryStatus == aidite::slam::tracking_v3::TrackingStatusCode::Ok
+               ? diagnosticStatus
+               : primaryStatus;
+  }
+
+  aidite::slam::tracking_v3::TrackingStatusCode publishFrameSourceSummary(
+      const aidite::slam::tracking_v3::TrackingFrameSourceSummary &summary) override {
+    const auto primaryStatus = primary_.publishFrameSourceSummary(summary);
+    const auto diagnosticStatus = diagnostics_.publishFrameSourceSummary(summary);
+    return primaryStatus == aidite::slam::tracking_v3::TrackingStatusCode::Ok
+               ? diagnosticStatus
+               : primaryStatus;
+  }
+
+  aidite::slam::tracking_v3::TrackingStatusCode publishStageLog(
+      const aidite::slam::tracking_v3::TrackingStageLogRecord &record) override {
+    const auto primaryStatus = primary_.publishStageLog(record);
+    const auto diagnosticStatus = diagnostics_.publishStageLog(record);
+    return primaryStatus == aidite::slam::tracking_v3::TrackingStatusCode::Ok
+               ? diagnosticStatus
+               : primaryStatus;
+  }
+
+private:
+  aidite::slam::tracking_v3::TrackingMetricsSink &primary_;
+  aidite::slam::tracking_v3::CollectingTrackingMetricsSink &diagnostics_;
+};
 constexpr const char *kLegacyWorldPoseSummaryJson =
     "LegacyWorldPoseSummary.json";
 constexpr int kTrackingV3SmokeFrameCount = 20;
@@ -321,167 +360,6 @@ std::string LowerAscii(std::string value) {
   return value;
 }
 
-std::string NormalizePolicyToken(std::string value) {
-  value = LowerAscii(std::move(value));
-  value.erase(std::remove_if(value.begin(), value.end(),
-                             [](unsigned char c) {
-                               return c == '-' || c == '_' ||
-                                      std::isspace(c) != 0;
-                             }),
-              value.end());
-  return value;
-}
-
-enum class TrackingV3FallbackPolicy {
-  Default,
-  LegacyTsdfReferenceRescue,
-  LegacyGuideFrameReferenceRescue,
-  LegacyRaycastParticleReferenceRescue,
-};
-
-const char *TrackingV3FallbackPolicyName(TrackingV3FallbackPolicy policy) {
-  switch (policy) {
-  case TrackingV3FallbackPolicy::Default:
-    return "default";
-  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
-    return "legacyTsdfReferenceRescue";
-  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
-    return "legacyGuideFrameReferenceRescue";
-  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
-    return "legacyRaycastParticleReferenceRescue";
-  }
-  return "default";
-}
-
-TrackingV3FallbackPolicy ParseTrackingV3FallbackPolicy(
-    const std::string &policyName) {
-  const std::string token = NormalizePolicyToken(policyName);
-  if (token.empty() || token == "default" || token == "conservative" ||
-      token == "none") {
-    return TrackingV3FallbackPolicy::Default;
-  }
-  if (token == "legacytsdfreferencerescue" ||
-      token == "legacyreferencerescue" ||
-      token == "tsdfreferencerescue") {
-    return TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue;
-  }
-  if (token == "legacyguideframereferencerescue" ||
-      token == "guideframereferencerescue" ||
-      token == "guidereferencerescue") {
-    return TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue;
-  }
-  if (token == "legacyraycastparticlereferencerescue" ||
-      token == "raycastparticlereferencerescue" ||
-      token == "legacytsdfparticlereferencerescue" ||
-      token == "tsdfparticlereferencerescue") {
-    return TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue;
-  }
-
-  LogWarn("TrackingV3 unknown fallbackPolicy='{}'; using default.",
-          policyName);
-  return TrackingV3FallbackPolicy::Default;
-}
-
-TrackingV3FallbackPolicy LoadTrackingV3FallbackPolicy(
-    const std::string &jsonConfig) {
-  if (jsonConfig.empty()) {
-    return TrackingV3FallbackPolicy::Default;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded() || !root.contains("trackingV3") ||
-      !root["trackingV3"].is_object()) {
-    return TrackingV3FallbackPolicy::Default;
-  }
-
-  const auto &trackingV3 = root["trackingV3"];
-  if (trackingV3.contains("fallbackPolicy") &&
-      trackingV3["fallbackPolicy"].is_string()) {
-    return ParseTrackingV3FallbackPolicy(
-        trackingV3["fallbackPolicy"].get<std::string>());
-  }
-  if (trackingV3.contains("reference") &&
-      trackingV3["reference"].is_object()) {
-    const auto &reference = trackingV3["reference"];
-    if (reference.contains("fallbackPolicy") &&
-        reference["fallbackPolicy"].is_string()) {
-      return ParseTrackingV3FallbackPolicy(
-          reference["fallbackPolicy"].get<std::string>());
-    }
-  }
-  return TrackingV3FallbackPolicy::Default;
-}
-
-void ApplyTrackingV3FallbackPolicy(
-    TrackingV3FallbackPolicy policy,
-    aidite::slam::tracking_v3::TrackingFusionReferenceOptions &options) {
-  switch (policy) {
-  case TrackingV3FallbackPolicy::Default:
-    return;
-  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
-    options.tsdfRaycastReferenceEnabled = true;
-    options.adoptTsdfRaycastReference = false;
-    options.allowTsdfRaycastReferenceRescue = true;
-    return;
-  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
-    options.tsdfRaycastReferenceEnabled = true;
-    options.adoptTsdfRaycastReference = false;
-    options.allowTsdfRaycastReferenceRescue = true;
-    options.mapProjectiveReferenceEnabled = true;
-    return;
-  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
-    options.guideFrameReferenceEnabled = true;
-    options.adoptGuideFrameReference = true;
-    options.allowGuideFramePointMapRescue = true;
-    return;
-  }
-}
-
-void ApplyTrackingV3FallbackPolicy(
-    TrackingV3FallbackPolicy policy,
-    aidite::slam::tracking_v3::PriorPoseFineAlignerOptions &options) {
-  (void)policy;
-  (void)options;
-}
-
-void ApplyTrackingV3FallbackPolicy(
-    TrackingV3FallbackPolicy policy,
-    aidite::slam::tracking_v3::BasicTrackingPipelineOptions &options) {
-  switch (policy) {
-  case TrackingV3FallbackPolicy::Default:
-  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
-    return;
-  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
-    options.retryRecoverableWithTsdfRaycastReference = true;
-    return;
-  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
-    options.preferTsdfRaycastReference = true;
-    options.retryRecoverableWithTsdfRaycastReference = true;
-    options.retryRecoverableWithLegacyIcpReference = true;
-    options.retryParticlePriorBeforeReferenceRescue = true;
-    options.arbitrateAcceptedUngroundedReference = true;
-    options.diagnoseLegacyIcpReferenceForRelocTrigger = true;
-    options.triggerRelocOnSustainedLegacyIcpFailure = true;
-    return;
-  }
-}
-
-void ApplyTrackingV3FallbackPolicy(
-    TrackingV3FallbackPolicy policy,
-    aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions &options) {
-  switch (policy) {
-  case TrackingV3FallbackPolicy::Default:
-  case TrackingV3FallbackPolicy::LegacyTsdfReferenceRescue:
-  case TrackingV3FallbackPolicy::LegacyGuideFrameReferenceRescue:
-    return;
-  case TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue:
-    options.enableLegacyParticleFallback = true;
-    options.largeLkStepParticleFallbackThresholdMm = 2.0;
-    options.enableTrackingOnlyPriorChain = true;
-    return;
-  }
-}
-
 bool IsTrackingV3SmokeMode(const std::string &endMode) {
   const std::string mode = LowerAscii(endMode);
   return mode == "v3-smoke" || mode == "v3-smoke20" ||
@@ -493,16 +371,20 @@ bool IsTrackingV3Smoke20Mode(const std::string &endMode) {
   return mode == "v3-smoke20" || mode == "tracking-v3-smoke20";
 }
 
-struct TrackingV3SmokeFrame {
-  int sourceIndex = -1;
-  std::string sourceFolder;
-  int frameId = -1;
+struct TrackingV3SmokeFramePayload {
   cv::Mat depth;
   cv::Mat normal;
   cv::Mat color;
   cv::Mat mask;
   std::vector<unsigned char> validity;
   std::vector<unsigned char> colorsRgb;
+};
+
+struct TrackingV3SmokeFrame {
+  int sourceIndex = -1;
+  std::string sourceFolder;
+  int frameId = -1;
+  std::shared_ptr<TrackingV3SmokeFramePayload> payload;
   std::size_t rawValidCount = 0;
   std::size_t filteredValidCount = 0;
   std::size_t islandRemovedCount = 0;
@@ -553,1495 +435,10 @@ bool IsValidXyz(const cv::Vec3f &xyz) {
          std::isfinite(xyz[2]) && xyz[2] > 0.0f;
 }
 
-aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions
-LoadTrackingV3IslandFilterOptions(const std::string &jsonConfig) {
-  using aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions;
-
-  SurfaceFrameIslandFilterOptions options;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for island filter; using defaults.");
-    return options;
-  }
-
-  const nlohmann::json *common = &root;
-  if (root.contains("common") && root["common"].is_object()) {
-    common = &root["common"];
-  }
-
-  if (common->contains("frameIslandRange") &&
-      (*common)["frameIslandRange"].is_number_integer()) {
-    options.neighborhoodRadius = (*common)["frameIslandRange"].get<int>();
-  }
-  if (common->contains("frameIslandDist") &&
-      (*common)["frameIslandDist"].is_number()) {
-    options.distanceThresholdMm = (*common)["frameIslandDist"].get<float>();
-  }
-  if (common->contains("frameIslandThre") &&
-      (*common)["frameIslandThre"].is_number_integer()) {
-    options.minComponentSize = (*common)["frameIslandThre"].get<int>();
-  }
-
-  return options;
-}
-
-aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions
-LoadTrackingV3LegacyOctreeOptions(const std::string &jsonConfig) {
-  using aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions;
-
-  LegacyOctreeTsdfBackendOptions options;
-  options.codeNum =
-      static_cast<int>(std::max(1U, std::thread::hardware_concurrency()));
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for legacy Octree TSDF; using defaults.");
-    return options;
-  }
-
-  if (root.contains("fusion") && root["fusion"].is_object()) {
-    const auto &fusion = root["fusion"];
-    if (fusion.contains("treeDepth") && fusion["treeDepth"].is_number_integer()) {
-      options.treeDepth = fusion["treeDepth"].get<int>();
-    }
-    // fusionLimitNum is a fusion admission threshold, not a TSDF reference
-    // raycast hard gate. Keep raycast gating under trackingV3.* options.
-    if (fusion.contains("pointDis") && fusion["pointDis"].is_number()) {
-      options.pointDisMm = fusion["pointDis"].get<float>();
-    }
-    if (fusion.contains("viewBox") && fusion["viewBox"].is_array() &&
-        fusion["viewBox"].size() >= 2) {
-      options.minDepthMm = fusion["viewBox"][0].get<float>();
-      options.maxDepthMm = fusion["viewBox"][1].get<float>();
-      options.enableDepthRangeFilter = options.maxDepthMm > options.minDepthMm;
-    }
-  }
-
-  if (root.contains("track") && root["track"].is_object()) {
-    const auto &track = root["track"];
-    if (track.contains("disUniform") && track["disUniform"].is_number()) {
-      options.consistencyDeleteDistanceMm = track["disUniform"].get<float>();
-    }
-    if (track.contains("frameConsistencyQueueSize") &&
-        track["frameConsistencyQueueSize"].is_number_integer()) {
-      options.consistencyQueueSize =
-          std::max(track["frameConsistencyQueueSize"].get<int>(), 2);
-    }
-    if (track.contains("frameConsistencyCorrDistance") &&
-        track["frameConsistencyCorrDistance"].is_number()) {
-      options.consistencyCorrDistanceMm =
-          track["frameConsistencyCorrDistance"].get<float>();
-    }
-    if (track.contains("enableFrameConsistencyFilter") &&
-        track["enableFrameConsistencyFilter"].is_boolean()) {
-      options.enableFrameConsistencyFilter =
-          track["enableFrameConsistencyFilter"].get<bool>();
-    }
-  }
-
-  if (root.contains("common") && root["common"].is_object()) {
-    const auto &common = root["common"];
-    if (common.contains("sampleRata") && common["sampleRata"].is_number_integer()) {
-      const int sample = common["sampleRata"].get<int>();
-      options.sampleX = sample;
-      options.sampleY = sample;
-    }
-    if (common.contains("leftUpCoor") && common["leftUpCoor"].is_array() &&
-        common["leftUpCoor"].size() >= 2) {
-      options.leftUpCoor = Eigen::Vector2f(
-          common["leftUpCoor"][0].get<float>(),
-          common["leftUpCoor"][1].get<float>());
-    }
-    if (common.contains("camPar") && common["camPar"].is_object()) {
-      const auto &cam = common["camPar"];
-      if (cam.contains("fx") && cam.contains("fy") && cam.contains("cx") &&
-          cam.contains("cy")) {
-        options.fallbackCamera.fx = cam["fx"].get<double>();
-        options.fallbackCamera.fy = cam["fy"].get<double>();
-        options.fallbackCamera.cx = cam["cx"].get<double>();
-        options.fallbackCamera.cy = cam["cy"].get<double>();
-        options.fallbackCamera.valid = true;
-      }
-    }
-  }
-
-  if (root.contains("trackingV3") && root["trackingV3"].is_object()) {
-    const auto &trackingV3 = root["trackingV3"];
-    if (trackingV3.contains("legacyOctreeTsdf") &&
-        trackingV3["legacyOctreeTsdf"].is_object()) {
-      const auto &legacyTsdf = trackingV3["legacyOctreeTsdf"];
-      if (legacyTsdf.contains("minRaycastReferenceValidCount") &&
-          legacyTsdf["minRaycastReferenceValidCount"].is_number_integer()) {
-        options.minRaycastReferenceValidCount =
-            std::max(legacyTsdf["minRaycastReferenceValidCount"].get<int>(), 1);
-      }
-      if (legacyTsdf.contains("raycastGuideDistanceVoxels") &&
-          legacyTsdf["raycastGuideDistanceVoxels"].is_number()) {
-        options.raycastGuideDistanceVoxels =
-            legacyTsdf["raycastGuideDistanceVoxels"].get<float>();
-      }
-      if (legacyTsdf.contains("codeNum") &&
-          legacyTsdf["codeNum"].is_number_integer()) {
-        options.codeNum = std::max(legacyTsdf["codeNum"].get<int>(), 1);
-      }
-      if (legacyTsdf.contains("enableRaycastReferenceMapQuality") &&
-          legacyTsdf["enableRaycastReferenceMapQuality"].is_boolean()) {
-        options.enableRaycastReferenceMapQuality =
-            legacyTsdf["enableRaycastReferenceMapQuality"].get<bool>();
-      }
-      if (legacyTsdf.contains("enableCudaOrderedReferenceQuality") &&
-          legacyTsdf["enableCudaOrderedReferenceQuality"].is_boolean()) {
-        options.enableCudaOrderedReferenceQuality =
-            legacyTsdf["enableCudaOrderedReferenceQuality"].get<bool>();
-      }
-      if (legacyTsdf.contains("enableCudaTsdfIntegrationPrepass") &&
-          legacyTsdf["enableCudaTsdfIntegrationPrepass"].is_boolean()) {
-        options.enableCudaTsdfIntegrationPrepass =
-            legacyTsdf["enableCudaTsdfIntegrationPrepass"].get<bool>();
-      }
-      if (legacyTsdf.contains("enableSpaceContributionStats") &&
-          legacyTsdf["enableSpaceContributionStats"].is_boolean()) {
-        options.enableSpaceContributionStats =
-            legacyTsdf["enableSpaceContributionStats"].get<bool>();
-      }
-    }
-  }
-
-  return options;
-}
-
-aidite::slam::tracking_v3::CudaTsdfSurfaceStateOptions
-LoadTrackingV3CudaTsdfSurfaceStateOptions(const std::string &jsonConfig) {
-  aidite::slam::tracking_v3::CudaTsdfSurfaceStateOptions options;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for CUDA TSDF surface state; using defaults.");
-    return options;
-  }
-  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
-    return options;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("cudaTsdfSurfaceState") ||
-      !trackingV3["cudaTsdfSurfaceState"].is_object()) {
-    return options;
-  }
-
-  const auto &state = trackingV3["cudaTsdfSurfaceState"];
-  if (state.contains("enabled") && state["enabled"].is_boolean()) {
-    options.enabled = state["enabled"].get<bool>();
-  }
-  if (state.contains("enableResidentReferenceOutput") &&
-      state["enableResidentReferenceOutput"].is_boolean()) {
-    options.enableResidentReferenceOutput =
-        state["enableResidentReferenceOutput"].get<bool>();
-  }
-  if (state.contains("allowResidentReferenceAsPrimaryTsdf") &&
-      state["allowResidentReferenceAsPrimaryTsdf"].is_boolean()) {
-    options.allowResidentReferenceAsPrimaryTsdf =
-        state["allowResidentReferenceAsPrimaryTsdf"].get<bool>();
-  }
-  if (state.contains("enableOccupancyFirstHitRaycast") &&
-      state["enableOccupancyFirstHitRaycast"].is_boolean()) {
-    options.enableOccupancyFirstHitRaycast =
-        state["enableOccupancyFirstHitRaycast"].get<bool>();
-  }
-  if (state.contains("requestedDevice") &&
-      state["requestedDevice"].is_number_integer()) {
-    options.requestedDevice = state["requestedDevice"].get<int>();
-  }
-  if (state.contains("voxelSizeMm") && state["voxelSizeMm"].is_number()) {
-    options.voxelSizeMm = state["voxelSizeMm"].get<float>();
-  }
-  if (state.contains("truncationDistanceMm") &&
-      state["truncationDistanceMm"].is_number()) {
-    options.truncationDistanceMm =
-        std::max(state["truncationDistanceMm"].get<float>(), options.voxelSizeMm);
-  }
-  if (state.contains("gridDimX") && state["gridDimX"].is_number_integer()) {
-    options.gridDimX = state["gridDimX"].get<int>();
-  }
-  if (state.contains("gridDimY") && state["gridDimY"].is_number_integer()) {
-    options.gridDimY = state["gridDimY"].get<int>();
-  }
-  if (state.contains("gridDimZ") && state["gridDimZ"].is_number_integer()) {
-    options.gridDimZ = state["gridDimZ"].get<int>();
-  }
-  if (state.contains("minResidentReferenceValidCount") &&
-      state["minResidentReferenceValidCount"].is_number_integer()) {
-    options.minResidentReferenceValidCount =
-        std::max(state["minResidentReferenceValidCount"].get<int>(), 1);
-  }
-  if (state.contains("residentReferenceSubsample") &&
-      state["residentReferenceSubsample"].is_number_integer()) {
-    options.residentReferenceSubsample =
-        std::max(state["residentReferenceSubsample"].get<int>(), 1);
-  }
-  return options;
-}
-
-aidite::slam::tracking_v3::FusionEligibilityOptions
-LoadTrackingV3FusionEligibilityOptions(const std::string &jsonConfig) {
-  using aidite::slam::tracking_v3::FusionEligibilityOptions;
-
-  FusionEligibilityOptions options;
-  // Legacy still lets accepted low-density frames contribute to the raycast
-  // TSDF. Keep quality-risk gates, but do not let the point-count gate starve
-  // the Tracking V3 raycast reference.
-  options.bypassFusionMapGateForInsufficientPoints = true;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for fusion eligibility; using defaults.");
-    return options;
-  }
-  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
-    return options;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("fusionEligibility") ||
-      !trackingV3["fusionEligibility"].is_object()) {
-    return options;
-  }
-
-  const auto &eligibility = trackingV3["fusionEligibility"];
-  if (eligibility.contains("minValidPointCount") &&
-      eligibility["minValidPointCount"].is_number_integer()) {
-    const auto value = eligibility["minValidPointCount"].get<long long>();
-    options.minValidPointCount =
-        static_cast<std::size_t>(std::max<long long>(value, 0));
-  }
-  if (eligibility.contains("minValidRatio") &&
-      eligibility["minValidRatio"].is_number()) {
-    options.minValidRatio = eligibility["minValidRatio"].get<double>();
-  }
-  if (eligibility.contains("requireFineAlignmentAfterBootstrap") &&
-      eligibility["requireFineAlignmentAfterBootstrap"].is_boolean()) {
-    options.requireFineAlignmentAfterBootstrap =
-        eligibility["requireFineAlignmentAfterBootstrap"].get<bool>();
-  }
-  if (eligibility.contains("requireStableAlignmentAfterBootstrap") &&
-      eligibility["requireStableAlignmentAfterBootstrap"].is_boolean()) {
-    options.requireStableAlignmentAfterBootstrap =
-        eligibility["requireStableAlignmentAfterBootstrap"].get<bool>();
-  }
-  if (eligibility.contains("minOverlap") &&
-      eligibility["minOverlap"].is_number()) {
-    options.minOverlap = eligibility["minOverlap"].get<double>();
-  }
-  if (eligibility.contains("minCorrespondenceCount") &&
-      eligibility["minCorrespondenceCount"].is_number_integer()) {
-    options.minCorrespondenceCount =
-        std::max(eligibility["minCorrespondenceCount"].get<int>(), 0);
-  }
-  if (eligibility.contains("maxResidualMm") &&
-      eligibility["maxResidualMm"].is_number()) {
-    options.maxResidualMm = eligibility["maxResidualMm"].get<double>();
-  }
-  if (eligibility.contains("maxPoseUpdateTranslationMm") &&
-      eligibility["maxPoseUpdateTranslationMm"].is_number()) {
-    options.maxPoseUpdateTranslationMm =
-        eligibility["maxPoseUpdateTranslationMm"].get<double>();
-  }
-  if (eligibility.contains("maxPoseUpdateRotationRad") &&
-      eligibility["maxPoseUpdateRotationRad"].is_number()) {
-    options.maxPoseUpdateRotationRad =
-        eligibility["maxPoseUpdateRotationRad"].get<double>();
-  }
-  if (eligibility.contains("allowLargePoseUpdateRecovery") &&
-      eligibility["allowLargePoseUpdateRecovery"].is_boolean()) {
-    options.allowLargePoseUpdateRecovery =
-        eligibility["allowLargePoseUpdateRecovery"].get<bool>();
-  }
-  if (eligibility.contains("maxLargePoseUpdateRecoveryStepFromLastFusionMm") &&
-      eligibility["maxLargePoseUpdateRecoveryStepFromLastFusionMm"].is_number()) {
-    options.maxLargePoseUpdateRecoveryStepFromLastFusionMm =
-        eligibility["maxLargePoseUpdateRecoveryStepFromLastFusionMm"].get<double>();
-  }
-  if (eligibility.contains("maxStepFromLastFusionMm") &&
-      eligibility["maxStepFromLastFusionMm"].is_number()) {
-    options.maxStepFromLastFusionMm =
-        eligibility["maxStepFromLastFusionMm"].get<double>();
-  }
-  if (eligibility.contains("routineFusionFrameStride") &&
-      eligibility["routineFusionFrameStride"].is_number_integer()) {
-    options.routineFusionFrameStride =
-        std::max(eligibility["routineFusionFrameStride"].get<int>(), 1);
-  }
-  if (eligibility.contains("gateFusionMapIntegration") &&
-      eligibility["gateFusionMapIntegration"].is_boolean()) {
-    options.gateFusionMapIntegration =
-        eligibility["gateFusionMapIntegration"].get<bool>();
-  }
-  if (eligibility.contains("bypassFusionMapGateForInsufficientPoints") &&
-      eligibility["bypassFusionMapGateForInsufficientPoints"].is_boolean()) {
-    options.bypassFusionMapGateForInsufficientPoints =
-        eligibility["bypassFusionMapGateForInsufficientPoints"].get<bool>();
-  }
-
-  return options;
-}
-
-aidite::slam::tracking_v3::TrackingFusionReferenceOptions
-LoadTrackingV3ReferenceOptions(const std::string &jsonConfig) {
-  using aidite::slam::tracking_v3::TrackingFusionReferenceOptions;
-
-  TrackingFusionReferenceOptions options;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for reference options; using defaults.");
-    return options;
-  }
-  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
-    return options;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("reference") ||
-      !trackingV3["reference"].is_object()) {
-    return options;
-  }
-
-  const auto &reference = trackingV3["reference"];
-  if (reference.contains("tsdfRaycastReferenceEnabled") &&
-      reference["tsdfRaycastReferenceEnabled"].is_boolean()) {
-    options.tsdfRaycastReferenceEnabled =
-        reference["tsdfRaycastReferenceEnabled"].get<bool>();
-  }
-  if (reference.contains("adoptTsdfRaycastReference") &&
-      reference["adoptTsdfRaycastReference"].is_boolean()) {
-    options.adoptTsdfRaycastReference =
-        reference["adoptTsdfRaycastReference"].get<bool>();
-  }
-  if (reference.contains("allowTsdfRaycastReferenceRescue") &&
-      reference["allowTsdfRaycastReferenceRescue"].is_boolean()) {
-    options.allowTsdfRaycastReferenceRescue =
-        reference["allowTsdfRaycastReferenceRescue"].get<bool>();
-  }
-  if (reference.contains("minTsdfRaycastReferenceValidCount") &&
-      reference["minTsdfRaycastReferenceValidCount"].is_number_integer()) {
-    options.minTsdfRaycastReferenceValidCount =
-        std::max(reference["minTsdfRaycastReferenceValidCount"].get<int>(), 1);
-  }
-  if (reference.contains("minTsdfRaycastReferenceOverlap") &&
-      reference["minTsdfRaycastReferenceOverlap"].is_number()) {
-    options.minTsdfRaycastReferenceOverlap =
-        reference["minTsdfRaycastReferenceOverlap"].get<double>();
-  }
-  if (reference.contains("minTsdfRaycastWeakPointMapRescueOverlap") &&
-      reference["minTsdfRaycastWeakPointMapRescueOverlap"].is_number()) {
-    options.minTsdfRaycastWeakPointMapRescueOverlap =
-        reference["minTsdfRaycastWeakPointMapRescueOverlap"].get<double>();
-  }
-  if (reference.contains("maxTsdfRaycastReferenceOverlapDropFromPointMap") &&
-      reference["maxTsdfRaycastReferenceOverlapDropFromPointMap"].is_number()) {
-    options.maxTsdfRaycastReferenceOverlapDropFromPointMap =
-        reference["maxTsdfRaycastReferenceOverlapDropFromPointMap"].get<double>();
-  }
-  if (reference.contains("guideFrameReferenceEnabled") &&
-      reference["guideFrameReferenceEnabled"].is_boolean()) {
-    options.guideFrameReferenceEnabled =
-        reference["guideFrameReferenceEnabled"].get<bool>();
-  }
-  if (reference.contains("adoptGuideFrameReference") &&
-      reference["adoptGuideFrameReference"].is_boolean()) {
-    options.adoptGuideFrameReference =
-        reference["adoptGuideFrameReference"].get<bool>();
-  }
-  if (reference.contains("requireLastFusionEligibleForGuideFrameReference") &&
-      reference["requireLastFusionEligibleForGuideFrameReference"].is_boolean()) {
-    options.requireLastFusionEligibleForGuideFrameReference =
-        reference["requireLastFusionEligibleForGuideFrameReference"].get<bool>();
-  }
-  if (reference.contains("allowGuideFrameFusionRiskRescue") &&
-      reference["allowGuideFrameFusionRiskRescue"].is_boolean()) {
-    options.allowGuideFrameFusionRiskRescue =
-        reference["allowGuideFrameFusionRiskRescue"].get<bool>();
-  }
-  if (reference.contains("allowGuideFramePointMapRescue") &&
-      reference["allowGuideFramePointMapRescue"].is_boolean()) {
-    options.allowGuideFramePointMapRescue =
-        reference["allowGuideFramePointMapRescue"].get<bool>();
-  }
-  if (reference.contains("allowGuideFrameStaleRestartRecovery") &&
-      reference["allowGuideFrameStaleRestartRecovery"].is_boolean()) {
-    options.allowGuideFrameStaleRestartRecovery =
-        reference["allowGuideFrameStaleRestartRecovery"].get<bool>();
-  }
-  if (reference.contains("maxPointMapOverlapForGuideFrameFusionRiskRescue") &&
-      reference["maxPointMapOverlapForGuideFrameFusionRiskRescue"].is_number()) {
-    options.maxPointMapOverlapForGuideFrameFusionRiskRescue =
-        reference["maxPointMapOverlapForGuideFrameFusionRiskRescue"].get<double>();
-  }
-  if (reference.contains("minGuideFrameReferenceValidCount") &&
-      reference["minGuideFrameReferenceValidCount"].is_number_integer()) {
-    options.minGuideFrameReferenceValidCount =
-        std::max(reference["minGuideFrameReferenceValidCount"].get<int>(), 1);
-  }
-  if (reference.contains("minGuideFrameReferenceOverlap") &&
-      reference["minGuideFrameReferenceOverlap"].is_number()) {
-    options.minGuideFrameReferenceOverlap =
-        reference["minGuideFrameReferenceOverlap"].get<double>();
-  }
-  if (reference.contains("maxGuideFrameReferenceOverlapDropFromPointMap") &&
-      reference["maxGuideFrameReferenceOverlapDropFromPointMap"].is_number()) {
-    options.maxGuideFrameReferenceOverlapDropFromPointMap =
-        reference["maxGuideFrameReferenceOverlapDropFromPointMap"].get<double>();
-  }
-  if (reference.contains("maxGuideFramePredictedStepMm") &&
-      reference["maxGuideFramePredictedStepMm"].is_number()) {
-    options.maxGuideFramePredictedStepMm =
-        reference["maxGuideFramePredictedStepMm"].get<double>();
-  }
-  if (reference.contains("maxGuideFramePredictedRotationRad") &&
-      reference["maxGuideFramePredictedRotationRad"].is_number()) {
-    options.maxGuideFramePredictedRotationRad =
-        reference["maxGuideFramePredictedRotationRad"].get<double>();
-  }
-  if (reference.contains("maxConsecutiveGuideFrameReferences") &&
-      reference["maxConsecutiveGuideFrameReferences"].is_number_integer()) {
-    options.maxConsecutiveGuideFrameReferences =
-        std::max(reference["maxConsecutiveGuideFrameReferences"].get<int>(), 0);
-  }
-  if (reference.contains("maxGuideFrameStaleRestartStepMm") &&
-      reference["maxGuideFrameStaleRestartStepMm"].is_number()) {
-    options.maxGuideFrameStaleRestartStepMm =
-        reference["maxGuideFrameStaleRestartStepMm"].get<double>();
-  }
-  if (reference.contains("maxGuideFrameStaleRestartRotationRad") &&
-      reference["maxGuideFrameStaleRestartRotationRad"].is_number()) {
-    options.maxGuideFrameStaleRestartRotationRad =
-        reference["maxGuideFrameStaleRestartRotationRad"].get<double>();
-  }
-  if (reference.contains("minGuideFrameStaleRestartFrameGap") &&
-      reference["minGuideFrameStaleRestartFrameGap"].is_number_integer()) {
-    options.minGuideFrameStaleRestartFrameGap =
-        std::max(reference["minGuideFrameStaleRestartFrameGap"].get<int>(), 0);
-  }
-  if (reference.contains("mapProjectiveReferenceEnabled") &&
-      reference["mapProjectiveReferenceEnabled"].is_boolean()) {
-    options.mapProjectiveReferenceEnabled =
-        reference["mapProjectiveReferenceEnabled"].get<bool>();
-  }
-  if (reference.contains("adoptMapProjectiveReference") &&
-      reference["adoptMapProjectiveReference"].is_boolean()) {
-    options.adoptMapProjectiveReference =
-        reference["adoptMapProjectiveReference"].get<bool>();
-  }
-  if (reference.contains("allowMapProjectiveReferenceRescue") &&
-      reference["allowMapProjectiveReferenceRescue"].is_boolean()) {
-    options.allowMapProjectiveReferenceRescue =
-        reference["allowMapProjectiveReferenceRescue"].get<bool>();
-  }
-  if (reference.contains("maxPointMapRetainedFrames") &&
-      reference["maxPointMapRetainedFrames"].is_number_integer()) {
-    options.maxPointMapRetainedFrames =
-        std::max(reference["maxPointMapRetainedFrames"].get<int>(), 0);
-  }
-  if (reference.contains("maxPointMapRetainedPoints") &&
-      reference["maxPointMapRetainedPoints"].is_number_integer()) {
-    const auto value =
-        reference["maxPointMapRetainedPoints"].get<long long>();
-    options.maxPointMapRetainedPoints =
-        static_cast<std::size_t>(std::max<long long>(value, 0LL));
-  }
-  if (reference.contains("maxPointMapSpatialIndexPoints") &&
-      reference["maxPointMapSpatialIndexPoints"].is_number_integer()) {
-    const auto value =
-        reference["maxPointMapSpatialIndexPoints"].get<long long>();
-    options.maxPointMapSpatialIndexPoints =
-        static_cast<std::size_t>(std::max<long long>(value, 1LL));
-  }
-  if (reference.contains("maxPointMapSpatialIndexPointsPerVoxel") &&
-      reference["maxPointMapSpatialIndexPointsPerVoxel"].is_number_integer()) {
-    const auto value =
-        reference["maxPointMapSpatialIndexPointsPerVoxel"].get<long long>();
-    options.maxPointMapSpatialIndexPointsPerVoxel =
-        static_cast<std::size_t>(std::max<long long>(value, 0LL));
-  }
-  if (reference.contains("pointMapSpatialIndexVoxelSizeMm") &&
-      reference["pointMapSpatialIndexVoxelSizeMm"].is_number()) {
-    options.pointMapSpatialIndexVoxelSizeMm =
-        reference["pointMapSpatialIndexVoxelSizeMm"].get<double>();
-  }
-  if (reference.contains("pointMapUpdateFollowsFusionMap") &&
-      reference["pointMapUpdateFollowsFusionMap"].is_boolean()) {
-    options.pointMapUpdateFollowsFusionMap =
-        reference["pointMapUpdateFollowsFusionMap"].get<bool>();
-  }
-  if (reference.contains("useDedicatedTrackingReferenceTsdfMap") &&
-      reference["useDedicatedTrackingReferenceTsdfMap"].is_boolean()) {
-    options.useDedicatedTrackingReferenceTsdfMap =
-        reference["useDedicatedTrackingReferenceTsdfMap"].get<bool>();
-  }
-  if (reference.contains("enableTrackingReferenceTsdfConsistencyFilter") &&
-      reference["enableTrackingReferenceTsdfConsistencyFilter"].is_boolean()) {
-    options.enableTrackingReferenceTsdfConsistencyFilter =
-        reference["enableTrackingReferenceTsdfConsistencyFilter"].get<bool>();
-  }
-  if (reference.contains("integrateRoutineCadenceTrackingReferenceMap") &&
-      reference["integrateRoutineCadenceTrackingReferenceMap"].is_boolean()) {
-    options.integrateRoutineCadenceTrackingReferenceMap =
-        reference["integrateRoutineCadenceTrackingReferenceMap"].get<bool>();
-  }
-  if (reference.contains("suppressRoutineCadenceTrackingReferenceGuideRefresh") &&
-      reference["suppressRoutineCadenceTrackingReferenceGuideRefresh"]
-          .is_boolean()) {
-    options.suppressRoutineCadenceTrackingReferenceGuideRefresh =
-        reference["suppressRoutineCadenceTrackingReferenceGuideRefresh"]
-            .get<bool>();
-  }
-  if (reference.contains(
-          "suppressFinalFusionGuideRefreshWhenTrackingReferenceReady") &&
-      reference["suppressFinalFusionGuideRefreshWhenTrackingReferenceReady"]
-          .is_boolean()) {
-    options.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady =
-        reference["suppressFinalFusionGuideRefreshWhenTrackingReferenceReady"]
-            .get<bool>();
-  }
-  if (reference.contains("suppressFinalFusionGuideAfterTrackingReferenceReady") &&
-      reference["suppressFinalFusionGuideAfterTrackingReferenceReady"]
-          .is_boolean()) {
-    options.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady =
-        reference["suppressFinalFusionGuideAfterTrackingReferenceReady"]
-            .get<bool>();
-  }
-  if (reference.contains(
-          "skipFinalFusionConsistencyAfterTrackingReferenceReady") &&
-      reference["skipFinalFusionConsistencyAfterTrackingReferenceReady"]
-          .is_boolean()) {
-    options.skipFinalFusionConsistencyAfterTrackingReferenceReady =
-        reference["skipFinalFusionConsistencyAfterTrackingReferenceReady"]
-            .get<bool>();
-  }
-  if (reference.contains("useTrackingReferenceMapForFinalMesh") &&
-      reference["useTrackingReferenceMapForFinalMesh"].is_boolean()) {
-    options.useTrackingReferenceMapForFinalMesh =
-        reference["useTrackingReferenceMapForFinalMesh"].get<bool>();
-  }
-  if (reference.contains("useTrackingReferenceMapForDeferredFinalMesh") &&
-      reference["useTrackingReferenceMapForDeferredFinalMesh"].is_boolean()) {
-    options.useTrackingReferenceMapForDeferredFinalMesh =
-        reference["useTrackingReferenceMapForDeferredFinalMesh"].get<bool>();
-  }
-  if (reference.contains("asyncFusionMapIntegration") &&
-      reference["asyncFusionMapIntegration"].is_boolean()) {
-    options.asyncFusionMapIntegration =
-        reference["asyncFusionMapIntegration"].get<bool>();
-  }
-  if (reference.contains("deferFinalFusionVolumeAfterTrackingReferenceReady") &&
-      reference["deferFinalFusionVolumeAfterTrackingReferenceReady"]
-          .is_boolean()) {
-    options.deferFinalFusionVolumeAfterTrackingReferenceReady =
-        reference["deferFinalFusionVolumeAfterTrackingReferenceReady"]
-            .get<bool>();
-  }
-  if (reference.contains("maxAsyncFusionMapQueueSize") &&
-      reference["maxAsyncFusionMapQueueSize"].is_number_integer()) {
-    options.maxAsyncFusionMapQueueSize =
-        std::max(reference["maxAsyncFusionMapQueueSize"].get<int>(), 1);
-  }
-  return options;
-}
-
-aidite::slam::tracking_v3::BasicTrackingPipelineOptions
-LoadTrackingV3PipelineOptions(const std::string &jsonConfig) {
-  using aidite::slam::tracking_v3::BasicTrackingPipelineOptions;
-
-  BasicTrackingPipelineOptions options;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for pipeline options; using defaults.");
-    return options;
-  }
-  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
-    return options;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("pipeline") ||
-      !trackingV3["pipeline"].is_object()) {
-    return options;
-  }
-
-  const auto &pipeline = trackingV3["pipeline"];
-  if (pipeline.contains("retryRecoverableWithTsdfRaycastReference") &&
-      pipeline["retryRecoverableWithTsdfRaycastReference"].is_boolean()) {
-    options.retryRecoverableWithTsdfRaycastReference =
-        pipeline["retryRecoverableWithTsdfRaycastReference"].get<bool>();
-  }
-  if (pipeline.contains("preferTsdfRaycastReference") &&
-      pipeline["preferTsdfRaycastReference"].is_boolean()) {
-    options.preferTsdfRaycastReference =
-        pipeline["preferTsdfRaycastReference"].get<bool>();
-  }
-  if (pipeline.contains("retryRecoverableWithLegacyIcpReference") &&
-      pipeline["retryRecoverableWithLegacyIcpReference"].is_boolean()) {
-    options.retryRecoverableWithLegacyIcpReference =
-        pipeline["retryRecoverableWithLegacyIcpReference"].get<bool>();
-  }
-  if (pipeline.contains("retryRecoverableWithParticlePrior") &&
-      pipeline["retryRecoverableWithParticlePrior"].is_boolean()) {
-    options.retryRecoverableWithParticlePrior =
-        pipeline["retryRecoverableWithParticlePrior"].get<bool>();
-  }
-  if (pipeline.contains("retryParticlePriorBeforeReferenceRescue") &&
-      pipeline["retryParticlePriorBeforeReferenceRescue"].is_boolean()) {
-    options.retryParticlePriorBeforeReferenceRescue =
-        pipeline["retryParticlePriorBeforeReferenceRescue"].get<bool>();
-  }
-  if (pipeline.contains("arbitrateAcceptedUngroundedReference") &&
-      pipeline["arbitrateAcceptedUngroundedReference"].is_boolean()) {
-    options.arbitrateAcceptedUngroundedReference =
-        pipeline["arbitrateAcceptedUngroundedReference"].get<bool>();
-  }
-  if (pipeline.contains("diagnoseLegacyIcpReferenceForRelocTrigger") &&
-      pipeline["diagnoseLegacyIcpReferenceForRelocTrigger"].is_boolean()) {
-    options.diagnoseLegacyIcpReferenceForRelocTrigger =
-        pipeline["diagnoseLegacyIcpReferenceForRelocTrigger"].get<bool>();
-  }
-  if (pipeline.contains("triggerRelocOnSustainedLegacyIcpFailure") &&
-      pipeline["triggerRelocOnSustainedLegacyIcpFailure"].is_boolean()) {
-    options.triggerRelocOnSustainedLegacyIcpFailure =
-        pipeline["triggerRelocOnSustainedLegacyIcpFailure"].get<bool>();
-  }
-  if (pipeline.contains("boundFeatureRelocToLostRecoveryEpisode") &&
-      pipeline["boundFeatureRelocToLostRecoveryEpisode"].is_boolean()) {
-    options.boundFeatureRelocToLostRecoveryEpisode =
-        pipeline["boundFeatureRelocToLostRecoveryEpisode"].get<bool>();
-  }
-  if (pipeline.contains("dropAcceptedPoseOnRelocFailure") &&
-      pipeline["dropAcceptedPoseOnRelocFailure"].is_boolean()) {
-    options.dropAcceptedPoseOnRelocFailure =
-        pipeline["dropAcceptedPoseOnRelocFailure"].get<bool>();
-  }
-  if (pipeline.contains("deferPrimaryCoarseAlignment") &&
-      pipeline["deferPrimaryCoarseAlignment"].is_boolean()) {
-    options.deferPrimaryCoarseAlignment =
-        pipeline["deferPrimaryCoarseAlignment"].get<bool>();
-  }
-  if (pipeline.contains("suppressLkWhenPrimaryCoarseAlignment") &&
-      pipeline["suppressLkWhenPrimaryCoarseAlignment"].is_boolean()) {
-    options.suppressLkWhenPrimaryCoarseAlignment =
-        pipeline["suppressLkWhenPrimaryCoarseAlignment"].get<bool>();
-  }
-  if (pipeline.contains("useLightweightPriorWhenPrimaryCoarseDeferred") &&
-      pipeline["useLightweightPriorWhenPrimaryCoarseDeferred"].is_boolean()) {
-    options.useLightweightPriorWhenPrimaryCoarseDeferred =
-        pipeline["useLightweightPriorWhenPrimaryCoarseDeferred"].get<bool>();
-  }
-  if (pipeline.contains("enablePrimaryCoarseArbiter") &&
-      pipeline["enablePrimaryCoarseArbiter"].is_boolean()) {
-    options.enablePrimaryCoarseArbiter =
-        pipeline["enablePrimaryCoarseArbiter"].get<bool>();
-  }
-  if (pipeline.contains("enableNativePrimaryInitializerArbiter") &&
-      pipeline["enableNativePrimaryInitializerArbiter"].is_boolean()) {
-    options.enableNativePrimaryInitializerArbiter =
-        pipeline["enableNativePrimaryInitializerArbiter"].get<bool>();
-  }
-  if (pipeline.contains("nativePrimaryInitializerMaxConsecutiveBypassAccepted") &&
-      pipeline["nativePrimaryInitializerMaxConsecutiveBypassAccepted"].is_number_integer()) {
-    options.nativePrimaryInitializerMaxConsecutiveBypassAccepted =
-        std::max(pipeline["nativePrimaryInitializerMaxConsecutiveBypassAccepted"].get<int>(), 0);
-  }
-  if (pipeline.contains("confirmLowObservableParticleAfterArbiterBypass") &&
-      pipeline["confirmLowObservableParticleAfterArbiterBypass"].is_boolean()) {
-    options.confirmLowObservableParticleAfterArbiterBypass =
-        pipeline["confirmLowObservableParticleAfterArbiterBypass"].get<bool>();
-  }
-  if (pipeline.contains("probeAcceptedLocalBasinWithCoarseAlignment") &&
-      pipeline["probeAcceptedLocalBasinWithCoarseAlignment"].is_boolean()) {
-    options.probeAcceptedLocalBasinWithCoarseAlignment =
-        pipeline["probeAcceptedLocalBasinWithCoarseAlignment"].get<bool>();
-  }
-  if (pipeline.contains("probeLowObservableLegacyIcpWithCoarseAlignment") &&
-      pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].is_boolean()) {
-    options.probeLowObservableLegacyIcpWithCoarseAlignment =
-        pipeline["probeLowObservableLegacyIcpWithCoarseAlignment"].get<bool>();
-  }
-  if (pipeline.contains("enableLostRecoveryFastReject") &&
-      pipeline["enableLostRecoveryFastReject"].is_boolean()) {
-    options.enableLostRecoveryFastReject =
-        pipeline["enableLostRecoveryFastReject"].get<bool>();
-  }
-  if (pipeline.contains("enableLostRecoveryLightweightReacquisition") &&
-      pipeline["enableLostRecoveryLightweightReacquisition"].is_boolean()) {
-    options.enableLostRecoveryLightweightReacquisition =
-        pipeline["enableLostRecoveryLightweightReacquisition"].get<bool>();
-  }
-  if (pipeline.contains("suppressLegacyIcpInLostRecoveryLightweightReacquisition") &&
-      pipeline["suppressLegacyIcpInLostRecoveryLightweightReacquisition"].is_boolean()) {
-    options.suppressLegacyIcpInLostRecoveryLightweightReacquisition =
-        pipeline["suppressLegacyIcpInLostRecoveryLightweightReacquisition"].get<bool>();
-  }
-  if (pipeline.contains("prioritizePendingRecoveryConfirmation") &&
-      pipeline["prioritizePendingRecoveryConfirmation"].is_boolean()) {
-    options.prioritizePendingRecoveryConfirmation =
-        pipeline["prioritizePendingRecoveryConfirmation"].get<bool>();
-  }
-  if (pipeline.contains("suppressAcceptedOrderedPrimaryPriorHypothesis") &&
-      pipeline["suppressAcceptedOrderedPrimaryPriorHypothesis"].is_boolean()) {
-    options.suppressAcceptedOrderedPrimaryPriorHypothesis =
-        pipeline["suppressAcceptedOrderedPrimaryPriorHypothesis"].get<bool>();
-  }
-  if (pipeline.contains("suppressLegacyIcpInParticlePriorRetry") &&
-      pipeline["suppressLegacyIcpInParticlePriorRetry"].is_boolean()) {
-    options.suppressLegacyIcpInParticlePriorRetry =
-        pipeline["suppressLegacyIcpInParticlePriorRetry"].get<bool>();
-  }
-  if (pipeline.contains("suppressLegacyIcpInRescuePriorHypothesis") &&
-      pipeline["suppressLegacyIcpInRescuePriorHypothesis"].is_boolean()) {
-    options.suppressLegacyIcpInRescuePriorHypothesis =
-        pipeline["suppressLegacyIcpInRescuePriorHypothesis"].get<bool>();
-  }
-  if (pipeline.contains("suppressOrderedIcpInParticlePriorRetry") &&
-      pipeline["suppressOrderedIcpInParticlePriorRetry"].is_boolean()) {
-    options.suppressOrderedIcpInParticlePriorRetry =
-        pipeline["suppressOrderedIcpInParticlePriorRetry"].get<bool>();
-  }
-  if (pipeline.contains("suppressOrderedIcpInRescuePriorHypothesis") &&
-      pipeline["suppressOrderedIcpInRescuePriorHypothesis"].is_boolean()) {
-    options.suppressOrderedIcpInRescuePriorHypothesis =
-        pipeline["suppressOrderedIcpInRescuePriorHypothesis"].get<bool>();
-  }
-  if (pipeline.contains("lostRecoveryLightweightReacquisitionStride") &&
-      pipeline["lostRecoveryLightweightReacquisitionStride"].is_number_integer()) {
-    options.lostRecoveryLightweightReacquisitionStride =
-        pipeline["lostRecoveryLightweightReacquisitionStride"].get<int>();
-  }
-  if (pipeline.contains("lostRecoveryLightweightReacquisitionMinSuppressedFrames") &&
-      pipeline["lostRecoveryLightweightReacquisitionMinSuppressedFrames"].is_number_integer()) {
-    options.lostRecoveryLightweightReacquisitionMinSuppressedFrames =
-        pipeline["lostRecoveryLightweightReacquisitionMinSuppressedFrames"].get<int>();
-  }
-  if (pipeline.contains("confirmAcceptedLowObservableLegacyIcpWithParticlePrior") &&
-      pipeline["confirmAcceptedLowObservableLegacyIcpWithParticlePrior"].is_boolean()) {
-    options.confirmAcceptedLowObservableLegacyIcpWithParticlePrior =
-        pipeline["confirmAcceptedLowObservableLegacyIcpWithParticlePrior"].get<bool>();
-  }
-  if (pipeline.contains("reuseRetainedFrameForMotionPriorNotify") &&
-      pipeline["reuseRetainedFrameForMotionPriorNotify"].is_boolean()) {
-    options.reuseRetainedFrameForMotionPriorNotify =
-        pipeline["reuseRetainedFrameForMotionPriorNotify"].get<bool>();
-  }
-  if (pipeline.contains("legacyIcpFailureRelocThreshold") &&
-      pipeline["legacyIcpFailureRelocThreshold"].is_number_integer()) {
-    options.legacyIcpFailureRelocThreshold =
-        std::max(pipeline["legacyIcpFailureRelocThreshold"].get<int>(), 0);
-  }
-  if (pipeline.contains("legacyIcpFailureRelocMinValidPoints") &&
-      pipeline["legacyIcpFailureRelocMinValidPoints"].is_number_unsigned()) {
-    options.legacyIcpFailureRelocMinValidPoints =
-        pipeline["legacyIcpFailureRelocMinValidPoints"].get<std::size_t>();
-  }
-
-  return options;
-}
-
 struct TrackingV3DiagnosticLkMotionPriorConfig {
-  bool enabled = false;
+  bool useCandidate = false;
   aidite::slam::tracking_v3::LkMotionPriorEstimatorOptions options{};
 };
-
-aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions
-LoadTrackingV3MotionPriorOptions(const std::string &jsonConfig) {
-  using aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions;
-
-  SequentialSurfacePoseProviderOptions options;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for motion prior; using defaults.");
-    return options;
-  }
-  if (root.contains("track") && root["track"].is_object()) {
-    const auto &track = root["track"];
-    if (track.contains("icpDis") && track["icpDis"].is_array() &&
-        track["icpDis"].size() >= 2 && track["icpDis"][1].is_number()) {
-      options.legacyParticleInterDistanceMm =
-          track["icpDis"][1].get<float>();
-    }
-    if (track.contains("icpRataRay") && track["icpRataRay"].is_array() &&
-        !track["icpRataRay"].empty() && track["icpRataRay"][0].is_number()) {
-      options.legacyParticleCorrRatio =
-          track["icpRataRay"][0].get<float>();
-    }
-  }
-  if (root.contains("fusion") && root["fusion"].is_object()) {
-    const auto &fusion = root["fusion"];
-    if (fusion.contains("codeNumSet") && fusion["codeNumSet"].is_number_integer()) {
-      options.legacyParticleCodeNum =
-          std::max(fusion["codeNumSet"].get<int>(), 1);
-    }
-  }
-  if (root.contains("common") && root["common"].is_object()) {
-    const auto &common = root["common"];
-    if (common.contains("sampleRata") && common["sampleRata"].is_number_integer()) {
-      const int sample = std::max(common["sampleRata"].get<int>(), 1);
-      options.legacyParticleSampleX = sample;
-      options.legacyParticleSampleY = sample;
-    }
-    if (common.contains("leftUpCoor") && common["leftUpCoor"].is_array() &&
-        common["leftUpCoor"].size() >= 2) {
-      options.legacyParticleLeftUpCoor = Eigen::Vector2f(
-          common["leftUpCoor"][0].get<float>(),
-          common["leftUpCoor"][1].get<float>());
-    }
-  }
-  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
-    return options;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("motionPrior") ||
-      !trackingV3["motionPrior"].is_object()) {
-    return options;
-  }
-
-  const auto &motionPrior = trackingV3["motionPrior"];
-  if (motionPrior.contains("maxLkFeatures") &&
-      motionPrior["maxLkFeatures"].is_number_integer()) {
-    options.maxLkFeatures =
-        std::max(motionPrior["maxLkFeatures"].get<int>(), 1);
-  }
-  if (motionPrior.contains("lkQualityLevel") &&
-      motionPrior["lkQualityLevel"].is_number()) {
-    options.lkQualityLevel =
-        std::clamp(motionPrior["lkQualityLevel"].get<double>(), 0.0, 1.0);
-  }
-  if (motionPrior.contains("lkMinDistancePx") &&
-      motionPrior["lkMinDistancePx"].is_number()) {
-    options.lkMinDistancePx =
-        std::max(motionPrior["lkMinDistancePx"].get<double>(), 0.0);
-  }
-  if (motionPrior.contains("lkWindowSizePx") &&
-      motionPrior["lkWindowSizePx"].is_number_integer()) {
-    options.lkWindowSizePx =
-        std::max(motionPrior["lkWindowSizePx"].get<int>(), 1);
-  }
-  if (motionPrior.contains("lkMaxLevel") &&
-      motionPrior["lkMaxLevel"].is_number_integer()) {
-    options.lkMaxLevel = std::max(motionPrior["lkMaxLevel"].get<int>(), 0);
-  }
-  if (motionPrior.contains("maxForwardBackwardErrorPx") &&
-      motionPrior["maxForwardBackwardErrorPx"].is_number()) {
-    options.maxForwardBackwardErrorPx =
-        std::max(motionPrior["maxForwardBackwardErrorPx"].get<double>(), 0.0);
-  }
-  if (motionPrior.contains("maxRawPairDistanceMm") &&
-      motionPrior["maxRawPairDistanceMm"].is_number()) {
-    options.maxRawPairDistanceMm =
-        std::max(motionPrior["maxRawPairDistanceMm"].get<double>(), 0.0);
-  }
-  if (motionPrior.contains("maxAcceptedResidualMm") &&
-      motionPrior["maxAcceptedResidualMm"].is_number()) {
-    options.maxAcceptedResidualMm =
-        std::max(motionPrior["maxAcceptedResidualMm"].get<double>(), 0.0);
-  }
-  if (motionPrior.contains("enableOrderedRigidFallback") &&
-      motionPrior["enableOrderedRigidFallback"].is_boolean()) {
-    options.enableOrderedRigidFallback =
-        motionPrior["enableOrderedRigidFallback"].get<bool>();
-  }
-  if (motionPrior.contains("orderedFallbackStridePx") &&
-      motionPrior["orderedFallbackStridePx"].is_number_integer()) {
-    options.orderedFallbackStridePx =
-        std::max(motionPrior["orderedFallbackStridePx"].get<int>(), 1);
-  }
-  if (motionPrior.contains("maxOrderedFallbackPairs") &&
-      motionPrior["maxOrderedFallbackPairs"].is_number_integer()) {
-    options.maxOrderedFallbackPairs =
-        std::max(motionPrior["maxOrderedFallbackPairs"].get<int>(), 1);
-  }
-  if (motionPrior.contains("minCorrespondences") &&
-      motionPrior["minCorrespondences"].is_number_integer()) {
-    options.minCorrespondences =
-        std::max(motionPrior["minCorrespondences"].get<int>(), 1);
-  }
-  if (motionPrior.contains("minAcceptedConfidence") &&
-      motionPrior["minAcceptedConfidence"].is_number()) {
-    options.minAcceptedConfidence =
-        motionPrior["minAcceptedConfidence"].get<double>();
-  }
-  if (motionPrior.contains("maxAcceptedStepTranslationMm") &&
-      motionPrior["maxAcceptedStepTranslationMm"].is_number()) {
-    options.maxAcceptedStepTranslationMm =
-        motionPrior["maxAcceptedStepTranslationMm"].get<double>();
-  }
-  if (motionPrior.contains("maxAcceptedStepRotationRad") &&
-      motionPrior["maxAcceptedStepRotationRad"].is_number()) {
-    options.maxAcceptedStepRotationRad =
-        motionPrior["maxAcceptedStepRotationRad"].get<double>();
-  }
-  if (motionPrior.contains("forcedParticleRecoveryMaxStepTranslationMm") &&
-      motionPrior["forcedParticleRecoveryMaxStepTranslationMm"].is_number()) {
-    options.forcedParticleRecoveryMaxStepTranslationMm =
-        std::max(motionPrior["forcedParticleRecoveryMaxStepTranslationMm"].get<double>(),
-                 0.0);
-  }
-  if (motionPrior.contains("forcedParticleRecoveryMaxStepRotationRad") &&
-      motionPrior["forcedParticleRecoveryMaxStepRotationRad"].is_number()) {
-    options.forcedParticleRecoveryMaxStepRotationRad =
-        std::max(motionPrior["forcedParticleRecoveryMaxStepRotationRad"].get<double>(),
-                 0.0);
-  }
-  if (motionPrior.contains("constantVelocityFallbackConfidence") &&
-      motionPrior["constantVelocityFallbackConfidence"].is_number()) {
-    options.constantVelocityFallbackConfidence =
-        motionPrior["constantVelocityFallbackConfidence"].get<double>();
-  }
-  if (motionPrior.contains("enableLegacyParticleFallback") &&
-      motionPrior["enableLegacyParticleFallback"].is_boolean()) {
-    options.enableLegacyParticleFallback =
-        motionPrior["enableLegacyParticleFallback"].get<bool>();
-  }
-  if (motionPrior.contains("largeLkStepParticleFallbackThresholdMm") &&
-      motionPrior["largeLkStepParticleFallbackThresholdMm"].is_number()) {
-    options.largeLkStepParticleFallbackThresholdMm = std::max(
-        motionPrior["largeLkStepParticleFallbackThresholdMm"].get<double>(),
-        0.0);
-  }
-  if (motionPrior.contains("legacyParticlePointSampleCount") &&
-      motionPrior["legacyParticlePointSampleCount"].is_number_integer()) {
-    options.legacyParticlePointSampleCount =
-        std::max(motionPrior["legacyParticlePointSampleCount"].get<int>(), 1);
-  }
-  if (motionPrior.contains("legacyParticleInterDistanceMm") &&
-      motionPrior["legacyParticleInterDistanceMm"].is_number()) {
-    options.legacyParticleInterDistanceMm =
-        motionPrior["legacyParticleInterDistanceMm"].get<float>();
-  }
-  if (motionPrior.contains("legacyParticleInterNum") &&
-      motionPrior["legacyParticleInterNum"].is_number_integer()) {
-    options.legacyParticleInterNum =
-        std::max(motionPrior["legacyParticleInterNum"].get<int>(), 1);
-  }
-  if (motionPrior.contains("legacyParticleCodeNum") &&
-      motionPrior["legacyParticleCodeNum"].is_number_integer()) {
-    options.legacyParticleCodeNum =
-        std::max(motionPrior["legacyParticleCodeNum"].get<int>(), 1);
-  }
-  if (motionPrior.contains("legacyParticleCorrRatio") &&
-      motionPrior["legacyParticleCorrRatio"].is_number()) {
-    options.legacyParticleCorrRatio =
-        motionPrior["legacyParticleCorrRatio"].get<float>();
-  }
-  if (motionPrior.contains("legacyParticleCorrDeleteRatio") &&
-      motionPrior["legacyParticleCorrDeleteRatio"].is_number()) {
-    options.legacyParticleCorrDeleteRatio =
-        motionPrior["legacyParticleCorrDeleteRatio"].get<float>();
-  }
-  if (motionPrior.contains("legacyParticleSampleX") &&
-      motionPrior["legacyParticleSampleX"].is_number_integer()) {
-    options.legacyParticleSampleX =
-        std::max(motionPrior["legacyParticleSampleX"].get<int>(), 1);
-  }
-  if (motionPrior.contains("legacyParticleSampleY") &&
-      motionPrior["legacyParticleSampleY"].is_number_integer()) {
-    options.legacyParticleSampleY =
-        std::max(motionPrior["legacyParticleSampleY"].get<int>(), 1);
-  }
-  if (motionPrior.contains("enableTrackingOnlyPriorChain") &&
-      motionPrior["enableTrackingOnlyPriorChain"].is_boolean()) {
-    options.enableTrackingOnlyPriorChain =
-        motionPrior["enableTrackingOnlyPriorChain"].get<bool>();
-  }
-  if (motionPrior.contains("advanceTransientStateOnEstimate") &&
-      motionPrior["advanceTransientStateOnEstimate"].is_boolean()) {
-    options.advanceTransientStateOnEstimate =
-        motionPrior["advanceTransientStateOnEstimate"].get<bool>();
-  }
-
-  return options;
-}
-
-void ApplyTrackingV3MotionPriorExplicitOverrides(
-    const std::string &jsonConfig,
-    aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions &options) {
-  if (jsonConfig.empty()) {
-    return;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded() || !root.contains("trackingV3") ||
-      !root["trackingV3"].is_object() ||
-      !root["trackingV3"].contains("motionPrior") ||
-      !root["trackingV3"]["motionPrior"].is_object()) {
-    return;
-  }
-
-  const auto &motionPrior = root["trackingV3"]["motionPrior"];
-  if (motionPrior.contains("enableLegacyParticleFallback") &&
-      motionPrior["enableLegacyParticleFallback"].is_boolean()) {
-    options.enableLegacyParticleFallback =
-        motionPrior["enableLegacyParticleFallback"].get<bool>();
-  }
-  if (motionPrior.contains("largeLkStepParticleFallbackThresholdMm") &&
-      motionPrior["largeLkStepParticleFallbackThresholdMm"].is_number()) {
-    options.largeLkStepParticleFallbackThresholdMm = std::max(
-        motionPrior["largeLkStepParticleFallbackThresholdMm"].get<double>(),
-        0.0);
-  }
-  if (motionPrior.contains("enableTrackingOnlyPriorChain") &&
-      motionPrior["enableTrackingOnlyPriorChain"].is_boolean()) {
-    options.enableTrackingOnlyPriorChain =
-        motionPrior["enableTrackingOnlyPriorChain"].get<bool>();
-  }
-}
-
-TrackingV3DiagnosticLkMotionPriorConfig LoadTrackingV3DiagnosticLkMotionPriorConfig(
-    const std::string &jsonConfig,
-    const aidite::slam::tracking_v3::SequentialSurfacePoseProviderOptions
-        &baseOptions) {
-  TrackingV3DiagnosticLkMotionPriorConfig config;
-  config.options.poseProviderOptions = baseOptions;
-  config.options.diagnosticOnly = true;
-  if (jsonConfig.empty()) {
-    return config;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded() || !root.contains("trackingV3") ||
-      !root["trackingV3"].is_object()) {
-    return config;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("motionPrior") ||
-      !trackingV3["motionPrior"].is_object()) {
-    return config;
-  }
-
-  const auto &motionPrior = trackingV3["motionPrior"];
-  if (motionPrior.contains("enableDiagnosticLkCandidate") &&
-      motionPrior["enableDiagnosticLkCandidate"].is_boolean()) {
-    config.enabled =
-        motionPrior["enableDiagnosticLkCandidate"].get<bool>();
-  }
-  if (motionPrior.contains("adoptDiagnosticLkCandidate") &&
-      motionPrior["adoptDiagnosticLkCandidate"].is_boolean()) {
-    config.options.diagnosticOnly =
-        !motionPrior["adoptDiagnosticLkCandidate"].get<bool>();
-  }
-  return config;
-}
-
-aidite::slam::tracking_v3::PriorPoseFineAlignerOptions
-LoadTrackingV3FineAlignerOptions(const std::string &jsonConfig) {
-  using aidite::slam::tracking_v3::PriorPoseFineAlignerOptions;
-
-  PriorPoseFineAlignerOptions options;
-  options.enablePclGicp = true;
-  options.adoptPclGicp = false;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for fine aligner; using defaults.");
-    return options;
-  }
-  if (root.contains("track") && root["track"].is_object()) {
-    const auto &track = root["track"];
-    if (track.contains("icpIterNum") && track["icpIterNum"].is_number_integer()) {
-      options.maxIterations = std::max(track["icpIterNum"].get<int>(), 1);
-      options.legacyIcpIterations = options.maxIterations;
-    }
-    if (track.contains("icpInterNumFixed") &&
-        track["icpInterNumFixed"].is_number_integer()) {
-      options.legacyIcpFixedIterations =
-          std::max(track["icpInterNumFixed"].get<int>(), 0);
-    }
-    if (track.contains("icpDis") && track["icpDis"].is_array() &&
-        !track["icpDis"].empty() && track["icpDis"][0].is_number()) {
-      const double fineMaxDistanceMm = track["icpDis"][0].get<double>();
-      if (fineMaxDistanceMm > 0.0) {
-        options.maxCorrespondenceDistanceMm = fineMaxDistanceMm;
-        options.legacyProjectiveMaxCorrespondenceDistanceMm =
-            fineMaxDistanceMm;
-        options.legacyIcpDistanceMm =
-            Eigen::Vector2f(static_cast<float>(fineMaxDistanceMm),
-                            static_cast<float>(fineMaxDistanceMm));
-      }
-    }
-    if (track.contains("icpDisAvgThread") &&
-        track["icpDisAvgThread"].is_number()) {
-      options.legacyIcpResidualThresholdMm =
-          track["icpDisAvgThread"].get<float>();
-    }
-    if (track.contains("icpDisAvgThreadMax") &&
-        track["icpDisAvgThreadMax"].is_number()) {
-      options.legacyIcpResidualThresholdMaxMm =
-          track["icpDisAvgThreadMax"].get<float>();
-    }
-    if (track.contains("icpRataRay") && track["icpRataRay"].is_array() &&
-        track["icpRataRay"].size() >= 2) {
-      options.legacyIcpRataRay = Eigen::Vector2f(
-          track["icpRataRay"][0].get<float>(),
-          track["icpRataRay"][1].get<float>());
-    }
-    if (track.contains("icpRataRayMax") &&
-        track["icpRataRayMax"].is_number()) {
-      options.legacyIcpRataRayMax = track["icpRataRayMax"].get<float>();
-    }
-  }
-  if (root.contains("fusion") && root["fusion"].is_object()) {
-    const auto &fusion = root["fusion"];
-    if (fusion.contains("viewBox") && fusion["viewBox"].is_array() &&
-        fusion["viewBox"].size() >= 2) {
-      options.legacyIcpViewBoxMm = Eigen::Vector2f(
-          fusion["viewBox"][0].get<float>(),
-          fusion["viewBox"][1].get<float>());
-    }
-  }
-  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
-    return options;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("fineAligner") ||
-      !trackingV3["fineAligner"].is_object()) {
-    return options;
-  }
-
-  const auto &fineAligner = trackingV3["fineAligner"];
-  if (fineAligner.contains("maxIterations") &&
-      fineAligner["maxIterations"].is_number_integer()) {
-    options.maxIterations =
-        std::max(fineAligner["maxIterations"].get<int>(), 1);
-  }
-  if (fineAligner.contains("maxSourcePoints") &&
-      fineAligner["maxSourcePoints"].is_number_integer()) {
-    options.maxSourcePoints =
-        std::max(fineAligner["maxSourcePoints"].get<int>(), 1);
-  }
-  if (fineAligner.contains("maxReferencePoints") &&
-      fineAligner["maxReferencePoints"].is_number_integer()) {
-    options.maxReferencePoints =
-        std::max(fineAligner["maxReferencePoints"].get<int>(), 1);
-  }
-  if (fineAligner.contains("pclGicpMaxReferencePoints") &&
-      fineAligner["pclGicpMaxReferencePoints"].is_number_integer()) {
-    options.pclGicpMaxReferencePoints =
-        std::max(fineAligner["pclGicpMaxReferencePoints"].get<int>(), 1);
-  }
-  if (fineAligner.contains("maxCorrespondenceDistanceMm") &&
-      fineAligner["maxCorrespondenceDistanceMm"].is_number()) {
-    options.maxCorrespondenceDistanceMm =
-        fineAligner["maxCorrespondenceDistanceMm"].get<double>();
-  }
-  if (fineAligner.contains("maxPoseUpdateTranslationMm") &&
-      fineAligner["maxPoseUpdateTranslationMm"].is_number()) {
-    options.maxPoseUpdateTranslationMm =
-        fineAligner["maxPoseUpdateTranslationMm"].get<double>();
-  }
-  if (fineAligner.contains("maxPoseUpdateRotationRad") &&
-      fineAligner["maxPoseUpdateRotationRad"].is_number()) {
-    options.maxPoseUpdateRotationRad =
-        fineAligner["maxPoseUpdateRotationRad"].get<double>();
-  }
-  if (fineAligner.contains("preferPointToPlane") &&
-      fineAligner["preferPointToPlane"].is_boolean()) {
-    options.preferPointToPlane = fineAligner["preferPointToPlane"].get<bool>();
-  }
-  if (fineAligner.contains("fallbackToPointToPoint") &&
-      fineAligner["fallbackToPointToPoint"].is_boolean()) {
-    options.fallbackToPointToPoint =
-        fineAligner["fallbackToPointToPoint"].get<bool>();
-  }
-  if (fineAligner.contains("fallbackToInitialPoseOnLargeUpdate") &&
-      fineAligner["fallbackToInitialPoseOnLargeUpdate"].is_boolean()) {
-    options.fallbackToInitialPoseOnLargeUpdate =
-        fineAligner["fallbackToInitialPoseOnLargeUpdate"].get<bool>();
-  }
-  if (fineAligner.contains("pointToPlaneRequiredResidualRatio") &&
-      fineAligner["pointToPlaneRequiredResidualRatio"].is_number()) {
-    options.pointToPlaneRequiredResidualRatio =
-        fineAligner["pointToPlaneRequiredResidualRatio"].get<double>();
-  }
-  if (fineAligner.contains("enableInitialGeometryFastAccept") &&
-      fineAligner["enableInitialGeometryFastAccept"].is_boolean()) {
-    options.enableInitialGeometryFastAccept =
-        fineAligner["enableInitialGeometryFastAccept"].get<bool>();
-  }
-  if (fineAligner.contains("enableCoarseInitialGeometryFastAccept") &&
-      fineAligner["enableCoarseInitialGeometryFastAccept"].is_boolean()) {
-    options.enableCoarseInitialGeometryFastAccept =
-        fineAligner["enableCoarseInitialGeometryFastAccept"].get<bool>();
-  }
-  if (fineAligner.contains("enableOrderedReferenceIcp") &&
-      fineAligner["enableOrderedReferenceIcp"].is_boolean()) {
-    options.enableOrderedReferenceIcp =
-        fineAligner["enableOrderedReferenceIcp"].get<bool>();
-  }
-  if (fineAligner.contains("adoptOrderedReferenceIcp") &&
-      fineAligner["adoptOrderedReferenceIcp"].is_boolean()) {
-    options.adoptOrderedReferenceIcp =
-        fineAligner["adoptOrderedReferenceIcp"].get<bool>();
-  }
-  if (fineAligner.contains("evaluateNonPreferredOrderedReferenceIcp") &&
-      fineAligner["evaluateNonPreferredOrderedReferenceIcp"].is_boolean()) {
-    options.evaluateNonPreferredOrderedReferenceIcp =
-        fineAligner["evaluateNonPreferredOrderedReferenceIcp"].get<bool>();
-  }
-  if (fineAligner.contains("enableLegacyProjectiveGuideAlignment") &&
-      fineAligner["enableLegacyProjectiveGuideAlignment"].is_boolean()) {
-    options.enableLegacyProjectiveGuideAlignment =
-        fineAligner["enableLegacyProjectiveGuideAlignment"].get<bool>();
-  }
-  if (fineAligner.contains("adoptLegacyProjectiveGuideAlignment") &&
-      fineAligner["adoptLegacyProjectiveGuideAlignment"].is_boolean()) {
-    options.adoptLegacyProjectiveGuideAlignment =
-        fineAligner["adoptLegacyProjectiveGuideAlignment"].get<bool>();
-  }
-  if (fineAligner.contains("legacyProjectiveFallbackToPointToPoint") &&
-      fineAligner["legacyProjectiveFallbackToPointToPoint"].is_boolean()) {
-    options.legacyProjectiveFallbackToPointToPoint =
-        fineAligner["legacyProjectiveFallbackToPointToPoint"].get<bool>();
-  }
-  if (fineAligner.contains("legacyProjectiveStridePx") &&
-      fineAligner["legacyProjectiveStridePx"].is_number_integer()) {
-    options.legacyProjectiveStridePx =
-        std::max(fineAligner["legacyProjectiveStridePx"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyProjectiveSearchRadiusPx") &&
-      fineAligner["legacyProjectiveSearchRadiusPx"].is_number_integer()) {
-    options.legacyProjectiveSearchRadiusPx =
-        std::max(fineAligner["legacyProjectiveSearchRadiusPx"].get<int>(), 0);
-  }
-  if (fineAligner.contains("legacyProjectiveMinCorrespondences") &&
-      fineAligner["legacyProjectiveMinCorrespondences"].is_number_integer()) {
-    options.legacyProjectiveMinCorrespondences =
-        std::max(fineAligner["legacyProjectiveMinCorrespondences"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyProjectiveMaxCorrespondenceDistanceMm") &&
-      fineAligner["legacyProjectiveMaxCorrespondenceDistanceMm"].is_number()) {
-    options.legacyProjectiveMaxCorrespondenceDistanceMm =
-        fineAligner["legacyProjectiveMaxCorrespondenceDistanceMm"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMaxResidualMm") &&
-      fineAligner["legacyProjectiveMaxResidualMm"].is_number()) {
-    options.legacyProjectiveMaxResidualMm =
-        fineAligner["legacyProjectiveMaxResidualMm"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMinOverlap") &&
-      fineAligner["legacyProjectiveMinOverlap"].is_number()) {
-    options.legacyProjectiveMinOverlap =
-        fineAligner["legacyProjectiveMinOverlap"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMinNormalDot") &&
-      fineAligner["legacyProjectiveMinNormalDot"].is_number()) {
-    options.legacyProjectiveMinNormalDot =
-        fineAligner["legacyProjectiveMinNormalDot"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMaxPoseUpdateTranslationMm") &&
-      fineAligner["legacyProjectiveMaxPoseUpdateTranslationMm"].is_number()) {
-    options.legacyProjectiveMaxPoseUpdateTranslationMm =
-        fineAligner["legacyProjectiveMaxPoseUpdateTranslationMm"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMaxPoseUpdateRotationRad") &&
-      fineAligner["legacyProjectiveMaxPoseUpdateRotationRad"].is_number()) {
-    options.legacyProjectiveMaxPoseUpdateRotationRad =
-        fineAligner["legacyProjectiveMaxPoseUpdateRotationRad"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedTranslationMm") &&
-      fineAligner["legacyProjectiveMaxStepFromLastAcceptedTranslationMm"].is_number()) {
-    options.legacyProjectiveMaxStepFromLastAcceptedTranslationMm =
-        fineAligner["legacyProjectiveMaxStepFromLastAcceptedTranslationMm"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedRotationRad") &&
-      fineAligner["legacyProjectiveMaxStepFromLastAcceptedRotationRad"].is_number()) {
-    options.legacyProjectiveMaxStepFromLastAcceptedRotationRad =
-        fineAligner["legacyProjectiveMaxStepFromLastAcceptedRotationRad"].get<double>();
-  }
-  if (fineAligner.contains("legacyProjectiveMaxStepFromLastAcceptedFrameGap") &&
-      fineAligner["legacyProjectiveMaxStepFromLastAcceptedFrameGap"].is_number_integer()) {
-    options.legacyProjectiveMaxStepFromLastAcceptedFrameGap =
-        std::max(fineAligner["legacyProjectiveMaxStepFromLastAcceptedFrameGap"].get<int>(), 0);
-  }
-  if (fineAligner.contains("enableLegacyIcpReferenceAlignment") &&
-      fineAligner["enableLegacyIcpReferenceAlignment"].is_boolean()) {
-    options.enableLegacyIcpReferenceAlignment =
-        fineAligner["enableLegacyIcpReferenceAlignment"].get<bool>();
-  }
-  if (fineAligner.contains("adoptLegacyIcpReferenceAlignment") &&
-      fineAligner["adoptLegacyIcpReferenceAlignment"].is_boolean()) {
-    options.adoptLegacyIcpReferenceAlignment =
-        fineAligner["adoptLegacyIcpReferenceAlignment"].get<bool>();
-  }
-  if (fineAligner.contains("legacyIcpIterations") &&
-      fineAligner["legacyIcpIterations"].is_number_integer()) {
-    options.legacyIcpIterations =
-        std::max(fineAligner["legacyIcpIterations"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyIcpUseBoxDepth") &&
-      fineAligner["legacyIcpUseBoxDepth"].is_boolean()) {
-    options.legacyIcpUseBoxDepth =
-        fineAligner["legacyIcpUseBoxDepth"].get<bool>();
-  }
-  if (fineAligner.contains("legacyParticleReferencePointSampleCount") &&
-      fineAligner["legacyParticleReferencePointSampleCount"].is_number_integer()) {
-    options.legacyParticleReferencePointSampleCount = std::max(
-        fineAligner["legacyParticleReferencePointSampleCount"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyParticleReferenceInterDistanceMm") &&
-      fineAligner["legacyParticleReferenceInterDistanceMm"].is_number()) {
-    options.legacyParticleReferenceInterDistanceMm =
-        fineAligner["legacyParticleReferenceInterDistanceMm"].get<float>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceInterNum") &&
-      fineAligner["legacyParticleReferenceInterNum"].is_number_integer()) {
-    options.legacyParticleReferenceInterNum =
-        std::max(fineAligner["legacyParticleReferenceInterNum"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyParticleReferenceCodeNum") &&
-      fineAligner["legacyParticleReferenceCodeNum"].is_number_integer()) {
-    options.legacyParticleReferenceCodeNum =
-        std::max(fineAligner["legacyParticleReferenceCodeNum"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyParticleReferenceCorrRatio") &&
-      fineAligner["legacyParticleReferenceCorrRatio"].is_number()) {
-    options.legacyParticleReferenceCorrRatio =
-        fineAligner["legacyParticleReferenceCorrRatio"].get<float>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceCorrDeleteRatio") &&
-      fineAligner["legacyParticleReferenceCorrDeleteRatio"].is_number()) {
-    options.legacyParticleReferenceCorrDeleteRatio =
-        fineAligner["legacyParticleReferenceCorrDeleteRatio"].get<float>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceSampleX") &&
-      fineAligner["legacyParticleReferenceSampleX"].is_number_integer()) {
-    options.legacyParticleReferenceSampleX =
-        std::max(fineAligner["legacyParticleReferenceSampleX"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyParticleReferenceSampleY") &&
-      fineAligner["legacyParticleReferenceSampleY"].is_number_integer()) {
-    options.legacyParticleReferenceSampleY =
-        std::max(fineAligner["legacyParticleReferenceSampleY"].get<int>(), 1);
-  }
-  if (fineAligner.contains("legacyParticleReferenceMaxResidualMm") &&
-      fineAligner["legacyParticleReferenceMaxResidualMm"].is_number()) {
-    options.legacyParticleReferenceMaxResidualMm =
-        fineAligner["legacyParticleReferenceMaxResidualMm"].get<double>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceMaxPoseUpdateTranslationMm") &&
-      fineAligner["legacyParticleReferenceMaxPoseUpdateTranslationMm"].is_number()) {
-    options.legacyParticleReferenceMaxPoseUpdateTranslationMm =
-        fineAligner["legacyParticleReferenceMaxPoseUpdateTranslationMm"].get<double>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceMaxPoseUpdateRotationRad") &&
-      fineAligner["legacyParticleReferenceMaxPoseUpdateRotationRad"].is_number()) {
-    options.legacyParticleReferenceMaxPoseUpdateRotationRad =
-        fineAligner["legacyParticleReferenceMaxPoseUpdateRotationRad"].get<double>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceUsePredictedPoseSearchCenter") &&
-      fineAligner["legacyParticleReferenceUsePredictedPoseSearchCenter"].is_boolean()) {
-    options.legacyParticleReferenceUsePredictedPoseSearchCenter =
-        fineAligner["legacyParticleReferenceUsePredictedPoseSearchCenter"].get<bool>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceAllowParticleFallbackPredictedPoseSearchCenter") &&
-      fineAligner["legacyParticleReferenceAllowParticleFallbackPredictedPoseSearchCenter"].is_boolean()) {
-    options.legacyParticleReferenceAllowParticleFallbackPredictedPoseSearchCenter =
-        fineAligner["legacyParticleReferenceAllowParticleFallbackPredictedPoseSearchCenter"].get<bool>();
-  }
-  if (fineAligner.contains("legacyParticleReferenceAllowNonContiguousParticleFallbackPredictedPoseSearchCenter") &&
-      fineAligner["legacyParticleReferenceAllowNonContiguousParticleFallbackPredictedPoseSearchCenter"].is_boolean()) {
-    options.legacyParticleReferenceAllowNonContiguousParticleFallbackPredictedPoseSearchCenter =
-        fineAligner["legacyParticleReferenceAllowNonContiguousParticleFallbackPredictedPoseSearchCenter"].get<bool>();
-  }
-  if (fineAligner.contains("enablePclGicp") &&
-      fineAligner["enablePclGicp"].is_boolean()) {
-    options.enablePclGicp = fineAligner["enablePclGicp"].get<bool>();
-  }
-  if (fineAligner.contains("adoptPclGicp") &&
-      fineAligner["adoptPclGicp"].is_boolean()) {
-    options.adoptPclGicp = fineAligner["adoptPclGicp"].get<bool>();
-  }
-  if (fineAligner.contains("pclGicpRequireGroundedReference") &&
-      fineAligner["pclGicpRequireGroundedReference"].is_boolean()) {
-    options.pclGicpRequireGroundedReference =
-        fineAligner["pclGicpRequireGroundedReference"].get<bool>();
-  }
-  if (fineAligner.contains("adoptPclGicpOnLargeInternalUpdate") &&
-      fineAligner["adoptPclGicpOnLargeInternalUpdate"].is_boolean()) {
-    options.adoptPclGicpOnLargeInternalUpdate =
-        fineAligner["adoptPclGicpOnLargeInternalUpdate"].get<bool>();
-  }
-  if (fineAligner.contains("adoptPclGicpRecovery") &&
-      fineAligner["adoptPclGicpRecovery"].is_boolean()) {
-    options.adoptPclGicpRecovery =
-        fineAligner["adoptPclGicpRecovery"].get<bool>();
-  }
-  if (fineAligner.contains("adoptGroundedLargeUpdateRecovery") &&
-      fineAligner["adoptGroundedLargeUpdateRecovery"].is_boolean()) {
-    options.adoptGroundedLargeUpdateRecovery =
-        fineAligner["adoptGroundedLargeUpdateRecovery"].get<bool>();
-  }
-  if (fineAligner.contains("pclGicpRecoveryMaxResidualMm") &&
-      fineAligner["pclGicpRecoveryMaxResidualMm"].is_number()) {
-    options.pclGicpRecoveryMaxResidualMm =
-        fineAligner["pclGicpRecoveryMaxResidualMm"].get<double>();
-  }
-  if (fineAligner.contains("pclGicpRecoveryMinOverlap") &&
-      fineAligner["pclGicpRecoveryMinOverlap"].is_number()) {
-    options.pclGicpRecoveryMinOverlap =
-        fineAligner["pclGicpRecoveryMinOverlap"].get<double>();
-  }
-  if (fineAligner.contains("pclGicpRecoveryMinCorrespondences") &&
-      fineAligner["pclGicpRecoveryMinCorrespondences"].is_number_integer()) {
-    options.pclGicpRecoveryMinCorrespondences =
-        std::max(fineAligner["pclGicpRecoveryMinCorrespondences"].get<int>(), 1);
-  }
-  if (fineAligner.contains("pclGicpRecoveryRequiredResidualRatio") &&
-      fineAligner["pclGicpRecoveryRequiredResidualRatio"].is_number()) {
-    options.pclGicpRecoveryRequiredResidualRatio =
-        fineAligner["pclGicpRecoveryRequiredResidualRatio"].get<double>();
-  }
-  if (fineAligner.contains("pclGicpRecoveryMaxPoseUpdateTranslationMm") &&
-      fineAligner["pclGicpRecoveryMaxPoseUpdateTranslationMm"].is_number()) {
-    options.pclGicpRecoveryMaxPoseUpdateTranslationMm =
-        fineAligner["pclGicpRecoveryMaxPoseUpdateTranslationMm"].get<double>();
-  }
-  if (fineAligner.contains("pclGicpRecoveryMaxPoseUpdateRotationRad") &&
-      fineAligner["pclGicpRecoveryMaxPoseUpdateRotationRad"].is_number()) {
-    options.pclGicpRecoveryMaxPoseUpdateRotationRad =
-        fineAligner["pclGicpRecoveryMaxPoseUpdateRotationRad"].get<double>();
-  }
-  if (fineAligner.contains("pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm") &&
-      fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm"].is_number()) {
-    options.pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm =
-        fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm"].get<double>();
-  }
-  if (fineAligner.contains("pclGicpRecoveryMaxStepFromLastAcceptedRotationRad") &&
-      fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedRotationRad"].is_number()) {
-    options.pclGicpRecoveryMaxStepFromLastAcceptedRotationRad =
-        fineAligner["pclGicpRecoveryMaxStepFromLastAcceptedRotationRad"].get<double>();
-  }
-
-  return options;
-}
 
 aidite::slam::tracking_v3::LegacyRaycastParticleCoarseAlignerOptions
 MakeLegacyRaycastParticleCoarseAlignerOptions(
@@ -2066,7 +463,7 @@ MakeLegacyRaycastParticleCoarseAlignerOptions(
       fineAlignerOptions.legacyParticleReferenceSampleY;
   options.residualConfidenceScaleMm =
       fineAlignerOptions.legacyParticleReferenceMaxResidualMm;
-  options.enablePredictedPoseSearchCenter =
+  options.usePredictedPoseSearchCenter =
       fineAlignerOptions.legacyParticleReferenceUsePredictedPoseSearchCenter;
   options.allowParticleFallbackPredictedPoseSearchCenter =
       fineAlignerOptions
@@ -2077,190 +474,6 @@ MakeLegacyRaycastParticleCoarseAlignerOptions(
   return options;
 }
 
-aidite::slam::tracking_v3::SurfacePoseValidatorOptions
-LoadTrackingV3PoseValidatorOptions(
-    const std::string &jsonConfig,
-    const aidite::slam::tracking_v3::FusionEligibilityOptions
-        &fusionEligibilityOptions) {
-  using aidite::slam::tracking_v3::SurfacePoseValidatorOptions;
-
-  SurfacePoseValidatorOptions options;
-  options.minOverlap = fusionEligibilityOptions.minOverlap;
-  options.minCorrespondenceCount =
-      fusionEligibilityOptions.minCorrespondenceCount;
-  options.maxResidualMm = fusionEligibilityOptions.maxResidualMm;
-  options.maxPoseUpdateTranslationMm =
-      fusionEligibilityOptions.maxPoseUpdateTranslationMm;
-  options.maxPoseUpdateRotationRad =
-      fusionEligibilityOptions.maxPoseUpdateRotationRad;
-  options.minFrameValidRatio = fusionEligibilityOptions.minValidRatio;
-  if (jsonConfig.empty()) {
-    return options;
-  }
-
-  const auto root = nlohmann::json::parse(jsonConfig, nullptr, false);
-  if (root.is_discarded()) {
-    LogWarn("TrackingV3 smoke failed to parse algPara.json for pose validator; using defaults.");
-    return options;
-  }
-  if (!root.contains("trackingV3") || !root["trackingV3"].is_object()) {
-    return options;
-  }
-  const auto &trackingV3 = root["trackingV3"];
-  if (!trackingV3.contains("poseValidator") ||
-      !trackingV3["poseValidator"].is_object()) {
-    return options;
-  }
-
-  const auto &validator = trackingV3["poseValidator"];
-  if (validator.contains("minConfidence") &&
-      validator["minConfidence"].is_number()) {
-    options.minConfidence = validator["minConfidence"].get<double>();
-  }
-  if (validator.contains("minOverlap") &&
-      validator["minOverlap"].is_number()) {
-    options.minOverlap = validator["minOverlap"].get<double>();
-  }
-  if (validator.contains("minCorrespondenceCount") &&
-      validator["minCorrespondenceCount"].is_number_integer()) {
-    options.minCorrespondenceCount =
-        std::max(validator["minCorrespondenceCount"].get<int>(), 0);
-  }
-  if (validator.contains("minLargeStepCorrespondenceCount") &&
-      validator["minLargeStepCorrespondenceCount"].is_number_integer()) {
-    options.minLargeStepCorrespondenceCount =
-        std::max(validator["minLargeStepCorrespondenceCount"].get<int>(), 0);
-  }
-  if (validator.contains("largeStepLowCorrespondenceTranslationMm") &&
-      validator["largeStepLowCorrespondenceTranslationMm"].is_number()) {
-    options.largeStepLowCorrespondenceTranslationMm =
-        validator["largeStepLowCorrespondenceTranslationMm"].get<double>();
-  }
-  if (validator.contains("largeStepLowCorrespondenceRotationRad") &&
-      validator["largeStepLowCorrespondenceRotationRad"].is_number()) {
-    options.largeStepLowCorrespondenceRotationRad =
-        validator["largeStepLowCorrespondenceRotationRad"].get<double>();
-  }
-  if (validator.contains("maxResidualMm") &&
-      validator["maxResidualMm"].is_number()) {
-    options.maxResidualMm = validator["maxResidualMm"].get<double>();
-  }
-  if (validator.contains("maxPoseUpdateTranslationMm") &&
-      validator["maxPoseUpdateTranslationMm"].is_number()) {
-    options.maxPoseUpdateTranslationMm =
-        validator["maxPoseUpdateTranslationMm"].get<double>();
-  }
-  if (validator.contains("maxPoseUpdateRotationRad") &&
-      validator["maxPoseUpdateRotationRad"].is_number()) {
-    options.maxPoseUpdateRotationRad =
-        validator["maxPoseUpdateRotationRad"].get<double>();
-  }
-  if (validator.contains("maxUngroundedReferencePoseUpdateTranslationMm") &&
-      validator["maxUngroundedReferencePoseUpdateTranslationMm"].is_number()) {
-    options.maxUngroundedReferencePoseUpdateTranslationMm =
-        validator["maxUngroundedReferencePoseUpdateTranslationMm"].get<double>();
-  }
-  if (validator.contains("maxUngroundedReferencePoseUpdateRotationRad") &&
-      validator["maxUngroundedReferencePoseUpdateRotationRad"].is_number()) {
-    options.maxUngroundedReferencePoseUpdateRotationRad =
-        validator["maxUngroundedReferencePoseUpdateRotationRad"].get<double>();
-  }
-  if (validator.contains(
-          "maxUngroundedReferenceStepFromLastAcceptedTranslationMm") &&
-      validator["maxUngroundedReferenceStepFromLastAcceptedTranslationMm"]
-          .is_number()) {
-    options.maxUngroundedReferenceStepFromLastAcceptedTranslationMm =
-        validator["maxUngroundedReferenceStepFromLastAcceptedTranslationMm"]
-            .get<double>();
-  }
-  if (validator.contains(
-          "maxUngroundedReferenceStepFromLastAcceptedRotationRad") &&
-      validator["maxUngroundedReferenceStepFromLastAcceptedRotationRad"]
-          .is_number()) {
-    options.maxUngroundedReferenceStepFromLastAcceptedRotationRad =
-        validator["maxUngroundedReferenceStepFromLastAcceptedRotationRad"]
-            .get<double>();
-  }
-  if (validator.contains(
-          "minUngroundedReferenceStepFromLastAcceptedFrameGap") &&
-      validator["minUngroundedReferenceStepFromLastAcceptedFrameGap"]
-          .is_number_integer()) {
-    options.minUngroundedReferenceStepFromLastAcceptedFrameGap =
-        std::max(
-            validator["minUngroundedReferenceStepFromLastAcceptedFrameGap"]
-                .get<int>(),
-            0);
-  }
-  if (validator.contains(
-          "maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm") &&
-      validator["maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm"]
-          .is_number()) {
-    options.maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm =
-        validator["maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm"]
-            .get<double>();
-  }
-  if (validator.contains(
-          "maxStaleAcceptedPoseStepFromLastAcceptedRotationRad") &&
-      validator["maxStaleAcceptedPoseStepFromLastAcceptedRotationRad"]
-          .is_number()) {
-    options.maxStaleAcceptedPoseStepFromLastAcceptedRotationRad =
-        validator["maxStaleAcceptedPoseStepFromLastAcceptedRotationRad"]
-            .get<double>();
-  }
-  if (validator.contains("minStaleAcceptedPoseStepFromLastAcceptedFrameGap") &&
-      validator["minStaleAcceptedPoseStepFromLastAcceptedFrameGap"]
-          .is_number_integer()) {
-    options.minStaleAcceptedPoseStepFromLastAcceptedFrameGap =
-        std::max(
-            validator["minStaleAcceptedPoseStepFromLastAcceptedFrameGap"]
-                .get<int>(),
-            0);
-  }
-  if (validator.contains("maxGroundedReferencePoseUpdateTranslationMm") &&
-      validator["maxGroundedReferencePoseUpdateTranslationMm"].is_number()) {
-    options.maxGroundedReferencePoseUpdateTranslationMm =
-        validator["maxGroundedReferencePoseUpdateTranslationMm"].get<double>();
-  }
-  if (validator.contains("maxGroundedReferencePoseUpdateRotationRad") &&
-      validator["maxGroundedReferencePoseUpdateRotationRad"].is_number()) {
-    options.maxGroundedReferencePoseUpdateRotationRad =
-        validator["maxGroundedReferencePoseUpdateRotationRad"].get<double>();
-  }
-  if (validator.contains("maxPclGicpRecoveryPoseUpdateTranslationMm") &&
-      validator["maxPclGicpRecoveryPoseUpdateTranslationMm"].is_number()) {
-    options.maxPclGicpRecoveryPoseUpdateTranslationMm =
-        validator["maxPclGicpRecoveryPoseUpdateTranslationMm"].get<double>();
-  }
-  if (validator.contains("maxPclGicpRecoveryPoseUpdateRotationRad") &&
-      validator["maxPclGicpRecoveryPoseUpdateRotationRad"].is_number()) {
-    options.maxPclGicpRecoveryPoseUpdateRotationRad =
-        validator["maxPclGicpRecoveryPoseUpdateRotationRad"].get<double>();
-  }
-  if (validator.contains("minFrameValidRatio") &&
-      validator["minFrameValidRatio"].is_number()) {
-    options.minFrameValidRatio =
-        validator["minFrameValidRatio"].get<double>();
-  }
-  if (validator.contains("minFrameValidPointCount") &&
-      validator["minFrameValidPointCount"].is_number_integer()) {
-    const auto value = validator["minFrameValidPointCount"].get<long long>();
-    options.minFrameValidPointCount =
-        static_cast<std::size_t>(std::max<long long>(value, 0));
-  }
-  if (validator.contains("allowBootstrapWithoutGeometry") &&
-      validator["allowBootstrapWithoutGeometry"].is_boolean()) {
-    options.allowBootstrapWithoutGeometry =
-        validator["allowBootstrapWithoutGeometry"].get<bool>();
-  }
-  if (validator.contains("requireStableAlignment") &&
-      validator["requireStableAlignment"].is_boolean()) {
-    options.requireStableAlignment =
-        validator["requireStableAlignment"].get<bool>();
-  }
-
-  return options;
-}
-
 bool BuildTrackingV3SmokeSurfaceFrame(
     TrackingV3SmokeFrame &frame,
     const aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions
@@ -2268,36 +481,42 @@ bool BuildTrackingV3SmokeSurfaceFrame(
     const aidite::slam::tracking_v3::SurfaceCameraModel &cameraModel) {
   using namespace aidite::slam::tracking_v3;
 
-  if (frame.depth.empty() || frame.normal.empty() || frame.color.empty()) {
+  if (!frame.payload) {
+    LogError("TrackingV3 smoke frame {} has no payload.", frame.sourceIndex);
+    return false;
+  }
+  auto &payload = *frame.payload;
+
+  if (payload.depth.empty() || payload.normal.empty() || payload.color.empty()) {
     LogError("TrackingV3 smoke frame {} has empty input images.",
              frame.sourceIndex);
     return false;
   }
-  if (frame.depth.type() != CV_32FC3 || frame.normal.type() != CV_32FC3) {
+  if (payload.depth.type() != CV_32FC3 || payload.normal.type() != CV_32FC3) {
     LogError("TrackingV3 smoke frame {} requires CV_32FC3 depth/normal, got depthType={} normalType={}.",
-             frame.sourceIndex, frame.depth.type(), frame.normal.type());
+             frame.sourceIndex, payload.depth.type(), payload.normal.type());
     return false;
   }
-  if (frame.color.type() != CV_8UC3) {
+  if (payload.color.type() != CV_8UC3) {
     LogError("TrackingV3 smoke frame {} requires CV_8UC3 color, got colorType={}.",
-             frame.sourceIndex, frame.color.type());
+             frame.sourceIndex, payload.color.type());
     return false;
   }
-  if (frame.depth.rows != frame.normal.rows ||
-      frame.depth.cols != frame.normal.cols ||
-      frame.depth.rows != frame.color.rows ||
-      frame.depth.cols != frame.color.cols) {
+  if (payload.depth.rows != payload.normal.rows ||
+      payload.depth.cols != payload.normal.cols ||
+      payload.depth.rows != payload.color.rows ||
+      payload.depth.cols != payload.color.cols) {
     LogError("TrackingV3 smoke frame {} image extents mismatch.",
              frame.sourceIndex);
     return false;
   }
 
-  const int rows = frame.depth.rows;
-  const int cols = frame.depth.cols;
-  frame.validity.assign(static_cast<std::size_t>(rows) *
+  const int rows = payload.depth.rows;
+  const int cols = payload.depth.cols;
+  payload.validity.assign(static_cast<std::size_t>(rows) *
                             static_cast<std::size_t>(cols),
                         0);
-  frame.colorsRgb.assign(static_cast<std::size_t>(rows) *
+  payload.colorsRgb.assign(static_cast<std::size_t>(rows) *
                              static_cast<std::size_t>(cols) * 3U,
                          0);
   frame.rawValidCount = 0;
@@ -2307,13 +526,13 @@ bool BuildTrackingV3SmokeSurfaceFrame(
   frame.islandRemovedComponentCount = 0;
 
   for (int v = 0; v < rows; ++v) {
-    const auto *depthRow = frame.depth.ptr<cv::Vec3f>(v);
-    const auto *colorRow = frame.color.ptr<cv::Vec3b>(v);
+    const auto *depthRow = payload.depth.ptr<cv::Vec3f>(v);
+    const auto *colorRow = payload.color.ptr<cv::Vec3b>(v);
     auto *validRow =
-        frame.validity.data() +
+        payload.validity.data() +
         static_cast<std::size_t>(v) * static_cast<std::size_t>(cols);
     auto *rgbRow =
-        frame.colorsRgb.data() +
+        payload.colorsRgb.data() +
         static_cast<std::size_t>(v) * static_cast<std::size_t>(cols) * 3U;
     for (int u = 0; u < cols; ++u) {
       validRow[u] = IsValidXyz(depthRow[u]) ? static_cast<unsigned char>(1)
@@ -2331,11 +550,11 @@ bool BuildTrackingV3SmokeSurfaceFrame(
 
   SurfaceFrameIslandFilterInput islandFilterInput;
   islandFilterInput.positions =
-      reinterpret_cast<const float *>(frame.depth.ptr<cv::Vec3f>(0));
+      reinterpret_cast<const float *>(payload.depth.ptr<cv::Vec3f>(0));
   islandFilterInput.width = cols;
   islandFilterInput.height = rows;
   islandFilterInput.positionChannels = 3;
-  islandFilterInput.validity = frame.validity.data();
+  islandFilterInput.validity = payload.validity.data();
   islandFilterInput.validityChannels = 1;
   islandFilterInput.options = islandFilterOptions;
   const auto islandFilter = filterSurfaceFrameIslands(islandFilterInput);
@@ -2365,30 +584,30 @@ bool BuildTrackingV3SmokeSurfaceFrame(
   descriptor.qualityHint.validNormalCount = frame.filteredValidCount;
   descriptor.residency = FrameResidency::HostOnly;
   descriptor.source.kind = SurfaceSourceKind::SurfaceTensor;
-  descriptor.source.sourceFrame = frame.depth.data;
-  descriptor.source.legacyFrame = frame.depth.data;
+  descriptor.source.sourceFrame = payload.depth.data;
+  descriptor.source.legacyFrame = payload.depth.data;
   descriptor.source.legacyPointImageFrame = nullptr;
-  descriptor.source.ownerToken = nullptr;
+  descriptor.source.ownerToken = frame.payload.get();
 
-  SurfaceFrame surfaceFrame(descriptor);
+  SurfaceFrame surfaceFrame(descriptor, frame.payload);
   const auto image3 = SurfaceTensorShape::image(rows, cols, 3);
   const auto image1 = SurfaceTensorShape::image(rows, cols, 1);
   const bool tensorsAttached =
       surfaceFrame.storage().setTensor(SurfaceTensor::external(
           SurfaceAttributeKey::Positions, SurfaceScalarType::Float32, image3,
-          frame.depth.ptr<void>(0), FrameResidency::HostOnly)) ==
+          payload.depth.ptr<void>(0), FrameResidency::HostOnly)) ==
           TrackingStatusCode::Ok &&
       surfaceFrame.storage().setTensor(SurfaceTensor::external(
           SurfaceAttributeKey::Normals, SurfaceScalarType::Float32, image3,
-          frame.normal.ptr<void>(0), FrameResidency::HostOnly)) ==
+          payload.normal.ptr<void>(0), FrameResidency::HostOnly)) ==
           TrackingStatusCode::Ok &&
       surfaceFrame.storage().setTensor(SurfaceTensor::external(
           SurfaceAttributeKey::Colors, SurfaceScalarType::UInt8, image3,
-          frame.colorsRgb.data(), FrameResidency::HostOnly)) ==
+          payload.colorsRgb.data(), FrameResidency::HostOnly)) ==
           TrackingStatusCode::Ok &&
       surfaceFrame.storage().setTensor(SurfaceTensor::external(
           SurfaceAttributeKey::Validity, SurfaceScalarType::UInt8, image1,
-          frame.validity.data(), FrameResidency::HostOnly)) ==
+          payload.validity.data(), FrameResidency::HostOnly)) ==
           TrackingStatusCode::Ok;
   if (!tensorsAttached) {
     LogError("TrackingV3 smoke frame {} failed to attach SurfaceFrame tensors.",
@@ -2396,104 +615,11 @@ bool BuildTrackingV3SmokeSurfaceFrame(
     return false;
   }
 
-  if (!frame.mask.empty() && frame.mask.type() == CV_8UC1 &&
-      frame.mask.rows == rows && frame.mask.cols == cols) {
+  if (!payload.mask.empty() && payload.mask.type() == CV_8UC1 &&
+      payload.mask.rows == rows && payload.mask.cols == cols) {
     (void)surfaceFrame.storage().setTensor(SurfaceTensor::external(
         SurfaceAttributeKey::Labels, SurfaceScalarType::UInt8, image1,
-        frame.mask.ptr<void>(0), FrameResidency::HostOnly));
-  }
-
-  frame.surfaceFrame = surfaceFrame;
-  return true;
-}
-
-bool ReattachTrackingV3SmokeSurfaceFrame(
-    TrackingV3SmokeFrame &frame,
-    const aidite::slam::tracking_v3::SurfaceCameraModel &cameraModel) {
-  using namespace aidite::slam::tracking_v3;
-
-  if (frame.depth.empty() || frame.normal.empty() || frame.color.empty() ||
-      frame.validity.empty() || frame.colorsRgb.empty()) {
-    LogError("TrackingV3 smoke frame {} cannot reattach empty SurfaceFrame buffers.",
-             frame.sourceIndex);
-    return false;
-  }
-  if (frame.depth.type() != CV_32FC3 || frame.normal.type() != CV_32FC3 ||
-      frame.color.type() != CV_8UC3) {
-    LogError("TrackingV3 smoke frame {} cannot reattach invalid image tensor types.",
-             frame.sourceIndex);
-    return false;
-  }
-  if (frame.depth.rows != frame.normal.rows ||
-      frame.depth.cols != frame.normal.cols ||
-      frame.depth.rows != frame.color.rows ||
-      frame.depth.cols != frame.color.cols) {
-    LogError("TrackingV3 smoke frame {} cannot reattach mismatched image extents.",
-             frame.sourceIndex);
-    return false;
-  }
-
-  const int rows = frame.depth.rows;
-  const int cols = frame.depth.cols;
-  const std::size_t pointCount =
-      static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
-  if (frame.validity.size() < pointCount ||
-      frame.colorsRgb.size() < pointCount * 3U) {
-    LogError("TrackingV3 smoke frame {} cannot reattach undersized SurfaceFrame buffers.",
-             frame.sourceIndex);
-    return false;
-  }
-
-  SurfaceFrameDescriptor descriptor;
-  descriptor.frameId = frame.frameId;
-  descriptor.timestampNs =
-      static_cast<int64_t>(frame.sourceIndex) * static_cast<int64_t>(1000000);
-  descriptor.extent.width = cols;
-  descriptor.extent.height = rows;
-  descriptor.extent.packedCount = rows * cols;
-  descriptor.camera = cameraModel;
-  descriptor.qualityHint.valid = true;
-  descriptor.qualityHint.totalPointCount = pointCount;
-  descriptor.qualityHint.validPointCount = frame.filteredValidCount;
-  descriptor.qualityHint.validNormalCount = frame.filteredValidCount;
-  descriptor.residency = FrameResidency::HostOnly;
-  descriptor.source.kind = SurfaceSourceKind::SurfaceTensor;
-  descriptor.source.sourceFrame = frame.depth.data;
-  descriptor.source.legacyFrame = frame.depth.data;
-  descriptor.source.legacyPointImageFrame = nullptr;
-  descriptor.source.ownerToken = nullptr;
-
-  SurfaceFrame surfaceFrame(descriptor);
-  const auto image3 = SurfaceTensorShape::image(rows, cols, 3);
-  const auto image1 = SurfaceTensorShape::image(rows, cols, 1);
-  const bool tensorsAttached =
-      surfaceFrame.storage().setTensor(SurfaceTensor::external(
-          SurfaceAttributeKey::Positions, SurfaceScalarType::Float32, image3,
-          frame.depth.ptr<void>(0), FrameResidency::HostOnly)) ==
-          TrackingStatusCode::Ok &&
-      surfaceFrame.storage().setTensor(SurfaceTensor::external(
-          SurfaceAttributeKey::Normals, SurfaceScalarType::Float32, image3,
-          frame.normal.ptr<void>(0), FrameResidency::HostOnly)) ==
-          TrackingStatusCode::Ok &&
-      surfaceFrame.storage().setTensor(SurfaceTensor::external(
-          SurfaceAttributeKey::Colors, SurfaceScalarType::UInt8, image3,
-          frame.colorsRgb.data(), FrameResidency::HostOnly)) ==
-          TrackingStatusCode::Ok &&
-      surfaceFrame.storage().setTensor(SurfaceTensor::external(
-          SurfaceAttributeKey::Validity, SurfaceScalarType::UInt8, image1,
-          frame.validity.data(), FrameResidency::HostOnly)) ==
-          TrackingStatusCode::Ok;
-  if (!tensorsAttached) {
-    LogError("TrackingV3 smoke frame {} failed to reattach SurfaceFrame tensors.",
-             frame.sourceIndex);
-    return false;
-  }
-
-  if (!frame.mask.empty() && frame.mask.type() == CV_8UC1 &&
-      frame.mask.rows == rows && frame.mask.cols == cols) {
-    (void)surfaceFrame.storage().setTensor(SurfaceTensor::external(
-        SurfaceAttributeKey::Labels, SurfaceScalarType::UInt8, image1,
-        frame.mask.ptr<void>(0), FrameResidency::HostOnly));
+        payload.mask.ptr<void>(0), FrameResidency::HostOnly));
   }
 
   frame.surfaceFrame = surfaceFrame;
@@ -2524,14 +650,15 @@ std::optional<TrackingV3SmokeFrame> LoadTrackingV3SmokeFrameAt(
   frame.sourceIndex = sourceIndex;
   frame.sourceFolder = folder.string();
   frame.frameId = frameId;
-  frame.depth =
+  frame.payload = std::make_shared<TrackingV3SmokeFramePayload>();
+  frame.payload->depth =
       ContinuousClone(cv::imread(fileDepth.string(), cv::IMREAD_UNCHANGED));
-  frame.normal =
+  frame.payload->normal =
       ContinuousClone(cv::imread(fileNorm.string(), cv::IMREAD_UNCHANGED));
-  frame.color =
+  frame.payload->color =
       ContinuousClone(cv::imread(fileColor.string(), cv::IMREAD_UNCHANGED));
   if (std::filesystem::exists(fileMask)) {
-    frame.mask =
+    frame.payload->mask =
         ContinuousClone(cv::imread(fileMask.string(), cv::IMREAD_UNCHANGED));
   }
 
@@ -2660,14 +787,6 @@ public:
     readyFrames_.pop_front();
     condition_.notify_all();
     lock.unlock();
-
-    if (!ReattachTrackingV3SmokeSurfaceFrame(currentFrame_, cameraModel_)) {
-      auto failure = TrackingResult<SurfaceFrameSourceOutput>::failure(
-          TrackingStatusCode::InvalidInput, "TrackingV3SmokeFrameSource",
-          "failed to reattach prefetched smoke frame buffers");
-      failure.value.frameId = currentFrame_.frameId;
-      return failure;
-    }
 
     fedFrameInfos_.push_back(MakeTrackingV3SmokeFrameInfo(currentFrame_));
     output.frameId = currentFrame_.frameId;
@@ -2884,8 +1003,8 @@ const char *ReferenceDecisionName(
     return "pointMapBetter";
   case TrackingFusionReferenceDecision::RiskRejected:
     return "riskRejected";
-  case TrackingFusionReferenceDecision::AdoptionDisabled:
-    return "adoptionDisabled";
+  case TrackingFusionReferenceDecision::DiagnosticOnly:
+    return "diagnosticOnly";
   case TrackingFusionReferenceDecision::Adopted:
     return "adopted";
   case TrackingFusionReferenceDecision::Fallback:
@@ -2905,7 +1024,7 @@ const char *TrackingV3AttemptKindName(int attemptKind) {
   case 3:
     return "legacyIcpReferenceRescue";
   case 4:
-    return "acceptedCoarseProbe";
+    return "acceptedCoarseValidation";
   case 5:
     return "provisionalRecoveryConfirmation";
   default:
@@ -3119,28 +1238,6 @@ bool WriteLegacyWorldPoseTextDump(
   return true;
 }
 
-bool WriteLegacyFramePoseCompatibilityCsv(
-    const std::vector<LegacyWorldPoseLogRecord> &records,
-    const std::filesystem::path &fileName) {
-  std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
-  if (!csv.is_open()) {
-    LogWarn("Legacy frame pose diagnostics failed to open CSV: {}",
-            fileName.string());
-    return false;
-  }
-
-  csv << "frameId,source,tx,ty,tz,r00,r01,r02,r10,r11,r12,r20,r21,r22\n";
-  csv << std::fixed << std::setprecision(9);
-  for (const auto &record : records) {
-    csv << record.frameId << ',' << CsvEscape(record.source) << ','
-        << record.tx << ',' << record.ty << ',' << record.tz << ','
-        << record.r[0] << ',' << record.r[1] << ',' << record.r[2] << ','
-        << record.r[3] << ',' << record.r[4] << ',' << record.r[5] << ','
-        << record.r[6] << ',' << record.r[7] << ',' << record.r[8] << '\n';
-  }
-  return true;
-}
-
 bool WriteLegacyWorldPoseDiagnosticsCsv(
     const std::vector<LegacyWorldPoseLogRecord> &records,
     const std::vector<LegacyFedFrame> &fedFrames,
@@ -3278,15 +1375,12 @@ bool ExportLegacyWorldPoseDiagnosticsFromLog(
     return false;
   }
 
-  const auto compatibilityCsv =
-      std::filesystem::current_path() / kLegacyFramePoseDiagnosticsCsv;
   const auto worldPoseCsv =
       std::filesystem::current_path() / kLegacyWorldPoseDiagnosticsCsv;
   const auto worldPoseText =
       std::filesystem::current_path() / kLegacyWorldPoseTextDump;
   const auto summaryJson =
       std::filesystem::current_path() / kLegacyWorldPoseSummaryJson;
-  WriteLegacyFramePoseCompatibilityCsv(records, compatibilityCsv);
   if (WriteLegacyWorldPoseTextDump(records, worldPoseText)) {
     LogInfo("LEGACY_WORLD_POSE_TEXT_DUMP file={} rows={}",
             worldPoseText.filename().string(), records.size());
@@ -3297,8 +1391,7 @@ bool ExportLegacyWorldPoseDiagnosticsFromLog(
 
 bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     const std::vector<TrackingV3SmokeFrameInfo> &frames,
-    const std::vector<aidite::slam::tracking_v3::TrackingFrameRecord>
-        &committedRecords,
+    const aidite::slam::tracking_v3::AcceptedFrameStore &acceptedFrames,
     const std::filesystem::path &csvFileName,
     const std::filesystem::path &textFileName) {
   std::ofstream csv(csvFileName, std::ios::out | std::ios::trunc);
@@ -3314,7 +1407,8 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
             textFileName.string());
   }
 
-  std::unordered_map<int, const aidite::slam::tracking_v3::TrackingFrameRecord *>
+  const auto committedRecords = acceptedFrames.committedRecords();
+  std::unordered_map<int, const aidite::slam::tracking_v3::AcceptedFrameRecord *>
       committedRecordByFrameId;
   committedRecordByFrameId.reserve(committedRecords.size());
   std::unordered_map<int, int> committedOrdinalByFrameId;
@@ -3323,7 +1417,7 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     committedRecordByFrameId[committedRecords[i].frameId] =
         &committedRecords[i];
     committedOrdinalByFrameId[committedRecords[i].frameId] =
-        static_cast<int>(i) + 1;
+        static_cast<int>(committedRecords[i].commitOrdinal);
   }
 
   csv << "frameId,sourceIndex,sourceFolder,hasWorldPose,poseSource,"
@@ -3351,7 +1445,7 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     const auto committedIt = committedRecordByFrameId.find(frame.frameId);
     const bool hasPose =
         committedIt != committedRecordByFrameId.end() &&
-        committedIt->second->poseValid;
+        committedIt->second->decision.poseValid;
 
     if (!hasPose) {
       missingFrameIds.push_back(frame.frameId);
@@ -3459,9 +1553,20 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryLastAcceptedPoseValid,"
          "frameSummaryLastAcceptedFrameId,"
          "frameSummaryAcceptedFrameOrdinalBeforeFrame,"
+         "frameSummaryAcceptedCommitOrdinal,"
+         "frameSummaryAcceptedTrackingMapProjectionOrdinal,"
+         "frameSummaryAcceptedMotionHistoryProjectionOrdinal,"
+         "frameSummaryAcceptedMapProjectionFrameId,"
+         "frameSummaryAcceptedMotionHistoryProjectionFrameId,"
+         "frameSummaryAcceptedMotionHistorySize,"
+         "frameSummaryAcceptedMapProjectionStatus,"
+         "frameSummaryAcceptedMotionHistoryProjectionStatus,"
+         "frameSummaryAcceptedMapProjectionUsesAcceptedHandle,"
+         "frameSummaryAcceptedInputHandleMatchesRecord,"
+         "frameSummaryAcceptedRecordCommitted,"
          "frameSummaryLastAcceptedPriorSource,"
          "frameSummaryLastAcceptedReferenceSource,"
-         "frameSummaryStatePromotionSuppressed,"
+         "frameSummaryStatePromotionDeferred,"
          "frameSummaryFinalAttemptKind,frameSummaryFinalAttemptKindName,"
          "frameSummaryPrimaryCoarseArbiterBypassed,"
          "frameSummaryPrimaryCoarseArbiterComparablePriorSource,"
@@ -3507,7 +1612,7 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummarySelectedFromGuideFrame,"
          "frameSummaryReferenceRequestedSource,"
          "frameSummaryReferenceSelectionKind,"
-         "frameSummaryReferenceAdoptionDisabled,"
+         "frameSummaryReferenceDiagnosticOnly,"
          "frameSummaryReferenceRiskRejected,"
          "frameSummaryReferenceQualityRejected,"
          "frameSummaryReferenceContributingFrames,"
@@ -3562,6 +1667,7 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryRelocAccepted,"
          "frameSummaryRelocFailureStage,"
          "frameSummaryRelocCandidateCount,"
+         "frameSummaryRelocSelectedCandidateSource,"
          "frameSummaryRelocSelectedDeltaMm,"
          "frameSummaryRelocMapMeshVertices,"
          "frameSummaryRelocMapMeshFaces,"
@@ -3689,13 +1795,46 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << ','
         << (frameSummary ? frameSummary->acceptedFrameOrdinalBeforeFrame : 0)
         << ','
+        << (frameSummary ? frameSummary->acceptedCommitOrdinal : 0U)
+        << ','
+        << (frameSummary ? frameSummary->acceptedTrackingMapProjectionOrdinal : 0U)
+        << ','
+        << (frameSummary ? frameSummary->acceptedMotionHistoryProjectionOrdinal : 0U)
+        << ','
+        << (frameSummary ? frameSummary->acceptedMapProjectionFrameId : -1)
+        << ','
+        << (frameSummary ? frameSummary->acceptedMotionHistoryProjectionFrameId : -1)
+        << ','
+        << (frameSummary ? frameSummary->acceptedMotionHistorySize : 0U)
+        << ','
+        << static_cast<int>(frameSummary ? frameSummary->acceptedMapProjectionStatus
+                                         : aidite::slam::tracking_v3::TrackingStatusCode::NotImplemented)
+        << ','
+        << static_cast<int>(frameSummary
+                                ? frameSummary->acceptedMotionHistoryProjectionStatus
+                                : aidite::slam::tracking_v3::TrackingStatusCode::NotImplemented)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedMapProjectionUsesAcceptedHandle)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedInputHandleMatchesRecord)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->acceptedRecordCommitted)
+                ? 1
+                : 0)
+        << ','
         << static_cast<int>(frameSummary ? frameSummary->lastAcceptedPriorSource
                                           : aidite::slam::tracking_v3::MotionPriorSource::None)
         << ','
         << static_cast<int>(frameSummary ? frameSummary->lastAcceptedReferenceSource
                                           : aidite::slam::tracking_v3::ReferenceSource::None)
         << ','
-        << ((frameSummary != nullptr && frameSummary->statePromotionSuppressed) ? 1 : 0)
+        << ((frameSummary != nullptr && frameSummary->statePromotionDeferred) ? 1 : 0)
         << ','
         << finalAttemptKind
         << ','
@@ -3828,7 +1967,7 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
                                          : aidite::slam::tracking_v3::ReferenceSelectionKind::Unknown)
         << ','
         << ((frameSummary != nullptr &&
-             frameSummary->referenceProvenanceAdoptionDisabled)
+             frameSummary->referenceProvenanceDiagnosticOnly)
                 ? 1
                 : 0)
         << ','
@@ -3938,6 +2077,10 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
                                          : aidite::slam::tracking_v3::ReLOCFailureStage::None)
         << ','
         << (frameSummary ? frameSummary->relocCandidateCount : 0)
+        << ','
+        << static_cast<int>(
+               frameSummary ? frameSummary->relocSelectedCandidateSource
+                            : aidite::slam::tracking_v3::ReLOCCandidateSource::None)
         << ','
         << (frameSummary ? frameSummary->relocSelectedDelta : 0.0)
         << ','
@@ -4258,7 +2401,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                            BasicTrackingPipelineOptions &pipelineOptions,
                        const aidite::slam::tracking_v3::
                            TrackingFusionReferenceOptions &referenceOptions,
-                       TrackingV3FallbackPolicy fallbackPolicy,
+                        aidite::slam::tracking_v3::TrackingV3FallbackPolicy fallbackPolicy,
                        const TrackingV3SmokeOutputOptions &outputOptions) {
   using namespace aidite::slam::tracking_v3;
 
@@ -4309,9 +2452,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   LegacyOctreeTsdfBackend legacyOctreeMap(legacyOctreeOptions);
   LegacyOctreeTsdfBackendOptions trackingReferenceOctreeOptions =
       legacyOctreeOptions;
-  trackingReferenceOctreeOptions.enableFrameConsistencyFilter =
-      referenceOptions.enableTrackingReferenceTsdfConsistencyFilter;
-  trackingReferenceOctreeOptions.enableRaycastReferenceMapQuality = false;
+  trackingReferenceOctreeOptions.useFrameConsistencyFilter =
+      referenceOptions.useTrackingReferenceTsdfConsistencyFilter;
+  trackingReferenceOctreeOptions.useRaycastReferenceMapQuality = false;
   LegacyOctreeTsdfBackend trackingReferenceOctreeMap(
       trackingReferenceOctreeOptions);
   LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap(
@@ -4322,26 +2465,27 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                                       trackingReferenceMap,
                                       fusionEligibilityOptions,
                                       referenceOptions);
-  const auto cudaProbe = aidite::slam::tracking_v3::probeCudaRuntime();
+  const auto cudaRuntimeAvailability = aidite::slam::tracking_v3::queryCudaRuntimeAvailability();
   LogInfo("TRACKING_V3_CUDA_BACKEND_SUMMARY compiledWithCuda={} available={} deviceCount={} selectedDevice={} deviceName={} computeCapability={}.{} totalMemoryMb={} fallbackReason={}",
-          cudaProbe.compiledWithCuda,
-          cudaProbe.available,
-          cudaProbe.deviceCount,
-          cudaProbe.selectedDevice,
-          cudaProbe.deviceName.empty() ? "none" : cudaProbe.deviceName,
-          cudaProbe.computeCapabilityMajor,
-          cudaProbe.computeCapabilityMinor,
-          static_cast<unsigned long long>(cudaProbe.totalMemoryBytes / (1024ULL * 1024ULL)),
-          cudaProbe.failureReason.empty() ? "none" : cudaProbe.failureReason);
+          cudaRuntimeAvailability.compiledWithCuda,
+          cudaRuntimeAvailability.available,
+          cudaRuntimeAvailability.deviceCount,
+          cudaRuntimeAvailability.selectedDevice,
+          cudaRuntimeAvailability.deviceName.empty() ? "none" : cudaRuntimeAvailability.deviceName,
+          cudaRuntimeAvailability.computeCapabilityMajor,
+          cudaRuntimeAvailability.computeCapabilityMinor,
+          static_cast<unsigned long long>(cudaRuntimeAvailability.totalMemoryBytes / (1024ULL * 1024ULL)),
+          cudaRuntimeAvailability.failureReason.empty() ? "none" : cudaRuntimeAvailability.failureReason);
   CudaTsdfSurfaceState cudaTsdfState(cudaTsdfStateOptions);
   (void)cudaTsdfState.ensureAllocated();
-  surfaceMap.setCudaTsdfSurfaceState(
-      cudaTsdfStateOptions.enabled ? &cudaTsdfState : nullptr);
-  LogInfo("TRACKING_V3_CUDA_TSDF_STATE_SUMMARY enabled={} residentReferenceOutput={} allowResidentReferenceAsPrimaryTsdf={} occupancyFirstHitRaycast={} voxelSizeMm={:.3f} truncationDistanceMm={:.3f} gridDim={}x{}x{} minResidentReferenceValidCount={} residentReferenceSubsample={} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferencePoints={} residentReferenceValid={} residentReferencePackSec={:.6f} residentReferenceKernelSec={:.6f} residentReferenceTransferSec={:.6f} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
-          cudaTsdfStateOptions.enabled,
-          cudaTsdfStateOptions.enableResidentReferenceOutput,
+  CudaResidentTrackingMapBackend cudaResidentMapBackend(cudaTsdfState);
+  surfaceMap.setResidentMapBackend(
+      cudaTsdfStateOptions.useCudaTsdfSurfaceState ? &cudaResidentMapBackend : nullptr);
+  LogInfo("TRACKING_V3_CUDA_TSDF_STATE_SUMMARY useCudaTsdfSurfaceState={} useResidentReferenceOutput={} allowResidentReferenceAsPrimaryTsdf={} useOccupancyFirstHitRaycast={} voxelSizeMm={:.3f} truncationDistanceMm={:.3f} gridDim={}x{}x{} minResidentReferenceValidCount={} residentReferenceSubsample={} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferencePoints={} residentReferenceValid={} residentReferencePackSec={:.6f} residentReferenceKernelSec={:.6f} residentReferenceTransferSec={:.6f} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
+          cudaTsdfStateOptions.useCudaTsdfSurfaceState,
+          cudaTsdfStateOptions.useResidentReferenceOutput,
           cudaTsdfStateOptions.allowResidentReferenceAsPrimaryTsdf,
-          cudaTsdfStateOptions.enableOccupancyFirstHitRaycast,
+          cudaTsdfStateOptions.useOccupancyFirstHitRaycast,
           cudaTsdfStateOptions.voxelSizeMm,
           cudaTsdfStateOptions.truncationDistanceMm,
           cudaTsdfStateOptions.gridDimX,
@@ -4396,7 +2540,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyOctreeOptions.fallbackCamera.cx,
           legacyOctreeOptions.fallbackCamera.cy,
           legacyOctreeOptions.fallbackCamera.valid);
-  LogInfo("TRACKING_V3_LEGACY_OCTREE_OPTIONS codeNum={} treeDepth={} pointDisMm={:.3f} sampleX={} sampleY={} minDepthMm={:.3f} maxDepthMm={:.3f} depthFilter={} enableRaycastReferenceMapQuality={} enableCudaOrderedReferenceQuality={} enableCudaTsdfIntegrationPrepass={} enableSpaceContributionStats={}",
+  LogInfo("TRACKING_V3_LEGACY_OCTREE_OPTIONS codeNum={} treeDepth={} pointDisMm={:.3f} sampleX={} sampleY={} minDepthMm={:.3f} maxDepthMm={:.3f} depthFilter={} useRaycastReferenceMapQuality={} useCudaOrderedReferenceQuality={} useCudaTsdfIntegrationPrepass={} useSpaceContributionStats={}",
           legacyOctreeOptions.codeNum,
           legacyOctreeOptions.treeDepth,
           legacyOctreeOptions.pointDisMm,
@@ -4404,23 +2548,21 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyOctreeOptions.sampleY,
           legacyOctreeOptions.minDepthMm,
           legacyOctreeOptions.maxDepthMm,
-          legacyOctreeOptions.enableDepthRangeFilter,
-          legacyOctreeOptions.enableRaycastReferenceMapQuality,
-          legacyOctreeOptions.enableCudaOrderedReferenceQuality,
-          legacyOctreeOptions.enableCudaTsdfIntegrationPrepass,
-          legacyOctreeOptions.enableSpaceContributionStats);
-  LogInfo("TRACKING_V3_TRACKING_REFERENCE_OCTREE_OPTIONS enableRaycastReferenceMapQuality={} enableFrameConsistencyFilter={} enableCudaOrderedReferenceQuality={} enableCudaTsdfIntegrationPrepass={} enableSpaceContributionStats={}",
-          trackingReferenceOctreeOptions.enableRaycastReferenceMapQuality,
-          trackingReferenceOctreeOptions.enableFrameConsistencyFilter,
-          trackingReferenceOctreeOptions.enableCudaOrderedReferenceQuality,
-          trackingReferenceOctreeOptions.enableCudaTsdfIntegrationPrepass,
-          trackingReferenceOctreeOptions.enableSpaceContributionStats);
-  LogInfo("TRACKING_V3_FALLBACK_POLICY policy={} tsdfRaycastReferenceEnabled={} adoptTsdfRaycastReference={} allowTsdfRaycastReferenceRescue={} adoptMapProjectiveReference={} allowMapProjectiveReferenceRescue={} allowGuideFrameFusionRiskRescue={} allowGuideFramePointMapRescue={} backendMinRaycastReferenceValidCount={} referenceMinTsdfRaycastReferenceValidCount={} fusionLimitNumFeedsRaycastGate=false",
-          TrackingV3FallbackPolicyName(fallbackPolicy),
-          referenceOptions.tsdfRaycastReferenceEnabled,
-          referenceOptions.adoptTsdfRaycastReference,
+          legacyOctreeOptions.useDepthRangeFilter,
+          legacyOctreeOptions.useRaycastReferenceMapQuality,
+          legacyOctreeOptions.useCudaOrderedReferenceQuality,
+          legacyOctreeOptions.useCudaTsdfIntegrationPrepass,
+          legacyOctreeOptions.useSpaceContributionStats);
+  LogInfo("TRACKING_V3_TRACKING_REFERENCE_OCTREE_OPTIONS useRaycastReferenceMapQuality={} useFrameConsistencyFilter={} useCudaOrderedReferenceQuality={} useCudaTsdfIntegrationPrepass={} useSpaceContributionStats={}",
+          trackingReferenceOctreeOptions.useRaycastReferenceMapQuality,
+          trackingReferenceOctreeOptions.useFrameConsistencyFilter,
+          trackingReferenceOctreeOptions.useCudaOrderedReferenceQuality,
+          trackingReferenceOctreeOptions.useCudaTsdfIntegrationPrepass,
+          trackingReferenceOctreeOptions.useSpaceContributionStats);
+  LogInfo("TRACKING_V3_FALLBACK_POLICY policy={} useTsdfRaycastReferenceCandidate={} allowTsdfRaycastReferenceRescue={} allowMapProjectiveReferenceRescue={} allowGuideFrameFusionRiskRescue={} allowGuideFramePointMapRescue={} backendMinRaycastReferenceValidCount={} referenceMinTsdfRaycastReferenceValidCount={} fusionLimitNumFeedsRaycastGate=false",
+          trackingV3FallbackPolicyName(fallbackPolicy),
+          referenceOptions.useTsdfRaycastReferenceCandidate,
           referenceOptions.allowTsdfRaycastReferenceRescue,
-          referenceOptions.adoptMapProjectiveReference,
           referenceOptions.allowMapProjectiveReferenceRescue,
           referenceOptions.allowGuideFrameFusionRiskRescue,
           referenceOptions.allowGuideFramePointMapRescue,
@@ -4434,17 +2576,14 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           referenceOptions.pointMapSpatialIndexVoxelSizeMm,
           referenceOptions.pointMapUpdateFollowsFusionMap,
           referenceOptions.useDedicatedTrackingReferenceTsdfMap,
-          referenceOptions.enableTrackingReferenceTsdfConsistencyFilter,
+          referenceOptions.useTrackingReferenceTsdfConsistencyFilter,
           referenceOptions.integrateRoutineCadenceTrackingReferenceMap,
           referenceOptions.useTrackingReferenceMapForFinalMesh,
           referenceOptions.useTrackingReferenceMapForDeferredFinalMesh,
           referenceOptions.asyncFusionMapIntegration,
           referenceOptions.deferFinalFusionVolumeAfterTrackingReferenceReady,
           referenceOptions.maxAsyncFusionMapQueueSize);
-  LogInfo("TRACKING_V3_TRACKING_REFERENCE_GUIDE_REFRESH_OPTIONS suppressRoutineCadenceTrackingReferenceGuideRefresh={} suppressFinalFusionGuideRefreshWhenTrackingReferenceReady={}",
-          referenceOptions.suppressRoutineCadenceTrackingReferenceGuideRefresh,
-          referenceOptions.suppressFinalFusionGuideRefreshWhenTrackingReferenceReady);
-  LogInfo("TRACKING_V3_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} boundFeatureRelocToLostRecoveryEpisode={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} suppressLkWhenPrimaryCoarseAlignment={} useLightweightPriorWhenPrimaryCoarseDeferred={} enablePrimaryCoarseArbiter={} enableNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} confirmLowObservableParticleAfterArbiterBypass={} confirmAcceptedLowObservableLegacyIcpWithParticlePrior={} reuseRetainedFrameForMotionPriorNotify={} probeAcceptedLocalBasinWithCoarseAlignment={} probeLowObservableLegacyIcpWithCoarseAlignment={} enableLostRecoveryFastReject={} enableLostRecoveryLightweightReacquisition={} suppressLegacyIcpInLostRecoveryLightweightReacquisition={} prioritizePendingRecoveryConfirmation={} suppressAcceptedOrderedPrimaryPriorHypothesis={} suppressLegacyIcpInParticlePriorRetry={} suppressLegacyIcpInRescuePriorHypothesis={} suppressOrderedIcpInParticlePriorRetry={} suppressOrderedIcpInRescuePriorHypothesis={} lostRecoveryLightweightReacquisitionStride={} lostRecoveryLightweightReacquisitionMinSuppressedFrames={}",
+  LogInfo("TRACKING_V3_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} boundFeatureRelocToLostRecoveryEpisode={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} useLightweightPriorWhenPrimaryCoarseDeferred={} usePrimaryCoarseArbiter={} useNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} reuseRetainedFrameForMotionPriorNotify={} useLostRecoveryFastReject={} useLostRecoveryLightweightReacquisition={} lostRecoveryLightweightReacquisitionStride={}",
           pipelineOptions.preferTsdfRaycastReference,
           pipelineOptions.retryRecoverableWithTsdfRaycastReference,
           pipelineOptions.retryRecoverableWithLegacyIcpReference,
@@ -4458,27 +2597,14 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineOptions.legacyIcpFailureRelocMinValidPoints,
           pipelineOptions.dropAcceptedPoseOnRelocFailure,
           pipelineOptions.deferPrimaryCoarseAlignment,
-          pipelineOptions.suppressLkWhenPrimaryCoarseAlignment,
           pipelineOptions.useLightweightPriorWhenPrimaryCoarseDeferred,
-          pipelineOptions.enablePrimaryCoarseArbiter,
-          pipelineOptions.enableNativePrimaryInitializerArbiter,
+          pipelineOptions.usePrimaryCoarseArbiter,
+          pipelineOptions.useNativePrimaryInitializerArbiter,
           pipelineOptions.nativePrimaryInitializerMaxConsecutiveBypassAccepted,
-          pipelineOptions.confirmLowObservableParticleAfterArbiterBypass,
-          pipelineOptions.confirmAcceptedLowObservableLegacyIcpWithParticlePrior,
           pipelineOptions.reuseRetainedFrameForMotionPriorNotify,
-          pipelineOptions.probeAcceptedLocalBasinWithCoarseAlignment,
-          pipelineOptions.probeLowObservableLegacyIcpWithCoarseAlignment,
-          pipelineOptions.enableLostRecoveryFastReject,
-          pipelineOptions.enableLostRecoveryLightweightReacquisition,
-          pipelineOptions.suppressLegacyIcpInLostRecoveryLightweightReacquisition,
-          pipelineOptions.prioritizePendingRecoveryConfirmation,
-          pipelineOptions.suppressAcceptedOrderedPrimaryPriorHypothesis,
-          pipelineOptions.suppressLegacyIcpInParticlePriorRetry,
-          pipelineOptions.suppressLegacyIcpInRescuePriorHypothesis,
-          pipelineOptions.suppressOrderedIcpInParticlePriorRetry,
-          pipelineOptions.suppressOrderedIcpInRescuePriorHypothesis,
-          pipelineOptions.lostRecoveryLightweightReacquisitionStride,
-          pipelineOptions.lostRecoveryLightweightReacquisitionMinSuppressedFrames);
+          pipelineOptions.useLostRecoveryFastReject,
+          pipelineOptions.useLostRecoveryLightweightReacquisition,
+          pipelineOptions.lostRecoveryLightweightReacquisitionStride);
   PassThroughPreprocessStage preprocessStage;
   StaticFrameQualityEvaluator qualityEvaluator;
   TrackingReferenceSurfaceMapServiceOptions trackingReferenceServiceOptions;
@@ -4486,29 +2612,26 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
       referenceOptions.pointMapUpdateFollowsFusionMap;
   trackingReferenceServiceOptions.updatePointMapInHotPath = false;
   trackingReferenceServiceOptions.allowPointMapReferenceFallback = false;
-  trackingReferenceServiceOptions.updateFinalFusionInHotPath = false;
-  trackingReferenceServiceOptions.preferTrackingMapForFinalMesh = true;
-  trackingReferenceServiceOptions.retainAcceptedFramesForFinalMesh = true;
-  trackingReferenceServiceOptions.flushAcceptedFrameJournalForFinalMesh = true;
   trackingReferenceServiceOptions.preferResidentCudaReference =
-      cudaTsdfStateOptions.enabled &&
-      cudaTsdfStateOptions.enableResidentReferenceOutput;
+      cudaTsdfStateOptions.useCudaTsdfSurfaceState &&
+      cudaTsdfStateOptions.useResidentReferenceOutput;
   trackingReferenceServiceOptions.allowResidentCudaReferenceAsPrimaryTsdf =
-      cudaTsdfStateOptions.enabled &&
-      cudaTsdfStateOptions.enableResidentReferenceOutput &&
+      cudaTsdfStateOptions.useCudaTsdfSurfaceState &&
+      cudaTsdfStateOptions.useResidentReferenceOutput &&
       cudaTsdfStateOptions.allowResidentReferenceAsPrimaryTsdf;
   trackingReferenceServiceOptions.updateTrackingMapInHotPath =
       !trackingReferenceServiceOptions.allowResidentCudaReferenceAsPrimaryTsdf;
+  RecoveryMapProjection recoveryMapProjection(
+      facade.acceptedFrames(), nativeReferenceRecoveryOctreeMap);
+  OutputFusionProjection outputFusionProjection(
+      facade.acceptedFrames(), legacyOctreeMap);
   TrackingReferenceSurfaceMapService trackingReferenceService(
       pointMap,
       trackingReferenceOctreeMap,
-      legacyOctreeMap,
       fusionEligibilityOptions,
       trackingReferenceServiceOptions,
-      cudaTsdfStateOptions.enabled ? &cudaTsdfState : nullptr,
-      &nativeReferenceRecoveryOctreeMap);
-  TrackingReferenceRecoverySurfaceMap recoverySurfaceMap(
-      trackingReferenceService);
+      cudaTsdfStateOptions.useCudaTsdfSurfaceState ? &cudaResidentMapBackend : nullptr,
+      &recoveryMapProjection);
   SurfaceMapReferenceProvider referenceProvider(trackingReferenceService);
   SequentialSurfacePoseProvider poseProvider(poseProviderOptions);
   SequentialMotionPriorEstimator motionPrior(poseProvider);
@@ -4517,13 +2640,13 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   DiagnosticMotionPriorEstimator diagnosticMotionPrior(motionPrior,
                                                        diagnosticLkPrior);
   MotionPriorEstimator *activeMotionPrior = &motionPrior;
-  if (diagnosticLkPriorConfig.enabled) {
+  if (diagnosticLkPriorConfig.useCandidate) {
     activeMotionPrior = &diagnosticMotionPrior;
   }
   HighestConfidencePoseInitializer poseInitializer;
   PriorPoseFineAligner fineAligner(fineAlignerOptions);
   LegacyRaycastParticleCoarseAligner coarseAligner(coarseAlignerOptions);
-  LogInfo("TRACKING_V3_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f} enablePredictedPoseSearchCenter={} allowParticleFallbackPredictedPoseSearchCenter={} allowNonContiguousParticleFallbackPredictedPoseSearchCenter={}",
+  LogInfo("TRACKING_V3_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f} usePredictedPoseSearchCenter={} allowParticleFallbackPredictedPoseSearchCenter={} allowNonContiguousParticleFallbackPredictedPoseSearchCenter={}",
           coarseAlignerOptions.pointSampleCount,
           coarseAlignerOptions.interDistanceMm,
           coarseAlignerOptions.interNum,
@@ -4533,11 +2656,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           coarseAlignerOptions.sampleX,
           coarseAlignerOptions.sampleY,
           coarseAlignerOptions.residualConfidenceScaleMm,
-          coarseAlignerOptions.enablePredictedPoseSearchCenter,
+          coarseAlignerOptions.usePredictedPoseSearchCenter,
           coarseAlignerOptions.allowParticleFallbackPredictedPoseSearchCenter,
           coarseAlignerOptions
               .allowNonContiguousParticleFallbackPredictedPoseSearchCenter);
-  LogInfo("TRACKING_V3_FINE_ALIGNER_OPTIONS maxIterations={} maxSourcePoints={} maxReferencePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} preferPointToPlane={} fallbackToPointToPoint={} fallbackToInitialPoseOnLargeUpdate={} pointToPlaneRequiredResidualRatio={:.3f} enableInitialGeometryFastAccept={} enableCoarseInitialGeometryFastAccept={} enableOrderedReferenceIcp={} adoptOrderedReferenceIcp={} evaluateNonPreferredOrderedReferenceIcp={} enableLegacyProjectiveGuideAlignment={} adoptLegacyProjectiveGuideAlignment={} legacyProjectiveStridePx={} legacyProjectiveSearchRadiusPx={} legacyProjectiveMinCorr={} legacyProjectiveMaxDistanceMm={:.3f} legacyProjectiveMaxResidualMm={:.3f} legacyProjectiveMinOverlap={:.3f} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} legacyProjectiveFallbackToPointToPoint={} enableLegacyIcpReferenceAlignment={} adoptLegacyIcpReferenceAlignment={} legacyIcpIterations={} legacyIcpFixedIterations={} legacyIcpDistanceMm={:.3f}/{:.3f} legacyIcpResidualThresholdMm={:.3f} legacyIcpResidualThresholdMaxMm={:.3f} legacyIcpUseBoxDepth={} legacyParticleReferencePointSampleCount={} legacyParticleReferenceInterDistanceMm={:.3f} legacyParticleReferenceInterNum={} legacyParticleReferenceCodeNum={} legacyParticleReferenceCorrRatio={:.3f} legacyParticleReferenceCorrDeleteRatio={:.3f} legacyParticleReferenceSampleX={} legacyParticleReferenceSampleY={} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f} enablePclGicp={} adoptPclGicp={} pclGicpRequireGroundedReference={} adoptPclGicpOnLargeInternalUpdate={} adoptPclGicpRecovery={} adoptGroundedLargeUpdateRecovery={} pclGicpMaxReferencePoints={} pclGicpRecoveryMaxResidualMm={:.3f} pclGicpRecoveryMinOverlap={:.3f} pclGicpRecoveryMinCorr={} pclGicpRecoveryRequiredResidualRatio={:.3f} pclGicpRecoveryMaxPoseUpdateMm={:.3f} pclGicpRecoveryMaxPoseUpdateRad={:.6f} pclGicpRecoveryMaxStepFromLastAcceptedMm={:.3f} pclGicpRecoveryMaxStepFromLastAcceptedRad={:.6f}",
+  LogInfo("TRACKING_V3_FINE_ALIGNER_OPTIONS maxIterations={} maxSourcePoints={} maxReferencePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} preferPointToPlane={} fallbackToPointToPoint={} fallbackToInitialPoseOnLargeUpdate={} pointToPlaneRequiredResidualRatio={:.3f} useInitialGeometryFastAccept={} useCoarseInitialGeometryFastAccept={} useOrderedReferenceIcp={} evaluateNonPreferredOrderedReferenceIcp={} useLegacyProjectiveGuideAlignment={} legacyProjectiveStridePx={} legacyProjectiveSearchRadiusPx={} legacyProjectiveMinCorr={} legacyProjectiveMaxDistanceMm={:.3f} legacyProjectiveMaxResidualMm={:.3f} legacyProjectiveMinOverlap={:.3f} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} legacyProjectiveFallbackToPointToPoint={} useLegacyIcpReferenceAlignment={} legacyIcpIterations={} legacyIcpFixedIterations={} legacyIcpDistanceMm={:.3f}/{:.3f} legacyIcpResidualThresholdMm={:.3f} legacyIcpResidualThresholdMaxMm={:.3f} legacyIcpUseBoxDepth={} legacyParticleReferencePointSampleCount={} legacyParticleReferenceInterDistanceMm={:.3f} legacyParticleReferenceInterNum={} legacyParticleReferenceCodeNum={} legacyParticleReferenceCorrRatio={:.3f} legacyParticleReferenceCorrDeleteRatio={:.3f} legacyParticleReferenceSampleX={} legacyParticleReferenceSampleY={} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f} usePclGicp={} pclGicpRequireGroundedReference={} pclGicpMaxReferencePoints={} pclGicpRecoveryMaxResidualMm={:.3f} pclGicpRecoveryMinOverlap={:.3f} pclGicpRecoveryMinCorr={} pclGicpRecoveryRequiredResidualRatio={:.3f} pclGicpRecoveryMaxPoseUpdateMm={:.3f} pclGicpRecoveryMaxPoseUpdateRad={:.6f} pclGicpRecoveryMaxStepFromLastAcceptedMm={:.3f} pclGicpRecoveryMaxStepFromLastAcceptedRad={:.6f}",
           fineAlignerOptions.maxIterations,
           fineAlignerOptions.maxSourcePoints,
           fineAlignerOptions.maxReferencePoints,
@@ -4548,13 +2671,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fineAlignerOptions.fallbackToPointToPoint,
           fineAlignerOptions.fallbackToInitialPoseOnLargeUpdate,
           fineAlignerOptions.pointToPlaneRequiredResidualRatio,
-          fineAlignerOptions.enableInitialGeometryFastAccept,
-          fineAlignerOptions.enableCoarseInitialGeometryFastAccept,
-          fineAlignerOptions.enableOrderedReferenceIcp,
-          fineAlignerOptions.adoptOrderedReferenceIcp,
+          fineAlignerOptions.useInitialGeometryFastAccept,
+          fineAlignerOptions.useCoarseInitialGeometryFastAccept,
+          fineAlignerOptions.useOrderedReferenceIcp,
           fineAlignerOptions.evaluateNonPreferredOrderedReferenceIcp,
-          fineAlignerOptions.enableLegacyProjectiveGuideAlignment,
-          fineAlignerOptions.adoptLegacyProjectiveGuideAlignment,
+          fineAlignerOptions.useLegacyProjectiveGuideAlignment,
           fineAlignerOptions.legacyProjectiveStridePx,
           fineAlignerOptions.legacyProjectiveSearchRadiusPx,
           fineAlignerOptions.legacyProjectiveMinCorrespondences,
@@ -4567,8 +2688,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedRotationRad,
           fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap,
           fineAlignerOptions.legacyProjectiveFallbackToPointToPoint,
-          fineAlignerOptions.enableLegacyIcpReferenceAlignment,
-          fineAlignerOptions.adoptLegacyIcpReferenceAlignment,
+          fineAlignerOptions.useLegacyIcpReferenceAlignment,
           fineAlignerOptions.legacyIcpIterations,
           fineAlignerOptions.legacyIcpFixedIterations,
           fineAlignerOptions.legacyIcpDistanceMm.x(),
@@ -4587,12 +2707,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fineAlignerOptions.legacyParticleReferenceMaxResidualMm,
           fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateTranslationMm,
           fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateRotationRad,
-          fineAlignerOptions.enablePclGicp,
-          fineAlignerOptions.adoptPclGicp,
+          fineAlignerOptions.usePclGicp,
           fineAlignerOptions.pclGicpRequireGroundedReference,
-          fineAlignerOptions.adoptPclGicpOnLargeInternalUpdate,
-          fineAlignerOptions.adoptPclGicpRecovery,
-          fineAlignerOptions.adoptGroundedLargeUpdateRecovery,
           fineAlignerOptions.pclGicpMaxReferencePoints,
           fineAlignerOptions.pclGicpRecoveryMaxResidualMm,
           fineAlignerOptions.pclGicpRecoveryMinOverlap,
@@ -4602,7 +2718,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fineAlignerOptions.pclGicpRecoveryMaxPoseUpdateRotationRad,
           fineAlignerOptions.pclGicpRecoveryMaxStepFromLastAcceptedTranslationMm,
           fineAlignerOptions.pclGicpRecoveryMaxStepFromLastAcceptedRotationRad);
-  LogInfo("TRACKING_V3_MOTION_PRIOR_OPTIONS maxLkFeatures={} lkQualityLevel={:.6f} lkMinDistancePx={:.3f} lkWindowSizePx={} lkMaxLevel={} maxForwardBackwardErrorPx={:.3f} maxRawPairDistanceMm={:.3f} maxAcceptedResidualMm={:.3f} enableDiagnosticLkCandidate={} adoptDiagnosticLkCandidate={} enableOrderedRigidFallback={} orderedFallbackStridePx={} maxOrderedFallbackPairs={} minCorrespondences={} minAcceptedConfidence={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} constantVelocityFallbackConfidence={:.3f} enableLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} legacyParticlePointSampleCount={} legacyParticleInterDistanceMm={:.3f} legacyParticleInterNum={} legacyParticleCodeNum={} legacyParticleCorrRatio={:.3f} legacyParticleCorrDeleteRatio={:.3f} legacyParticleSampleX={} legacyParticleSampleY={} enableTrackingOnlyPriorChain={} advanceTransientStateOnEstimate={}",
+  LogInfo("TRACKING_V3_MOTION_PRIOR_OPTIONS maxLkFeatures={} lkQualityLevel={:.6f} lkMinDistancePx={:.3f} lkWindowSizePx={} lkMaxLevel={} maxForwardBackwardErrorPx={:.3f} maxRawPairDistanceMm={:.3f} maxAcceptedResidualMm={:.3f} useDiagnosticLkCandidate={} useOrderedRigidFallback={} orderedFallbackStridePx={} maxOrderedFallbackPairs={} minCorrespondences={} minAcceptedConfidence={:.3f} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} constantVelocityFallbackConfidence={:.3f} useLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} legacyParticlePointSampleCount={} legacyParticleInterDistanceMm={:.3f} legacyParticleInterNum={} legacyParticleCodeNum={} legacyParticleCorrRatio={:.3f} legacyParticleCorrDeleteRatio={:.3f} legacyParticleSampleX={} legacyParticleSampleY={} useTrackingOnlyPriorChain={}",
           poseProviderOptions.maxLkFeatures,
           poseProviderOptions.lkQualityLevel,
           poseProviderOptions.lkMinDistancePx,
@@ -4611,9 +2727,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           poseProviderOptions.maxForwardBackwardErrorPx,
           poseProviderOptions.maxRawPairDistanceMm,
           poseProviderOptions.maxAcceptedResidualMm,
-          diagnosticLkPriorConfig.enabled,
-          !diagnosticLkPriorConfig.options.diagnosticOnly,
-          poseProviderOptions.enableOrderedRigidFallback,
+          diagnosticLkPriorConfig.useCandidate,
+          poseProviderOptions.useOrderedRigidFallback,
           poseProviderOptions.orderedFallbackStridePx,
           poseProviderOptions.maxOrderedFallbackPairs,
           poseProviderOptions.minCorrespondences,
@@ -4623,7 +2738,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           poseProviderOptions.forcedParticleRecoveryMaxStepTranslationMm,
           poseProviderOptions.forcedParticleRecoveryMaxStepRotationRad,
           poseProviderOptions.constantVelocityFallbackConfidence,
-          poseProviderOptions.enableLegacyParticleFallback,
+          poseProviderOptions.useLegacyParticleFallback,
           poseProviderOptions.largeLkStepParticleFallbackThresholdMm,
           poseProviderOptions.legacyParticlePointSampleCount,
           poseProviderOptions.legacyParticleInterDistanceMm,
@@ -4633,8 +2748,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           poseProviderOptions.legacyParticleCorrDeleteRatio,
           poseProviderOptions.legacyParticleSampleX,
           poseProviderOptions.legacyParticleSampleY,
-          poseProviderOptions.enableTrackingOnlyPriorChain,
-          poseProviderOptions.advanceTransientStateOnEstimate);
+          poseProviderOptions.useTrackingOnlyPriorChain);
   SurfacePoseValidator poseValidator(poseValidatorOptions);
   LegacyFeatureReLOCAdapterOptions relocAdapterOptions =
       makeLegacyFeatureReLOCAdapterOptions(coarseAlignerOptions,
@@ -4646,14 +2760,34 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           relocAdapterOptions.maxFineResidualMm,
           relocAdapterOptions.flareTangentRadiusInMeshResolution);
   LegacyFeatureReLOCAdapter relocAdapter(relocAdapterOptions);
-  HistoryStateCommitStage stateCommit(facade.defaultComponents().history());
-  BasicTrackingPipeline surfaceMapPipeline(
-      preprocessStage, qualityEvaluator, referenceProvider, coarseAligner, *activeMotionPrior,
-      poseInitializer, fineAligner, poseValidator, relocAdapter, stateCommit,
-      facade.defaultComponents().metricsSink(),
-      facade.defaultComponents().publisher(),
-      facade.defaultComponents().scheduler(), nullptr, pipelineOptions,
-      &trackingReferenceService, &recoverySurfaceMap);
+  CollectingTrackingMetricsSink diagnosticMetricsSink;
+  TrackingV3DiagnosticMetricsTee metricsSink(
+      facade.defaultComponents().metricsSink(), diagnosticMetricsSink);
+  const auto factoryResult = TrackingV3SessionFactory::createAndInstall(
+      facade,
+      {preprocessStage,
+       qualityEvaluator,
+       referenceProvider,
+       coarseAligner,
+       *activeMotionPrior,
+       poseInitializer,
+       fineAligner,
+       poseValidator,
+       relocAdapter,
+       nullptr,
+       metricsSink,
+       facade.defaultComponents().publisher(),
+       facade.defaultComponents().scheduler(),
+       nullptr,
+       pipelineOptions,
+       &trackingReferenceService,
+       &recoveryMapProjection});
+  if (!factoryResult) {
+    LogError("TrackingV3 smoke failed to install the session pipeline: {}",
+             factoryResult.error.reason);
+    return -2;
+  }
+  BasicTrackingPipeline *surfaceMapPipeline = factoryResult.value.pipeline;
   SourceDrivenTrackingRuntime runtime;
   ComputeContext context;
   context.requestedResidency = FrameResidency::HostOnly;
@@ -4661,8 +2795,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   context.allowCpuFallback = true;
 
   const auto runtimeStartTime = std::chrono::steady_clock::now();
-  const auto runtimeResult =
-      runtime.run(facade, *source, surfaceMapPipeline, context);
+  const auto runtimeResult = runtime.run(facade, *source, context);
   const auto runtimeEndTime = std::chrono::steady_clock::now();
   if (prefetchSource) {
     prefetchSource->join();
@@ -4686,11 +2819,10 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                failedPipeline.frameId, static_cast<int>(stageStatus.stage),
                static_cast<int>(stageStatus.status));
     }
-    const auto &failureFrameSummaries =
-        facade.defaultComponents().metricsSink().frameSummaries();
+    const auto &failureFrameSummaries = diagnosticMetricsSink.frameSummaries();
     if (!failureFrameSummaries.empty()) {
       const auto &lastSummary = failureFrameSummaries.back();
-      LogError("TRACKING_V3_RUNTIME_FAILURE_FRAME_SUMMARY frameId={} status={} accepted={} prior={} reference={} requestedReference={} selection={} refValid={} refSourceValid={} refOverlap={:.6f} supportsLargeUpdateRecovery={} selectedFromGuide={} coarseAttempted={} coarseUsed={} coarseSource={} coarseReference={} coarseRefFrame={} coarseResidual={:.6f} coarseCorr={} fineResidual={:.6f} fineOverlap={:.6f} fineCorr={} legacyIcpUsed={} legacyParticleReferenceUsed={} pclGicpUsed={} pclGicpRecoveryUsed={} pclGicpDecision={} decisionType={} decisionReason={} relocAttempted={} relocAccepted={} relocStage={}",
+      LogError("TRACKING_V3_RUNTIME_FAILURE_FRAME_SUMMARY frameId={} status={} accepted={} prior={} reference={} requestedReference={} selection={} refValid={} refSourceValid={} refOverlap={:.6f} supportsLargeUpdateRecovery={} selectedFromGuide={} coarseAttempted={} coarseUsed={} coarseSource={} coarseReference={} coarseRefFrame={} coarseResidual={:.6f} coarseCorr={} fineResidual={:.6f} fineOverlap={:.6f} fineCorr={} legacyIcpUsed={} legacyParticleReferenceUsed={} pclGicpUsed={} pclGicpRecoveryUsed={} pclGicpDecision={} decisionType={} decisionReason={} relocAttempted={} relocAccepted={} relocStage={} relocSelectedSource={}",
                lastSummary.frameId,
                static_cast<int>(lastSummary.status),
                lastSummary.event ==
@@ -4723,14 +2855,15 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                static_cast<int>(lastSummary.preRelocDecisionReason),
                lastSummary.relocAttempted,
                lastSummary.relocAccepted,
-               static_cast<int>(lastSummary.relocFailureStage));
+               static_cast<int>(lastSummary.relocFailureStage),
+               static_cast<int>(lastSummary.relocSelectedCandidateSource));
     }
     return static_cast<int>(runtimeResult.code);
   }
 
   const auto &poseSummary = poseProvider.summary();
   const auto &coarseSummary = coarseAligner.summary();
-  const auto &pipelineRuntimeSummary = surfaceMapPipeline.runtimeSummary();
+  const auto &pipelineRuntimeSummary = surfaceMapPipeline->runtimeSummary();
   const auto &trackingReferenceServiceStats = trackingReferenceService.stats();
   const auto &alignSummary = fineAligner.summary();
   const auto &validatorSummary = poseValidator.summary();
@@ -4908,7 +3041,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           coarseSummary.lastParticleResampleCount,
           coarseSummary.lastParticleResampleSelectedCount,
           coarseSummary.lastParticleFineCount);
-  LogInfo("TRACKING_V3_PIPELINE_RUNTIME_SUMMARY frames={} referenceBuilds={} coarseCalls={} fineCalls={} validationCalls={} mapUpdates={} retainedSnapshots={} lostRecoveryFrames={} lostRecoveryEscalationsAllowed={} lostRecoveryEscalationsSuppressed={} featureRelocAttemptsAllowed={} featureRelocAttemptsSuppressed={} featureRelocAttemptsDeferred={} lostRecoveryLightweightSkipped={} lostRecoveryLightweightReacquisitionAllowed={} lostRecoveryLightweightLegacyIcpSuppressed={} pendingRecoveryConfirmationPrioritized={} pendingRecoveryConfirmationShortCircuit={} pendingRecoveryConfirmationFallbackToPrimary={} acceptedOrderedPrimaryPriorHypothesisSuppressed={} legacyIcpRescuePriorHypothesisSuppressed={} particlePriorRetryLegacyIcpSuppressed={} rescuePriorHypothesisLegacyIcpSuppressed={} particlePriorRetryOrderedIcpSuppressed={} rescuePriorHypothesisOrderedIcpSuppressed={} totalSec={:.3f} preprocessSec={:.3f} qualitySec={:.3f} motionPriorSec={:.3f} referenceSec={:.3f} coarseSec={:.3f} initializerSec={:.3f} fineSec={:.3f} validationSec={:.3f} relocSec={:.3f} stateCommitSec={:.3f} mapUpdateSec={:.3f} retainSnapshotSec={:.3f} motionPriorNotifySec={:.3f} schedulerSec={:.3f} metricsSec={:.3f} publishSec={:.3f}",
+  LogInfo("TRACKING_V3_PIPELINE_RUNTIME_SUMMARY frames={} referenceBuilds={} coarseCalls={} fineCalls={} validationCalls={} mapUpdates={} retainedSnapshots={} lostRecoveryFrames={} lostRecoveryEscalationsAllowed={} featureRelocAttemptsAllowed={} featureRelocAttemptsDeferred={} lostRecoveryLightweightSkipped={} lostRecoveryLightweightReacquisitionAllowed={} totalSec={:.3f} preprocessSec={:.3f} qualitySec={:.3f} motionPriorSec={:.3f} referenceSec={:.3f} coarseSec={:.3f} initializerSec={:.3f} fineSec={:.3f} validationSec={:.3f} relocSec={:.3f} stateCommitSec={:.3f} mapUpdateSec={:.3f} retainSnapshotSec={:.3f} motionPriorNotifySec={:.3f} schedulerSec={:.3f} metricsSec={:.3f} publishSec={:.3f}",
           pipelineRuntimeSummary.processCount,
           pipelineRuntimeSummary.referenceBuildCount,
           pipelineRuntimeSummary.coarseAlignCount,
@@ -4918,22 +3051,10 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineRuntimeSummary.retainedSnapshotCount,
           pipelineRuntimeSummary.lostRecoveryEpisodeFrameCount,
           pipelineRuntimeSummary.lostRecoveryEscalationAllowedCount,
-          pipelineRuntimeSummary.lostRecoveryEscalationSuppressedCount,
           pipelineRuntimeSummary.featureRelocAttemptAllowedCount,
-          pipelineRuntimeSummary.featureRelocAttemptSuppressedCount,
           pipelineRuntimeSummary.featureRelocAttemptDeferredCount,
           pipelineRuntimeSummary.lostRecoveryLightweightSkippedCount,
           pipelineRuntimeSummary.lostRecoveryLightweightReacquisitionAllowedCount,
-          pipelineRuntimeSummary.lostRecoveryLightweightLegacyIcpSuppressedCount,
-          pipelineRuntimeSummary.pendingRecoveryConfirmationPrioritizedCount,
-          pipelineRuntimeSummary.pendingRecoveryConfirmationShortCircuitCount,
-          pipelineRuntimeSummary.pendingRecoveryConfirmationFallbackToPrimaryCount,
-          pipelineRuntimeSummary.acceptedOrderedPrimaryPriorHypothesisSuppressedCount,
-          pipelineRuntimeSummary.legacyIcpRescuePriorHypothesisSuppressedCount,
-          pipelineRuntimeSummary.particlePriorRetryLegacyIcpSuppressedCount,
-          pipelineRuntimeSummary.rescuePriorHypothesisLegacyIcpSuppressedCount,
-          pipelineRuntimeSummary.particlePriorRetryOrderedIcpSuppressedCount,
-          pipelineRuntimeSummary.rescuePriorHypothesisOrderedIcpSuppressedCount,
           pipelineRuntimeSummary.totalProcessSeconds,
           pipelineRuntimeSummary.preprocessSeconds,
           pipelineRuntimeSummary.frameQualitySeconds,
@@ -4951,38 +3072,20 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineRuntimeSummary.schedulerSeconds,
           pipelineRuntimeSummary.metricsSeconds,
           pipelineRuntimeSummary.publishSeconds);
-  LogInfo("TRACKING_V3_REFERENCE_MAP_SERVICE_SUMMARY backend={} updateAcceptedFrames={} trackingOnlyUpdates={} compatibilityUpdates={} pointMapUpdateAttempts={} pointMapUpdateSuccess={} pointMapUpdateSkipped={} trackingMapUpdateAttempts={} trackingMapUpdateSuccess={} trackingMapUpdateSkipped={} finalFusionHotPathAttempts={} finalFusionHotPathSuccess={} finalFusionHotPathSkipped={} acquireReferences={} trackingReferenceAcquireSuccess={} pointMapFallbackAcquireSuccess={} bootstrapReferenceAcquire={} extractFinalMeshes={} extractTrackingMapAttempts={} extractTrackingMapSuccess={} extractFallbackAttempts={} extractFallbackSuccess={} finalMeshJournalFrames={} finalMeshJournalFlushAttempts={} finalMeshJournalFlushSuccess={} finalMeshJournalFlushSkipped={} nativeReferenceCacheHits={} nativeReferenceReplayAttempts={} nativeReferenceReplaySuccess={} nativeReferenceReplaySkipped={} nativeReferenceReplayFrames={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferenceValid={} updateAcceptedSec={:.3f} pointMapUpdateSec={:.3f} trackingMapUpdateSec={:.3f} finalFusionHotPathSec={:.3f} acquireReferenceSec={:.3f} trackingReferenceAcquireSec={:.3f} pointMapFallbackAcquireSec={:.3f} residentReferenceSec={:.3f} extractFinalMeshSec={:.3f} extractTrackingMapSec={:.3f} extractFallbackSec={:.3f} finalMeshJournalFlushSec={:.3f} nativeReferenceReplaySec={:.3f}",
+  LogInfo("TRACKING_V3_TRACKING_MAP_SERVICE_SUMMARY backend={} updateAcceptedFrames={} trackingOnlyUpdates={} pointMapUpdateAttempts={} pointMapUpdateSuccess={} pointMapUpdateSkipped={} trackingMapUpdateAttempts={} trackingMapUpdateSuccess={} trackingMapUpdateSkipped={} acquireReferences={} trackingReferenceAcquireSuccess={} pointMapFallbackAcquireSuccess={} bootstrapReferenceAcquire={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferenceValid={} updateAcceptedSec={:.3f} pointMapUpdateSec={:.3f} trackingMapUpdateSec={:.3f} acquireReferenceSec={:.3f} trackingReferenceAcquireSec={:.3f} pointMapFallbackSec={:.3f} residentReferenceSec={:.3f}",
           static_cast<int>(trackingReferenceServiceStats.backendKind),
           trackingReferenceServiceStats.updateAcceptedFrameCount,
           trackingReferenceServiceStats.trackingReferenceOnlyUpdateCount,
-          trackingReferenceServiceStats.compatibilitySurfaceMapUpdateCount,
           trackingReferenceServiceStats.pointMapUpdateAttemptCount,
           trackingReferenceServiceStats.pointMapUpdateSuccessCount,
           trackingReferenceServiceStats.pointMapUpdateSkippedCount,
           trackingReferenceServiceStats.trackingMapUpdateAttemptCount,
           trackingReferenceServiceStats.trackingMapUpdateSuccessCount,
           trackingReferenceServiceStats.trackingMapUpdateSkippedCount,
-          trackingReferenceServiceStats.finalFusionHotPathUpdateAttemptCount,
-          trackingReferenceServiceStats.finalFusionHotPathUpdateSuccessCount,
-          trackingReferenceServiceStats.finalFusionHotPathUpdateSkippedCount,
           trackingReferenceServiceStats.acquireReferenceCount,
           trackingReferenceServiceStats.trackingReferenceAcquireSuccessCount,
           trackingReferenceServiceStats.pointMapFallbackAcquireSuccessCount,
           trackingReferenceServiceStats.bootstrapReferenceAcquireCount,
-          trackingReferenceServiceStats.extractFinalMeshCount,
-          trackingReferenceServiceStats.extractFinalMeshTrackingMapAttemptCount,
-          trackingReferenceServiceStats.extractFinalMeshTrackingMapSuccessCount,
-          trackingReferenceServiceStats.extractFinalMeshFallbackAttemptCount,
-          trackingReferenceServiceStats.extractFinalMeshFallbackSuccessCount,
-          trackingReferenceServiceStats.finalMeshJournalFrameCount,
-          trackingReferenceServiceStats.finalMeshJournalFlushAttemptCount,
-          trackingReferenceServiceStats.finalMeshJournalFlushSuccessCount,
-          trackingReferenceServiceStats.finalMeshJournalFlushSkippedCount,
-          trackingReferenceServiceStats.nativeReferenceCacheHitCount,
-          trackingReferenceServiceStats.nativeReferenceJournalReplayAttemptCount,
-          trackingReferenceServiceStats.nativeReferenceJournalReplaySuccessCount,
-          trackingReferenceServiceStats.nativeReferenceJournalReplaySkippedCount,
-          trackingReferenceServiceStats.nativeReferenceJournalReplayFrameCount,
           trackingReferenceServiceStats.residentReferenceAttemptCount,
           trackingReferenceServiceStats.residentReferenceSuccessCount,
           trackingReferenceServiceStats.residentReferenceFallbackCount,
@@ -4990,23 +3093,29 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           trackingReferenceServiceStats.updateAcceptedFrameSeconds,
           trackingReferenceServiceStats.pointMapUpdateSeconds,
           trackingReferenceServiceStats.trackingMapUpdateSeconds,
-          trackingReferenceServiceStats.finalFusionHotPathUpdateSeconds,
           trackingReferenceServiceStats.acquireReferenceSeconds,
           trackingReferenceServiceStats.trackingReferenceAcquireSeconds,
           trackingReferenceServiceStats.pointMapFallbackAcquireSeconds,
-          trackingReferenceServiceStats.residentReferenceSeconds,
-          trackingReferenceServiceStats.extractFinalMeshSeconds,
-          trackingReferenceServiceStats.extractFinalMeshTrackingMapSeconds,
-          trackingReferenceServiceStats.extractFinalMeshFallbackSeconds,
-          trackingReferenceServiceStats.finalMeshJournalFlushSeconds,
-          trackingReferenceServiceStats.nativeReferenceJournalReplaySeconds);
+          trackingReferenceServiceStats.residentReferenceSeconds);
+  const auto& recoveryProjectionStats = recoveryMapProjection.stats();
+  const auto& outputProjectionStats = outputFusionProjection.stats();
+  LogInfo("TRACKING_V3_STORE_PROJECTION_SUMMARY recoveryOrdinal={} recoveryAttempts={} recoverySuccess={} recoveryLastFrameId={} recoveryCatchUpSec={:.3f} outputOrdinal={} outputAttempts={} outputSuccess={} outputLastFrameId={} outputCatchUpSec={:.3f}",
+          recoveryProjectionStats.consumedCommitOrdinal,
+          recoveryProjectionStats.integrationAttemptCount,
+          recoveryProjectionStats.integrationSuccessCount,
+          recoveryProjectionStats.lastConsumedFrameId,
+          recoveryProjectionStats.catchUpSeconds,
+          outputProjectionStats.consumedCommitOrdinal,
+          outputProjectionStats.integrationAttemptCount,
+          outputProjectionStats.integrationSuccessCount,
+          outputProjectionStats.lastConsumedFrameId,
+          outputProjectionStats.catchUpSeconds);
   constexpr std::size_t kPrimaryCoarseIndex = 0;
   constexpr std::size_t kTsdfRetryCoarseIndex = 1;
   constexpr std::size_t kParticlePriorRetryCoarseIndex = 2;
   constexpr std::size_t kLegacyIcpRescueCoarseIndex = 3;
-  constexpr std::size_t kAcceptedProbeCoarseIndex = 4;
   constexpr std::size_t kProvisionalRecoveryCoarseIndex = 5;
-  LogInfo("TRACKING_V3_PIPELINE_COARSE_ATTEMPT_SUMMARY total={} deferred={} primaryAttempts={} primarySuccess={} primaryFailure={} tsdfRetryAttempts={} tsdfRetrySuccess={} tsdfRetryFailure={} particlePriorRetryAttempts={} particlePriorRetrySuccess={} particlePriorRetryFailure={} legacyIcpRescueAttempts={} legacyIcpRescueSuccess={} legacyIcpRescueFailure={} acceptedProbeAttempts={} acceptedProbeSuccess={} acceptedProbeFailure={} provisionalRecoveryAttempts={} provisionalRecoverySuccess={} provisionalRecoveryFailure={} lowObservableParticlePending={}",
+  LogInfo("TRACKING_V3_PIPELINE_COARSE_ATTEMPT_SUMMARY total={} deferred={} primaryAttempts={} primarySuccess={} primaryFailure={} tsdfRetryAttempts={} tsdfRetrySuccess={} tsdfRetryFailure={} particlePriorRetryAttempts={} particlePriorRetrySuccess={} particlePriorRetryFailure={} legacyIcpRescueAttempts={} legacyIcpRescueSuccess={} legacyIcpRescueFailure={} provisionalRecoveryAttempts={} provisionalRecoverySuccess={} provisionalRecoveryFailure={} lowObservableParticlePending={}",
           pipelineRuntimeSummary.coarseAlignCount,
           pipelineRuntimeSummary.coarseDeferredCount,
           pipelineRuntimeSummary.coarseAttemptCountByKind[kPrimaryCoarseIndex],
@@ -5032,12 +3141,6 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineRuntimeSummary
               .coarseAttemptFailureCountByKind[kLegacyIcpRescueCoarseIndex],
           pipelineRuntimeSummary
-              .coarseAttemptCountByKind[kAcceptedProbeCoarseIndex],
-          pipelineRuntimeSummary
-              .coarseAttemptSuccessCountByKind[kAcceptedProbeCoarseIndex],
-          pipelineRuntimeSummary
-              .coarseAttemptFailureCountByKind[kAcceptedProbeCoarseIndex],
-          pipelineRuntimeSummary
               .coarseAttemptCountByKind[kProvisionalRecoveryCoarseIndex],
           pipelineRuntimeSummary
               .coarseAttemptSuccessCountByKind[kProvisionalRecoveryCoarseIndex],
@@ -5045,7 +3148,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
               .coarseAttemptFailureCountByKind[kProvisionalRecoveryCoarseIndex],
           pipelineRuntimeSummary
               .primaryCoarseArbiterLowObservableParticlePendingCount);
-  LogInfo("TRACKING_V3_PIPELINE_COARSE_ATTEMPT_TIMING primarySec={:.3f} tsdfRetrySec={:.3f} particlePriorRetrySec={:.3f} legacyIcpRescueSec={:.3f} acceptedProbeSec={:.3f} provisionalRecoverySec={:.3f}",
+  LogInfo("TRACKING_V3_PIPELINE_COARSE_ATTEMPT_TIMING primarySec={:.3f} tsdfRetrySec={:.3f} particlePriorRetrySec={:.3f} legacyIcpRescueSec={:.3f} provisionalRecoverySec={:.3f}",
           pipelineRuntimeSummary
               .coarseAttemptSecondsByKind[kPrimaryCoarseIndex],
           pipelineRuntimeSummary
@@ -5054,8 +3157,6 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
               .coarseAttemptSecondsByKind[kParticlePriorRetryCoarseIndex],
           pipelineRuntimeSummary
               .coarseAttemptSecondsByKind[kLegacyIcpRescueCoarseIndex],
-          pipelineRuntimeSummary
-              .coarseAttemptSecondsByKind[kAcceptedProbeCoarseIndex],
           pipelineRuntimeSummary
               .coarseAttemptSecondsByKind[kProvisionalRecoveryCoarseIndex]);
   constexpr double kRadToDeg = 57.2957795130823208768;
@@ -5119,8 +3220,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
               .primaryCoarseSelectedAcceptedTranslationMaxMm,
           pipelineRuntimeSummary.primaryCoarseSelectedAcceptedRotationMaxRad *
               kRadToDeg);
-  LogInfo("TRACKING_V3_PRIMARY_COARSE_ARBITER_SUMMARY enabled={} considered={} bypassed={} noComparablePrior={} nonCvPrior={} largeStepRejected={} lowReferenceRejected={} bypassAccepted={} bypassRecoverable={} bypassDropped={} bypassBefore16Accepted={} bypassBefore32Accepted={} bypassAfter32Accepted={} priorHypothesisSuppressed={} maxCvStepMm=1.000 maxCvStepDeg=2.000 minReferenceCoverage={:.6f}",
-          pipelineOptions.enablePrimaryCoarseArbiter,
+  LogInfo("TRACKING_V3_PRIMARY_COARSE_ARBITER_SUMMARY usePrimaryCoarseArbiter={} considered={} bypassed={} noComparablePrior={} nonCvPrior={} largeStepRejected={} lowReferenceRejected={} bypassAccepted={} bypassRecoverable={} bypassDropped={} bypassBefore16Accepted={} bypassBefore32Accepted={} bypassAfter32Accepted={} maxCvStepMm=1.000 maxCvStepDeg=2.000 minReferenceCoverage={:.6f}",
+          pipelineOptions.usePrimaryCoarseArbiter,
           pipelineRuntimeSummary.primaryCoarseArbiterConsideredCount,
           pipelineRuntimeSummary.primaryCoarseArbiterBypassCount,
           pipelineRuntimeSummary.primaryCoarseArbiterNoComparablePriorCount,
@@ -5136,11 +3237,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
               .primaryCoarseArbiterBypassBefore32AcceptedCount,
           pipelineRuntimeSummary
               .primaryCoarseArbiterBypassAfter32AcceptedCount,
-          pipelineRuntimeSummary
-              .primaryCoarseArbiterPriorHypothesisSuppressedCount,
           0.0075);
-  LogInfo("TRACKING_V3_NATIVE_PRIMARY_INITIALIZER_SUMMARY enabled={} maxConsecutiveBypassAccepted={} considered={} bypassed={} noPrior={} lowReferenceRejected={} largeUpdateRejected={} consecutiveBypassRejected={} bypassAccepted={} bypassRecoverable={} bypassDropped={}",
-          pipelineOptions.enableNativePrimaryInitializerArbiter,
+  LogInfo("TRACKING_V3_NATIVE_PRIMARY_INITIALIZER_SUMMARY useNativePrimaryInitializerArbiter={} maxConsecutiveBypassAccepted={} considered={} bypassed={} noPrior={} lowReferenceRejected={} largeUpdateRejected={} consecutiveBypassRejected={} bypassAccepted={} bypassRecoverable={} bypassDropped={}",
+          pipelineOptions.useNativePrimaryInitializerArbiter,
           pipelineOptions.nativePrimaryInitializerMaxConsecutiveBypassAccepted,
           pipelineRuntimeSummary.nativePrimaryInitializerConsideredCount,
           pipelineRuntimeSummary.nativePrimaryInitializerBypassCount,
@@ -5439,12 +3538,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           refineStats.maxUpdateTranslationMm,
           refineStats.averageUpdateRotationRad,
           refineStats.maxUpdateRotationRad);
-  const auto &frameSummaries =
-      facade.defaultComponents().metricsSink().frameSummaries();
-  const auto &committedHistoryRecords =
-      facade.defaultComponents().history().records();
+  const auto &frameSummaries = diagnosticMetricsSink.frameSummaries();
   if (WriteTrackingV3WorldPoseDiagnosticsCsv(
-          frameInfos, committedHistoryRecords,
+          frameInfos, facade.acceptedFrames(),
           kTrackingV3WorldPoseDiagnosticsCsv,
           kTrackingV3WorldPoseTextDump)) {
     LogInfo("TRACKING_V3_WORLD_POSE_OUTPUTS csv={} text={} rows={}",
@@ -5466,7 +3562,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
             kTrackingV3ReferenceDiagnosticsCsv,
             referenceDiagnostics.size());
   }
-  if (diagnosticLkPriorConfig.enabled) {
+  if (diagnosticLkPriorConfig.useCandidate) {
     const auto &lkSummary = diagnosticLkPrior.summary();
     LogInfo("TRACKING_V3_MOTION_PRIOR_LK_DIAGNOSTIC_SUMMARY requested={} candidate={} usable={} diagnosticOnly={} skipped={} failed={} lastCorr={} lastTracked={} lastInlier={} lastConfidence={:.3f} lastActualConfidence={:.3f} lastResidual={:.3f} lastOverlap={:.3f} lastFailure={}",
             lkSummary.requestedFrameCount,
@@ -5544,7 +3640,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   std::array<double, 3> octreePcaExtents{0.0, 0.0, 0.0};
   if (outputOptions.exportOctreeTsdfMesh) {
     const auto meshServiceExtractStartTime = std::chrono::steady_clock::now();
-    auto octreeMeshResult = trackingReferenceService.extractFinalMesh();
+    auto octreeMeshResult = outputFusionProjection.extractFinalMesh();
     const auto meshServiceExtractEndTime = std::chrono::steady_clock::now();
     meshServiceExtractSec =
         secondsBetween(meshServiceExtractStartTime, meshServiceExtractEndTime);
@@ -5562,6 +3658,13 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     octreePcaExtents = ComputePcaBoundingBoxExtents(std::get<0>(octreeMesh));
     const auto meshPcaEndTime = std::chrono::steady_clock::now();
     meshPcaSummarySec = secondsBetween(meshPcaStartTime, meshPcaEndTime);
+    const auto& outputProjectionStats = outputFusionProjection.stats();
+    LogInfo("TRACKING_V3_OUTPUT_FUSION_PROJECTION_SUMMARY consumedOrdinal={} integrationAttempts={} integrationSuccess={} lastFrameId={} catchUpSec={:.3f}",
+            outputProjectionStats.consumedCommitOrdinal,
+            outputProjectionStats.integrationAttemptCount,
+            outputProjectionStats.integrationSuccessCount,
+            outputProjectionStats.lastConsumedFrameId,
+            outputProjectionStats.catchUpSeconds);
   } else {
     LogInfo("TRACKING_V3_OCTREE_TSDF_MESH_EXPORT skipped file={} export=false",
             kTrackingV3OctreeTsdfFusionMeshPly);
@@ -5574,18 +3677,16 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto &fusionEligibility = surfaceMap.fusionEligibilitySummary();
   const auto &fusionEligibilityConfigOptions = surfaceMap.fusionEligibilityOptions();
   const auto &fusionReference = surfaceMap.referenceSummary();
-  LogInfo("TRACKING_V3_REFERENCE_SUMMARY requested={} meshCandidate={} meshPatch={} pointMapFallback={} meshAdoptionDisabled={} meshRejectMissingPose={} meshRejectQuality={} meshRejectPointMapBetter={} tsdfRaycastCandidate={} tsdfRaycastReference={} tsdfRaycastAdoptionDisabled={} tsdfRaycastRejectMissingContext={} tsdfRaycastRejectLowSource={} tsdfRaycastRejectQuality={} tsdfRaycastRejectPointMapBetter={} tsdfRaycastBuildRequests={} tsdfRaycastRepeatedFrameRequests={} tsdfRaycastEquivalentRepeatRequests={} tsdfRaycastLastRequestFrameId={} tsdfRaycastLastRequestLastAcceptedFrameId={} tsdfRaycastLastRequestPredictedPoseSource={} tsdfRaycastLastRequestPredictedStepMm={:.3f} tsdfRaycastLastRequestPredictedStepRad={:.6f} mapProjectiveCandidate={} mapProjectiveReference={} mapProjectiveAdoptionDisabled={} mapProjectiveRejectMissingContext={} mapProjectiveRejectFusionContext={} mapProjectiveRejectQuality={} mapProjectiveRejectPointMapBetter={} mapProjectiveRejectPoseStep={} guideCandidate={} guideFrameReference={} guideAdoptionDisabled={} guideRejectMissingContext={} guideRejectQuality={} guideRejectPointMapBetter={} guidePointMapRescue={} guideStaleRestartBypass={} guideStaleRestartRecovery={} guideRejectPoseStep={} guideRejectFusionRisk={} guideRejectConsecutive={} meshRefresh={} meshRefreshSkipped={} meshRefreshFailed={} lastMeshFrames={} lastMeshVertices={} lastMeshFaces={} lastMeshStatus={} lastMeshValid={} lastMeshOverlap={:.3f} lastTsdfRaycastValid={} lastTsdfRaycastSourceValid={} lastTsdfRaycastOverlap={:.3f} lastMapProjectiveValid={} lastMapProjectiveOverlap={:.3f} lastMapProjectiveFrames={} lastMapProjectiveFusionEligibleFrames={} lastMapProjectiveGroundedFrames={} lastMapProjectiveProvisionalFrames={} lastMapProjectivePoints={} lastMapProjectiveStepMm={:.3f} lastMapProjectiveStepRad={:.6f} lastGuideValid={} lastGuideOverlap={:.3f} lastGuideStepMm={:.3f} lastGuideStepRad={:.6f} lastGuideConsecutive={} lastPointMapValid={} lastPointMapOverlap={:.3f} meshMinValid={} meshMinOverlap={:.3f} meshMaxOverlapDrop={:.3f} tsdfRaycastMinValid={} tsdfRaycastMinOverlap={:.3f} tsdfRaycastWeakPointMapRescueMinOverlap={:.3f} tsdfRaycastMaxOverlapDrop={:.3f} mapProjectiveMinFrames={} mapProjectiveMaxFrames={} mapProjectiveMinEligibleFrames={} mapProjectiveMinValid={} mapProjectiveMinOverlap={:.3f} mapProjectiveMaxOverlapDrop={:.3f} mapProjectiveMaxStepMm={:.3f} mapProjectiveMaxStepRad={:.6f} guideMinValid={} guideMinOverlap={:.3f} guideMaxOverlapDrop={:.3f} guideMaxStepMm={:.3f} guideMaxStepRad={:.6f} guideRequireLastFusionEligible={} guideMaxConsecutive={} guideAllowStaleRestart={} guideStaleRestartMaxStepMm={:.3f} guideStaleRestartMaxStepRad={:.6f} guideStaleRestartMinFrameGap={} refTotalSec={:.3f} refPointMapSec={:.3f} refMeshRefreshSec={:.3f} refMeshSec={:.3f} refTsdfRaycastSec={:.3f} refMapProjectiveSec={:.3f} refGuideSec={:.3f} integrateTotalSec={:.3f} integrateReferenceMapSec={:.3f} integrateFusionMapSec={:.3f} integrateTrackingReferenceMapSec={:.3f} integrateFinalFusionMapSec={:.3f} integrateFusionGuideUpdateSec={:.3f} asyncFusionEnqueueSec={:.3f} asyncFusionWorkerSec={:.3f} trackingReferenceMapUpdates={} trackingReferenceSupplementalUpdates={} trackingReferenceFusionAlignedUpdates={} trackingReferenceRoutineCadenceUpdates={} trackingReferenceLowOverlapUpdates={} trackingReferenceBootstrapUpdates={} trackingReferenceOtherUpdates={} trackingReferenceSkippedUpdates={} asyncFusionQueued={} asyncFusionIntegrated={} asyncFusionFailed={} skippedReferenceMapUpdates={} skippedGuideUpdates={} skippedRoutineGuideUpdates={} suppressedInsufficientGuideUpdates={}",
+  LogInfo("TRACKING_V3_REFERENCE_SUMMARY requested={} meshCandidate={} meshPatch={} pointMapFallback={} meshRejectMissingPose={} meshRejectQuality={} meshRejectPointMapBetter={} tsdfRaycastCandidate={} tsdfRaycastReference={} tsdfRaycastRejectMissingContext={} tsdfRaycastRejectLowSource={} tsdfRaycastRejectQuality={} tsdfRaycastRejectPointMapBetter={} tsdfRaycastBuildRequests={} tsdfRaycastRepeatedFrameRequests={} tsdfRaycastEquivalentRepeatRequests={} tsdfRaycastLastRequestFrameId={} tsdfRaycastLastRequestLastAcceptedFrameId={} tsdfRaycastLastRequestPredictedPoseSource={} tsdfRaycastLastRequestPredictedStepMm={:.3f} tsdfRaycastLastRequestPredictedStepRad={:.6f} mapProjectiveCandidate={} mapProjectiveReference={} mapProjectiveRejectMissingContext={} mapProjectiveRejectFusionContext={} mapProjectiveRejectQuality={} mapProjectiveRejectPointMapBetter={} mapProjectiveRejectPoseStep={} guideCandidate={} guideFrameReference={} guideRejectMissingContext={} guideRejectQuality={} guideRejectPointMapBetter={} guidePointMapRescue={} guideStaleRestartBypass={} guideStaleRestartRecovery={} guideRejectPoseStep={} guideRejectFusionRisk={} guideRejectConsecutive={} meshRefresh={} meshRefreshSkipped={} meshRefreshFailed={} lastMeshFrames={} lastMeshVertices={} lastMeshFaces={} lastMeshStatus={} lastMeshValid={} lastMeshOverlap={:.3f} lastTsdfRaycastValid={} lastTsdfRaycastSourceValid={} lastTsdfRaycastOverlap={:.3f} lastMapProjectiveValid={} lastMapProjectiveOverlap={:.3f} lastMapProjectiveFrames={} lastMapProjectiveFusionEligibleFrames={} lastMapProjectiveGroundedFrames={} lastMapProjectiveProvisionalFrames={} lastMapProjectivePoints={} lastMapProjectiveStepMm={:.3f} lastMapProjectiveStepRad={:.6f} lastGuideValid={} lastGuideOverlap={:.3f} lastGuideStepMm={:.3f} lastGuideStepRad={:.6f} lastGuideConsecutive={} lastPointMapValid={} lastPointMapOverlap={:.3f} meshMinValid={} meshMinOverlap={:.3f} meshMaxOverlapDrop={:.3f} tsdfRaycastMinValid={} tsdfRaycastMinOverlap={:.3f} tsdfRaycastWeakPointMapRescueMinOverlap={:.3f} tsdfRaycastMaxOverlapDrop={:.3f} mapProjectiveMinFrames={} mapProjectiveMaxFrames={} mapProjectiveMinEligibleFrames={} mapProjectiveMinValid={} mapProjectiveMinOverlap={:.3f} mapProjectiveMaxOverlapDrop={:.3f} mapProjectiveMaxStepMm={:.3f} mapProjectiveMaxStepRad={:.6f} guideMinValid={} guideMinOverlap={:.3f} guideMaxOverlapDrop={:.3f} guideMaxStepMm={:.3f} guideMaxStepRad={:.6f} guideRequireLastFusionEligible={} guideMaxConsecutive={} guideAllowStaleRestart={} guideStaleRestartMaxStepMm={:.3f} guideStaleRestartMaxStepRad={:.6f} guideStaleRestartMinFrameGap={} refTotalSec={:.3f} refPointMapSec={:.3f} refMeshRefreshSec={:.3f} refMeshSec={:.3f} refTsdfRaycastSec={:.3f} refMapProjectiveSec={:.3f} refGuideSec={:.3f} integrateTotalSec={:.3f} integrateReferenceMapSec={:.3f} integrateFusionMapSec={:.3f} integrateTrackingReferenceMapSec={:.3f} integrateFinalFusionMapSec={:.3f} integrateFusionGuideUpdateSec={:.3f} asyncFusionEnqueueSec={:.3f} asyncFusionWorkerSec={:.3f} trackingReferenceMapUpdates={} trackingReferenceSupplementalUpdates={} trackingReferenceFusionAlignedUpdates={} trackingReferenceRoutineCadenceUpdates={} trackingReferenceLowOverlapUpdates={} trackingReferenceBootstrapUpdates={} trackingReferenceOtherUpdates={} trackingReferenceSkippedUpdates={} asyncFusionQueued={} asyncFusionIntegrated={} asyncFusionFailed={} skippedReferenceMapUpdates={} skippedGuideUpdates={} skippedRoutineGuideUpdates={}",
           fusionReference.requestedCount,
           fusionReference.meshCandidateCount,
           fusionReference.meshReferenceCount,
           fusionReference.pointMapFallbackCount,
-          fusionReference.meshAdoptionDisabledCount,
           fusionReference.meshMissingPoseRejectCount,
           fusionReference.meshQualityRejectCount,
           fusionReference.meshPointMapBetterRejectCount,
           fusionReference.tsdfRaycastCandidateCount,
           fusionReference.tsdfRaycastReferenceCount,
-          fusionReference.tsdfRaycastAdoptionDisabledCount,
           fusionReference.tsdfRaycastMissingContextRejectCount,
           fusionReference.tsdfRaycastLowSourceRejectCount,
           fusionReference.tsdfRaycastQualityRejectCount,
@@ -5600,7 +3701,6 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.tsdfRaycastLastRequestPredictedRotationRad,
           fusionReference.mapProjectiveCandidateCount,
           fusionReference.mapProjectiveReferenceCount,
-          fusionReference.mapProjectiveAdoptionDisabledCount,
           fusionReference.mapProjectiveMissingContextRejectCount,
           fusionReference.mapProjectiveFusionContextRejectCount,
           fusionReference.mapProjectiveQualityRejectCount,
@@ -5608,7 +3708,6 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.mapProjectivePoseStepRejectCount,
           fusionReference.guideFrameCandidateCount,
           fusionReference.guideFrameReferenceCount,
-          fusionReference.guideFrameAdoptionDisabledCount,
           fusionReference.guideFrameMissingContextRejectCount,
           fusionReference.guideFrameQualityRejectCount,
           fusionReference.guideFramePointMapBetterRejectCount,
@@ -5700,12 +3799,10 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.asyncFusionMapFailedCount,
           fusionReference.skippedReferenceMapIntegrateCount,
           fusionReference.skippedFusionGuideUpdateCount,
-          fusionReference.skippedFusionGuideUpdateSuppressedRoutineCount,
-          fusionReference.integratedGuideUpdateSuppressedInsufficientPointCount);
-  LogInfo("TRACKING_V3_FINAL_FUSION_CONSISTENCY_SKIP_SUMMARY enabled={} suppressedAfterTrackingReferenceReady={}",
-          referenceOptions.skipFinalFusionConsistencyAfterTrackingReferenceReady,
-          fusionReference.finalFusionMapConsistencySuppressedAfterTrackingReferenceReadyCount);
-  LogInfo("TRACKING_V3_TRACKING_REFERENCE_UPDATE_REASON_SUMMARY updates={} supplemental={} fusionAligned={} routineCadence={} lowOverlap={} bootstrap={} other={} routineGuideRefreshSuppressed={} skipped={}",
+          fusionReference.skippedFusionGuideUpdateRoutineCadenceCount);
+  LogInfo("TRACKING_V3_FINAL_FUSION_CONSISTENCY_SKIP_SUMMARY skipFinalFusionConsistencyAfterTrackingReferenceReady={}",
+          referenceOptions.skipFinalFusionConsistencyAfterTrackingReferenceReady);
+  LogInfo("TRACKING_V3_TRACKING_REFERENCE_UPDATE_REASON_SUMMARY updates={} supplemental={} fusionAligned={} routineCadence={} lowOverlap={} bootstrap={} other={} skipped={}",
           fusionReference.trackingReferenceMapIntegrateCount,
           fusionReference.trackingReferenceMapSupplementalIntegrateCount,
           fusionReference.trackingReferenceMapFusionAlignedIntegrateCount,
@@ -5713,16 +3810,13 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.trackingReferenceMapLowOverlapIntegrateCount,
           fusionReference.trackingReferenceMapBootstrapIntegrateCount,
           fusionReference.trackingReferenceMapOtherIntegrateCount,
-          fusionReference.trackingReferenceMapRoutineGuideRefreshSuppressedCount,
           fusionReference.trackingReferenceMapSkippedCount);
-  LogInfo("TRACKING_V3_FINAL_FUSION_LIFECYCLE_SUMMARY attempts={} withDedicatedTrackingReference={} beforeTrackingReferenceReady={} afterTrackingReferenceReady={} withReferenceGuideRefresh={} guideRefreshSuppressedAfterTrackingReferenceReady={} withFusionAlignedTrackingReferenceUpdate={} deferredQueued={} deferredFlushed={} deferredFailed={} deferredPending={} deferredDiscardedForTrackingReferenceMesh={} deferredFlushSec={:.3f}",
+  LogInfo("TRACKING_V3_FINAL_FUSION_LIFECYCLE_SUMMARY attempts={} withDedicatedTrackingReference={} beforeTrackingReferenceReady={} afterTrackingReferenceReady={} withReferenceGuideRefresh={} withFusionAlignedTrackingReferenceUpdate={} deferredQueued={} deferredFlushed={} deferredFailed={} deferredPending={} deferredDiscardedForTrackingReferenceMesh={} deferredFlushSec={:.3f}",
           fusionReference.finalFusionMapAttemptCount,
           fusionReference.finalFusionMapWithDedicatedTrackingReferenceCount,
           fusionReference.finalFusionMapBeforeTrackingReferenceReadyCount,
           fusionReference.finalFusionMapAfterTrackingReferenceReadyCount,
           fusionReference.finalFusionMapWithReferenceGuideRefreshCount,
-          fusionReference
-              .finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount,
           fusionReference.finalFusionMapWithFusionAlignedTrackingReferenceUpdateCount,
           fusionReference.deferredFinalFusionVolumeQueuedCount,
           fusionReference.deferredFinalFusionVolumeFlushedCount,
@@ -5807,8 +3901,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           octreePcaExtents[2],
           legacyOctreeOptions.treeDepth,
           legacyOctreeOptions.pointDisMm,
-          legacyOctreeOptions.enableDepthRangeFilter ? "enabled" : "disabled",
-          legacyOctreeOptions.enableFrameConsistencyFilter ? "enabled" : "disabled",
+          legacyOctreeOptions.useDepthRangeFilter ? "active" : "inactive",
+          legacyOctreeOptions.useFrameConsistencyFilter ? "active" : "inactive",
           legacyOctreeOptions.consistencyQueueSize,
           legacyOctreeOptions.consistencyDeleteDistanceMm,
           legacyOctreeOptions.consistencyCorrDistanceMm);
@@ -5827,7 +3921,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyStats.raycastGuideLastProjectedPointCount,
           legacyStats.raycastGuideSourcePointCount,
           legacyStats.raycastGuideProjectedPointCount);
-  LogInfo("TRACKING_V3_LEGACY_OCTREE_TSDF_TIMING integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateCudaConsistencyKernelSec={:.3f} integrateCudaConsistencyTransferSec={:.3f} integrateCudaConsistencyAttempts={} integrateCudaConsistencySuccess={} integrateCudaConsistencyFallback={} integrateCudaConsistencyCurrentUploads={} integrateCudaConsistencyCurrentCacheHits={} integrateCudaConsistencyReferenceUploads={} integrateCudaConsistencyReferenceCacheHits={} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateFusionCollectSec={:.3f} integrateFusionParallelSec={:.3f} integrateFusionMeasuredTotalSec={:.3f} integrateFusionMeasuredCalls={} cudaTsdfSnapshotPackSec={:.3f} cudaTsdfSnapshotTransferSec={:.3f} cudaTsdfSnapshotKernelSec={:.3f} cudaTsdfSnapshotAttempts={} cudaTsdfSnapshotSuccess={} cudaTsdfSnapshotFallback={} cudaTsdfSnapshotUploads={} cudaTsdfSnapshotCacheHits={} cudaTsdfSnapshotLastLeafCount={} cudaTsdfSnapshotLastPositiveWeightCount={} cudaTsdfRaycastProbePackSec={:.3f} cudaTsdfRaycastProbeTransferSec={:.3f} cudaTsdfRaycastProbeKernelSec={:.3f} cudaTsdfRaycastProbeAttempts={} cudaTsdfRaycastProbeSuccess={} cudaTsdfRaycastProbeFallback={} cudaTsdfRaycastProbeUploads={} cudaTsdfRaycastProbeCacheHits={} cudaTsdfRaycastProbeGuidePoints={} cudaTsdfRaycastProbeSampledGuidePoints={} cudaTsdfRaycastProbeLeafHits={} cudaTsdfRaycastProbePositiveWeightHits={} cudaTsdfGuidedRaycastPackSec={:.3f} cudaTsdfGuidedRaycastTransferSec={:.3f} cudaTsdfGuidedRaycastKernelSec={:.3f} cudaTsdfGuidedRaycastAttempts={} cudaTsdfGuidedRaycastSuccess={} cudaTsdfGuidedRaycastFallback={} cudaTsdfGuidedRaycastUploads={} cudaTsdfGuidedRaycastCacheHits={} cudaTsdfGuidedRaycastGuidePoints={} cudaTsdfGuidedRaycastSampledRays={} cudaTsdfGuidedRaycastSurfaceHits={} cudaTsdfGuidedRaycastNormalHits={} cudaGuideProjectionPackSec={:.3f} cudaGuideProjectionTransferSec={:.3f} cudaGuideProjectionKernelSec={:.3f} cudaGuideProjectionAttempts={} cudaGuideProjectionSuccess={} cudaGuideProjectionFallback={} cudaGuideProjectionSourcePoints={} cudaGuideProjectionCandidates={} cudaGuideProjectionApplied={} cudaTsdfIntegrationPrepassPackSec={:.3f} cudaTsdfIntegrationPrepassTransferSec={:.3f} cudaTsdfIntegrationPrepassKernelSec={:.3f} cudaTsdfIntegrationPrepassAttempts={} cudaTsdfIntegrationPrepassSuccess={} cudaTsdfIntegrationPrepassFallback={} cudaTsdfIntegrationPrepassSourcePoints={} cudaTsdfIntegrationPrepassCandidates={} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} integrateGuideNativeRef={} integrateGuidePendingRef={} integrateGuideRebuiltRef={} integrateGuideReferenceBuildFailures={} integrateGuideCurrentBuildAttempts={} integrateGuideCurrentBuildSuccess={} integrateGuideProjectionAttempts={} integrateGuideProjectionSuccess={} integrateGuideProjectionFailures={} integrateGuideLastSourcePoints={} integrateGuideLastProjectedPoints={} integrateGuideSourcePoints={} integrateGuideProjectedPoints={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastResultFramePrepareSec={:.3f} raycastNativeFramePrepareSec={:.3f} raycastNativeTransformSec={:.3f} raycastNativeValidCountSec={:.3f} raycastGeometryCacheStoreSec={:.3f} raycastReferenceMapSec={:.3f} raycastOrderedQualitySec={:.3f} raycastCudaOrderedQualityKernelSec={:.3f} raycastCudaOrderedQualityTransferSec={:.3f} raycastCudaOrderedQualityAttempts={} raycastCudaOrderedQualitySuccess={} raycastCudaOrderedQualityFallback={} raycastOrderedFrameBuildSec={:.3f} raycastNativeFramePublishSec={:.3f} raycastGuideFramePublishSec={:.3f} raycastReferenceMapSkipped={} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} finalFusionIntegrateSec={:.3f} finalFusionIntegrateCount={}",
+  LogInfo("TRACKING_V3_LEGACY_OCTREE_TSDF_TIMING integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateCudaConsistencyKernelSec={:.3f} integrateCudaConsistencyTransferSec={:.3f} integrateCudaConsistencyAttempts={} integrateCudaConsistencySuccess={} integrateCudaConsistencyFallback={} integrateCudaConsistencyCurrentUploads={} integrateCudaConsistencyCurrentCacheHits={} integrateCudaConsistencyReferenceUploads={} integrateCudaConsistencyReferenceCacheHits={} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateFusionCollectSec={:.3f} integrateFusionParallelSec={:.3f} integrateFusionMeasuredTotalSec={:.3f} integrateFusionMeasuredCalls={} cudaTsdfSnapshotPackSec={:.3f} cudaTsdfSnapshotTransferSec={:.3f} cudaTsdfSnapshotKernelSec={:.3f} cudaTsdfSnapshotAttempts={} cudaTsdfSnapshotSuccess={} cudaTsdfSnapshotFallback={} cudaTsdfSnapshotUploads={} cudaTsdfSnapshotCacheHits={} cudaTsdfSnapshotLastLeafCount={} cudaTsdfSnapshotLastPositiveWeightCount={} cudaTsdfGuidedRaycastPackSec={:.3f} cudaTsdfGuidedRaycastTransferSec={:.3f} cudaTsdfGuidedRaycastKernelSec={:.3f} cudaTsdfGuidedRaycastAttempts={} cudaTsdfGuidedRaycastSuccess={} cudaTsdfGuidedRaycastFallback={} cudaTsdfGuidedRaycastUploads={} cudaTsdfGuidedRaycastCacheHits={} cudaTsdfGuidedRaycastGuidePoints={} cudaTsdfGuidedRaycastSampledRays={} cudaTsdfGuidedRaycastSurfaceHits={} cudaTsdfGuidedRaycastNormalHits={} cudaGuideProjectionPackSec={:.3f} cudaGuideProjectionTransferSec={:.3f} cudaGuideProjectionKernelSec={:.3f} cudaGuideProjectionAttempts={} cudaGuideProjectionSuccess={} cudaGuideProjectionFallback={} cudaGuideProjectionSourcePoints={} cudaGuideProjectionCandidates={} cudaGuideProjectionApplied={} cudaTsdfIntegrationPrepassPackSec={:.3f} cudaTsdfIntegrationPrepassTransferSec={:.3f} cudaTsdfIntegrationPrepassKernelSec={:.3f} cudaTsdfIntegrationPrepassAttempts={} cudaTsdfIntegrationPrepassSuccess={} cudaTsdfIntegrationPrepassFallback={} cudaTsdfIntegrationPrepassSourcePoints={} cudaTsdfIntegrationPrepassCandidates={} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} integrateGuideNativeRef={} integrateGuidePendingRef={} integrateGuideRebuiltRef={} integrateGuideReferenceBuildFailures={} integrateGuideCurrentBuildAttempts={} integrateGuideCurrentBuildSuccess={} integrateGuideProjectionAttempts={} integrateGuideProjectionSuccess={} integrateGuideProjectionFailures={} integrateGuideLastSourcePoints={} integrateGuideLastProjectedPoints={} integrateGuideSourcePoints={} integrateGuideProjectedPoints={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastResultFramePrepareSec={:.3f} raycastNativeFramePrepareSec={:.3f} raycastNativeTransformSec={:.3f} raycastNativeValidCountSec={:.3f} raycastGeometryCacheStoreSec={:.3f} raycastReferenceMapSec={:.3f} raycastOrderedQualitySec={:.3f} raycastCudaOrderedQualityKernelSec={:.3f} raycastCudaOrderedQualityTransferSec={:.3f} raycastCudaOrderedQualityAttempts={} raycastCudaOrderedQualitySuccess={} raycastCudaOrderedQualityFallback={} raycastOrderedFrameBuildSec={:.3f} raycastNativeFramePublishSec={:.3f} raycastGuideFramePublishSec={:.3f} raycastReferenceMapSkipped={} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} finalFusionIntegrateSec={:.3f} finalFusionIntegrateCount={}",
           legacyStats.integratePointImageBuildSeconds,
           legacyStats.integrateConsistencySeconds,
           legacyStats.integrateCudaConsistencyKernelSeconds,
@@ -5855,18 +3949,6 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           legacyStats.cudaTsdfSnapshotCacheHits,
           legacyStats.cudaTsdfSnapshotLastLeafCount,
           legacyStats.cudaTsdfSnapshotLastPositiveWeightCount,
-          legacyStats.cudaTsdfRaycastProbePackSeconds,
-          legacyStats.cudaTsdfRaycastProbeTransferSeconds,
-          legacyStats.cudaTsdfRaycastProbeKernelSeconds,
-          legacyStats.cudaTsdfRaycastProbeAttempts,
-          legacyStats.cudaTsdfRaycastProbeSuccess,
-          legacyStats.cudaTsdfRaycastProbeFallback,
-          legacyStats.cudaTsdfRaycastProbeUploads,
-          legacyStats.cudaTsdfRaycastProbeCacheHits,
-          legacyStats.cudaTsdfRaycastProbeGuidePoints,
-          legacyStats.cudaTsdfRaycastProbeSampledGuidePoints,
-          legacyStats.cudaTsdfRaycastProbeLeafHits,
-          legacyStats.cudaTsdfRaycastProbePositiveWeightHits,
           legacyStats.cudaTsdfGuidedRaycastPackSeconds,
           legacyStats.cudaTsdfGuidedRaycastTransferSeconds,
           legacyStats.cudaTsdfGuidedRaycastKernelSeconds,
@@ -5956,7 +4038,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           trackingReferenceStats.raycastGuideLastProjectedPointCount,
           trackingReferenceStats.raycastGuideSourcePointCount,
           trackingReferenceStats.raycastGuideProjectedPointCount);
-  LogInfo("TRACKING_V3_TRACKING_REFERENCE_TSDF_SUMMARY enabled={} frames={} deferredPrepared={} deferredFlushed={} deferredPending={} attemptedPoints={} acceptedInputPoints={} depthRangeRejected={} spaceContributionChecks={} spaceContributionTotal={} spaceContributionAvg={:.3f} spaceContributionMin={} spaceContributionMax={} spaceContributionBelowThreshold={} raycastRefRequests={} raycastRefSuccess={} raycastRefFailure={} raycastRefGuidePoints={} raycastRefValid={} raycastRefOverlap={:.3f} validLeaves={} integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateCudaConsistencyKernelSec={:.3f} integrateCudaConsistencyTransferSec={:.3f} integrateCudaConsistencyAttempts={} integrateCudaConsistencySuccess={} integrateCudaConsistencyFallback={} integrateCudaConsistencyCurrentUploads={} integrateCudaConsistencyCurrentCacheHits={} integrateCudaConsistencyReferenceUploads={} integrateCudaConsistencyReferenceCacheHits={} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateFusionCollectSec={:.3f} integrateFusionParallelSec={:.3f} integrateFusionMeasuredTotalSec={:.3f} integrateFusionMeasuredCalls={} cudaTsdfSnapshotPackSec={:.3f} cudaTsdfSnapshotTransferSec={:.3f} cudaTsdfSnapshotKernelSec={:.3f} cudaTsdfSnapshotAttempts={} cudaTsdfSnapshotSuccess={} cudaTsdfSnapshotFallback={} cudaTsdfSnapshotUploads={} cudaTsdfSnapshotCacheHits={} cudaTsdfSnapshotLastLeafCount={} cudaTsdfSnapshotLastPositiveWeightCount={} cudaTsdfRaycastProbePackSec={:.3f} cudaTsdfRaycastProbeTransferSec={:.3f} cudaTsdfRaycastProbeKernelSec={:.3f} cudaTsdfRaycastProbeAttempts={} cudaTsdfRaycastProbeSuccess={} cudaTsdfRaycastProbeFallback={} cudaTsdfRaycastProbeUploads={} cudaTsdfRaycastProbeCacheHits={} cudaTsdfRaycastProbeGuidePoints={} cudaTsdfRaycastProbeSampledGuidePoints={} cudaTsdfRaycastProbeLeafHits={} cudaTsdfRaycastProbePositiveWeightHits={} cudaTsdfGuidedRaycastPackSec={:.3f} cudaTsdfGuidedRaycastTransferSec={:.3f} cudaTsdfGuidedRaycastKernelSec={:.3f} cudaTsdfGuidedRaycastAttempts={} cudaTsdfGuidedRaycastSuccess={} cudaTsdfGuidedRaycastFallback={} cudaTsdfGuidedRaycastUploads={} cudaTsdfGuidedRaycastCacheHits={} cudaTsdfGuidedRaycastGuidePoints={} cudaTsdfGuidedRaycastSampledRays={} cudaTsdfGuidedRaycastSurfaceHits={} cudaGuideProjectionPackSec={:.3f} cudaGuideProjectionTransferSec={:.3f} cudaGuideProjectionKernelSec={:.3f} cudaGuideProjectionAttempts={} cudaGuideProjectionSuccess={} cudaGuideProjectionFallback={} cudaGuideProjectionSourcePoints={} cudaGuideProjectionCandidates={} cudaGuideProjectionApplied={} cudaTsdfIntegrationPrepassPackSec={:.3f} cudaTsdfIntegrationPrepassTransferSec={:.3f} cudaTsdfIntegrationPrepassKernelSec={:.3f} cudaTsdfIntegrationPrepassAttempts={} cudaTsdfIntegrationPrepassSuccess={} cudaTsdfIntegrationPrepassFallback={} cudaTsdfIntegrationPrepassSourcePoints={} cudaTsdfIntegrationPrepassCandidates={} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} integrateGuideNativeRef={} integrateGuidePendingRef={} integrateGuideRebuiltRef={} integrateGuideReferenceBuildFailures={} integrateGuideCurrentBuildAttempts={} integrateGuideCurrentBuildSuccess={} integrateGuideProjectionAttempts={} integrateGuideProjectionSuccess={} integrateGuideProjectionFailures={} integrateGuideLastSourcePoints={} integrateGuideLastProjectedPoints={} integrateGuideSourcePoints={} integrateGuideProjectedPoints={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastResultFramePrepareSec={:.3f} raycastNativeFramePrepareSec={:.3f} raycastNativeTransformSec={:.3f} raycastNativeValidCountSec={:.3f} raycastGeometryCacheStoreSec={:.3f} raycastReferenceMapSec={:.3f} raycastCudaOrderedQualityKernelSec={:.3f} raycastCudaOrderedQualityTransferSec={:.3f} raycastCudaOrderedQualityAttempts={} raycastCudaOrderedQualitySuccess={} raycastCudaOrderedQualityFallback={} raycastOrderedFrameBuildSec={:.3f} raycastNativeFramePublishSec={:.3f} raycastGuideFramePublishSec={:.3f} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} fusionAlignedIntegrateSec={:.3f} fusionAlignedIntegrateCount={} routineCadenceIntegrateSec={:.3f} routineCadenceIntegrateCount={} lowOverlapIntegrateSec={:.3f} lowOverlapIntegrateCount={} bootstrapIntegrateSec={:.3f} bootstrapIntegrateCount={} otherIntegrateSec={:.3f} otherIntegrateCount={}",
+  LogInfo("TRACKING_V3_TRACKING_REFERENCE_TSDF_SUMMARY active={} frames={} deferredPrepared={} deferredFlushed={} deferredPending={} attemptedPoints={} acceptedInputPoints={} depthRangeRejected={} spaceContributionChecks={} spaceContributionTotal={} spaceContributionAvg={:.3f} spaceContributionMin={} spaceContributionMax={} spaceContributionBelowThreshold={} raycastRefRequests={} raycastRefSuccess={} raycastRefFailure={} raycastRefGuidePoints={} raycastRefValid={} raycastRefOverlap={:.3f} validLeaves={} integratePointImageBuildSec={:.3f} integrateConsistencySec={:.3f} integrateCudaConsistencyKernelSec={:.3f} integrateCudaConsistencyTransferSec={:.3f} integrateCudaConsistencyAttempts={} integrateCudaConsistencySuccess={} integrateCudaConsistencyFallback={} integrateCudaConsistencyCurrentUploads={} integrateCudaConsistencyCurrentCacheHits={} integrateCudaConsistencyReferenceUploads={} integrateCudaConsistencyReferenceCacheHits={} integrateSpaceContributionSec={:.3f} integrateFusionSec={:.3f} integrateFusionCollectSec={:.3f} integrateFusionParallelSec={:.3f} integrateFusionMeasuredTotalSec={:.3f} integrateFusionMeasuredCalls={} cudaTsdfSnapshotPackSec={:.3f} cudaTsdfSnapshotTransferSec={:.3f} cudaTsdfSnapshotKernelSec={:.3f} cudaTsdfSnapshotAttempts={} cudaTsdfSnapshotSuccess={} cudaTsdfSnapshotFallback={} cudaTsdfSnapshotUploads={} cudaTsdfSnapshotCacheHits={} cudaTsdfSnapshotLastLeafCount={} cudaTsdfSnapshotLastPositiveWeightCount={} cudaTsdfGuidedRaycastPackSec={:.3f} cudaTsdfGuidedRaycastTransferSec={:.3f} cudaTsdfGuidedRaycastKernelSec={:.3f} cudaTsdfGuidedRaycastAttempts={} cudaTsdfGuidedRaycastSuccess={} cudaTsdfGuidedRaycastFallback={} cudaTsdfGuidedRaycastUploads={} cudaTsdfGuidedRaycastCacheHits={} cudaTsdfGuidedRaycastGuidePoints={} cudaTsdfGuidedRaycastSampledRays={} cudaTsdfGuidedRaycastSurfaceHits={} cudaGuideProjectionPackSec={:.3f} cudaGuideProjectionTransferSec={:.3f} cudaGuideProjectionKernelSec={:.3f} cudaGuideProjectionAttempts={} cudaGuideProjectionSuccess={} cudaGuideProjectionFallback={} cudaGuideProjectionSourcePoints={} cudaGuideProjectionCandidates={} cudaGuideProjectionApplied={} cudaTsdfIntegrationPrepassPackSec={:.3f} cudaTsdfIntegrationPrepassTransferSec={:.3f} cudaTsdfIntegrationPrepassKernelSec={:.3f} cudaTsdfIntegrationPrepassAttempts={} cudaTsdfIntegrationPrepassSuccess={} cudaTsdfIntegrationPrepassFallback={} cudaTsdfIntegrationPrepassSourcePoints={} cudaTsdfIntegrationPrepassCandidates={} integrateGuideUpdateSec={:.3f} integrateGuideReferenceBuildSec={:.3f} integrateGuideProjectionSec={:.3f} integrateGuideUpdateAttempts={} integrateGuideUpdateSuccess={} integrateGuideNativeRef={} integrateGuidePendingRef={} integrateGuideRebuiltRef={} integrateGuideReferenceBuildFailures={} integrateGuideCurrentBuildAttempts={} integrateGuideCurrentBuildSuccess={} integrateGuideProjectionAttempts={} integrateGuideProjectionSuccess={} integrateGuideProjectionFailures={} integrateGuideLastSourcePoints={} integrateGuideLastProjectedPoints={} integrateGuideSourcePoints={} integrateGuideProjectedPoints={} raycastTemplateBuildSec={:.3f} raycastGuideBuildSec={:.3f} raycastCallSec={:.3f} raycastSnapshotSec={:.3f} raycastResultFramePrepareSec={:.3f} raycastNativeFramePrepareSec={:.3f} raycastNativeTransformSec={:.3f} raycastNativeValidCountSec={:.3f} raycastGeometryCacheStoreSec={:.3f} raycastReferenceMapSec={:.3f} raycastCudaOrderedQualityKernelSec={:.3f} raycastCudaOrderedQualityTransferSec={:.3f} raycastCudaOrderedQualityAttempts={} raycastCudaOrderedQualitySuccess={} raycastCudaOrderedQualityFallback={} raycastOrderedFrameBuildSec={:.3f} raycastNativeFramePublishSec={:.3f} raycastGuideFramePublishSec={:.3f} raycastGeometryCacheHits={} raycastGeometryCacheMisses={} fusionAlignedIntegrateSec={:.3f} fusionAlignedIntegrateCount={} routineCadenceIntegrateSec={:.3f} routineCadenceIntegrateCount={} lowOverlapIntegrateSec={:.3f} lowOverlapIntegrateCount={} bootstrapIntegrateSec={:.3f} bootstrapIntegrateCount={} otherIntegrateSec={:.3f} otherIntegrateCount={}",
           referenceOptions.useDedicatedTrackingReferenceTsdfMap,
           trackingReferenceStats.integratedFrameCount,
           trackingReferenceStats.deferredFusionPreparedCount,
@@ -6005,18 +4087,6 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           trackingReferenceStats.cudaTsdfSnapshotCacheHits,
           trackingReferenceStats.cudaTsdfSnapshotLastLeafCount,
           trackingReferenceStats.cudaTsdfSnapshotLastPositiveWeightCount,
-          trackingReferenceStats.cudaTsdfRaycastProbePackSeconds,
-          trackingReferenceStats.cudaTsdfRaycastProbeTransferSeconds,
-          trackingReferenceStats.cudaTsdfRaycastProbeKernelSeconds,
-          trackingReferenceStats.cudaTsdfRaycastProbeAttempts,
-          trackingReferenceStats.cudaTsdfRaycastProbeSuccess,
-          trackingReferenceStats.cudaTsdfRaycastProbeFallback,
-          trackingReferenceStats.cudaTsdfRaycastProbeUploads,
-          trackingReferenceStats.cudaTsdfRaycastProbeCacheHits,
-          trackingReferenceStats.cudaTsdfRaycastProbeGuidePoints,
-          trackingReferenceStats.cudaTsdfRaycastProbeSampledGuidePoints,
-          trackingReferenceStats.cudaTsdfRaycastProbeLeafHits,
-          trackingReferenceStats.cudaTsdfRaycastProbePositiveWeightHits,
           trackingReferenceStats.cudaTsdfGuidedRaycastPackSeconds,
           trackingReferenceStats.cudaTsdfGuidedRaycastTransferSeconds,
           trackingReferenceStats.cudaTsdfGuidedRaycastKernelSeconds,
@@ -6104,8 +4174,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   }
 
   const auto smokeEndTime = std::chrono::steady_clock::now();
-  LogInfo("TRACKING_V3_CUDA_TSDF_STATE_FINAL_SUMMARY enabled={} voxelSizeMm={:.3f} gridDim={}x{}x{} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
-          cudaTsdfStateOptions.enabled,
+  LogInfo("TRACKING_V3_CUDA_TSDF_STATE_FINAL_SUMMARY useCudaTsdfSurfaceState={} voxelSizeMm={:.3f} gridDim={}x{}x{} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
+          cudaTsdfStateOptions.useCudaTsdfSurfaceState,
           cudaTsdfStateOptions.voxelSizeMm,
           cudaTsdfStateOptions.gridDimX,
           cudaTsdfStateOptions.gridDimY,
@@ -6647,6 +4717,19 @@ int main(int argc, char *argv[]) {
     return -1;
   }
 
+  const auto trackingV3Config =
+      aidite::slam::tracking_v3::TrackingV3ConfigLoader::load(jsonConfig);
+  if (!trackingV3Config) {
+    LogError("SlamSample TrackingV3ConfigLoader rejected config: {}.",
+             trackingV3Config.error.reason);
+    return -1;
+  } else {
+    LogInfo("TRACKING_V3_CONFIG digest={} componentGraphDigest={} slamInterfaceEnabled={}",
+            trackingV3Config.value.digest(),
+            trackingV3Config.value.componentGraphDigest(),
+            trackingV3Config.value.usesSlamInterface());
+  }
+
   const bool printInitParams = GetEnvFlagOrDefault("SLAM_SAMPLE_PRINT_PARAMS", false);
   const bool enableVtkDisplay = GetEnvFlagOrDefault("SLAM_SAMPLE_ENABLE_VTK", false);
   const bool exportMeshArtifacts = GetEnvFlagOrDefault("SLAM_SAMPLE_EXPORT_MESH", false);
@@ -6669,38 +4752,29 @@ int main(int argc, char *argv[]) {
 
   cv::Mat cameraParamsQ = BuildLegacySlamSampleCameraMatrix();
   if (IsTrackingV3SmokeMode(endMode)) {
-    const auto islandFilterOptions =
-        LoadTrackingV3IslandFilterOptions(jsonConfig);
-    auto legacyOctreeOptions =
-        LoadTrackingV3LegacyOctreeOptions(jsonConfig);
+    const auto& sharedTrackingV3Config = trackingV3Config.value;
+    const auto islandFilterOptions = sharedTrackingV3Config.islandFilterOptions();
+    auto legacyOctreeOptions = sharedTrackingV3Config.legacyOctreeOptions();
     const auto cudaTsdfStateOptions =
-        LoadTrackingV3CudaTsdfSurfaceStateOptions(jsonConfig);
+        sharedTrackingV3Config.cudaTsdfSurfaceStateOptions();
     const auto legacyCamera =
         TrackingV3CameraModelFromLegacyMatrix(cameraParamsQ);
     if (legacyCamera.valid) {
       legacyOctreeOptions.fallbackCamera = legacyCamera;
     }
     const auto fusionEligibilityOptions =
-        LoadTrackingV3FusionEligibilityOptions(jsonConfig);
-    auto motionPriorOptions =
-        LoadTrackingV3MotionPriorOptions(jsonConfig);
-    const auto fallbackPolicy = LoadTrackingV3FallbackPolicy(jsonConfig);
-    ApplyTrackingV3FallbackPolicy(fallbackPolicy, motionPriorOptions);
-    ApplyTrackingV3MotionPriorExplicitOverrides(jsonConfig,
-                                                motionPriorOptions);
-    const auto diagnosticLkMotionPriorConfig =
-        LoadTrackingV3DiagnosticLkMotionPriorConfig(jsonConfig,
-                                                    motionPriorOptions);
-    auto fineAlignerOptions = LoadTrackingV3FineAlignerOptions(jsonConfig);
+        sharedTrackingV3Config.fusionEligibilityOptions();
+    const auto motionPriorOptions = sharedTrackingV3Config.motionPriorOptions();
+    const auto fallbackPolicy = sharedTrackingV3Config.fallbackPolicy();
+    const auto diagnosticLkMotionPriorConfig = TrackingV3DiagnosticLkMotionPriorConfig{
+        sharedTrackingV3Config.usesDiagnosticLkMotionPrior(),
+        sharedTrackingV3Config.diagnosticLkMotionPriorOptions()};
+    const auto fineAlignerOptions = sharedTrackingV3Config.fineAlignerOptions();
     const auto coarseAlignerOptions =
         MakeLegacyRaycastParticleCoarseAlignerOptions(fineAlignerOptions);
-    const auto poseValidatorOptions =
-        LoadTrackingV3PoseValidatorOptions(jsonConfig, fusionEligibilityOptions);
-    auto trackingV3ReferenceOptions = LoadTrackingV3ReferenceOptions(jsonConfig);
-    auto trackingV3PipelineOptions = LoadTrackingV3PipelineOptions(jsonConfig);
-    ApplyTrackingV3FallbackPolicy(fallbackPolicy, trackingV3ReferenceOptions);
-    ApplyTrackingV3FallbackPolicy(fallbackPolicy, trackingV3PipelineOptions);
-    ApplyTrackingV3FallbackPolicy(fallbackPolicy, fineAlignerOptions);
+    const auto poseValidatorOptions = sharedTrackingV3Config.poseValidatorOptions();
+    const auto trackingV3ReferenceOptions = sharedTrackingV3Config.referenceOptions();
+    const auto trackingV3PipelineOptions = sharedTrackingV3Config.pipelineOptions();
     LogInfo("SlamSample: Running Tracking V3 smoke mode '{}' with path={} startIdx={} endIdx={} step={}.",
             endMode, path, startIdx, endIdx, step);
     return RunTrackingV3Smoke(path, startIdx, endIdx, step,

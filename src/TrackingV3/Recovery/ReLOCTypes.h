@@ -4,6 +4,7 @@
 #include "TrackingV3/TrackingTypes.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace aidite::slam::tracking_v3 {
 
@@ -36,6 +37,13 @@ enum class ReLOCFailureStage : uint8_t {
     Accepted,
 };
 
+enum class ReLOCCandidateSource : uint8_t {
+    None,
+    FeaturePose,
+    CoarseAlignment,
+    FineAlignment,
+};
+
 struct ReLOCRequest {
     int frameId = -1;
     TrackingRiskReason triggerReason = TrackingRiskReason::None;
@@ -58,12 +66,29 @@ struct ReLOCRequest {
     int legacyIcpMovingValidCount = 0;
 };
 
+struct ReLOCCandidate {
+    int frameId = -1;
+    ReLOCCandidateSource source = ReLOCCandidateSource::None;
+    ReLOCFailureStage stage = ReLOCFailureStage::None;
+    TrackingStatusCode status = TrackingStatusCode::NotImplemented;
+    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    bool poseValid = false;
+    double residual = 0.0;
+    double overlap = 0.0;
+    int correspondenceCount = 0;
+    bool candidateValid = false;
+    int retVal = 0;
+    double selectedDelta = 0.0;
+    bool selectable = false;
+};
+
 struct ReLOCLogRecord {
     ReLOCLogEvent event = ReLOCLogEvent::RecoveryRejected;
     ReLOCLogLevel level = ReLOCLogLevel::Info;
     int frameId = -1;
     TrackingRiskReason triggerReason = TrackingRiskReason::None;
     int candidateCount = 0;
+    ReLOCCandidateSource selectedCandidateSource = ReLOCCandidateSource::None;
     double selectedDelta = 0.0;
     TrackingStatusCode status = TrackingStatusCode::NotImplemented;
 };
@@ -78,6 +103,7 @@ struct ReLOCResult {
     double overlap = 0.0;
     int correspondenceCount = 0;
     int candidateCount = 0;
+    ReLOCCandidateSource selectedCandidateSource = ReLOCCandidateSource::None;
     double selectedDelta = 0.0;
     ReLOCFailureStage failureStage = ReLOCFailureStage::None;
     int mapMeshVertexCount = 0;
@@ -94,6 +120,7 @@ struct ReLOCResult {
     int fineCorrespondenceCount = 0;
     bool fineCandidateValid = false;
     int fineRetVal = 0;
+    std::vector<ReLOCCandidate> candidates;
     ReLOCLogRecord log{};
 };
 

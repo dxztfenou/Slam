@@ -142,7 +142,7 @@ V3 need:  sequential fast path + event-driven map-reference coarse proposal
 实现：
 
 - 新增 pipeline 选项：
-  `trackingV3.pipeline.probeAcceptedLocalBasinWithCoarseAlignment=true`。
+  `trackingV3.pipeline.validateAcceptedLocalBasinWithCoarseAlignment=true`。
 - 保持 `deferPrimaryCoarseAlignment=true`，不改成每帧 coarse。
 - primary attempt 已 accepted 但 ordered-reference ICP 对初始化的 pose update
   大于 initial step 时，补跑一次 map-reference coarse alternative。

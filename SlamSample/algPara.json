@@ -117,11 +117,11 @@
 	"trackingV3": {
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
 		"legacyOctreeTsdf": {
-			"enableSpaceContributionStats": false
+			"useSpaceContributionStats": false
 		},
 		"cudaTsdfSurfaceState": {
-			"enabled": false,
-			"enableResidentReferenceOutput": false,
+			"useCudaTsdfSurfaceState": false,
+			"useResidentReferenceOutput": false,
 			"allowResidentReferenceAsPrimaryTsdf": false,
 			"requestedDevice": 0,
 			"voxelSizeMm": 0.2,
@@ -130,7 +130,7 @@
 			"gridDimZ": 0,
 			"minResidentReferenceValidCount": 4096,
 			"residentReferenceSubsample": 1,
-			"enableOccupancyFirstHitRaycast": false,
+			"useOccupancyFirstHitRaycast": false,
 			"truncationDistanceMm": 1.0
 		},
 		"pipeline": {
@@ -141,13 +141,13 @@
 			"legacyIcpFailureRelocMinValidPoints": 10000,
 			"dropAcceptedPoseOnRelocFailure": false,
 			"deferPrimaryCoarseAlignment": false,
-			"suppressLkWhenPrimaryCoarseAlignment": true,
+			"skipLkWhenPrimaryCoarseAlignment": true,
 			"useLightweightPriorWhenPrimaryCoarseDeferred": false,
-			"enablePrimaryCoarseArbiter": true,
-			"enableNativePrimaryInitializerArbiter": true,
+			"usePrimaryCoarseArbiter": true,
+			"useNativePrimaryInitializerArbiter": true,
 			"nativePrimaryInitializerMaxConsecutiveBypassAccepted": 8,
-			"probeAcceptedLocalBasinWithCoarseAlignment": false,
-			"probeLowObservableLegacyIcpWithCoarseAlignment": false
+			"validateAcceptedLocalBasinWithCoarseAlignment": false,
+			"validateLowObservableLegacyIcpWithCoarseAlignment": false
 		},
 		"reference": {
 			"allowGuideFrameStaleRestartRecovery": false,
@@ -162,10 +162,10 @@
 			"pointMapSpatialIndexVoxelSizeMm": 1.0,
 			"pointMapUpdateFollowsFusionMap": true,
 			"useDedicatedTrackingReferenceTsdfMap": true,
-			"enableTrackingReferenceTsdfConsistencyFilter": false,
+			"useTrackingReferenceTsdfConsistencyFilter": false,
 			"integrateRoutineCadenceTrackingReferenceMap": true,
-			"suppressRoutineCadenceTrackingReferenceGuideRefresh": false,
-			"suppressFinalFusionGuideRefreshWhenTrackingReferenceReady": false,
+			"deferRoutineCadenceTrackingReferenceGuideRefresh": false,
+			"deferFinalFusionGuideRefreshWhenTrackingReferenceReady": false,
 			"skipFinalFusionConsistencyAfterTrackingReferenceReady": true,
 			"useTrackingReferenceMapForFinalMesh": false,
 			"asyncFusionMapIntegration": false,
@@ -177,15 +177,14 @@
 			"routineFusionFrameStride": 2
 		},
 		"motionPrior": {
-			"enableDiagnosticLkCandidate": false,
-			"adoptDiagnosticLkCandidate": false,
-			"enableOrderedRigidFallback": false,
-			"enableLegacyParticleFallback": true,
+			"useDiagnosticLkCandidate": false,
+			"useDiagnosticLkCandidateForPrior": false,
+			"useOrderedRigidFallback": false,
+			"useLegacyParticleFallback": true,
 			"largeLkStepParticleFallbackThresholdMm": 2.0,
 			"forcedParticleRecoveryMaxStepTranslationMm": 35.0,
 			"forcedParticleRecoveryMaxStepRotationRad": 0.75,
-			"enableTrackingOnlyPriorChain": true,
-			"advanceTransientStateOnEstimate": false,
+			"useTrackingOnlyPriorChain": true,
 			"legacyParticlePointSampleCount": 1500,
 			"legacyParticleInterDistanceMm": 200.0,
 			"legacyParticleInterNum": 4,
@@ -193,15 +192,15 @@
 			"legacyParticleCorrDeleteRatio": 0.5
 		},
 		"fineAligner": {
-			"enableOrderedReferenceIcp": true,
-			"adoptOrderedReferenceIcp": true,
-			"enableLegacyIcpReferenceAlignment": true,
-			"adoptLegacyIcpReferenceAlignment": true,
-			"enablePclGicp": true,
-			"adoptPclGicp": false,
+			"useOrderedReferenceIcp": true,
+			"selectOrderedReferenceIcp": true,
+			"useLegacyIcpReferenceAlignment": true,
+			"selectLegacyIcpReferenceAlignment": true,
+			"usePclGicp": true,
+			"selectPclGicp": false,
 			"pclGicpRequireGroundedReference": true,
-			"adoptPclGicpOnLargeInternalUpdate": false,
-			"adoptPclGicpRecovery": false,
+			"selectPclGicpOnLargeInternalUpdate": false,
+			"selectPclGicpRecovery": false,
 			"legacyParticleReferencePointSampleCount": 1500,
 			"legacyParticleReferenceInterDistanceMm": 200.0,
 			"legacyParticleReferenceInterNum": 4,

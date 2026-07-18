@@ -10,8 +10,8 @@ constexpr const char* kModule = "LkMotionPriorEstimator";
 SequentialSurfacePoseProviderOptions lkOnlyPoseOptions(
     SequentialSurfacePoseProviderOptions options)
 {
-    options.enableOrderedRigidFallback = false;
-    options.enableLegacyParticleFallback = false;
+    options.useOrderedRigidFallback = false;
+    options.useLegacyParticleFallback = false;
     options.advanceTransientStateOnEstimate = false;
     return options;
 }
@@ -62,10 +62,10 @@ TrackingResult<MotionPriorCandidateSet> LkMotionPriorEstimator::estimate(
 
     LkMotionPriorFrameDiagnostic diagnostic;
     diagnostic.frameId = request.frameId >= 0 ? request.frameId : request.frame->frameId();
-    diagnostic.requested = request.enableLkCandidate;
+    diagnostic.requested = request.useLkCandidate;
     diagnostic.diagnosticOnly = options_.diagnosticOnly;
 
-    if (!request.enableLkCandidate) {
+    if (!request.useLkCandidate) {
         diagnostic.failureReason = "LK candidate disabled by request";
         ++summary_.skippedFrameCount;
         recordDiagnostic(diagnostic);

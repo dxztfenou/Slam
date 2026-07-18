@@ -1,20 +1,71 @@
-# Tracking V3 Active Plan
+# Tracking V3 活跃计划
 
-> Lightweight active plan. Detailed pre-Stage-150 planning history is archived under
-> `docs/planning/archive/2026-05-27-tracking-v3-stage149/`; older material remains under
-> `docs/planning/archive/2026-05-19-tracking-v3/`.
+> 这是当前唯一活跃计划入口。Stage 150 之前的详细历史已归档到
+> `docs/planning/archive/2026-05-27-tracking-v3-stage149/`；更早材料保留在
+> `docs/planning/archive/2026-05-19-tracking-v3/`。
 
-## Current Goal
+## 当前目标
 
-Tracking V3 has closed Phase 2 as a documented baseline freeze. The current baseline
-can produce continuous TSDF fusion on the long real-data smoke runs, but its world-RT
-trajectory still drifts more than the legacy reference. The active target now moves to
-Phase 3 plugin prework while preserving the Phase 2 residual RT gaps as regression
-windows and keeping legacy data types out of V3 core.
+Tracking V3 当前不是继续“完成 Phase 1~6 标签”，而是要把
+`2026-07-13` 架构复审文档中的九个原始目标逐项落到生产源码所有权上。
+Phase 1~6 仍是执行顺序，但任何 “complete” 标签、构建日志或 contract
+通过记录，都不能单独证明目标完成；只有源码中真实 owner、唯一 truth
+source、明确 projection/backend contract 和 public API 语义闭环才算收敛。
 
-## Active Stage
+现有历史阶段表只作为证据索引，不作为当前工作优先级。后续优先级以
+`docs/planning/2026-07-18-tracking-v3-remaining-work-breakdown.md` 为准。
 
-| Stage | Status | Scope |
+## 2026-07-18 目标偏离复盘
+
+此前连续多天执行所谓 Phase 1~6，消耗了大量时间和 token，但用户侧没有看到
+清晰的架构改善。这说明之前的执行方式已经偏离原始目标：
+
+- 把 “从大函数中抽出 workflow/helper” 误当成 “生产所有权已经迁移”。
+- 把反复构建、contract 通过、阶段 complete 标签误当成完成证据。
+- 对 `BasicTrackingPipeline::process()` 的局部切片过多，但没有持续回到九个原始目标做闭环审计。
+- 对 Phase 4 adapter arbitration 和 Phase 5 CUDA typed backend 的主干目标推进不足。
+- 进度记录过厚且混杂，导致真正未完成项不够突出。
+
+纠偏规则：
+
+- 每步先改 docs，再改代码。
+- 每步必须引用剩余工作清单中的 Phase/子项。
+- 只做能移走真实 owner、删除重复路径、闭合 projection/backend contract 的改动。
+- ownership-only 切片不再用大范围验证消耗时间。
+- 如果一步不能说明它推进了九个原始目标之一，就不做。
+
+### 2026-07-17 重新聚焦记录
+
+### 2026-07-18 剩余工作队列
+
+后续任何代码修改前，必须先遵守这个显式队列：
+`docs/planning/2026-07-18-tracking-v3-remaining-work-breakdown.md`。
+
+当前立即硬停止点：先稳定或只回退当前未验证的
+accepted-frame transaction-accounting 切片；在它闭环前不开始其他实现。
+
+
+完成审计已重新打开。此前的 phase 标签和验证日志只是实施历史，不是原始
+架构目标完成的最终证据。必须把
+`docs/planning/2026-07-17-tracking-v3-refocus-and-completion-audit.md`
+与生产 composition root 和实际 owner 对齐后，才能重新判断完成度。
+
+停止 helper 拆分、措辞清理和重复验证循环，除非该改动直接推进以下目标：
+唯一 runtime/session owner、`SlamInterface` RAII owner、共享 config/factory、
+immutable frame ownership、单一 `AcceptedFrameStore` 与 projection barrier、
+workflow replacement、adapter arbitration boundary、typed CUDA resident backend
+contract。
+
+Phase 2 目前已有已验证的 critical commit barrier：map/history projection
+失败会让 session 进入 degraded 且不对外发布，直到显式 replay 成功。
+`RecoveryMapProjection` 和 `OutputFusionProjection` 按 ordinal 消费 committed
+store；旧 reference-service final-mesh journal / native recovery cache 已移除。
+Phase 3 可以在不保留旧 journal ownership 模型的前提下继续替换有状态的
+`BasicTrackingPipeline::process()` workflow。
+
+## 历史 Stage 索引
+
+| Stage | 状态 | 范围 |
 |---|---|---|
 | 143 | complete | Phase 2 baseline closure: freeze the current `legacyRaycastParticleReferenceRescue` baseline, record residual RT gaps, and define Phase 3 handoff windows. |
 | 144 | complete | Phase 3 plugin prework: design a diagnostic `LkMotionPrior` candidate behind `MotionPriorEstimator` before making it a default coarse prior. |
@@ -53,9 +104,9 @@ windows and keeping legacy data types out of V3 core.
 | 242 | complete | Reused V3-native ordered samples/reference pixels inside projective guide; typical row improved to `4.35x` legacy without adjacent RT regression. |
 | 243 | rejected | Removing color population from temporary legacy adapter `PointImage` inputs caused a hard adjacent RT regression; behavior reverted. |
 | 244 | rejected | Caching explicit TSDF raycast `ReferenceResult` treated stateful guide-history updates as pure query and regressed coverage/direct RT; behavior reverted. |
-| 245 | complete | Lazy projective evaluation when legacy ICP adoption succeeds; typical row improved to `3.94x` legacy while staying strict adjacent close. |
+| 245 | complete | Lazy projective evaluation when legacy ICP selection succeeds; typical row improved to `3.94x` legacy while staying strict adjacent close. |
 | 246 | complete | Lazy initial-geometry evaluation in `PriorPoseFineAligner`: avoided the expensive surface-map geometry pass on successful legacy ICP main path. Repeat validation stayed strict adjacent close and improved the typical row to about `3.78x` legacy, but remaining cost is still TSDF raycast, TSDF integration, coarse particle, and legacy ICP. |
-| 247 | rejected | Fine-aligner ownership ablation: disabling legacy ICP reference adoption collapsed `bareEquip02_lower 201_500` coverage to V3 `119/300` and made runtime worse at `6.30x` legacy. Legacy ICP is currently a required convergence path, not a removable diagnostic. |
+| 247 | rejected | Fine-aligner ownership ablation: disabling legacy ICP reference selection collapsed `bareEquip02_lower 201_500` coverage to V3 `119/300` and made runtime worse at `6.30x` legacy. Legacy ICP is currently a required convergence path, not a removable diagnostic. |
 | 248 | complete | Implement V3-native ordered raycast fine ICP as the replacement path for legacy `IcpBaseOnCam`: reuse `SurfaceTensor` ordered current/reference frames, camera projection correspondence, residual trimming, and stable/corr diagnostics without copying `PointImage` into V3 core. |
 | 249 | in_progress | Efficiency root-cause pass after native ordered ICP: expose the unaccounted runtime buckets, then attack duplicated particle/coarse and retained-frame/map-update costs without moving `PointImage` into V3 core or weakening adjacent stability. |
 | 250 | in_progress | Push typical-row runtime toward `<=1.5x legacy`: first promote contiguous-frame-only coarse defer as the current candidate, then attack TSDF raycast reference/map-update reuse without reducing adjacent stability or moving `PointImage` into V3 core. |
@@ -68,10 +119,10 @@ windows and keeping legacy data types out of V3 core.
 | 257 | rejected | Directly committing the current accepted frame as raycast guide lowered guide-update timing but collapsed raycast reference quality and valid coverage; code reverted. |
 | 258 | complete | Low-observable legacy-ICP coarse probe retained: fixes a local low-support adjacent outlier without making particle/coarse every-frame again. |
 | 259-265 | complete | Retained tracking-only prior suppression, guide lifecycle split, and backend-private `buildPointImage` fast path; typical row reached about `2.19x` legacy while staying strict adjacent close. |
-| 266 | complete | Routine contiguous LK bypass retained: propagates `enableLkCandidate=false` into the pose provider, cuts `motionPriorSec` from `8.349s` to `0.666s`, and moves typical row to `44.750s / 23.719s = 1.89x` with no adjacent hit. |
+| 266 | complete | Routine contiguous LK bypass retained: propagates `useLkCandidate=false` into the pose provider, cuts `motionPriorSec` from `8.349s` to `0.666s`, and moves typical row to `44.750s / 23.719s = 1.89x` with no adjacent hit. |
 | 267 | rejected | SurfaceFrame island-filter half-neighborhood scan caused large direct drift on the typical row; reverted and must not be reused without identical-mask proof. |
 | 268 | complete | Prefetch input plus retained prior-frame snapshots remove V3-only upfront frame loading and fix shallow `SurfaceFrame` lifetime; typical row reached `33.610s / 23.657s = 1.42x` with no adjacent hit. |
-| 269 | rejected | Skipping ordered-reference ICP pre-evaluation before legacy ICP rescue/adoption regressed speed and valid coverage; code reverted. |
+| 269 | rejected | Skipping ordered-reference ICP pre-evaluation before legacy ICP rescue/selection regressed speed and valid coverage; code reverted. |
 | 270 | rejected | Replacing raycast map-quality with ordered-quality removed local `raycastReferenceMapSec` but destabilized reference arbitration and introduced an adjacent hit; code reverted. |
 | 271 | complete | Timing decomposition confirmed fine registration is not the single dominant gap: V3 fine+coarse is still above legacy rough+fine, but synchronous `referenceSec + mapUpdateSec` is the largest bucket. |
 | 272 | complete | Point-map/reference-map updates now optionally follow final fusion cadence; typical row reached `33.125s / 23.656s = 1.40x`, valid `293/273`, direct `0.513mm / 0.396deg`, adjacent max `1.184mm / 1.058deg`, no adjacent hit. |
@@ -82,6 +133,90 @@ windows and keeping legacy data types out of V3 core.
 | 278-280 | rejected | Failure-only coarse rescue and low-overlap raycast rescue were tested on `bareEquip01_upper 201_500` and rejected. They increased coarse/reference/fine attempts but did not recover coverage; re-enabling the two accepted coarse probes also stayed collapsed, so the root cause is not the Stage 275-276 probe switch. |
 
 ## Fixed Output Directories
+
+## 2026-07-13 Architecture Replacement Campaign
+
+The R143 architecture review supersedes the older "small ownership cleanup"
+interpretation for the following work. The public API remains stable, but the
+internal trunk is being replaced according to the six-phase ownership model.
+
+| Phase | Status | Exit boundary |
+|---|---|---|
+| 1. Real session, shared config, immutable frame ownership | audit_reopened | Reprove one runtime/session owner, shared factory/decoder, one host payload per frame, and no duplicate production JSON decoder/composition path. |
+| 2. AcceptedFrameStore and projection cursors | audit_reopened | Reprove `AcceptedFrameCommitCoordinator::commitOwned` is the production accepted-frame transaction; tracking-map, motion-history, recovery-map, and output-fusion projections advance by store ordinal; failed critical projection leaves the record degraded/unpublished until replay. |
+| 3. Mode/planner/executor/selector pipeline | audit_reopened | Source-audit whether `TrackingModeStateMachine`, `AttemptPlanner`, `AttemptExecutor`, and `CandidateSelector` truly own workflow execution, rather than `BasicTrackingPipeline::process()` retaining production ownership behind helper calls. |
+| 4. Algorithm aggregators and ReLOC workflow | audit_reopened | Source-audit whether `SequentialSurfacePoseProvider`, `PriorPoseFineAligner`, and `LegacyFeatureReLOCAdapter` return candidate facts only and no longer own workflow-level candidate arbitration. |
+| 5. Typed map projections and CUDA-resident backend | audit_reopened | Source-audit whether `TrackingResidentMapBackend` is the production contract and `CudaTsdfSurfaceState*` is not reachable as an effective side-channel bypass. |
+| 6. Observability and test closure | audit_reopened | Treat observability/test cleanup as supporting evidence only; it cannot close the campaign until Phases 1-5 are source-proven against the original architecture requirements. |
+
+Phase 1 moved runtime/session ownership, removed the global Interface registry
+and production Null graph, introduced `FrameStorage`/`FrameHandle`, and removed
+the duplicated SlamSample/SlamInterface JSON decoders. Only pure host-adapter
+helpers remain beside the shared immutable config; they do not parse JSON.
+
+Phase 2 moved the remaining accepted-frame copies out of
+`TrackingReferenceSurfaceMapService`: `RecoveryMapProjection` exposes the frozen
+ReLOC-facing `SurfaceMap` adapter while consuming `AcceptedFrameStore`, and
+`OutputFusionProjection` alone replays final mesh input. A recovery reference no
+longer flushes final-mesh history. Phase 3 is complete for the current
+architecture campaign: the explicit mode, planning, execution, selection,
+accepted-coarse validation, and ReLOC workflow objects are now in the production
+path. Phase 4 should now cut adapter responsibility: prior/fine/ReLOC adapters
+must return candidate facts and leave final arbitration at the workflow boundary.
+The first Phase 4 cut moves the motion-prior candidate path so
+`SequentialSurfacePoseProvider::estimateCandidates()` returns both the LK
+candidate and the legacy-particle fallback candidate when the old single-result
+path would have internally preferred the particle fallback for a large LK step.
+`estimate()` keeps the previous single-result order, so this is an ownership /
+candidate-surface cut rather than a parameter or threshold change.
+The workflow executor now calls `FineAligner::alignCandidates()` and preserves
+the returned candidate list on `TrackingPoseAttempt`; `CandidateSelector`
+chooses the authoritative fine-alignment candidate from that list. This
+establishes the production call surface needed to move
+`PriorPoseFineAligner`'s internal ordered/legacy/PCL candidate selection out to
+workflow-level selection.
+`PriorPoseFineAligner` now overrides that surface and returns
+`AlignmentResult` entries with `AlignmentCandidateSource` for initial-pose,
+internal ICP, ordered reference ICP, legacy projective guide, legacy ICP
+reference, and PCL GICP. The candidate list now carries real pose-valid
+refinement outputs when those refiners run. `CandidateSelector` now selects the
+authoritative fine-alignment winner from those candidates and `AttemptExecutor`
+normalizes the selected winner's diagnostics; wrapper failure no longer hides a
+usable candidate from workflow arbitration. `LegacyFeatureReLOCAdapter` now
+publishes `ReLOCCandidate` facts for feature-pose, coarse, and fine stages, and
+`ReLOCRecoveryWorkflow` derives the accepted ReLOC result from selectable fine
+candidates instead of blindly trusting adapter-level wrapper status. Phase 4 is complete for the current architecture campaign: accepted ReLOC now must come from selectable candidate facts, and the frame summary / CSV records the selected ReLOC candidate source. Phase 5 is complete for the current architecture campaign: the reference-service resident CUDA hook and the fusion surface map resident integration hook both use `TrackingResidentMapBackend`, with `CudaResidentTrackingMapBackend` as the sole adapter around `CudaTsdfSurfaceState`; backend integration failures now flow through normal `TrackingResult` error handling. Phase 6 is complete for the current architecture campaign: it removed the discarded metrics/publisher shims; `.gitignore` now explicitly tracks `src/TrackingV3/Publish/**`; focused metrics/publisher/public-API contracts are split out; V3 `GlobalOptimization()` no longer reports successful placeholder work when no optimization backend is installed; the production source table no longer carries Tracking V3 `Null*` shims (`NullGpuResourceManager`, `NullDeviceFrameCache`, `NullFrameHistory`, `NullSurfaceMap`, `NullStateCommitStage`, or pipeline-stage null components); component failure coverage now lives in `TrackingV3RejectingComponentContract`; production selection options now use `select*` wording; diagnostic LK, motion-prior, fine-aligner, pipeline, coarse/reference, resident CUDA, and legacy TSDF options now use explicit `use*` wording without old-key aliases; SlamInterface V3 activation uses backend selection rather than a bool enable alias; accepted-coarse workflow naming uses validation wording; active source/tests no longer carry no-op/placeholder/suppression wording and only keep `Adopted` as a result-state enum/string.
+
+Phase 4 boundary cleanup now also removes direct `PointImage` type access from
+`PriorPoseFineAligner`: ordered tensor/reference reading is routed through
+`OrderedSurfaceAccess`, while native legacy point-image reads are isolated in
+`LegacyOrderedSurfaceAccess`. This keeps the fine-aligner on a typed ordered
+surface access contract and leaves `PointImage` handling behind the legacy
+adapter boundary.
+
+Phase 6 retained-frame cleanup now also removes the production `retainSurfaceFrame()` deep-copy fallback: retained frames must carry an owner-backed `FrameHandle` / payload owner, and focused contract fixtures create owner-backed synthetic frames instead of relying on transient `SurfaceFrame(descriptor)` inputs.
+
+Phase 6 test-topology naming cleanup now also reserves `null*` wording for real pointer/nullopt semantics: focused rejecting-component fixtures use `rejecting*` / `failure*` variables rather than advertising failure fixtures as no-op/null defaults.
+
+Phase 6 CUDA runtime availability naming cleanup now removes active `probe*` wording from the CUDA runtime detection surface: `CudaRuntimeAvailability` / `queryCudaRuntimeAvailability()` describe capability detection without a phase-era probe surface.
+
+Phase 6 OptimizationScheduler request-surface cleanup now makes `pollRequest()` explicitly fail with `NotImplemented` when no optimization request backend is installed, instead of successfully returning an empty request.
+
+Phase 6 log-schema cleanup now anchors `TrackingLogSchema.md` to the current source-emitted `TRACKING_V3_*` labels from `SlamSample`, `SlamInterface`, and adapter summaries. Historical stage field lists remain diagnostic explanations only; new default labels or field moves must update the schema from the actual `LogInfo/LogDebug` strings rather than preserving stale phase-era field tables.
+
+Phase 6 CUDA compile-capability naming cleanup now replaces the internal build macro `AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA` with `AIDITE_SLAM_TRACKING_V3_WITH_CUDA`. The user-facing CMake option and JSON runtime capability fields are unchanged; this removes enable-era wording from the V3 source/test compile guards without adding a new runtime switch.
+
+Phase 6 reference-candidate naming cleanup now distinguishes candidate evaluation from final selection: mesh / TSDF raycast / map-projective / guide-frame reference candidate toggles use `use*ReferenceCandidate`, while `select*Reference` remains the only final-selection wording. No old JSON-key aliases were retained, and `SlamInterface` / `SlamSample` info logs use the same candidate wording.
+
+Phase 6 run-summary wording cleanup now removes enable-era field names from the primary-coarse arbiter, native-primary initializer, and final-fusion consistency-skip summaries. These run-level summaries now log `usePrimaryCoarseArbiter`, `useNativePrimaryInitializerArbiter`, and `skipFinalFusionConsistencyAfterTrackingReferenceReady`, matching the existing config/option field names without changing behavior.
+
+Phase 6 legacy octree / tracking-reference TSDF wording cleanup now replaces the remaining V3 map-backend enable-era option names with explicit use wording: depth-range filter, frame-consistency filter, raycast-reference map quality, CUDA ordered-reference quality, CUDA TSDF integration prepass, space-contribution stats, and the raycast geometry cache all use `use*` / `kUse*` names. The built-in JSON config and focused legacy-TSDF/lifecycle contracts use the new keys only; no old-key aliases were retained.
+
+Phase 6 CUDA TSDF surface-state wording cleanup now replaces the remaining V3 CUDA resident-state activation/output option names with explicit use wording: `useCudaTsdfSurfaceState`, `useResidentReferenceOutput`, and `useOccupancyFirstHitRaycast`. `SlamSample`, built-in JSON config, CUDA backend contracts, and lifecycle config parity now use the new keys only; no old-key aliases were retained.
+
+Phase 6 CUDA state documentation cleanup now updates dated planning references that still named retired CUDA state activation/output keys; current planning docs now point to the same `useCudaTsdfSurfaceState` / `useOccupancyFirstHitRaycast` JSON keys as the code and built-in config.
+
+Phase 6 active enabled-wording cleanup now changes the tracking-reference TSDF summary field from `enabled` to `active` and renames local helper parameters to `useCandidate`, leaving result-state `Adopted`, existing `SLAM_SAMPLE_ENABLE_VTK`, and legacy adapter `enableColor` semantics intact.
 
 - V3 current output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3`
 - Legacy reference output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare`
@@ -213,9 +348,9 @@ Latest focused 201..500 result:
 
 Next actions:
 
-1. Keep PCL/GICP adoption default-off; do not re-enable it as a hidden winner.
+1. Keep PCL/GICP selection default-off; do not re-enable it as a hidden winner.
 2. Do not promote any of the rejected 301..600 experiments: hard projective
-   step gate, global legacy ICP reference adoption, or removal of TSDF rescue
+   step gate, global legacy ICP reference selection, or removal of TSDF rescue
    from `LegacyRaycastParticleReferenceRescue`.
 3. Keep the local-anchor provisional structure as a candidate because it reduces
    `04_upper 301_600` large RT outliers without adding a threshold, but do not
@@ -316,7 +451,7 @@ Next actions:
     and reports the same residual/corr/stable signals. `PointImage` remains
     adapter-only.
 22. Stage 248 first implementation is retained with guardrails:
-    `enableOrderedReferenceIcp=true`, `adoptOrderedReferenceIcp=true` in
+    `useOrderedReferenceIcp=true`, `selectOrderedReferenceIcp=true` in
     `SlamSample/algPara.json`, primary native ordered ICP adoption, and forced
     legacy ICP when `allowLegacyIcpReferenceRescue=true`. The native path must
     stay `SurfaceTensor`/`SurfaceFrame` based; `PointImage` remains only inside
@@ -497,7 +632,7 @@ Next actions:
     proposal for weak ordered/raycast references, not more `PointImage`
     projection/cache tuning.
 44. Stage 258 implements the first narrow version of that structural fix:
-    `probeLowObservableLegacyIcpWithCoarseAlignment` reuses accepted coarse
+    `validateLowObservableLegacyIcpWithCoarseAlignment` reuses accepted coarse
     probe arbitration when TSDF raycast ordered reference has extremely low
     coverage, ordered-reference ICP correspondence is low, and legacy ICP has
     taken over from a non-particle prior. On `bareEquip02_lower 201_500`,
@@ -524,7 +659,7 @@ Next actions:
     `33.610s / 23.657s = 1.42x`, valid `293/270`, common `270`, direct
     `0.789/1.193/1.680mm`, adjacent `0.262/0.686/1.259mm`, no adjacent hit.
 48. Stage 269 rejects the ordered-diagnostic skip. Skipping native ordered ICP
-    pre-evaluation before legacy ICP rescue/adoption did not improve the
+    pre-evaluation before legacy ICP rescue/selection did not improve the
     typical row (`34.312s / 23.625s = 1.45x`), reduced V3 valid poses to
     `290`, and was reverted. Do not repeat this as a shortcut; ordered/legacy
     handoff needs a real native replacement path, not a diagnostic suppression.

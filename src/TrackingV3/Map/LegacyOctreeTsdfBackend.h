@@ -34,10 +34,10 @@ struct LegacyOctreeTsdfBackendOptions {
     int sampleY = 1;
     SurfaceCameraModel fallbackCamera{};
     Eigen::Vector2f leftUpCoor = Eigen::Vector2f(-0.5F, -0.5F);
-    bool enableDepthRangeFilter = false;
+    bool useDepthRangeFilter = false;
     float minDepthMm = 0.0F;
     float maxDepthMm = 0.0F;
-    bool enableFrameConsistencyFilter = true;
+    bool useFrameConsistencyFilter = true;
     int consistencyQueueSize = 9;
     float consistencyCorrDistanceMm = 3.0F;
     float consistencyDeleteDistanceMm = 0.3F;
@@ -46,10 +46,10 @@ struct LegacyOctreeTsdfBackendOptions {
     float raycastNormalDistanceMm = 1.4F;
     float raycastGuideDistanceVoxels = 3.5F;
     int minRaycastReferenceValidCount = 1;
-    bool enableRaycastReferenceMapQuality = true;
-    bool enableCudaOrderedReferenceQuality = false;
-    bool enableCudaTsdfIntegrationPrepass = false;
-    bool enableSpaceContributionStats = true;
+    bool useRaycastReferenceMapQuality = true;
+    bool useCudaOrderedReferenceQuality = false;
+    bool useCudaTsdfIntegrationPrepass = false;
+    bool useSpaceContributionStats = true;
 };
 
 struct LegacyOctreeTsdfBackendStats {
@@ -125,18 +125,6 @@ struct LegacyOctreeTsdfBackendStats {
     int cudaTsdfSnapshotCacheHits = 0;
     int cudaTsdfSnapshotLastLeafCount = 0;
     int cudaTsdfSnapshotLastPositiveWeightCount = 0;
-    double cudaTsdfRaycastProbePackSeconds = 0.0;
-    double cudaTsdfRaycastProbeTransferSeconds = 0.0;
-    double cudaTsdfRaycastProbeKernelSeconds = 0.0;
-    int cudaTsdfRaycastProbeAttempts = 0;
-    int cudaTsdfRaycastProbeSuccess = 0;
-    int cudaTsdfRaycastProbeFallback = 0;
-    int cudaTsdfRaycastProbeUploads = 0;
-    int cudaTsdfRaycastProbeCacheHits = 0;
-    int cudaTsdfRaycastProbeGuidePoints = 0;
-    int cudaTsdfRaycastProbeSampledGuidePoints = 0;
-    int cudaTsdfRaycastProbeLeafHits = 0;
-    int cudaTsdfRaycastProbePositiveWeightHits = 0;
     double cudaTsdfGuidedRaycastPackSeconds = 0.0;
     double cudaTsdfGuidedRaycastTransferSeconds = 0.0;
     double cudaTsdfGuidedRaycastKernelSeconds = 0.0;

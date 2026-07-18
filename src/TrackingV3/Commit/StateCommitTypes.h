@@ -4,6 +4,7 @@
 #include "TrackingV3/TrackingStatusCode.h"
 #include "TrackingV3/TrackingTypes.h"
 
+#include <cstddef>
 #include <cstdint>
 
 namespace aidite::slam::tracking_v3 {
@@ -49,6 +50,7 @@ struct StateCommitResult {
     int frameId = -1;
     TrackingStatusCode status = TrackingStatusCode::NotImplemented;
     bool committed = false;
+    std::size_t historySize = 0;
     TrackingFrameRecord frameRecord{};
     StateCommitHistoryEvent historyEvent{};
     StateCommitLogRecord log{};

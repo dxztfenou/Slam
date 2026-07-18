@@ -721,6 +721,19 @@ double confidenceFor(const RigidPoseEstimate& estimate,
     return std::clamp(inlierRatio * residualScore, 0.0, 1.0);
 }
 
+TrackingResult<std::vector<SurfacePoseResult>> poseVectorFailure(
+    const TrackingResult<SurfacePoseResult>& result)
+{
+    auto failure =
+        TrackingResult<std::vector<SurfacePoseResult>>::failure(
+            result.code,
+            result.error.module,
+            result.error.reason,
+            result.error.legacyCode);
+    failure.value = {};
+    return failure;
+}
+
 } // namespace
 
 SequentialSurfacePoseProvider::SequentialSurfacePoseProvider(
@@ -741,16 +754,16 @@ TrackingResult<std::vector<SurfacePoseResult>> SequentialSurfacePoseProvider::es
     const SurfacePoseRequest& request)
 {
     ScopedSeconds estimateTimer(summary_.estimateCandidatesSeconds);
-    auto primaryResult = estimatePrimary(request, true);
+    auto primaryCandidatesResult = estimateCandidatesPrimary(request, true);
     std::vector<SurfacePoseResult> candidates;
-    if (primaryResult) {
-        candidates.push_back(primaryResult.value);
+    if (primaryCandidatesResult) {
+        candidates = std::move(primaryCandidatesResult.value);
     }
 
     bool trackingOnlySucceeded = false;
     SurfacePoseResult trackingOnlyPose;
     const bool canUseTrackingOnly =
-        options_.enableTrackingOnlyPriorChain &&
+        options_.useTrackingOnlyPriorChain &&
         request.frame != nullptr &&
         !request.forceParticleFallback &&
         hasTrackingOnlyPreviousFrame_ &&
@@ -763,7 +776,7 @@ TrackingResult<std::vector<SurfacePoseResult>> SequentialSurfacePoseProvider::es
                                                      trackingOnlyPreviousFrame_->frame,
                                                      trackingOnlyPreviousFrameToMapPose_,
                                                      trackingOnlyCentroid,
-                                                     request.enableLkCandidate,
+                                                     request.useLkCandidate,
                                                      false,
                                                      false,
                                                      false);
@@ -771,9 +784,14 @@ TrackingResult<std::vector<SurfacePoseResult>> SequentialSurfacePoseProvider::es
             trackingOnlyResult.value.trackingOnlyChain = true;
             trackingOnlyPose = trackingOnlyResult.value;
             trackingOnlySucceeded = true;
-            const bool duplicate = primaryResult &&
-                posesNearlyEqual(primaryResult.value.frameToMapPose,
-                                 trackingOnlyResult.value.frameToMapPose);
+            const bool duplicate =
+                std::any_of(candidates.begin(),
+                            candidates.end(),
+                            [&](const SurfacePoseResult& candidate) {
+                                return posesNearlyEqual(
+                                    candidate.frameToMapPose,
+                                    trackingOnlyResult.value.frameToMapPose);
+                            });
             if (!duplicate) {
                 candidates.push_back(trackingOnlyResult.value);
                 ++summary_.trackingOnlyPriorChainFrameCount;
@@ -781,13 +799,13 @@ TrackingResult<std::vector<SurfacePoseResult>> SequentialSurfacePoseProvider::es
         }
     }
 
-    if (options_.enableTrackingOnlyPriorChain) {
+    if (options_.useTrackingOnlyPriorChain) {
         if (trackingOnlySucceeded) {
             advanceTrackingOnlyFrame(*request.frame,
                                      trackingOnlyPose.frameToMapPose);
-        } else if (primaryResult && primaryResult.value.poseValid) {
+        } else if (!candidates.empty() && candidates.front().poseValid) {
             advanceTrackingOnlyFrame(*request.frame,
-                                     primaryResult.value.frameToMapPose);
+                                     candidates.front().frameToMapPose);
         }
     }
 
@@ -797,10 +815,10 @@ TrackingResult<std::vector<SurfacePoseResult>> SequentialSurfacePoseProvider::es
     }
 
     auto failure = TrackingResult<std::vector<SurfacePoseResult>>::failure(
-        primaryResult.code,
-        primaryResult.error.module,
-        primaryResult.error.reason,
-        primaryResult.error.legacyCode);
+        primaryCandidatesResult.code,
+        primaryCandidatesResult.error.module,
+        primaryCandidatesResult.error.reason,
+        primaryCandidatesResult.error.legacyCode);
     failure.value = {};
     return failure;
 }
@@ -825,7 +843,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimatePrimary
     }
 
     if (request.forceParticleFallback) {
-        if (!options_.enableLegacyParticleFallback) {
+        if (!options_.useLegacyParticleFallback) {
             auto failure = TrackingResult<SurfacePoseResult>::failure(
                 TrackingStatusCode::ComputeFailed,
                 kModule,
@@ -840,11 +858,84 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimatePrimary
     }
 
     return estimateFromPrevious(*request.frame,
-                                request.enableLkCandidate,
+                                request.useLkCandidate,
                                 request.allowParticleFallback &&
                                     request.allowLargeStepParticleFallback,
                                 request.allowParticleFallback &&
                                     request.allowLowConfidenceParticleFallback);
+}
+
+TrackingResult<std::vector<SurfacePoseResult>>
+SequentialSurfacePoseProvider::estimateCandidatesPrimary(
+    const SurfacePoseRequest& request,
+    bool countProcessed)
+{
+    ScopedSeconds estimateTimer(summary_.estimatePrimarySeconds);
+    if (countProcessed) {
+        ++summary_.processedFrameCount;
+    }
+    if (request.frame == nullptr) {
+        recordFailure();
+        auto failure =
+            TrackingResult<std::vector<SurfacePoseResult>>::failure(
+                TrackingStatusCode::InvalidInput,
+                kModule,
+                "surface pose request frame is missing");
+        failure.value = {};
+        return failure;
+    }
+
+    if (!hasPreviousFrame_ || !previousFrame_.has_value()) {
+        auto firstFrame = estimateFirstFrame(*request.frame);
+        if (firstFrame) {
+            return TrackingResult<std::vector<SurfacePoseResult>>::success(
+                {firstFrame.value});
+        }
+        auto failure =
+            TrackingResult<std::vector<SurfacePoseResult>>::failure(
+                firstFrame.code,
+                firstFrame.error.module,
+                firstFrame.error.reason,
+                firstFrame.error.legacyCode);
+        failure.value = {};
+        return failure;
+    }
+
+    if (request.forceParticleFallback) {
+        if (!options_.useLegacyParticleFallback) {
+            recordFailure();
+            auto failure =
+                TrackingResult<std::vector<SurfacePoseResult>>::failure(
+                    TrackingStatusCode::ComputeFailed,
+                    kModule,
+                    "forced legacy particle fallback is disabled");
+            failure.value = {};
+            return failure;
+        }
+        auto particle = estimateLegacyParticleFallback(
+            *request.frame,
+            "forced recovery particle prior",
+            true);
+        if (particle) {
+            return TrackingResult<std::vector<SurfacePoseResult>>::success(
+                {particle.value});
+        }
+        auto failure =
+            TrackingResult<std::vector<SurfacePoseResult>>::failure(
+                particle.code,
+                particle.error.module,
+                particle.error.reason,
+                particle.error.legacyCode);
+        failure.value = {};
+        return failure;
+    }
+
+    return estimateCandidatesFromPrevious(
+        *request.frame,
+        request.useLkCandidate,
+        request.allowParticleFallback && request.allowLargeStepParticleFallback,
+        request.allowParticleFallback &&
+            request.allowLowConfidenceParticleFallback);
 }
 
 const char* SequentialSurfacePoseProvider::modeName() const noexcept
@@ -915,7 +1006,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFirstFr
 
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPrevious(
     const SurfaceFrame& frame,
-    bool enableLkCandidate,
+    bool useLkCandidate,
     bool allowLargeStepParticleFallback,
     bool allowLowConfidenceParticleFallback)
 {
@@ -925,10 +1016,29 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromPre
                               previousFrame_->frame,
                               previousFrameToMapPose_,
                               centroid,
-                              enableLkCandidate,
+                              useLkCandidate,
                               allowLargeStepParticleFallback,
                               allowLowConfidenceParticleFallback,
                               true);
+}
+
+TrackingResult<std::vector<SurfacePoseResult>>
+SequentialSurfacePoseProvider::estimateCandidatesFromPrevious(
+    const SurfaceFrame& frame,
+    bool useLkCandidate,
+    bool allowLargeStepParticleFallback,
+    bool allowLowConfidenceParticleFallback)
+{
+    const Eigen::Vector3f* centroid =
+        hasPreviousCentroid_ ? &previousCentroid_ : nullptr;
+    return estimateCandidatesFromAnchor(frame,
+                                        previousFrame_->frame,
+                                        previousFrameToMapPose_,
+                                        centroid,
+                                        useLkCandidate,
+                                        allowLargeStepParticleFallback,
+                                        allowLowConfidenceParticleFallback,
+                                        true);
 }
 
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnchor(
@@ -936,7 +1046,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnc
     const SurfaceFrame& previousFrame,
     const Eigen::Matrix4f& previousFrameToMapPose,
     const Eigen::Vector3f* previousCentroid,
-    bool enableLkCandidate,
+    bool useLkCandidate,
     bool allowLargeStepParticleFallback,
     bool allowLowConfidenceParticleFallback,
     bool recordSummary)
@@ -947,17 +1057,17 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnc
             TrackingStatusCode::NotImplemented,
             kModule,
             "LK candidate disabled by motion-prior request");
-    if (enableLkCandidate) {
+    if (useLkCandidate) {
         ScopedSeconds lkTimer(summary_.lkEstimateSeconds);
         lkEstimate = estimateLkRigidMotion(previousFrame, frame, options_);
     }
-    if (enableLkCandidate && lkEstimate) {
+    if (useLkCandidate && lkEstimate) {
         const double confidence = confidenceFor(lkEstimate.value, options_);
         if (confidence >= options_.minAcceptedConfidence &&
             isAcceptedRelativeMotion(lkEstimate.value.currentToPrevious)) {
             const double lkStepMm = static_cast<double>(
                 lkEstimate.value.currentToPrevious.block<3, 1>(0, 3).norm());
-            if (options_.enableLegacyParticleFallback &&
+            if (options_.useLegacyParticleFallback &&
                 allowLargeStepParticleFallback &&
                 options_.largeLkStepParticleFallbackThresholdMm > 0.0 &&
                 lkStepMm > options_.largeLkStepParticleFallbackThresholdMm) {
@@ -1000,7 +1110,7 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnc
         }
     }
 
-    if (options_.enableOrderedRigidFallback) {
+    if (options_.useOrderedRigidFallback) {
         auto orderedFallback = estimateOrderedRigidFallback(frame,
                                                             previousFrame,
                                                             previousFrameToMapPose,
@@ -1010,11 +1120,11 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnc
         }
     }
 
-    const char* reason = enableLkCandidate
+    const char* reason = useLkCandidate
         ? (lkEstimate ? "LK confidence below threshold"
                       : lkEstimate.error.reason.c_str())
         : "LK candidate disabled by motion-prior request";
-    if (options_.enableLegacyParticleFallback &&
+    if (options_.useLegacyParticleFallback &&
         allowLowConfidenceParticleFallback) {
         auto particleFallback = estimateLegacyParticleFallback(frame,
                                                               previousFrame,
@@ -1052,6 +1162,143 @@ TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateFromAnc
         "tracking-only prior chain has no previous centroid");
     failure.value.frameId = frame.frameId();
     return failure;
+}
+
+TrackingResult<std::vector<SurfacePoseResult>>
+SequentialSurfacePoseProvider::estimateCandidatesFromAnchor(
+    const SurfaceFrame& frame,
+    const SurfaceFrame& previousFrame,
+    const Eigen::Matrix4f& previousFrameToMapPose,
+    const Eigen::Vector3f* previousCentroid,
+    bool useLkCandidate,
+    bool allowLargeStepParticleFallback,
+    bool allowLowConfidenceParticleFallback,
+    bool recordSummary)
+{
+    ScopedSeconds anchorTimer(summary_.estimateFromAnchorSeconds);
+    TrackingResult<RigidPoseEstimate> lkEstimate =
+        TrackingResult<RigidPoseEstimate>::failure(
+            TrackingStatusCode::NotImplemented,
+            kModule,
+            "LK candidate disabled by motion-prior request");
+    if (useLkCandidate) {
+        ScopedSeconds lkTimer(summary_.lkEstimateSeconds);
+        lkEstimate = estimateLkRigidMotion(previousFrame, frame, options_);
+    }
+    if (useLkCandidate && lkEstimate) {
+        const double confidence = confidenceFor(lkEstimate.value, options_);
+        if (confidence >= options_.minAcceptedConfidence &&
+            isAcceptedRelativeMotion(lkEstimate.value.currentToPrevious)) {
+            SurfacePoseResult lkResult;
+            lkResult.frameId = frame.frameId();
+            lkResult.frameToMapPose =
+                previousFrameToMapPose * lkEstimate.value.currentToPrevious;
+            lkResult.poseValid = true;
+            lkResult.priorSource = MotionPriorSource::Lk;
+            lkResult.referenceSource = ReferenceSource::Cached;
+            lkResult.confidence = confidence;
+            lkResult.residual = lkEstimate.value.residual;
+            lkResult.overlap = lkEstimate.value.candidateCount > 0
+                ? static_cast<double>(lkEstimate.value.inlierCount) /
+                      static_cast<double>(lkEstimate.value.candidateCount)
+                : 0.0;
+            lkResult.correspondenceCount = lkEstimate.value.candidateCount;
+            lkResult.lkTrackedCount = lkEstimate.value.trackedCount;
+            lkResult.lkInlierCount = lkEstimate.value.inlierCount;
+
+            const double lkStepMm = static_cast<double>(
+                lkEstimate.value.currentToPrevious.block<3, 1>(0, 3).norm());
+            if (options_.useLegacyParticleFallback &&
+                allowLargeStepParticleFallback &&
+                options_.largeLkStepParticleFallbackThresholdMm > 0.0 &&
+                lkStepMm > options_.largeLkStepParticleFallbackThresholdMm) {
+                auto particleFallback = estimateLegacyParticleFallback(
+                    frame,
+                    previousFrame,
+                    previousFrameToMapPose,
+                    "LK accepted but exceeded large-step particle arbitration threshold",
+                    false,
+                    recordSummary);
+                if (particleFallback) {
+                    std::vector<SurfacePoseResult> candidates;
+                    candidates.push_back(particleFallback.value);
+                    candidates.push_back(lkResult);
+                    return TrackingResult<std::vector<SurfacePoseResult>>::success(
+                        std::move(candidates));
+                }
+            }
+
+            if (recordSummary) {
+                ++summary_.lkAcceptedFrameCount;
+                recordEstimateResult(frame, lkResult);
+            }
+            return TrackingResult<std::vector<SurfacePoseResult>>::success(
+                {lkResult});
+        }
+        if (recordSummary &&
+            !isAcceptedRelativeMotion(lkEstimate.value.currentToPrevious)) {
+            ++summary_.rejectedMotionFrameCount;
+        }
+    }
+
+    if (options_.useOrderedRigidFallback) {
+        auto orderedFallback = estimateOrderedRigidFallback(frame,
+                                                            previousFrame,
+                                                            previousFrameToMapPose,
+                                                            recordSummary);
+        if (orderedFallback) {
+            return TrackingResult<std::vector<SurfacePoseResult>>::success(
+                {orderedFallback.value});
+        }
+    }
+
+    const char* reason = useLkCandidate
+        ? (lkEstimate ? "LK confidence below threshold"
+                      : lkEstimate.error.reason.c_str())
+        : "LK candidate disabled by motion-prior request";
+    if (options_.useLegacyParticleFallback &&
+        allowLowConfidenceParticleFallback) {
+        auto particleFallback = estimateLegacyParticleFallback(frame,
+                                                              previousFrame,
+                                                              previousFrameToMapPose,
+                                                              reason,
+                                                              false,
+                                                              recordSummary);
+        if (particleFallback) {
+            return TrackingResult<std::vector<SurfacePoseResult>>::success(
+                {particleFallback.value});
+        }
+    }
+
+    auto constantVelocity = estimateConstantVelocityFallback(frame,
+                                                            previousFrameToMapPose,
+                                                            reason,
+                                                            recordSummary);
+    if (constantVelocity) {
+        return TrackingResult<std::vector<SurfacePoseResult>>::success(
+            {constantVelocity.value});
+    }
+
+    TrackingResult<SurfacePoseResult> centroid =
+        TrackingResult<SurfacePoseResult>::failure(
+            TrackingStatusCode::ComputeFailed,
+            kModule,
+            "tracking-only prior chain has no previous centroid");
+    centroid.value.frameId = frame.frameId();
+    if (previousCentroid != nullptr) {
+        centroid = estimateCentroidFallback(frame,
+                                            *previousCentroid,
+                                            previousFrameToMapPose,
+                                            reason,
+                                            recordSummary);
+    } else if (recordSummary) {
+        centroid = estimateCentroidFallback(frame, reason);
+    }
+    if (centroid) {
+        return TrackingResult<std::vector<SurfacePoseResult>>::success(
+            {centroid.value});
+    }
+    return poseVectorFailure(centroid);
 }
 
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrderedRigidFallback(
@@ -1459,7 +1706,7 @@ void SequentialSurfacePoseProvider::commitAcceptedFrame(
     lastAcceptedFrameToMapPose_ = frameToMapPose;
     hasAcceptedFrame_ = true;
     advanceTransientFrame(frame, frameToMapPose);
-    if (options_.enableTrackingOnlyPriorChain) {
+    if (options_.useTrackingOnlyPriorChain) {
         advanceTrackingOnlyFrame(frame, frameToMapPose);
     }
 }
@@ -1481,7 +1728,7 @@ void SequentialSurfacePoseProvider::commitAcceptedFrame(
     const std::optional<Eigen::Vector3f> centroid =
         computeFrameCentroid(frame.frame);
     advanceTransientFrame(frame, frameToMapPose, centroid);
-    if (options_.enableTrackingOnlyPriorChain) {
+    if (options_.useTrackingOnlyPriorChain) {
         advanceTrackingOnlyFrame(frame, frameToMapPose, centroid);
     }
 }

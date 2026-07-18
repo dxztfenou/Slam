@@ -1,29 +1,39 @@
 #pragma once
 
+#include "TrackingV3/Commit/AcceptedFrameCommitCoordinator.h"
+#include "TrackingV3/Commit/AcceptedFrameStore.h"
 #include "TrackingV3/FrameIngressStage.h"
 #include "TrackingV3/Pipeline/TrackingPipeline.h"
 
 #include <cstddef>
+#include <memory>
 
 namespace aidite::slam::tracking_v3 {
 
 class TrackingSession {
 public:
+    TrackingStatusCode installPipeline(std::unique_ptr<TrackingPipeline> pipeline);
     TrackingResult<SurfaceFrame> processIngress(const FrameIngressInput& input);
     TrackingResult<TrackingPipelineResult> processFrame(const FrameIngressInput& input,
-                                                        TrackingPipeline& pipeline,
                                                         const ComputeContext& context);
     TrackingResult<TrackingPipelineResult> processFrame(const SurfaceFrame& frame,
-                                                        TrackingPipeline& pipeline,
                                                         const ComputeContext& context);
+    TrackingResult<AcceptedFrameRecord> replayDegradedAcceptedFrame();
 
     std::size_t processedFrameCount() const noexcept;
     int lastFrameId() const noexcept;
+    bool hasPipeline() const noexcept;
+    AcceptedFrameStore& acceptedFrames() noexcept;
+    const AcceptedFrameStore& acceptedFrames() const noexcept;
+    AcceptedFrameCommitCoordinator& acceptedFrameCommitCoordinator() noexcept;
 
 private:
     FrameIngressStage ingress_;
+    std::unique_ptr<TrackingPipeline> pipeline_;
     std::size_t processedFrameCount_ = 0;
     int lastFrameId_ = -1;
+    AcceptedFrameStore acceptedFrames_{};
+    AcceptedFrameCommitCoordinator acceptedFrameCommitCoordinator_{acceptedFrames_};
 };
 
 } // namespace aidite::slam::tracking_v3

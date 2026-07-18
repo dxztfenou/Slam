@@ -178,6 +178,8 @@ DocProject/Help/html
 
 # Click-Once directory
 publish/
+!src/TrackingV3/Publish/
+!src/TrackingV3/Publish/**
 
 # Publish Web Output
 *.[Pp]ublish.xml

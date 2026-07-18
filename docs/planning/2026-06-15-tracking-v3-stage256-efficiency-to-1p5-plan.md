@@ -376,7 +376,7 @@ dist\tracking-v3-stage257-revert-guide-projection-move-02-201
 
 实现：
 
-- 新增 `BasicTrackingPipelineOptions::probeLowObservableLegacyIcpWithCoarseAlignment`。
+- 新增 `BasicTrackingPipelineOptions::validateLowObservableLegacyIcpWithCoarseAlignment`。
 - 触发条件不是帧号或数据集特例，而是一次 primary attempt 已 accepted 但满足：
   - reference 是 TSDF raycast ordered reference；
   - primary coarse 被 defer，当前 attempt 未使用 coarse；

@@ -32,6 +32,10 @@ template<typename T> class SlamBuffer;
 struct ScanData;
 struct CommonParameter;
 
+namespace aidite::slam::tracking_v3 {
+class TrackingV3Runtime;
+}
+
 // ===== 公开接口和兼容旧版本的定义 =====
 namespace mastercontrol
 {
@@ -147,6 +151,8 @@ private:
     std::shared_ptr<AddFrameWorker> _addFrameWorker;
     SlamBuffer<ScanData>* pSlamBuffer = nullptr;
     CommonParameter* _commonParam = nullptr;
+    std::unique_ptr<aidite::slam::tracking_v3::TrackingV3Runtime> _trackingV3Runtime;
+    std::string _trackingV3JsonConfig;
 
     // ===== 旧版兼容回调 =====
     mastercontrol::PointCloudCallBackPtr _cloudCallback = nullptr;

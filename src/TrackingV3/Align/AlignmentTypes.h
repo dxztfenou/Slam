@@ -25,6 +25,16 @@ enum class AlignmentCandidateDecision : int {
     UngroundedReference = 10,
 };
 
+enum class AlignmentCandidateSource : int {
+    None = 0,
+    InitialPose = 1,
+    InternalIcp = 2,
+    OrderedReferenceIcp = 3,
+    LegacyProjectiveGuide = 4,
+    LegacyIcpReference = 5,
+    PclGicp = 6,
+};
+
 struct AlignmentRequest {
     int frameId = -1;
     int attemptKind = 0;
@@ -42,8 +52,8 @@ struct AlignmentRequest {
     ReferenceSource referenceSource = ReferenceSource::None;
     bool allowLegacyIcpReferenceRescue = false;
     bool diagnoseLegacyIcpReferenceAlignment = false;
-    bool suppressOrderedReferenceIcp = false;
-    bool suppressLegacyIcpReferenceAlignment = false;
+    bool skipOrderedReferenceIcp = false;
+    bool skipLegacyIcpReferenceAlignment = false;
     double initialConfidence = 0.0;
     double initialResidual = 0.0;
     double initialOverlap = 0.0;
@@ -57,6 +67,8 @@ struct AlignmentRequest {
 struct AlignmentResult {
     int frameId = -1;
     TrackingStatusCode status = TrackingStatusCode::NotImplemented;
+    AlignmentCandidateSource candidateSource = AlignmentCandidateSource::None;
+    bool selectedCandidate = false;
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     bool poseValid = false;
     double residual = 0.0;

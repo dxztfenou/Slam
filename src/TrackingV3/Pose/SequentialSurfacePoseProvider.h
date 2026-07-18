@@ -20,7 +20,7 @@ struct SequentialSurfacePoseProviderOptions {
     double maxForwardBackwardErrorPx = 2.0;
     int minCorrespondences = 16;
     double maxRawPairDistanceMm = 35.0;
-    bool enableOrderedRigidFallback = false;
+    bool useOrderedRigidFallback = false;
     int orderedFallbackStridePx = 8;
     int maxOrderedFallbackPairs = 5000;
     double trimResidualPercentile = 0.70;
@@ -33,7 +33,7 @@ struct SequentialSurfacePoseProviderOptions {
     double forcedParticleRecoveryMaxStepTranslationMm = 35.0;
     double forcedParticleRecoveryMaxStepRotationRad = 0.75;
     double constantVelocityFallbackConfidence = 0.08;
-    bool enableLegacyParticleFallback = false;
+    bool useLegacyParticleFallback = false;
     double largeLkStepParticleFallbackThresholdMm = 0.0;
     int legacyParticlePointSampleCount = 1500;
     float legacyParticleInterDistanceMm = 200.0F;
@@ -44,7 +44,7 @@ struct SequentialSurfacePoseProviderOptions {
     int legacyParticleSampleX = 2;
     int legacyParticleSampleY = 2;
     Eigen::Vector2f legacyParticleLeftUpCoor = Eigen::Vector2f(-0.5F, -0.5F);
-    bool enableTrackingOnlyPriorChain = false;
+    bool useTrackingOnlyPriorChain = false;
     bool advanceTransientStateOnEstimate = false;
 };
 
@@ -114,10 +114,18 @@ public:
 private:
     TrackingResult<SurfacePoseResult> estimatePrimary(const SurfacePoseRequest& request,
                                                       bool countProcessed);
+    TrackingResult<std::vector<SurfacePoseResult>> estimateCandidatesPrimary(
+        const SurfacePoseRequest& request,
+        bool countProcessed);
     TrackingResult<SurfacePoseResult> estimateFirstFrame(const SurfaceFrame& frame);
     TrackingResult<SurfacePoseResult> estimateFromPrevious(
         const SurfaceFrame& frame,
-        bool enableLkCandidate,
+        bool useLkCandidate,
+        bool allowLargeStepParticleFallback,
+        bool allowLowConfidenceParticleFallback);
+    TrackingResult<std::vector<SurfacePoseResult>> estimateCandidatesFromPrevious(
+        const SurfaceFrame& frame,
+        bool useLkCandidate,
         bool allowLargeStepParticleFallback,
         bool allowLowConfidenceParticleFallback);
     TrackingResult<SurfacePoseResult> estimateFromAnchor(
@@ -125,7 +133,16 @@ private:
         const SurfaceFrame& previousFrame,
         const Eigen::Matrix4f& previousFrameToMapPose,
         const Eigen::Vector3f* previousCentroid,
-        bool enableLkCandidate,
+        bool useLkCandidate,
+        bool allowLargeStepParticleFallback,
+        bool allowLowConfidenceParticleFallback,
+        bool recordSummary);
+    TrackingResult<std::vector<SurfacePoseResult>> estimateCandidatesFromAnchor(
+        const SurfaceFrame& frame,
+        const SurfaceFrame& previousFrame,
+        const Eigen::Matrix4f& previousFrameToMapPose,
+        const Eigen::Vector3f* previousCentroid,
+        bool useLkCandidate,
         bool allowLargeStepParticleFallback,
         bool allowLowConfidenceParticleFallback,
         bool recordSummary);

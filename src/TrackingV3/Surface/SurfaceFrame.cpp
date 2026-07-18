@@ -3,8 +3,26 @@
 namespace aidite::slam::tracking_v3 {
 
 SurfaceFrame::SurfaceFrame(SurfaceFrameDescriptor descriptor)
-    : descriptor_(descriptor)
+    : descriptor_(std::move(descriptor))
 {
+}
+
+SurfaceFrame::SurfaceFrame(FrameHandle storage)
+    : handle_(std::move(storage))
+{
+    if (handle_) {
+        descriptor_ = handle_->descriptor();
+    }
+}
+
+SurfaceFrame::SurfaceFrame(SurfaceFrameDescriptor descriptor,
+                           std::shared_ptr<const void> payloadOwner)
+    : descriptor_(std::move(descriptor))
+{
+    if (payloadOwner) {
+        handle_ = std::make_shared<FrameStorage>(descriptor_,
+                                                 std::move(payloadOwner));
+    }
 }
 
 int SurfaceFrame::frameId() const noexcept
@@ -53,6 +71,11 @@ SurfaceStorage& SurfaceFrame::storage() noexcept
 const SurfaceStorage& SurfaceFrame::storage() const noexcept
 {
     return storage_;
+}
+
+const FrameHandle& SurfaceFrame::handle() const noexcept
+{
+    return handle_;
 }
 
 SurfaceView SurfaceFrame::view(FrameResidency requestedResidency) const noexcept

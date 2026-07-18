@@ -16,20 +16,20 @@
 
 namespace aidite::slam::tracking_v3 {
 
-class CudaTsdfSurfaceState;
+class TrackingResidentMapBackend;
 
 struct TrackingFusionReferenceSummary {
     int requestedCount = 0;
     int meshCandidateCount = 0;
     int meshReferenceCount = 0;
     int pointMapFallbackCount = 0;
-    int meshAdoptionDisabledCount = 0;
+    int meshDiagnosticOnlyCount = 0;
     int meshMissingPoseRejectCount = 0;
     int meshQualityRejectCount = 0;
     int meshPointMapBetterRejectCount = 0;
     int tsdfRaycastCandidateCount = 0;
     int tsdfRaycastReferenceCount = 0;
-    int tsdfRaycastAdoptionDisabledCount = 0;
+    int tsdfRaycastDiagnosticOnlyCount = 0;
     int tsdfRaycastMissingContextRejectCount = 0;
     int tsdfRaycastLowSourceRejectCount = 0;
     int tsdfRaycastQualityRejectCount = 0;
@@ -44,7 +44,7 @@ struct TrackingFusionReferenceSummary {
     double tsdfRaycastLastRequestPredictedRotationRad = 0.0;
     int mapProjectiveCandidateCount = 0;
     int mapProjectiveReferenceCount = 0;
-    int mapProjectiveAdoptionDisabledCount = 0;
+    int mapProjectiveDiagnosticOnlyCount = 0;
     int mapProjectiveMissingContextRejectCount = 0;
     int mapProjectiveFusionContextRejectCount = 0;
     int mapProjectiveQualityRejectCount = 0;
@@ -52,7 +52,7 @@ struct TrackingFusionReferenceSummary {
     int mapProjectivePoseStepRejectCount = 0;
     int guideFrameCandidateCount = 0;
     int guideFrameReferenceCount = 0;
-    int guideFrameAdoptionDisabledCount = 0;
+    int guideFrameDiagnosticOnlyCount = 0;
     int guideFrameMissingContextRejectCount = 0;
     int guideFrameQualityRejectCount = 0;
     int guideFramePointMapBetterRejectCount = 0;
@@ -110,8 +110,8 @@ struct TrackingFusionReferenceSummary {
     int finalFusionMapBeforeTrackingReferenceReadyCount = 0;
     int finalFusionMapAfterTrackingReferenceReadyCount = 0;
     int finalFusionMapWithReferenceGuideRefreshCount = 0;
-    int finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount = 0;
-    int finalFusionMapConsistencySuppressedAfterTrackingReferenceReadyCount = 0;
+    int finalFusionMapGuideRefreshDeferredAfterTrackingReferenceReadyCount = 0;
+    int finalFusionMapConsistencySkippedAfterTrackingReferenceReadyCount = 0;
     int finalFusionMapWithFusionAlignedTrackingReferenceUpdateCount = 0;
     int deferredFinalFusionVolumeQueuedCount = 0;
     int deferredFinalFusionVolumeFlushedCount = 0;
@@ -126,15 +126,21 @@ struct TrackingFusionReferenceSummary {
     int trackingReferenceMapLowOverlapIntegrateCount = 0;
     int trackingReferenceMapBootstrapIntegrateCount = 0;
     int trackingReferenceMapOtherIntegrateCount = 0;
-    int trackingReferenceMapRoutineGuideRefreshSuppressedCount = 0;
+    int trackingReferenceMapRoutineGuideRefreshDeferredCount = 0;
     int trackingReferenceMapSkippedCount = 0;
     int asyncFusionMapQueuedCount = 0;
     int asyncFusionMapIntegratedCount = 0;
     int asyncFusionMapFailedCount = 0;
     int skippedReferenceMapIntegrateCount = 0;
     int skippedFusionGuideUpdateCount = 0;
-    int skippedFusionGuideUpdateSuppressedRoutineCount = 0;
-    int integratedGuideUpdateSuppressedInsufficientPointCount = 0;
+    int skippedFusionGuideUpdateRoutineCadenceCount = 0;
+    int integratedGuideUpdateSkippedForInsufficientPointsCount = 0;
+    int residentMapBackendIntegrateAttemptCount = 0;
+    int residentMapBackendIntegrateSuccessCount = 0;
+    int residentMapBackendIntegrateFailureCount = 0;
+    int residentMapBackendIntegrateSkippedCount = 0;
+    TrackingStatusCode lastResidentMapBackendStatus =
+        TrackingStatusCode::NotImplemented;
 };
 
 enum class TrackingFusionReferenceCandidate : uint8_t {
@@ -155,7 +161,7 @@ enum class TrackingFusionReferenceDecision : uint8_t {
     LowSourceSupport = 5,
     PointMapBetter = 6,
     RiskRejected = 7,
-    AdoptionDisabled = 8,
+    DiagnosticOnly = 8,
     Adopted = 9,
     Fallback = 10,
 };
@@ -227,22 +233,22 @@ struct TrackingFusionReferenceFrameDiagnostic {
 };
 
 struct TrackingFusionReferenceOptions {
-    bool meshPatchReferenceEnabled = true;
-    bool adoptMeshPatchReference = false;
+    bool useMeshPatchReferenceCandidate = true;
+    bool selectMeshPatchReference = false;
     bool requirePredictedPoseForMeshReference = true;
     int minMeshReferenceValidCount = 48;
     double minMeshReferenceOverlap = 0.90;
     double maxMeshReferenceOverlapDropFromPointMap = 0.0;
-    bool tsdfRaycastReferenceEnabled = true;
-    bool adoptTsdfRaycastReference = false;
+    bool useTsdfRaycastReferenceCandidate = true;
+    bool selectTsdfRaycastReference = false;
     bool allowTsdfRaycastReferenceRescue = false;
     bool requirePredictedPoseForTsdfRaycastReference = true;
     int minTsdfRaycastReferenceValidCount = 64;
     double minTsdfRaycastReferenceOverlap = 0.45;
     double minTsdfRaycastWeakPointMapRescueOverlap = 0.30;
     double maxTsdfRaycastReferenceOverlapDropFromPointMap = 0.20;
-    bool mapProjectiveReferenceEnabled = true;
-    bool adoptMapProjectiveReference = false;
+    bool useMapProjectiveReferenceCandidate = true;
+    bool selectMapProjectiveReference = false;
     bool allowMapProjectiveReferenceRescue = false;
     int minMapProjectiveReferenceFrames = 2;
     int maxMapProjectiveReferenceFrames = 4;
@@ -255,8 +261,8 @@ struct TrackingFusionReferenceOptions {
     double maxMapProjectiveReferenceOverlapDropFromPointMap = 0.20;
     double maxMapProjectivePredictedStepMm = 6.0;
     double maxMapProjectivePredictedRotationRad = 0.25;
-    bool guideFrameReferenceEnabled = true;
-    bool adoptGuideFrameReference = true;
+    bool useGuideFrameReferenceCandidate = true;
+    bool selectGuideFrameReference = true;
     int minGuideFrameReferenceValidCount = 48;
     double minGuideFrameReferenceOverlap = 0.45;
     double maxGuideFrameReferenceOverlapDropFromPointMap = 0.25;
@@ -278,10 +284,10 @@ struct TrackingFusionReferenceOptions {
     double pointMapSpatialIndexVoxelSizeMm = 1.0;
     bool pointMapUpdateFollowsFusionMap = false;
     bool useDedicatedTrackingReferenceTsdfMap = false;
-    bool enableTrackingReferenceTsdfConsistencyFilter = true;
+    bool useTrackingReferenceTsdfConsistencyFilter = true;
     bool integrateRoutineCadenceTrackingReferenceMap = true;
-    bool suppressRoutineCadenceTrackingReferenceGuideRefresh = false;
-    bool suppressFinalFusionGuideRefreshWhenTrackingReferenceReady = false;
+    bool deferRoutineCadenceTrackingReferenceGuideRefresh = false;
+    bool deferFinalFusionGuideRefreshWhenTrackingReferenceReady = false;
     bool skipFinalFusionConsistencyAfterTrackingReferenceReady = false;
     bool useTrackingReferenceMapForFinalMesh = false;
     bool useTrackingReferenceMapForDeferredFinalMesh = false;
@@ -323,9 +329,9 @@ public:
     const TrackingFusionReferenceOptions& referenceOptions() const noexcept;
     const std::vector<TrackingFusionReferenceFrameDiagnostic>&
     referenceFrameDiagnostics() const noexcept;
-    void setCudaTsdfSurfaceState(CudaTsdfSurfaceState* state) noexcept;
-    void setMeshPatchReferenceEnabled(bool enabled) noexcept;
-    bool meshPatchReferenceEnabled() const noexcept;
+    void setResidentMapBackend(TrackingResidentMapBackend* backend) noexcept;
+    void setUseMeshPatchReferenceCandidate(bool useCandidate) noexcept;
+    bool usesMeshPatchReferenceCandidate() const noexcept;
 
 private:
     struct ProjectiveReferenceFrame {
@@ -419,15 +425,15 @@ private:
     void resetGuideFrameConsecutiveCount() noexcept;
     void recordGuideFrameAccepted() noexcept;
     void configureReferencePointMap() noexcept;
-    void integrateCudaTsdfSurfaceState(
-        const SurfaceMapIntegrationRequest& request) noexcept;
+    TrackingResult<SurfaceMapUpdateResult> integrateResidentMapBackend(
+        const SurfaceMapIntegrationRequest& request);
     void recordTsdfRaycastBuildRequest(
         const SurfaceMapReferenceRequest& request) noexcept;
 
     SurfaceMap& referenceMap_;
     SurfaceMap& fusionMap_;
     SurfaceMap* trackingReferenceMap_ = nullptr;
-    CudaTsdfSurfaceState* cudaTsdfSurfaceState_ = nullptr;
+    TrackingResidentMapBackend* residentMapBackend_ = nullptr;
     FusionEligibilityPolicy fusionEligibility_;
     TrackingFusionReferenceOptions referenceOptions_{};
     PointCloudSurfaceMap meshReferenceMap_;

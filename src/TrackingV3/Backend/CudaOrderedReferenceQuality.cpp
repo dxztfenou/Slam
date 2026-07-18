@@ -2,7 +2,7 @@
 
 namespace aidite::slam::tracking_v3 {
 
-#ifndef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifndef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 CudaOrderedReferenceQualityResult estimateOrderedReferenceQualityCuda(
     const CudaOrderedReferenceQualityInput& input) noexcept
 {

@@ -50,8 +50,12 @@ TrackingStatusCode TrackingFacade::stop()
     return status;
 }
 
+TrackingStatusCode TrackingFacade::installPipeline(std::unique_ptr<TrackingPipeline> pipeline)
+{
+    return session_.installPipeline(std::move(pipeline));
+}
+
 TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const FrameIngressInput& input,
-                                                                    TrackingPipeline& pipeline,
                                                                     const ComputeContext& context)
 {
     if (lifecycle_.state() != ScanLifecycleState::Running) {
@@ -69,18 +73,14 @@ TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const FrameI
         failure.value = result;
         return failure;
     }
-
-    return session_.processFrame(input, pipeline, context);
-}
-
-TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const FrameIngressInput& input,
-                                                                    const ComputeContext& context)
-{
-    return processFrame(input, defaultComponents_.pipeline(), context);
+    auto result = session_.processFrame(input, context);
+    if (!result && session_.acceptedFrames().summary().degradedCount != 0U) {
+        (void)lifecycle_.degrade();
+    }
+    return result;
 }
 
 TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const SurfaceFrame& frame,
-                                                                    TrackingPipeline& pipeline,
                                                                     const ComputeContext& context)
 {
     if (lifecycle_.state() != ScanLifecycleState::Running) {
@@ -98,14 +98,24 @@ TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const Surfac
         failure.value = result;
         return failure;
     }
-
-    return session_.processFrame(frame, pipeline, context);
+    auto result = session_.processFrame(frame, context);
+    if (!result && session_.acceptedFrames().summary().degradedCount != 0U) {
+        (void)lifecycle_.degrade();
+    }
+    return result;
 }
 
-TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const SurfaceFrame& frame,
-                                                                    const ComputeContext& context)
+TrackingStatusCode TrackingFacade::replayDegradedAcceptedFrame()
 {
-    return processFrame(frame, defaultComponents_.pipeline(), context);
+    if (lifecycle_.state() != ScanLifecycleState::Degraded) {
+        return TrackingStatusCode::InvalidInput;
+    }
+
+    const auto replayed = session_.replayDegradedAcceptedFrame();
+    if (!replayed || replayed.value.state != AcceptedFrameRecordState::Committed) {
+        return replayed.code;
+    }
+    return lifecycle_.replay();
 }
 
 TrackingStatusCode TrackingFacade::setOptimizationMode(OptimizationMode mode)
@@ -132,7 +142,7 @@ TrackingFacadeSummary TrackingFacade::snapshotSummary() const noexcept
     summary.optimizationMode = optimizationMode();
     summary.processedFrameCount = session_.processedFrameCount();
     summary.lastFrameId = session_.lastFrameId();
-    summary.historySize = defaultComponents_.history().size();
+    summary.historySize = session_.acceptedFrames().summary().committedCount;
     summary.schedulerEventCount = defaultComponents_.scheduler().eventCount();
     summary.trackingRiskEventCount =
         countEvents(defaultComponents_.scheduler(), OptimizationEventType::TrackingRisk);
@@ -158,6 +168,21 @@ const ScanLifecycleStateMachine& TrackingFacade::lifecycle() const noexcept
 const OptimizationScheduler& TrackingFacade::scheduler() const noexcept
 {
     return defaultComponents_.scheduler();
+}
+
+AcceptedFrameStore& TrackingFacade::acceptedFrames() noexcept
+{
+    return session_.acceptedFrames();
+}
+
+const AcceptedFrameStore& TrackingFacade::acceptedFrames() const noexcept
+{
+    return session_.acceptedFrames();
+}
+
+AcceptedFrameCommitCoordinator& TrackingFacade::acceptedFrameCommitCoordinator() noexcept
+{
+    return session_.acceptedFrameCommitCoordinator();
 }
 
 const TrackingSession& TrackingFacade::session() const noexcept

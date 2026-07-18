@@ -1,0 +1,466 @@
+#include "TrackingV3RuntimeRunnerContract.h"
+
+#include "TrackingV3/FrameIngressStage.h"
+#include "TrackingV3/Pipeline/TrackingPipeline.h"
+#include "TrackingV3/Runner/TrackingV3ContractRunner.h"
+#include "TrackingV3/Runner/TrackingV3ContractRunnerCli.h"
+#include "TrackingV3/Runtime/SourceDrivenTrackingRuntime.h"
+#include "TrackingV3/Source/ScannerSurfaceFrameSource.h"
+#include "TrackingV3/Source/SyntheticSurfaceFrameSource.h"
+#include "TrackingV3/Surface/ScannerSurfaceFrameAdapter.h"
+#include "TrackingV3/TrackingFacade.h"
+#include "TrackingV3/TrackingSession.h"
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <cassert>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace aidite::slam::tracking_v3::tests {
+namespace {
+
+TrackingPipelineResult makeContractTestPipelineResult(const TrackingPipelineInput& input,
+                                                      TrackingStatusCode status)
+{
+    TrackingPipelineResult result;
+    result.status = status;
+    result.completed = false;
+    result.decision.type = TrackingDecisionType::Dropped;
+    result.decision.reason = TrackingRiskReason::LegacyFailure;
+    if (input.frame != nullptr) {
+        result.frameId = input.frame->frameId();
+        result.decision.frameId = input.frame->frameId();
+    }
+    result.stageStatuses.push_back({TrackingPipelineStage::Pipeline, status});
+    return result;
+}
+
+class ContractTestRejectingPipeline final : public TrackingPipeline {
+public:
+    TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override
+    {
+        if (input.frame == nullptr) {
+            auto failure = TrackingResult<TrackingPipelineResult>::failure(
+                TrackingStatusCode::InvalidInput,
+                "ContractTestRejectingPipeline",
+                "test pipeline input frame is missing");
+            failure.value = makeContractTestPipelineResult(input, TrackingStatusCode::InvalidInput);
+            return failure;
+        }
+
+        auto failure = TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::NotImplemented,
+            "ContractTestRejectingPipeline",
+            "test installs an explicit rejecting pipeline");
+        failure.value = makeContractTestPipelineResult(input, TrackingStatusCode::NotImplemented);
+        return failure;
+    }
+};
+
+bool hasStageStatus(const std::vector<TrackingPipelineStageStatus>& statuses,
+                    TrackingPipelineStage stage,
+                    TrackingStatusCode status)
+{
+    for (const auto& entry : statuses) {
+        if (entry.stage == stage && entry.status == status) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+void runTrackingV3RuntimeRunnerContract()
+{
+    ComputeContext context;
+    int cpuToken = 0;
+    int sourceToken = 0;
+    FrameIngressInput ingressInput;
+    ingressInput.frameId = 31;
+    ingressInput.timestampNs = 1234567;
+    ingressInput.surfaceSource = &cpuToken;
+    ingressInput.sourceKind = SurfaceSourceKind::Synthetic;
+    ingressInput.width = 320;
+    ingressInput.height = 240;
+    ingressInput.sourceOwnerToken = &sourceToken;
+
+    TrackingSession pipelineSession;
+    auto missingSessionPipelineResult = pipelineSession.processFrame(ingressInput, context);
+    assert(!missingSessionPipelineResult);
+    assert(missingSessionPipelineResult.code == TrackingStatusCode::InvalidInput);
+    assert(pipelineSession.processedFrameCount() == 0);
+    assert(!pipelineSession.hasPipeline());
+    assert(pipelineSession.installPipeline(std::make_unique<ContractTestRejectingPipeline>()) ==
+           TrackingStatusCode::Ok);
+    assert(pipelineSession.hasPipeline());
+    auto sessionPipelineResult = pipelineSession.processFrame(ingressInput, context);
+    assert(!sessionPipelineResult);
+    assert(sessionPipelineResult.code == TrackingStatusCode::NotImplemented);
+    assert(sessionPipelineResult.value.frameId == 31);
+    assert(sessionPipelineResult.value.status == TrackingStatusCode::NotImplemented);
+    assert(pipelineSession.processedFrameCount() == 1);
+    assert(pipelineSession.lastFrameId() == 31);
+
+    TrackingFacade frameFacade;
+    assert(frameFacade.installPipeline(std::make_unique<ContractTestRejectingPipeline>()) ==
+           TrackingStatusCode::Ok);
+    auto idleFacadeFrameResult = frameFacade.processFrame(ingressInput, context);
+    assert(!idleFacadeFrameResult);
+    assert(idleFacadeFrameResult.code == TrackingStatusCode::InvalidInput);
+
+    assert(frameFacade.init() == TrackingStatusCode::Ok);
+    assert(frameFacade.setOptimizationMode(OptimizationMode::Mode11) == TrackingStatusCode::Ok);
+    assert(frameFacade.defaultComponents().scheduler().mode() == OptimizationMode::Mode11);
+    assert(frameFacade.start() == TrackingStatusCode::Ok);
+    auto facadeFrameResult = frameFacade.processFrame(ingressInput, context);
+    assert(!facadeFrameResult);
+    assert(facadeFrameResult.code == TrackingStatusCode::NotImplemented);
+    assert(facadeFrameResult.value.frameId == 31);
+    assert(frameFacade.lifecycleState() == ScanLifecycleState::Running);
+    assert(frameFacade.session().processedFrameCount() == 1);
+    assert(frameFacade.session().lastFrameId() == 31);
+
+    assert(!facadeFrameResult.value.completed);
+    assert(hasStageStatus(facadeFrameResult.value.stageStatuses,
+                          TrackingPipelineStage::Pipeline,
+                          TrackingStatusCode::NotImplemented));
+    assert(frameFacade.defaultComponents().scheduler().eventCount() == 0);
+    assert(frameFacade.defaultComponents().metricsSink().frameSummaryCount() == 0);
+    assert(frameFacade.defaultComponents().metricsSink().frameSourceSummaryCount() == 0);
+    assert(frameFacade.defaultComponents().publisher().publishCount() == 0);
+    assert(frameFacade.session().processedFrameCount() == 1);
+    assert(frameFacade.session().lastFrameId() == 31);
+    const auto frameFacadeSnapshot = frameFacade.snapshotSummary();
+    assert(frameFacadeSnapshot.lifecycleState == ScanLifecycleState::Running);
+    assert(frameFacadeSnapshot.optimizationMode == OptimizationMode::Mode11);
+    assert(frameFacadeSnapshot.processedFrameCount == 1);
+    assert(frameFacadeSnapshot.lastFrameId == 31);
+    assert(frameFacadeSnapshot.frameSummaryCount == 0);
+    assert(frameFacadeSnapshot.frameSourceSummaryCount == 0);
+
+    SyntheticSurfaceFrameSource facadeSurfaceSource({{301, 301000000, 11, 7}});
+    auto facadeSourceFrame = facadeSurfaceSource.nextFrame();
+    assert(facadeSourceFrame);
+    assert(facadeSourceFrame.value.frame.has_value());
+    assert(facadeSourceFrame.value.frameId == 301);
+
+    TrackingFacade surfaceFacade;
+    assert(surfaceFacade.installPipeline(std::make_unique<ContractTestRejectingPipeline>()) ==
+           TrackingStatusCode::Ok);
+    assert(surfaceFacade.init() == TrackingStatusCode::Ok);
+    assert(surfaceFacade.start() == TrackingStatusCode::Ok);
+    auto surfaceFacadeFrameResult = surfaceFacade.processFrame(*facadeSourceFrame.value.frame, context);
+    assert(!surfaceFacadeFrameResult);
+    assert(surfaceFacadeFrameResult.code == TrackingStatusCode::NotImplemented);
+    assert(surfaceFacadeFrameResult.value.frameId == 301);
+    assert(surfaceFacade.session().processedFrameCount() == 1);
+    assert(surfaceFacade.session().lastFrameId() == 301);
+    assert(surfaceFacade.stop() == TrackingStatusCode::Ok);
+    const auto surfaceFacadeSnapshot = surfaceFacade.snapshotSummary();
+    assert(surfaceFacadeSnapshot.lifecycleState == ScanLifecycleState::Idle);
+    assert(surfaceFacadeSnapshot.processedFrameCount == 1);
+    assert(surfaceFacadeSnapshot.lastFrameId == 301);
+    assert(surfaceFacadeSnapshot.frameSourceSummaryCount == 0);
+
+    TrackingFacade runtimeFacade;
+    assert(runtimeFacade.setOptimizationMode(OptimizationMode::Mode10) == TrackingStatusCode::Ok);
+    assert(runtimeFacade.installPipeline(std::make_unique<ContractTestRejectingPipeline>()) ==
+           TrackingStatusCode::Ok);
+    SyntheticSurfaceFrameSource runtimeSource({{401, 401000000, 8, 6},
+                                               {402, 402000000, 9, 7}});
+    SourceDrivenTrackingRuntime runtime;
+    auto runtimeRunResult = runtime.run(runtimeFacade, runtimeSource, context);
+    assert(runtimeRunResult);
+    assert(runtimeRunResult.value.initStatus == TrackingStatusCode::Ok);
+    assert(runtimeRunResult.value.startStatus == TrackingStatusCode::Ok);
+    assert(runtimeRunResult.value.frameStatus == TrackingStatusCode::NotImplemented);
+    assert(runtimeRunResult.value.stopStatus == TrackingStatusCode::Ok);
+    assert(runtimeRunResult.value.frameId == 402);
+    assert(runtimeRunResult.value.sourceDiagnostics.frameCount == 2);
+    assert(runtimeRunResult.value.sourceDiagnostics.exhaustedCount == 1);
+    assert(runtimeRunResult.value.sourceDiagnostics.syntheticCount == 2);
+    assert(runtimeRunResult.value.facadeSummary.optimizationMode == OptimizationMode::Mode10);
+    assert(runtimeRunResult.value.facadeSummary.processedFrameCount == 2);
+    assert(runtimeRunResult.value.facadeSummary.lastFrameId == 402);
+    assert(runtimeRunResult.value.facadeSummary.schedulerEventCount == 1);
+    assert(runtimeRunResult.value.facadeSummary.trackingRiskEventCount == 0);
+    assert(runtimeRunResult.value.facadeSummary.stopEventCount == 1);
+    assert(runtimeRunResult.value.facadeSummary.frameSummaryCount == 0);
+    assert(runtimeRunResult.value.facadeSummary.frameSourceSummaryCount == 1);
+    assert(runtimeRunResult.value.facadeSummary.publishCount == 0);
+    assert(runtimeFacade.lifecycleState() == ScanLifecycleState::Idle);
+
+    TrackingV3ContractRunner sequenceRunner(OptimizationMode::Mode01);
+    std::vector<TrackingV3ContractFrameSpec> contractSequence;
+    contractSequence.push_back({101, 101000000, 8, 6});
+    contractSequence.push_back({102, 102000000, 9, 7});
+    contractSequence.push_back({103, 103000000, 10, 8});
+
+    auto contractSequenceResult = sequenceRunner.runSequence(contractSequence, context);
+    assert(contractSequenceResult);
+    assert(contractSequenceResult.value.initStatus == TrackingStatusCode::Ok);
+    assert(contractSequenceResult.value.startStatus == TrackingStatusCode::Ok);
+    assert(contractSequenceResult.value.frameStatus == TrackingStatusCode::NotImplemented);
+    assert(contractSequenceResult.value.stopStatus == TrackingStatusCode::Ok);
+    assert(!contractSequenceResult.value.frameCompleted);
+    assert(contractSequenceResult.value.frameId == 103);
+    assert(contractSequenceResult.value.processedFrameCount == 3);
+    assert(contractSequenceResult.value.lastFrameId == 103);
+    assert(contractSequenceResult.value.optimizationMode == OptimizationMode::Mode01);
+    assert(contractSequenceResult.value.historySize == 0);
+    assert(contractSequenceResult.value.sourceDiagnostics.frameCount == 3);
+    assert(contractSequenceResult.value.sourceDiagnostics.exhaustedCount == 1);
+    assert(contractSequenceResult.value.sourceDiagnostics.failureCount == 0);
+    assert(contractSequenceResult.value.sourceDiagnostics.syntheticCount == 3);
+    assert(contractSequenceResult.value.sourceDiagnostics.legacyPointCount == 0);
+    assert(contractSequenceResult.value.sourceDiagnostics.legacyRangeCount == 0);
+    assert(contractSequenceResult.value.sourceDiagnostics.countFor(SurfaceSourceKind::Synthetic) == 3);
+    assert(contractSequenceResult.value.schedulerEventCount == 1);
+    assert(contractSequenceResult.value.trackingRiskEventCount == 0);
+    assert(contractSequenceResult.value.frameAcceptedEventCount == 0);
+    assert(contractSequenceResult.value.stopEventCount == 1);
+    assert(contractSequenceResult.value.frameSummaryCount == 0);
+    assert(contractSequenceResult.value.frameSourceSummaryCount == 1);
+    assert(contractSequenceResult.value.publishCount == 0);
+    assert(sequenceRunner.facade().lifecycleState() == ScanLifecycleState::Idle);
+
+    TrackingV3ContractRunner emptySequenceRunner;
+    std::vector<TrackingV3ContractFrameSpec> emptyContractSequence;
+    auto emptyContractSequenceResult = emptySequenceRunner.runSequence(emptyContractSequence, context);
+    assert(!emptyContractSequenceResult);
+    assert(emptyContractSequenceResult.code == TrackingStatusCode::InvalidInput);
+    assert(emptyContractSequenceResult.value.initStatus == TrackingStatusCode::Ok);
+    assert(emptyContractSequenceResult.value.startStatus == TrackingStatusCode::Ok);
+    assert(emptyContractSequenceResult.value.frameStatus == TrackingStatusCode::InvalidInput);
+    assert(emptyContractSequenceResult.value.stopStatus == TrackingStatusCode::Ok);
+    assert(emptyContractSequenceResult.value.sourceDiagnostics.frameCount == 0);
+    assert(emptyContractSequenceResult.value.sourceDiagnostics.exhaustedCount == 1);
+    assert(emptyContractSequenceResult.value.sourceDiagnostics.failureCount == 0);
+    assert(emptyContractSequenceResult.value.schedulerEventCount == 1);
+    assert(emptyContractSequenceResult.value.stopEventCount == 1);
+    assert(emptyContractSequenceResult.value.frameSourceSummaryCount == 1);
+    assert(emptySequenceRunner.facade().lifecycleState() == ScanLifecycleState::Idle);
+
+    TrackingV3ContractRunner invalidSequenceRunner;
+    std::vector<TrackingV3ContractFrameSpec> invalidContractSequence;
+    invalidContractSequence.push_back({201, 201000000, 8, 6});
+    invalidContractSequence.push_back({202, 202000000, 0, 6});
+    auto invalidContractSequenceResult = invalidSequenceRunner.runSequence(invalidContractSequence, context);
+    assert(!invalidContractSequenceResult);
+    assert(invalidContractSequenceResult.code == TrackingStatusCode::InvalidInput);
+    assert(invalidContractSequenceResult.value.frameId == 202);
+    assert(invalidContractSequenceResult.value.processedFrameCount == 1);
+    assert(invalidContractSequenceResult.value.sourceDiagnostics.frameCount == 1);
+    assert(invalidContractSequenceResult.value.sourceDiagnostics.exhaustedCount == 0);
+    assert(invalidContractSequenceResult.value.sourceDiagnostics.failureCount == 1);
+    assert(invalidContractSequenceResult.value.sourceDiagnostics.syntheticCount == 1);
+    assert(invalidContractSequenceResult.value.schedulerEventCount == 1);
+    assert(invalidContractSequenceResult.value.trackingRiskEventCount == 0);
+    assert(invalidContractSequenceResult.value.stopEventCount == 1);
+    assert(invalidContractSequenceResult.value.frameSourceSummaryCount == 1);
+    assert(invalidSequenceRunner.facade().lifecycleState() == ScanLifecycleState::Idle);
+
+    SyntheticSurfaceFrameSource contractSource({{301, 301000000, 8, 6},
+                                                {302, 302000000, 9, 7}});
+    TrackingV3ContractRunner sourceRunner(OptimizationMode::Mode10);
+    auto sourceRunResult = sourceRunner.run(contractSource, context);
+    assert(sourceRunResult);
+    assert(sourceRunResult.value.frameId == 302);
+    assert(sourceRunResult.value.processedFrameCount == 2);
+    assert(sourceRunResult.value.lastFrameId == 302);
+    assert(sourceRunResult.value.sourceDiagnostics.frameCount == 2);
+    assert(sourceRunResult.value.sourceDiagnostics.exhaustedCount == 1);
+    assert(sourceRunResult.value.sourceDiagnostics.failureCount == 0);
+    assert(sourceRunResult.value.sourceDiagnostics.syntheticCount == 2);
+    assert(sourceRunResult.value.sourceDiagnostics.legacyPointCount == 0);
+    assert(sourceRunResult.value.sourceDiagnostics.legacyRangeCount == 0);
+    assert(sourceRunResult.value.schedulerEventCount == 1);
+    assert(sourceRunResult.value.trackingRiskEventCount == 0);
+    assert(sourceRunResult.value.stopEventCount == 1);
+    assert(sourceRunResult.value.frameSourceSummaryCount == 1);
+    assert(sourceRunner.facade().lifecycleState() == ScanLifecycleState::Idle);
+
+    auto exhaustedContractSource = contractSource.nextFrame();
+    assert(exhaustedContractSource);
+    assert(!exhaustedContractSource.value.frame.has_value());
+
+    int scannerPointToken = 0;
+    int scannerRangeToken = 0;
+    int scannerOwnerToken = 0;
+    ScannerSurfaceFrameAdapter scannerSurfaceAdapter;
+    ScannerSurfaceFrameRequest scannerPointRequest;
+    scannerPointRequest.frameId = 92;
+    scannerPointRequest.timestampNs = 92000000;
+    scannerPointRequest.width = 5;
+    scannerPointRequest.height = 6;
+    scannerPointRequest.sourceKind = SurfaceSourceKind::LegacyPointImage;
+    scannerPointRequest.scannerFrame = &scannerPointToken;
+    scannerPointRequest.ownerToken = &scannerOwnerToken;
+    auto scannerPointSurface = scannerSurfaceAdapter.adapt(scannerPointRequest);
+    assert(scannerPointSurface);
+    assert(scannerPointSurface.value.frameId() == 92);
+    assert(scannerPointSurface.value.extent().width == 5);
+    assert(scannerPointSurface.value.extent().height == 6);
+    assert(scannerPointSurface.value.source().kind == SurfaceSourceKind::LegacyPointImage);
+    assert(scannerPointSurface.value.source().sourceFrame == &scannerPointToken);
+    assert(scannerPointSurface.value.source().legacyFrame == &scannerPointToken);
+    assert(scannerPointSurface.value.source().ownerToken == &scannerOwnerToken);
+
+    ScannerSurfaceFrameRequest scannerRangeRequest = scannerPointRequest;
+    scannerRangeRequest.frameId = 93;
+    scannerRangeRequest.sourceKind = SurfaceSourceKind::LegacyRangeImage;
+    scannerRangeRequest.scannerFrame = &scannerRangeToken;
+    auto scannerRangeSurface = scannerSurfaceAdapter.adapt(scannerRangeRequest);
+    assert(scannerRangeSurface);
+    assert(scannerRangeSurface.value.frameId() == 93);
+    assert(scannerRangeSurface.value.source().kind == SurfaceSourceKind::LegacyRangeImage);
+    assert(scannerRangeSurface.value.source().sourceFrame == &scannerRangeToken);
+    assert(scannerRangeSurface.value.source().legacyFrame == &scannerRangeToken);
+    assert(scannerRangeSurface.value.source().ownerToken == &scannerOwnerToken);
+
+    ScannerSurfaceFrameSource scannerSource({scannerPointRequest, scannerRangeRequest});
+    auto scannerSourceFirst = scannerSource.nextFrame();
+    assert(scannerSourceFirst);
+    assert(scannerSourceFirst.value.frame.has_value());
+    assert(scannerSourceFirst.value.frameId == 92);
+    assert(scannerSourceFirst.value.frame->source().kind == SurfaceSourceKind::LegacyPointImage);
+    assert(scannerSourceFirst.value.frame->source().ownerToken == &scannerOwnerToken);
+    auto scannerSourceSecond = scannerSource.nextFrame();
+    assert(scannerSourceSecond);
+    assert(scannerSourceSecond.value.frame.has_value());
+    assert(scannerSourceSecond.value.frameId == 93);
+    assert(scannerSourceSecond.value.frame->source().kind == SurfaceSourceKind::LegacyRangeImage);
+    auto scannerSourceDone = scannerSource.nextFrame();
+    assert(scannerSourceDone);
+    assert(!scannerSourceDone.value.frame.has_value());
+
+    ScannerSurfaceFrameSource scannerRunSource({scannerPointRequest, scannerRangeRequest});
+    TrackingV3ContractRunner scannerSourceRunner(OptimizationMode::Mode11);
+    auto scannerSourceRun = scannerSourceRunner.run(scannerRunSource, context);
+    assert(scannerSourceRun);
+    assert(scannerSourceRun.value.sourceDiagnostics.frameCount == 2);
+    assert(scannerSourceRun.value.sourceDiagnostics.exhaustedCount == 1);
+    assert(scannerSourceRun.value.sourceDiagnostics.failureCount == 0);
+    assert(scannerSourceRun.value.sourceDiagnostics.syntheticCount == 0);
+    assert(scannerSourceRun.value.sourceDiagnostics.legacyPointCount == 1);
+    assert(scannerSourceRun.value.sourceDiagnostics.legacyRangeCount == 1);
+    assert(scannerSourceRun.value.sourceDiagnostics.countFor(SurfaceSourceKind::LegacyPointImage) == 1);
+    assert(scannerSourceRun.value.sourceDiagnostics.countFor(SurfaceSourceKind::LegacyRangeImage) == 1);
+    assert(scannerSourceRun.value.processedFrameCount == 2);
+    assert(scannerSourceRun.value.lastFrameId == 93);
+    assert(scannerSourceRun.value.frameSourceSummaryCount == 1);
+
+    scannerRangeRequest.sourceKind = SurfaceSourceKind::Synthetic;
+    auto scannerSyntheticSurface = scannerSurfaceAdapter.adapt(scannerRangeRequest);
+    assert(!scannerSyntheticSurface);
+    assert(scannerSyntheticSurface.code == TrackingStatusCode::InvalidInput);
+
+    ScannerSurfaceFrameSource invalidScannerSource({scannerRangeRequest});
+    auto invalidScannerSourceFrame = invalidScannerSource.nextFrame();
+    assert(!invalidScannerSourceFrame);
+    assert(invalidScannerSourceFrame.code == TrackingStatusCode::InvalidInput);
+    assert(invalidScannerSourceFrame.value.frameId == 93);
+
+    ScannerSurfaceFrameSource invalidScannerRunSource({scannerRangeRequest});
+    TrackingV3ContractRunner invalidScannerRunner;
+    auto invalidScannerRun = invalidScannerRunner.run(invalidScannerRunSource, context);
+    assert(!invalidScannerRun);
+    assert(invalidScannerRun.code == TrackingStatusCode::InvalidInput);
+    assert(invalidScannerRun.value.sourceDiagnostics.frameCount == 0);
+    assert(invalidScannerRun.value.sourceDiagnostics.exhaustedCount == 0);
+    assert(invalidScannerRun.value.sourceDiagnostics.failureCount == 1);
+    assert(invalidScannerRun.value.frameSourceSummaryCount == 1);
+
+    const char* contractCliArgs[] = {
+        "TrackingV3ContractRunner",
+        "--frame-id",
+        "86",
+        "--timestamp-ns",
+        "86000000",
+        "--width",
+        "18",
+        "--height",
+        "10",
+        "--mode",
+        "11",
+    };
+    std::ostringstream contractCliOut;
+    std::ostringstream contractCliErr;
+    const int contractCliExit =
+        runTrackingV3ContractRunnerCli(static_cast<int>(sizeof(contractCliArgs) / sizeof(contractCliArgs[0])),
+                                       contractCliArgs,
+                                       contractCliOut,
+                                       contractCliErr);
+    const std::string contractCliOutput = contractCliOut.str();
+    assert(contractCliExit == 0);
+    assert(contractCliErr.str().empty());
+    assert(contractCliOutput.find("TrackingV3ContractRunner") != std::string::npos);
+    assert(contractCliOutput.find("frameId=105") != std::string::npos);
+    assert(contractCliOutput.find("mode=11") != std::string::npos);
+    assert(contractCliOutput.find("frameStatus=-8") != std::string::npos);
+    assert(contractCliOutput.find("processedFrames=20") != std::string::npos);
+    assert(contractCliOutput.find("lastFrameId=105") != std::string::npos);
+    assert(contractCliOutput.find("sourceFrames=20") != std::string::npos);
+    assert(contractCliOutput.find("sourceExhausted=1") != std::string::npos);
+    assert(contractCliOutput.find("sourceFailures=0") != std::string::npos);
+    assert(contractCliOutput.find("sourceSynthetic=20") != std::string::npos);
+    assert(contractCliOutput.find("sourceLegacyPoint=0") != std::string::npos);
+    assert(contractCliOutput.find("sourceLegacyRange=0") != std::string::npos);
+    assert(contractCliOutput.find("events=1") != std::string::npos);
+    assert(contractCliOutput.find("trackingRiskEvents=0") != std::string::npos);
+    assert(contractCliOutput.find("stopEvents=1") != std::string::npos);
+    assert(contractCliOutput.find("acceptedEvents=0") != std::string::npos);
+    assert(contractCliOutput.find("frameSummaries=0") != std::string::npos);
+    assert(contractCliOutput.find("sourceSummaries=1") != std::string::npos);
+    assert(contractCliOutput.find("publishes=0") != std::string::npos);
+    assert(contractCliOutput.find("realData=false") != std::string::npos);
+    assert(contractCliOutput.find("legacyAlgorithm=false") != std::string::npos);
+
+    const char* contractSequenceCliArgs[] = {
+        "TrackingV3ContractRunner",
+        "--frame-id",
+        "120",
+        "--timestamp-ns",
+        "120000000",
+        "--width",
+        "12",
+        "--height",
+        "9",
+        "--frames",
+        "3",
+        "--mode",
+        "10",
+    };
+    std::ostringstream contractSequenceCliOut;
+    std::ostringstream contractSequenceCliErr;
+    const int contractSequenceCliExit = runTrackingV3ContractRunnerCli(
+        static_cast<int>(sizeof(contractSequenceCliArgs) / sizeof(contractSequenceCliArgs[0])),
+        contractSequenceCliArgs,
+        contractSequenceCliOut,
+        contractSequenceCliErr);
+    const std::string contractSequenceCliOutput = contractSequenceCliOut.str();
+    assert(contractSequenceCliExit == 0);
+    assert(contractSequenceCliErr.str().empty());
+    assert(contractSequenceCliOutput.find("frameId=122") != std::string::npos);
+    assert(contractSequenceCliOutput.find("mode=10") != std::string::npos);
+    assert(contractSequenceCliOutput.find("processedFrames=3") != std::string::npos);
+    assert(contractSequenceCliOutput.find("lastFrameId=122") != std::string::npos);
+    assert(contractSequenceCliOutput.find("sourceFrames=3") != std::string::npos);
+    assert(contractSequenceCliOutput.find("sourceExhausted=1") != std::string::npos);
+    assert(contractSequenceCliOutput.find("sourceSynthetic=3") != std::string::npos);
+    assert(contractSequenceCliOutput.find("events=1") != std::string::npos);
+    assert(contractSequenceCliOutput.find("trackingRiskEvents=0") != std::string::npos);
+    assert(contractSequenceCliOutput.find("stopEvents=1") != std::string::npos);
+    assert(contractSequenceCliOutput.find("frameSummaries=0") != std::string::npos);
+    assert(contractSequenceCliOutput.find("sourceSummaries=1") != std::string::npos);
+    assert(contractSequenceCliOutput.find("publishes=0") != std::string::npos);
+    assert(contractSequenceCliOutput.find("realData=false") != std::string::npos);
+    assert(contractSequenceCliOutput.find("legacyAlgorithm=false") != std::string::npos);
+}
+
+} // namespace aidite::slam::tracking_v3::tests

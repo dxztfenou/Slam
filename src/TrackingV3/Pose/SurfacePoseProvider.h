@@ -11,7 +11,7 @@ namespace aidite::slam::tracking_v3 {
 
 struct SurfacePoseRequest {
     const SurfaceFrame* frame = nullptr;
-    bool enableLkCandidate = true;
+    bool useLkCandidate = true;
     bool allowParticleFallback = true;
     bool allowLargeStepParticleFallback = true;
     bool allowLowConfidenceParticleFallback = true;

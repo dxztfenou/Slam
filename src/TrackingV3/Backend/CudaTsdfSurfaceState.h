@@ -32,10 +32,10 @@ struct CudaTsdfGuidedRaycastReferenceResult {
 };
 
 struct CudaTsdfSurfaceStateOptions {
-    bool enabled = false;
-    bool enableResidentReferenceOutput = false;
+    bool useCudaTsdfSurfaceState = false;
+    bool useResidentReferenceOutput = false;
     bool allowResidentReferenceAsPrimaryTsdf = false;
-    bool enableOccupancyFirstHitRaycast = false;
+    bool useOccupancyFirstHitRaycast = false;
     int requestedDevice = 0;
     float voxelSizeMm = 0.2F;
     float truncationDistanceMm = 1.0F;
@@ -138,7 +138,7 @@ struct CudaTsdfResidentReferenceDeviceInput {
     std::size_t guideNormalStrideFloats = 3U;
     int guideWidth = 0;
     int guideHeight = 0;
-    bool enableOccupancyFirstHitRaycast = false;
+    bool useOccupancyFirstHitRaycast = false;
     bool cameraValid = false;
     float fx = 0.0F;
     float fy = 0.0F;

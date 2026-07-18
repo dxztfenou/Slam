@@ -2,7 +2,7 @@
 
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 #include <cuda_runtime.h>
 #endif
 
@@ -17,7 +17,7 @@ std::size_t tensorBytesOrZero(const SurfaceTensor* tensor) noexcept
     return tensor != nullptr ? tensor->byteSize() : 0U;
 }
 
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 TrackingStatusCode uploadTensor(const SurfaceTensor* tensor, void** devicePtr, std::size_t& byteCount) noexcept
 {
     if (tensor == nullptr || tensor->data() == nullptr || tensor->byteSize() == 0U) {
@@ -60,7 +60,7 @@ TrackingResult<DeviceFrameCacheResult> CudaDeviceFrameCache::ensureDeviceFrame(
         result.frameId = request.frame->frameId();
     }
 
-#ifndef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifndef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     ++stats_.failureCount;
     auto failure = TrackingResult<DeviceFrameCacheResult>::failure(
         TrackingStatusCode::DeviceUnavailable,
@@ -172,7 +172,7 @@ TrackingStatusCode CudaDeviceFrameCache::releaseFrame(int frameId)
 
 TrackingStatusCode CudaDeviceFrameCache::releaseCachedFrame(CachedFrame& frame) noexcept
 {
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     if (frame.positions != nullptr) {
         cudaFree(frame.positions);
     }

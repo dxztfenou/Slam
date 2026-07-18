@@ -11,7 +11,7 @@ This note continues `2026-07-07-tracking-v3-speed-candidates-23-27.md` from the 
 "useTrackingReferenceMapForDeferredFinalMesh": true,
 "asyncFusionMapIntegration": false,
 "useTrackingReferenceMapForFinalMesh": false,
-"suppressFinalFusionGuideRefreshWhenTrackingReferenceReady": false
+"deferFinalFusionGuideRefreshWhenTrackingReferenceReady": false
 ```
 
 Acceptance targets remain:
@@ -1451,7 +1451,7 @@ Implementation kept:
 - Added an explicit default-off `CudaTsdfGuidedRaycastReferenceRequest` / `CudaTsdfGuidedRaycastReferenceResult` boundary on `CudaTsdfSurfaceState`.
 - Added `supportsReferenceOutput()`, `supportsOrderedReferenceOutput()`, and `supportsRaycastReferenceOutput()` capability checks.
 - Added `buildGuidedRaycastReference()` as a narrow callable seam that currently returns:
-  - `DeviceUnavailable` when `trackingV3.cudaTsdfSurfaceState.enabled=false`,
+  - `DeviceUnavailable` when `trackingV3.cudaTsdfSurfaceState.useCudaTsdfSurfaceState=false`,
   - `NotImplemented` when the resident CUDA state is enabled but does not yet provide ordered/raycast reference output.
 - Added contract coverage that proves disabled and enabled-but-unimplemented CUDA reference output does not report `usedForTrackingReference=true`.
 - Kept the default CPU tracking-reference path unchanged. No reference source, cadence, guide projection, point-map traversal, threshold, or `PointImage` / `RangeImage` ownership boundary changed.
@@ -2037,7 +2037,7 @@ Temporary config only, no code default changed:
 
 ```text
 trackingV3.reference.integrateRoutineCadenceTrackingReferenceMap=false
-trackingV3.reference.suppressRoutineCadenceTrackingReferenceGuideRefresh=false
+trackingV3.reference.deferRoutineCadenceTrackingReferenceGuideRefresh=false
 ```
 
 Focused command:
@@ -2086,7 +2086,7 @@ Temporary config only, no code default changed:
 
 ```text
 trackingV3.reference.integrateRoutineCadenceTrackingReferenceMap=true
-trackingV3.reference.suppressRoutineCadenceTrackingReferenceGuideRefresh=true
+trackingV3.reference.deferRoutineCadenceTrackingReferenceGuideRefresh=true
 ```
 
 Focused command:

@@ -58,7 +58,7 @@ enum class ReferenceNativeViewKind : uint8_t {
 struct ReferenceProvenance {
     ReferenceSource requestedSource = ReferenceSource::None;
     ReferenceSelectionKind selectionKind = ReferenceSelectionKind::Unknown;
-    bool adoptionDisabled = false;
+    bool diagnosticOnly = false;
     bool riskRejected = false;
     bool qualityRejected = false;
     int contributingFrameCount = 0;

@@ -1,9 +1,10 @@
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 
-#include "DataStructures/PointImage.h"
 #include "TrackingV3/Align/LegacyIcpReferenceAligner.h"
 #include "TrackingV3/Map/SurfaceCorrespondenceMap.h"
 #include "TrackingV3/Map/SurfacePointSetMap.h"
+#include "TrackingV3/Surface/LegacyOrderedSurfaceAccess.h"
+#include "TrackingV3/Surface/OrderedSurfaceAccess.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
@@ -53,19 +54,6 @@ struct ScopedSeconds {
 struct TensorPointLayout {
     std::size_t pointCount = 0;
     int channels = 0;
-};
-
-struct OrderedSurfaceAccess {
-    const SurfaceTensor* positions = nullptr;
-    const SurfaceTensor* normals = nullptr;
-    const SurfaceTensor* validity = nullptr;
-    const PointImage* nativePointImage = nullptr;
-    int width = 0;
-    int height = 0;
-    int positionChannels = 0;
-    int normalChannels = 0;
-    int validityChannels = 0;
-    SurfaceCameraModel camera{};
 };
 
 struct IcpCorrespondence {
@@ -339,174 +327,6 @@ bool validityAt(const SurfaceTensor* validity,
     }
     const auto* values = static_cast<const unsigned char*>(validity->data());
     return values[pointIndex * static_cast<std::size_t>(validityLayout.channels)] != 0U;
-}
-
-TrackingResult<OrderedSurfaceAccess> buildOrderedSurfaceAccess(
-    const SurfaceFrame& frame,
-    bool requireCamera)
-{
-    OrderedSurfaceAccess access;
-    auto positions = frame.storage().tensor(SurfaceAttributeKey::Positions);
-    if (!positions || positions.value == nullptr ||
-        positions.value->scalarType() != SurfaceScalarType::Float32 ||
-        positions.value->rank() != 3 ||
-        positions.value->dim(2) < 3 ||
-        positions.value->data() == nullptr) {
-        return TrackingResult<OrderedSurfaceAccess>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "ordered Float32 positions are required for projective alignment");
-    }
-    auto normals = frame.storage().tensor(SurfaceAttributeKey::Normals);
-    if (!normals || normals.value == nullptr ||
-        normals.value->scalarType() != SurfaceScalarType::Float32 ||
-        normals.value->rank() != 3 ||
-        normals.value->dim(0) != positions.value->dim(0) ||
-        normals.value->dim(1) != positions.value->dim(1) ||
-        normals.value->dim(2) < 3 ||
-        normals.value->data() == nullptr) {
-        return TrackingResult<OrderedSurfaceAccess>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "ordered Float32 normals are required for projective alignment");
-    }
-
-    access.positions = positions.value;
-    access.normals = normals.value;
-    access.height = static_cast<int>(positions.value->dim(0));
-    access.width = static_cast<int>(positions.value->dim(1));
-    access.positionChannels = static_cast<int>(positions.value->dim(2));
-    access.normalChannels = static_cast<int>(normals.value->dim(2));
-    access.camera = frame.camera();
-    if (access.width <= 0 || access.height <= 0) {
-        return TrackingResult<OrderedSurfaceAccess>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "ordered surface extent is empty for projective alignment");
-    }
-    if (requireCamera && (!access.camera.valid ||
-                          std::abs(access.camera.fx) <= 1.0e-9 ||
-                          std::abs(access.camera.fy) <= 1.0e-9)) {
-        return TrackingResult<OrderedSurfaceAccess>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "valid camera intrinsics are required for projective alignment");
-    }
-
-    auto validity = frame.storage().tensor(SurfaceAttributeKey::Validity);
-    if (validity && validity.value != nullptr &&
-        validity.value->scalarType() == SurfaceScalarType::UInt8 &&
-        validity.value->rank() == 3 &&
-        validity.value->dim(0) == access.height &&
-        validity.value->dim(1) == access.width &&
-        validity.value->dim(2) >= 1 &&
-        validity.value->data() != nullptr) {
-        access.validity = validity.value;
-        access.validityChannels = static_cast<int>(validity.value->dim(2));
-    }
-
-    return TrackingResult<OrderedSurfaceAccess>::success(access);
-}
-
-TrackingResult<OrderedSurfaceAccess> buildNativePointImageOrderedSurfaceAccess(
-    const PointImage& frame,
-    bool requireCamera)
-{
-    OrderedSurfaceAccess access;
-    access.nativePointImage = &frame;
-    access.width = frame.get_image_width();
-    access.height = frame.get_image_height();
-    const SurfaceCameraModel camera{};
-    access.camera.valid = true;
-    if (access.width <= 0 || access.height <= 0 ||
-        frame.get_vn() < static_cast<std::size_t>(access.width * access.height)) {
-        return TrackingResult<OrderedSurfaceAccess>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "native legacy point image extent is empty for projective alignment");
-    }
-    if (!frame.is_enable_vNormal() ||
-        frame.get_vNrvs().size() < static_cast<std::size_t>(access.width * access.height)) {
-        return TrackingResult<OrderedSurfaceAccess>::failure(
-            TrackingStatusCode::InvalidInput,
-            kModule,
-            "native legacy point image normals are required for projective alignment");
-    }
-    if (requireCamera) {
-        const CameraInParam& cameraParam = frame.get_camPar();
-        access.camera.fx = static_cast<double>(cameraParam.get_fx());
-        access.camera.fy = static_cast<double>(cameraParam.get_fy());
-        access.camera.cx = static_cast<double>(cameraParam.get_cx());
-        access.camera.cy = static_cast<double>(cameraParam.get_cy());
-        access.camera.valid =
-            std::abs(access.camera.fx) > 1.0e-9 &&
-            std::abs(access.camera.fy) > 1.0e-9;
-        if (!access.camera.valid) {
-            return TrackingResult<OrderedSurfaceAccess>::failure(
-                TrackingStatusCode::InvalidInput,
-                kModule,
-                "valid camera intrinsics are required for native projective alignment");
-        }
-    }
-    return TrackingResult<OrderedSurfaceAccess>::success(access);
-}
-
-std::size_t orderedPointIndex(const OrderedSurfaceAccess& access,
-                              int x,
-                              int y) noexcept
-{
-    return static_cast<std::size_t>(y) * static_cast<std::size_t>(access.width) +
-           static_cast<std::size_t>(x);
-}
-
-bool orderedValidityAt(const OrderedSurfaceAccess& access, int x, int y)
-{
-    if (x < 0 || y < 0 || x >= access.width || y >= access.height) {
-        return false;
-    }
-    if (access.nativePointImage != nullptr) {
-        const std::size_t pointIndex = orderedPointIndex(access, x, y);
-        if (pointIndex >= access.nativePointImage->get_vn()) {
-            return false;
-        }
-        const Eigen::Vector3f& point =
-            access.nativePointImage->get_vCoord(pointIndex);
-        const Eigen::Vector3f& normal =
-            access.nativePointImage->get_vNrv(pointIndex);
-        return isFinitePoint(point) && isFinitePoint(normal) &&
-               point.norm() > 1.0e-5F && normal.norm() > 1.0e-5F;
-    }
-    if (access.validity == nullptr || access.validity->data() == nullptr ||
-        access.validityChannels <= 0) {
-        return true;
-    }
-    const auto* values = static_cast<const unsigned char*>(access.validity->data());
-    return values[orderedPointIndex(access, x, y) *
-                  static_cast<std::size_t>(access.validityChannels)] != 0U;
-}
-
-Eigen::Vector3f orderedPointAt(const OrderedSurfaceAccess& access, int x, int y)
-{
-    if (access.nativePointImage != nullptr) {
-        return access.nativePointImage->get_vCoord(orderedPointIndex(access, x, y));
-    }
-    const auto* values = static_cast<const float*>(access.positions->data());
-    const std::size_t base =
-        orderedPointIndex(access, x, y) *
-        static_cast<std::size_t>(access.positionChannels);
-    return Eigen::Vector3f(values[base], values[base + 1U], values[base + 2U]);
-}
-
-Eigen::Vector3f orderedNormalAt(const OrderedSurfaceAccess& access, int x, int y)
-{
-    if (access.nativePointImage != nullptr) {
-        return access.nativePointImage->get_vNrv(orderedPointIndex(access, x, y));
-    }
-    const auto* values = static_cast<const float*>(access.normals->data());
-    const std::size_t base =
-        orderedPointIndex(access, x, y) *
-        static_cast<std::size_t>(access.normalChannels);
-    return Eigen::Vector3f(values[base], values[base + 1U], values[base + 2U]);
 }
 
 int validCandidateSamplingStride(std::size_t candidateCount, int maxSamples) noexcept
@@ -1126,7 +946,7 @@ void copyLegacyProjectiveCandidateMetrics(IcpRefinement& target,
 
 struct OrderedProjectiveReferenceContext {
     const SurfaceFrame* frame = nullptr;
-    const PointImage* nativePointImage = nullptr;
+    const void* legacyNativeReferenceView = nullptr;
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     bool poseValid = false;
 };
@@ -1146,8 +966,8 @@ OrderedProjectiveReferenceContext selectOrderedProjectiveReference(
             ReferenceNativeViewKind::LegacyPointImage &&
         request.reference.nativeReferenceView != nullptr &&
         request.reference.orderedReferencePoseValid) {
-        context.nativePointImage =
-            static_cast<const PointImage*>(request.reference.nativeReferenceView);
+        context.legacyNativeReferenceView =
+            request.reference.nativeReferenceView;
         context.pose = request.reference.orderedReferencePose;
         context.poseValid = true;
         return context;
@@ -1484,10 +1304,10 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
 
     const OrderedProjectiveReferenceContext referenceContext =
         selectOrderedProjectiveReference(request);
-    if (!options.enableLegacyProjectiveGuideAlignment ||
+    if (!options.useLegacyProjectiveGuideAlignment ||
         !referenceContext.poseValid ||
         (referenceContext.frame == nullptr &&
-         referenceContext.nativePointImage == nullptr) ||
+         referenceContext.legacyNativeReferenceView == nullptr) ||
         request.frame == nullptr) {
         refinement.legacyProjectiveFailed = true;
         refinement.legacyProjectiveFailureCode = 1;
@@ -1500,11 +1320,11 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedProjectiveGuide(
     }
 
     auto currentAccess = buildOrderedSurfaceAccess(*request.frame, true);
-    auto referenceAccess =
-        referenceContext.nativePointImage != nullptr
-            ? buildNativePointImageOrderedSurfaceAccess(*referenceContext.nativePointImage,
-                                                        true)
-            : buildOrderedSurfaceAccess(*referenceContext.frame, true);
+    auto referenceAccess = referenceContext.legacyNativeReferenceView != nullptr
+        ? buildLegacyPointImageOrderedSurfaceAccess(
+              referenceContext.legacyNativeReferenceView,
+              true)
+        : buildOrderedSurfaceAccess(*referenceContext.frame, true);
     if (!currentAccess || !referenceAccess) {
         refinement.legacyProjectiveFailed = true;
         refinement.legacyProjectiveFailureCode = currentAccess ? 3 : 2;
@@ -1662,10 +1482,10 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedReferenceIcp(
     refinement.pose = request.initialPose;
     refinement.orderedReferenceIcpAttempted = true;
 
-    if (!options.enableOrderedReferenceIcp ||
+    if (!options.useOrderedReferenceIcp ||
         request.frame == nullptr ||
         (referenceContext.frame == nullptr &&
-         referenceContext.nativePointImage == nullptr) ||
+         referenceContext.legacyNativeReferenceView == nullptr) ||
         !referenceContext.poseValid ||
         !request.initialPoseValid) {
         refinement.orderedReferenceIcpFailed = true;
@@ -1709,9 +1529,10 @@ TrackingResult<IcpRefinement> refinePoseWithOrderedReferenceIcp(
                 &PriorPoseFineAlignerSummary::orderedReferenceIcpPrepareSeconds));
             ScopedSeconds accessTimer(timingTarget(
                 &PriorPoseFineAlignerSummary::orderedReferenceIcpAccessSeconds));
-            return referenceContext.nativePointImage != nullptr
-                ? buildNativePointImageOrderedSurfaceAccess(*referenceContext.nativePointImage,
-                                                            true)
+            return referenceContext.legacyNativeReferenceView != nullptr
+                ? buildLegacyPointImageOrderedSurfaceAccess(
+                      referenceContext.legacyNativeReferenceView,
+                      true)
                 : buildOrderedSurfaceAccess(*referenceContext.frame, true);
         }();
     if (!referenceAccess) {
@@ -2154,7 +1975,7 @@ bool projectiveHasClearEvidenceWin(
     return residualWin && correspondenceWin && stepComparable;
 }
 
-bool shouldAdoptLegacyProjectiveCandidate(
+bool shouldSelectLegacyProjectiveCandidate(
     const IcpRefinement& projectiveRefinement,
     const TrackingResult<IcpRefinement>& competingRefinement,
     const AlignmentRequest& request,
@@ -2423,7 +2244,7 @@ TrackingResult<IcpRefinement> refinePoseWithLegacyIcpReference(
         request.reference.nativeReferenceViewKind ==
             ReferenceNativeViewKind::LegacyPointImage &&
         request.reference.nativeReferenceView != nullptr;
-    if (!options.enableLegacyIcpReferenceAlignment ||
+    if (!options.useLegacyIcpReferenceAlignment ||
         request.frame == nullptr ||
         (referenceContext.frame == nullptr && !nativeReferenceAvailable) ||
         !referenceContext.poseValid ||
@@ -2569,9 +2390,9 @@ AlignmentCandidateDecision decidePclGicpCandidate(
     const IcpRefinement& pclRefinement,
     const Eigen::Matrix4f& initialPose,
     const PriorPoseFineAlignerOptions& options,
-    bool adoptionEnabled)
+    bool selectionEnabled)
 {
-    if (!adoptionEnabled) {
+    if (!selectionEnabled) {
         return AlignmentCandidateDecision::Disabled;
     }
 
@@ -2624,9 +2445,9 @@ AlignmentCandidateDecision decidePclGicpWithoutInternal(
     const IcpRefinement& pclRefinement,
     const Eigen::Matrix4f& initialPose,
     const PriorPoseFineAlignerOptions& options,
-    bool adoptionEnabled)
+    bool selectionEnabled)
 {
-    if (!adoptionEnabled) {
+    if (!selectionEnabled) {
         return AlignmentCandidateDecision::Disabled;
     }
 
@@ -2645,7 +2466,7 @@ AlignmentCandidateDecision decidePclGicpRecoveryCandidate(
     const AlignmentRequest& request,
     const PriorPoseFineAlignerOptions& options)
 {
-    if (!options.adoptPclGicpRecovery) {
+    if (!options.selectPclGicpRecovery) {
         return AlignmentCandidateDecision::Disabled;
     }
     if (options.pclGicpRequireGroundedReference &&
@@ -3215,7 +3036,7 @@ TrackingResult<IcpRefinement> refinePoseWithCandidates(
                                        internalRefinement.value,
                                        initialPose);
     }
-    if (!options.enablePclGicp) {
+    if (!options.usePclGicp) {
         return internalRefinement;
     }
     if (options.pclGicpRequireGroundedReference &&
@@ -3248,7 +3069,7 @@ TrackingResult<IcpRefinement> refinePoseWithCandidates(
             decidePclGicpWithoutInternal(pclRefinement.value,
                                          initialPose,
                                          options,
-                                         options.adoptPclGicp);
+                                         options.selectPclGicp);
         recordPclCandidateMetrics(pclRefinement.value,
                                   pclRefinement.value,
                                   initialPose);
@@ -3295,7 +3116,7 @@ TrackingResult<IcpRefinement> refinePoseWithCandidates(
         pclRefinement.value,
         initialPose,
         options,
-        options.adoptPclGicp || allowLargeUpdateFallback);
+        options.selectPclGicp || allowLargeUpdateFallback);
     bool usedPclRecovery = false;
     if (selected.pclGicpDecision != AlignmentCandidateDecision::Adopted &&
         internalLargeUpdate) {
@@ -3367,7 +3188,7 @@ bool groundedLargeUpdateRecoveryAllowed(const AlignmentRequest& request,
                                         const IcpRefinement& refinement,
                                         const PriorPoseFineAlignerOptions& options) noexcept
 {
-    if (!options.adoptGroundedLargeUpdateRecovery ||
+    if (!options.selectGroundedLargeUpdateRecovery ||
         (!request.reference.supportsLargeUpdateRecovery &&
          !refinement.usedLegacyProjective)) {
         return false;
@@ -3415,6 +3236,7 @@ AlignmentResult makePassThroughResult(const AlignmentRequest& request)
     AlignmentResult result;
     result.frameId = request.frameId;
     result.status = TrackingStatusCode::Ok;
+    result.candidateSource = AlignmentCandidateSource::InitialPose;
     result.pose = request.initialPose;
     result.poseValid = request.initialPoseValid;
     result.residual = request.initialResidual;
@@ -3437,6 +3259,378 @@ AlignmentResult makePassThroughResult(const AlignmentRequest& request)
     return result;
 }
 
+AlignmentResult makeAlignmentCandidateFromRefinement(
+    const AlignmentRequest& request,
+    const IcpRefinement& refinement,
+    TrackingStatusCode status,
+    AlignmentCandidateSource source,
+    const PriorPoseFineAlignerOptions& options)
+{
+    AlignmentResult result = makePassThroughResult(request);
+    result.status = status;
+    result.candidateSource = source;
+    result.selectedCandidate = false;
+    result.pose = refinement.pose;
+    result.residual = refinement.residual;
+    result.overlap = refinement.overlap;
+    result.correspondenceCount = refinement.correspondenceCount;
+    result.iterationCount = refinement.iterationCount;
+    copyCandidateMetricsToResult(result, refinement);
+    const bool sourceCandidateUsable = [&]() noexcept {
+        switch (source) {
+        case AlignmentCandidateSource::OrderedReferenceIcp:
+            return refinement.orderedReferenceIcpCandidateValid &&
+                   !refinement.orderedReferenceIcpFailed;
+        case AlignmentCandidateSource::LegacyProjectiveGuide:
+            return refinement.legacyProjectiveCandidateValid &&
+                   !refinement.legacyProjectiveFailed;
+        case AlignmentCandidateSource::LegacyIcpReference:
+            return refinement.legacyIcpCandidateValid &&
+                   !refinement.legacyIcpFailed;
+        case AlignmentCandidateSource::InternalIcp:
+            return refinement.internalIcpValid;
+        case AlignmentCandidateSource::PclGicp:
+            return refinement.pclGicpCandidateValid &&
+                   !refinement.pclGicpFailed;
+        case AlignmentCandidateSource::InitialPose:
+        case AlignmentCandidateSource::None:
+            return false;
+        }
+        return false;
+    }();
+    if (sourceCandidateUsable && refinement.pose.allFinite() &&
+        isFailure(result.status)) {
+        result.status = TrackingStatusCode::Ok;
+    }
+    result.poseValid =
+        refinement.pose.allFinite() &&
+        (!isFailure(result.status) || sourceCandidateUsable);
+    result.confidence =
+        result.poseValid
+            ? confidenceFor(request,
+                            refinement,
+                            options.maxCorrespondenceDistanceMm)
+            : 0.0;
+    const Eigen::Matrix4f poseUpdate =
+        poseDeltaFromInitial(refinement.pose, request.initialPose);
+    result.poseUpdateTranslationMm =
+        static_cast<double>(poseUpdate.block<3, 1>(0, 3).norm());
+    result.poseUpdateRotationRad =
+        rotationAngleRad(poseUpdate.block<3, 3>(0, 0));
+    result.stable =
+        result.poseValid &&
+        refinement.correspondenceCount >= options.minCorrespondences;
+    result.pointToPlaneUsed = refinement.usedPointToPlane;
+    result.pointToPointFallbackUsed = refinement.usedPointToPointFallback;
+    result.pclGicpAttempted = refinement.pclGicpAttempted;
+    result.pclGicpUsed = refinement.usedPclGicp;
+    result.pclGicpRecoveryUsed = refinement.usedPclGicpRecovery;
+    result.pclGicpFallbackUsed = refinement.usedPclGicpFallback;
+    result.pclGicpFailed = refinement.pclGicpFailed;
+    result.largeUpdateRecoveryUsed = refinement.usedLargeUpdateRecovery;
+    return result;
+}
+
+AlignmentCandidateSource selectedCandidateSourceFor(
+    const AlignmentResult& result) noexcept
+{
+    if (result.legacyProjectiveUsed) {
+        return AlignmentCandidateSource::LegacyProjectiveGuide;
+    }
+    if (result.legacyIcpUsed) {
+        return AlignmentCandidateSource::LegacyIcpReference;
+    }
+    if (result.orderedReferenceIcpUsed) {
+        return AlignmentCandidateSource::OrderedReferenceIcp;
+    }
+    if (result.pclGicpUsed || result.pclGicpRecoveryUsed ||
+        result.pclGicpFallbackUsed) {
+        return AlignmentCandidateSource::PclGicp;
+    }
+    if (result.internalIcpValid) {
+        return AlignmentCandidateSource::InternalIcp;
+    }
+    if (result.poseValid) {
+        return AlignmentCandidateSource::InitialPose;
+    }
+    return AlignmentCandidateSource::None;
+}
+
+bool hasCandidateSource(const std::vector<AlignmentResult>& candidates,
+                        AlignmentCandidateSource source) noexcept
+{
+    return std::any_of(candidates.begin(),
+                       candidates.end(),
+                       [source](const AlignmentResult& candidate) {
+                           return candidate.candidateSource == source;
+                       });
+}
+
+AlignmentResult makeAlignmentCandidateFact(const AlignmentResult& selected,
+                                           AlignmentCandidateSource source,
+                                           TrackingStatusCode status)
+{
+    AlignmentResult candidate;
+    candidate.frameId = selected.frameId;
+    candidate.status = status;
+    candidate.candidateSource = source;
+    candidate.selectedCandidate = false;
+    candidate.pose = Eigen::Matrix4f::Identity();
+    candidate.poseValid = false;
+    candidate.initialFromCoarseAlignment = selected.initialFromCoarseAlignment;
+    candidate.initialCoarseSource = selected.initialCoarseSource;
+    candidate.initialCoarseReferenceSource =
+        selected.initialCoarseReferenceSource;
+    candidate.initialCoarseReferenceFrameId =
+        selected.initialCoarseReferenceFrameId;
+    candidate.initialCoarseResidual = selected.initialCoarseResidual;
+    candidate.initialCoarseCorrespondenceCount =
+        selected.initialCoarseCorrespondenceCount;
+    return candidate;
+}
+
+void appendOrderedReferenceIcpCandidateFact(
+    std::vector<AlignmentResult>& candidates,
+    const AlignmentResult& selected)
+{
+    constexpr AlignmentCandidateSource source =
+        AlignmentCandidateSource::OrderedReferenceIcp;
+    if (!selected.orderedReferenceIcpAttempted ||
+        hasCandidateSource(candidates, source)) {
+        return;
+    }
+    AlignmentResult candidate = makeAlignmentCandidateFact(
+        selected,
+        source,
+        selected.orderedReferenceIcpFailed ? TrackingStatusCode::ComputeFailed
+                                           : TrackingStatusCode::Ok);
+    candidate.residual = selected.orderedReferenceIcpCandidateResidual;
+    candidate.overlap = selected.orderedReferenceIcpCandidateOverlap;
+    candidate.correspondenceCount =
+        selected.orderedReferenceIcpCandidateCorrespondenceCount;
+    candidate.poseUpdateTranslationMm =
+        selected.orderedReferenceIcpPoseUpdateTranslationMm;
+    candidate.poseUpdateRotationRad =
+        selected.orderedReferenceIcpPoseUpdateRotationRad;
+    candidate.stable = selected.orderedReferenceIcpCandidateValid;
+    candidate.orderedReferenceIcpAttempted = true;
+    candidate.orderedReferenceIcpUsed = false;
+    candidate.orderedReferenceIcpFailed =
+        selected.orderedReferenceIcpFailed;
+    candidate.orderedReferenceIcpCandidateValid =
+        selected.orderedReferenceIcpCandidateValid;
+    candidate.orderedReferenceIcpCandidateResidual =
+        selected.orderedReferenceIcpCandidateResidual;
+    candidate.orderedReferenceIcpCandidateOverlap =
+        selected.orderedReferenceIcpCandidateOverlap;
+    candidate.orderedReferenceIcpCandidateCorrespondenceCount =
+        selected.orderedReferenceIcpCandidateCorrespondenceCount;
+    candidate.orderedReferenceIcpFixedValidCount =
+        selected.orderedReferenceIcpFixedValidCount;
+    candidate.orderedReferenceIcpMovingValidCount =
+        selected.orderedReferenceIcpMovingValidCount;
+    candidate.orderedReferenceIcpInitialStepTranslationMm =
+        selected.orderedReferenceIcpInitialStepTranslationMm;
+    candidate.orderedReferenceIcpInitialStepRotationRad =
+        selected.orderedReferenceIcpInitialStepRotationRad;
+    candidate.orderedReferenceIcpPoseUpdateTranslationMm =
+        selected.orderedReferenceIcpPoseUpdateTranslationMm;
+    candidate.orderedReferenceIcpPoseUpdateRotationRad =
+        selected.orderedReferenceIcpPoseUpdateRotationRad;
+    candidate.orderedReferenceIcpFailureCode =
+        selected.orderedReferenceIcpFailureCode;
+    candidates.push_back(candidate);
+}
+
+void appendLegacyProjectiveCandidateFact(
+    std::vector<AlignmentResult>& candidates,
+    const AlignmentResult& selected)
+{
+    constexpr AlignmentCandidateSource source =
+        AlignmentCandidateSource::LegacyProjectiveGuide;
+    if (!selected.legacyProjectiveAttempted ||
+        hasCandidateSource(candidates, source)) {
+        return;
+    }
+    AlignmentResult candidate = makeAlignmentCandidateFact(
+        selected,
+        source,
+        selected.legacyProjectiveFailed ? TrackingStatusCode::ComputeFailed
+                                        : TrackingStatusCode::Ok);
+    candidate.residual = selected.legacyProjectiveCandidateResidual;
+    candidate.overlap = selected.legacyProjectiveCandidateOverlap;
+    candidate.correspondenceCount =
+        selected.legacyProjectiveCandidateCorrespondenceCount;
+    candidate.stable = selected.legacyProjectiveCandidateValid;
+    candidate.legacyProjectiveAttempted = true;
+    candidate.legacyProjectiveUsed = false;
+    candidate.legacyProjectiveFallbackUsed =
+        selected.legacyProjectiveFallbackUsed;
+    candidate.legacyProjectiveFailed =
+        selected.legacyProjectiveFailed;
+    candidate.legacyProjectiveCandidateValid =
+        selected.legacyProjectiveCandidateValid;
+    candidate.legacyProjectiveCandidateResidual =
+        selected.legacyProjectiveCandidateResidual;
+    candidate.legacyProjectiveCandidateOverlap =
+        selected.legacyProjectiveCandidateOverlap;
+    candidate.legacyProjectiveCandidateCorrespondenceCount =
+        selected.legacyProjectiveCandidateCorrespondenceCount;
+    candidate.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm =
+        selected.legacyProjectiveCandidateStepFromLastAcceptedTranslationMm;
+    candidate.legacyProjectiveCandidateStepFromLastAcceptedRotationRad =
+        selected.legacyProjectiveCandidateStepFromLastAcceptedRotationRad;
+    candidate.legacyProjectiveFailureCode =
+        selected.legacyProjectiveFailureCode;
+    candidates.push_back(candidate);
+}
+
+void appendLegacyIcpCandidateFact(std::vector<AlignmentResult>& candidates,
+                                  const AlignmentResult& selected)
+{
+    constexpr AlignmentCandidateSource source =
+        AlignmentCandidateSource::LegacyIcpReference;
+    if (!selected.legacyIcpAttempted || hasCandidateSource(candidates, source)) {
+        return;
+    }
+    AlignmentResult candidate = makeAlignmentCandidateFact(
+        selected,
+        source,
+        selected.legacyIcpFailed ? TrackingStatusCode::ComputeFailed
+                                 : TrackingStatusCode::Ok);
+    candidate.residual = selected.legacyIcpCandidateResidual;
+    candidate.overlap = selected.legacyIcpCandidateOverlap;
+    candidate.correspondenceCount =
+        selected.legacyIcpCandidateCorrespondenceCount;
+    candidate.poseUpdateTranslationMm =
+        selected.legacyIcpPoseUpdateTranslationMm;
+    candidate.poseUpdateRotationRad =
+        selected.legacyIcpPoseUpdateRotationRad;
+    candidate.stable = selected.legacyIcpStable;
+    candidate.legacyIcpAttempted = true;
+    candidate.legacyIcpUsed = false;
+    candidate.legacyIcpFailed = selected.legacyIcpFailed;
+    candidate.legacyIcpCandidateValid = selected.legacyIcpCandidateValid;
+    candidate.legacyIcpCandidateResidual =
+        selected.legacyIcpCandidateResidual;
+    candidate.legacyIcpCandidateOverlap =
+        selected.legacyIcpCandidateOverlap;
+    candidate.legacyIcpCandidateCorrespondenceCount =
+        selected.legacyIcpCandidateCorrespondenceCount;
+    candidate.legacyIcpFixedValidCount =
+        selected.legacyIcpFixedValidCount;
+    candidate.legacyIcpMovingValidCount =
+        selected.legacyIcpMovingValidCount;
+    candidate.legacyIcpInitialStepTranslationMm =
+        selected.legacyIcpInitialStepTranslationMm;
+    candidate.legacyIcpInitialStepRotationRad =
+        selected.legacyIcpInitialStepRotationRad;
+    candidate.legacyIcpRetVal = selected.legacyIcpRetVal;
+    candidate.legacyIcpStable = selected.legacyIcpStable;
+    candidate.legacyIcpPoseUpdateTranslationMm =
+        selected.legacyIcpPoseUpdateTranslationMm;
+    candidate.legacyIcpPoseUpdateRotationRad =
+        selected.legacyIcpPoseUpdateRotationRad;
+    candidates.push_back(candidate);
+}
+
+void appendInternalIcpCandidateFact(std::vector<AlignmentResult>& candidates,
+                                    const AlignmentResult& selected)
+{
+    constexpr AlignmentCandidateSource source =
+        AlignmentCandidateSource::InternalIcp;
+    if (!selected.internalIcpValid || hasCandidateSource(candidates, source)) {
+        return;
+    }
+    AlignmentResult candidate =
+        makeAlignmentCandidateFact(selected, source, TrackingStatusCode::Ok);
+    candidate.residual = selected.internalIcpResidual;
+    candidate.overlap = selected.internalIcpOverlap;
+    candidate.correspondenceCount =
+        selected.internalIcpCorrespondenceCount;
+    candidate.poseUpdateTranslationMm =
+        selected.internalIcpPoseUpdateTranslationMm;
+    candidate.poseUpdateRotationRad =
+        selected.internalIcpPoseUpdateRotationRad;
+    candidate.stable = true;
+    candidate.internalIcpValid = true;
+    candidate.internalIcpResidual = selected.internalIcpResidual;
+    candidate.internalIcpOverlap = selected.internalIcpOverlap;
+    candidate.internalIcpCorrespondenceCount =
+        selected.internalIcpCorrespondenceCount;
+    candidate.internalIcpPoseUpdateTranslationMm =
+        selected.internalIcpPoseUpdateTranslationMm;
+    candidate.internalIcpPoseUpdateRotationRad =
+        selected.internalIcpPoseUpdateRotationRad;
+    candidate.competingCandidateStepFromLastAcceptedTranslationMm =
+        selected.competingCandidateStepFromLastAcceptedTranslationMm;
+    candidate.competingCandidateStepFromLastAcceptedRotationRad =
+        selected.competingCandidateStepFromLastAcceptedRotationRad;
+    candidates.push_back(candidate);
+}
+
+void appendPclGicpCandidateFact(std::vector<AlignmentResult>& candidates,
+                                const AlignmentResult& selected)
+{
+    constexpr AlignmentCandidateSource source = AlignmentCandidateSource::PclGicp;
+    if ((!selected.pclGicpAttempted && !selected.pclGicpCandidateValid) ||
+        hasCandidateSource(candidates, source)) {
+        return;
+    }
+    AlignmentResult candidate = makeAlignmentCandidateFact(
+        selected,
+        source,
+        selected.pclGicpFailed ? TrackingStatusCode::ComputeFailed
+                               : TrackingStatusCode::Ok);
+    candidate.residual = selected.pclGicpCandidateResidual;
+    candidate.overlap = selected.pclGicpCandidateOverlap;
+    candidate.correspondenceCount =
+        selected.pclGicpCandidateCorrespondenceCount;
+    candidate.poseUpdateTranslationMm =
+        selected.pclGicpCandidatePoseUpdateTranslationMm;
+    candidate.poseUpdateRotationRad =
+        selected.pclGicpCandidatePoseUpdateRotationRad;
+    candidate.stable = selected.pclGicpCandidateValid;
+    candidate.pclGicpAttempted = selected.pclGicpAttempted;
+    candidate.pclGicpUsed = false;
+    candidate.pclGicpRecoveryUsed = selected.pclGicpRecoveryUsed;
+    candidate.pclGicpFallbackUsed = selected.pclGicpFallbackUsed;
+    candidate.pclGicpFailed = selected.pclGicpFailed;
+    candidate.pclGicpDecision = selected.pclGicpDecision;
+    candidate.pclGicpCandidateValid = selected.pclGicpCandidateValid;
+    candidate.pclGicpCandidateResidual =
+        selected.pclGicpCandidateResidual;
+    candidate.pclGicpCandidateOverlap =
+        selected.pclGicpCandidateOverlap;
+    candidate.pclGicpCandidateCorrespondenceCount =
+        selected.pclGicpCandidateCorrespondenceCount;
+    candidate.pclGicpCandidatePoseUpdateTranslationMm =
+        selected.pclGicpCandidatePoseUpdateTranslationMm;
+    candidate.pclGicpCandidatePoseUpdateRotationRad =
+        selected.pclGicpCandidatePoseUpdateRotationRad;
+    candidate.pclGicpResidualRatio = selected.pclGicpResidualRatio;
+    candidate.pclGicpExtraPoseUpdateTranslationMm =
+        selected.pclGicpExtraPoseUpdateTranslationMm;
+    candidate.pclGicpExtraPoseUpdateRotationRad =
+        selected.pclGicpExtraPoseUpdateRotationRad;
+    candidate.pclGicpRecoveryStepFromLastAcceptedTranslationMm =
+        selected.pclGicpRecoveryStepFromLastAcceptedTranslationMm;
+    candidate.pclGicpRecoveryStepFromLastAcceptedRotationRad =
+        selected.pclGicpRecoveryStepFromLastAcceptedRotationRad;
+    candidates.push_back(candidate);
+}
+
+void appendFineAlignmentCandidateFacts(
+    std::vector<AlignmentResult>& candidates,
+    const AlignmentResult& selected)
+{
+    appendOrderedReferenceIcpCandidateFact(candidates, selected);
+    appendLegacyIcpCandidateFact(candidates, selected);
+    appendLegacyProjectiveCandidateFact(candidates, selected);
+    appendInternalIcpCandidateFact(candidates, selected);
+    appendPclGicpCandidateFact(candidates, selected);
+}
+
 } // namespace
 
 PriorPoseFineAligner::PriorPoseFineAligner()
@@ -3451,6 +3645,36 @@ PriorPoseFineAligner::PriorPoseFineAligner(PriorPoseFineAlignerOptions options)
 }
 
 PriorPoseFineAligner::~PriorPoseFineAligner() = default;
+
+TrackingResult<std::vector<AlignmentResult>> PriorPoseFineAligner::alignCandidates(
+    const AlignmentRequest& request)
+{
+    auto selected = align(request);
+
+    std::vector<AlignmentResult> candidates = lastAlignmentCandidates_;
+    if (candidates.empty()) {
+        AlignmentResult selectedResult = selected.value;
+        selectedResult.candidateSource =
+            selectedCandidateSourceFor(selectedResult);
+        selectedResult.selectedCandidate = static_cast<bool>(selected);
+        candidates.push_back(selectedResult);
+        appendFineAlignmentCandidateFacts(candidates, selectedResult);
+    }
+
+    if (!selected) {
+        auto failure =
+            TrackingResult<std::vector<AlignmentResult>>::failure(
+                selected.code,
+                selected.error.module,
+                selected.error.reason,
+                selected.error.legacyCode);
+        failure.value = std::move(candidates);
+        return failure;
+    }
+
+    return TrackingResult<std::vector<AlignmentResult>>::success(
+        std::move(candidates));
+}
 
 void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
                                             const AlignmentResult& result)
@@ -3606,6 +3830,7 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
 
 TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentRequest& request)
 {
+    lastAlignmentCandidates_.clear();
     ScopedSeconds totalAlignTimer(summary_.totalAlignSeconds);
     ++summary_.alignmentCount;
     AlignmentResult result = makePassThroughResult(request);
@@ -3656,6 +3881,42 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     }
 
     AlignmentRequest workingRequest = request;
+    std::vector<AlignmentResult> evaluatedAlignmentCandidates;
+    auto appendRefinementCandidate =
+        [&](const TrackingResult<IcpRefinement>& refinement,
+            AlignmentCandidateSource source) {
+            if (source == AlignmentCandidateSource::None ||
+                hasCandidateSource(evaluatedAlignmentCandidates, source)) {
+                return;
+            }
+            const TrackingStatusCode status =
+                refinement ? TrackingStatusCode::Ok : refinement.code;
+            evaluatedAlignmentCandidates.push_back(
+                makeAlignmentCandidateFromRefinement(workingRequest,
+                                                     refinement.value,
+                                                     status,
+                                                     source,
+                                                     options_));
+        };
+    auto publishAlignmentCandidates =
+        [&](AlignmentResult& selectedResult) {
+            selectedResult.candidateSource =
+                selectedCandidateSourceFor(selectedResult);
+            selectedResult.selectedCandidate =
+                selectedResult.status == TrackingStatusCode::Ok &&
+                selectedResult.poseValid;
+            lastAlignmentCandidates_.clear();
+            lastAlignmentCandidates_.push_back(selectedResult);
+            for (const AlignmentResult& candidate :
+                 evaluatedAlignmentCandidates) {
+                if (!hasCandidateSource(lastAlignmentCandidates_,
+                                        candidate.candidateSource)) {
+                    lastAlignmentCandidates_.push_back(candidate);
+                }
+            }
+            appendFineAlignmentCandidateFacts(lastAlignmentCandidates_,
+                                              selectedResult);
+        };
     TrackingResult<std::vector<Eigen::Vector3f>> sourcePoints;
     {
         ScopedSeconds timer(summary_.collectFramePointsSeconds);
@@ -3707,7 +3968,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     };
 
     const bool initialGeometryFastAcceptEligible =
-        options_.enableInitialGeometryFastAccept &&
+        options_.useInitialGeometryFastAccept &&
         !workingRequest.initialFromCoarseAlignment &&
         !workingRequest.allowLegacyIcpReferenceRescue &&
         workingRequest.priorSource != MotionPriorSource::ParticleFallback &&
@@ -3747,6 +4008,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
                 result.poseUpdateTranslationMm;
             summary_.lastPoseUpdateRotationRad =
                 result.poseUpdateRotationRad;
+            publishAlignmentCandidates(result);
             recordDiagnostic(workingRequest, result);
             return TrackingResult<AlignmentResult>::success(result);
         }
@@ -3754,7 +4016,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     }
 
     const bool coarseInitialGeometryFastAcceptEligible =
-        options_.enableCoarseInitialGeometryFastAccept &&
+        options_.useCoarseInitialGeometryFastAccept &&
         workingRequest.initialFromCoarseAlignment &&
         workingRequest.initialCoarseSource ==
             CoarseAlignmentSource::ReferenceParticle &&
@@ -3796,6 +4058,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
                 result.poseUpdateTranslationMm;
             summary_.lastPoseUpdateRotationRad =
                 result.poseUpdateRotationRad;
+            publishAlignmentCandidates(result);
             recordDiagnostic(workingRequest, result);
             return TrackingResult<AlignmentResult>::success(result);
         }
@@ -3805,9 +4068,9 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     const bool orderedReferenceCandidateAvailable =
         orderedProjectiveReference.poseValid &&
         (orderedProjectiveReference.frame != nullptr ||
-         orderedProjectiveReference.nativePointImage != nullptr);
+         orderedProjectiveReference.legacyNativeReferenceView != nullptr);
     const bool projectiveGuideCandidateEnabled =
-        options_.enableLegacyProjectiveGuideAlignment &&
+        options_.useLegacyProjectiveGuideAlignment &&
         orderedReferenceCandidateAvailable;
     TrackingResult<IcpRefinement> projectiveRefinement =
         TrackingResult<IcpRefinement>::failure(
@@ -3845,9 +4108,9 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
 
     const bool legacyIcpReferenceEvaluationEnabled =
         orderedReferenceCandidateAvailable &&
-        options_.enableLegacyIcpReferenceAlignment &&
-        !workingRequest.suppressLegacyIcpReferenceAlignment &&
-        (options_.adoptLegacyIcpReferenceAlignment ||
+        options_.useLegacyIcpReferenceAlignment &&
+        !workingRequest.skipLegacyIcpReferenceAlignment &&
+        (options_.selectLegacyIcpReferenceAlignment ||
          workingRequest.allowLegacyIcpReferenceRescue ||
          workingRequest.diagnoseLegacyIcpReferenceAlignment);
     TrackingResult<IcpRefinement> orderedReferenceIcpRefinement =
@@ -3857,8 +4120,8 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             "ordered reference ICP was not evaluated");
     const bool orderedReferenceIcpEvaluationEnabled =
         orderedReferenceCandidateAvailable &&
-        options_.enableOrderedReferenceIcp &&
-        !workingRequest.suppressOrderedReferenceIcp;
+        options_.useOrderedReferenceIcp &&
+        !workingRequest.skipOrderedReferenceIcp;
     bool orderedReferenceIcpRefinementEvaluated = false;
     auto evaluateOrderedReferenceIcpRefinement =
         [&]() -> TrackingResult<IcpRefinement>& {
@@ -3965,7 +4228,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
                             workingRequest.initialPose,
                             workingRequest,
                             options_,
-                            options_.adoptPclGicpOnLargeInternalUpdate &&
+                            options_.selectPclGicpOnLargeInternalUpdate &&
                                 workingRequest.reference.supportsLargeUpdateRecovery &&
                                 initialPoseWithinLargeUpdateFallbackBounds(
                                     workingRequest,
@@ -3992,12 +4255,14 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             "fine alignment produced no candidate");
     bool selectedCandidate = false;
     const bool preferOrderedReferenceIcp =
-        options_.adoptOrderedReferenceIcp &&
+        options_.selectOrderedReferenceIcp &&
         !workingRequest.allowLegacyIcpReferenceRescue;
     if (orderedReferenceIcpEvaluationEnabled &&
         preferOrderedReferenceIcp) {
         TrackingResult<IcpRefinement>& orderedIcp =
             evaluateOrderedReferenceIcpRefinement();
+        appendRefinementCandidate(orderedIcp,
+                                  AlignmentCandidateSource::OrderedReferenceIcp);
         if (orderedIcp) {
             refinement = orderedIcp;
             selectedCandidate = true;
@@ -4006,16 +4271,21 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     if (orderedReferenceIcpEvaluationEnabled &&
         !preferOrderedReferenceIcp &&
         options_.evaluateNonPreferredOrderedReferenceIcp) {
-        (void)evaluateOrderedReferenceIcpRefinement();
+        TrackingResult<IcpRefinement>& orderedIcp =
+            evaluateOrderedReferenceIcpRefinement();
+        appendRefinementCandidate(orderedIcp,
+                                  AlignmentCandidateSource::OrderedReferenceIcp);
     } else if (orderedReferenceIcpEvaluationEnabled &&
                !preferOrderedReferenceIcp) {
         ++summary_.orderedReferenceIcpSkippedNonPreferredCount;
     }
     if (!selectedCandidate &&
         legacyIcpReferenceEvaluationEnabled &&
-        options_.adoptLegacyIcpReferenceAlignment) {
+        options_.selectLegacyIcpReferenceAlignment) {
         TrackingResult<IcpRefinement>& legacyIcp =
             evaluateLegacyIcpRefinement();
+        appendRefinementCandidate(legacyIcp,
+                                  AlignmentCandidateSource::LegacyIcpReference);
         const bool legacyIcpNeedsArbitration =
             legacyIcp &&
             legacyIcpNeedsCoarseLocalBasinArbitration(legacyIcp.value,
@@ -4033,10 +4303,15 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     if (!selectedCandidate) {
         TrackingResult<IcpRefinement>& evaluatedProjective =
             evaluateProjectiveRefinement();
+        if (projectiveGuideCandidateEnabled) {
+            appendRefinementCandidate(
+                evaluatedProjective,
+                AlignmentCandidateSource::LegacyProjectiveGuide);
+        }
         const bool projectiveReady =
             projectiveGuideCandidateEnabled &&
             evaluatedProjective &&
-            options_.adoptLegacyProjectiveGuideAlignment;
+            options_.selectLegacyProjectiveGuideAlignment;
         const bool projectiveNeedsArbitration =
             projectiveReady &&
             legacyProjectiveNeedsArbitration(evaluatedProjective.value,
@@ -4047,8 +4322,13 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         } else {
             TrackingResult<IcpRefinement>& competing =
                 evaluateCompetingRefinement();
+            appendRefinementCandidate(
+                competing,
+                competing && competing.value.usedPclGicp
+                    ? AlignmentCandidateSource::PclGicp
+                    : AlignmentCandidateSource::InternalIcp);
             if (projectiveReady &&
-                shouldAdoptLegacyProjectiveCandidate(evaluatedProjective.value,
+                shouldSelectLegacyProjectiveCandidate(evaluatedProjective.value,
                                                      competing,
                                                      workingRequest,
                                                      options_)) {
@@ -4197,6 +4477,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         summary_.lastConfidence = result.confidence;
         summary_.lastPoseUpdateTranslationMm = result.poseUpdateTranslationMm;
         summary_.lastPoseUpdateRotationRad = result.poseUpdateRotationRad;
+        publishAlignmentCandidates(result);
         auto failure = TrackingResult<AlignmentResult>::failure(refinement.code,
                                                                 kModule,
                                                                 refinement.error.reason);
@@ -4284,6 +4565,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
             summary_.lastConfidence = result.confidence;
             summary_.lastPoseUpdateTranslationMm = result.poseUpdateTranslationMm;
             summary_.lastPoseUpdateRotationRad = result.poseUpdateRotationRad;
+            publishAlignmentCandidates(result);
             recordDiagnostic(workingRequest, result);
             return TrackingResult<AlignmentResult>::success(result);
         }
@@ -4349,6 +4631,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         summary_.lastConfidence = result.confidence;
         summary_.lastPoseUpdateTranslationMm = result.poseUpdateTranslationMm;
         summary_.lastPoseUpdateRotationRad = result.poseUpdateRotationRad;
+        publishAlignmentCandidates(result);
         recordDiagnostic(workingRequest, result);
         return TrackingResult<AlignmentResult>::success(result);
     }
@@ -4421,6 +4704,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     summary_.lastConfidence = result.confidence;
     summary_.lastPoseUpdateTranslationMm = result.poseUpdateTranslationMm;
     summary_.lastPoseUpdateRotationRad = result.poseUpdateRotationRad;
+    publishAlignmentCandidates(result);
     recordDiagnostic(workingRequest, result);
     return TrackingResult<AlignmentResult>::success(result);
 }
@@ -4440,6 +4724,7 @@ void PriorPoseFineAligner::reset() noexcept
 {
     summary_ = {};
     frameDiagnostics_.clear();
+    lastAlignmentCandidates_.clear();
     if (orderedReferencePixelCache_) {
         orderedReferencePixelCache_->pixels.clear();
         orderedReferencePixelCache_->states.clear();

@@ -78,6 +78,8 @@ struct TrackingFrameSummary {
     bool relocAccepted = false;
     ReLOCFailureStage relocFailureStage = ReLOCFailureStage::None;
     int relocCandidateCount = 0;
+    ReLOCCandidateSource relocSelectedCandidateSource =
+        ReLOCCandidateSource::None;
     double relocSelectedDelta = 0.0;
     int relocMapMeshVertexCount = 0;
     int relocMapMeshFaceCount = 0;
@@ -110,7 +112,7 @@ struct TrackingFrameSummary {
     ReferenceSource referenceRequestedSource = ReferenceSource::None;
     ReferenceSelectionKind referenceSelectionKind =
         ReferenceSelectionKind::Unknown;
-    bool referenceProvenanceAdoptionDisabled = false;
+    bool referenceProvenanceDiagnosticOnly = false;
     bool referenceProvenanceRiskRejected = false;
     bool referenceProvenanceQualityRejected = false;
     int referenceProvenanceContributingFrames = 0;
@@ -128,9 +130,22 @@ struct TrackingFrameSummary {
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
     int acceptedFrameOrdinalBeforeFrame = 0;
+    uint64_t acceptedCommitOrdinal = 0;
+    uint64_t acceptedTrackingMapProjectionOrdinal = 0;
+    uint64_t acceptedMotionHistoryProjectionOrdinal = 0;
+    int acceptedMapProjectionFrameId = -1;
+    int acceptedMotionHistoryProjectionFrameId = -1;
+    std::size_t acceptedMotionHistorySize = 0;
+    TrackingStatusCode acceptedMapProjectionStatus =
+        TrackingStatusCode::NotImplemented;
+    TrackingStatusCode acceptedMotionHistoryProjectionStatus =
+        TrackingStatusCode::NotImplemented;
+    bool acceptedMapProjectionUsesAcceptedHandle = false;
+    bool acceptedInputHandleMatchesRecord = false;
+    bool acceptedRecordCommitted = false;
     MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
-    bool statePromotionSuppressed = false;
+    bool statePromotionDeferred = false;
     int finalAttemptKind = 0;
     bool primaryCoarseArbiterBypassed = false;
     MotionPriorSource primaryCoarseArbiterComparablePriorSource =
@@ -162,6 +177,144 @@ struct TrackingFrameSummary {
     double particlePriorRetryOverlap = 0.0;
     int particlePriorRetryCorrespondenceCount = 0;
 };
+
+struct TrackingFrameDecisionSummary {
+    TrackingMetricsLogLevel logLevel = TrackingMetricsLogLevel::Info;
+    TrackingMetricsEvent event = TrackingMetricsEvent::FrameAccepted;
+    int frameId = -1;
+    TrackingStatusCode status = TrackingStatusCode::Ok;
+    MotionPriorSource priorSource = MotionPriorSource::None;
+    ReferenceSource referenceSource = ReferenceSource::None;
+    double residual = 0.0;
+    double overlap = 0.0;
+    int correspondenceCount = 0;
+    TrackingRiskReason decisionReason = TrackingRiskReason::None;
+};
+
+inline TrackingFrameDecisionSummary frameDecisionSummary(
+    const TrackingFrameSummary& summary) noexcept
+{
+    TrackingFrameDecisionSummary stableSummary;
+    stableSummary.logLevel = summary.logLevel;
+    stableSummary.event = summary.event;
+    stableSummary.frameId = summary.frameId;
+    stableSummary.status = summary.status;
+    stableSummary.priorSource = summary.priorSource;
+    stableSummary.referenceSource = summary.referenceSource;
+    stableSummary.residual = summary.residual;
+    stableSummary.overlap = summary.overlap;
+    stableSummary.correspondenceCount = summary.correspondenceCount;
+    stableSummary.decisionReason = summary.decisionReason;
+    return stableSummary;
+}
+
+struct TrackingFrameAlignmentTrace {
+    double poseUpdateTranslationMm = 0.0;
+    double poseUpdateRotationRad = 0.0;
+    double alignmentConfidence = 0.0;
+    bool alignmentStable = false;
+    bool alignmentLargeUpdateRecoveryUsed = false;
+    bool legacyProjectiveUsed = false;
+    bool legacyIcpUsed = false;
+    bool legacyParticleReferenceUsed = false;
+    bool pclGicpUsed = false;
+    bool pclGicpRecoveryUsed = false;
+    int pclGicpDecision = 0;
+};
+
+struct TrackingFrameReferenceTrace {
+    int referenceValidCount = 0;
+    double referenceOverlap = 0.0;
+    bool referenceSupportsLargeUpdateRecovery = false;
+    bool selectedFromGuideFrame = false;
+};
+
+struct TrackingFrameRecoveryTrace {
+    TrackingDecisionType preRelocDecisionType = TrackingDecisionType::Dropped;
+    TrackingRiskReason preRelocDecisionReason = TrackingRiskReason::None;
+    bool legacyIcpRelocEligible = false;
+    int legacyIcpFailureCount = 0;
+    bool legacyIcpRelocTriggered = false;
+    bool relocAttempted = false;
+    bool relocAccepted = false;
+};
+
+struct TrackingFrameCoarseTrace {
+    bool coarseAttempted = false;
+    bool coarseUsed = false;
+    CoarseAlignmentSource coarseSource = CoarseAlignmentSource::None;
+    double coarseResidual = 0.0;
+    int coarseCorrespondenceCount = 0;
+    ReferenceSource coarseReferenceSource = ReferenceSource::None;
+    int coarseReferenceFrameId = -1;
+    double coarseInitialToRefinedMm = 0.0;
+    double coarseInitialToRefinedRad = 0.0;
+};
+
+struct TrackingFrameQualityTrace {
+    std::size_t frameValidPointCount = 0;
+    double frameValidRatio = 0.0;
+    int lastAcceptedFrameId = -1;
+};
+
+struct TrackingFrameDiagnosticTrace {
+    TrackingFrameAlignmentTrace alignment;
+    TrackingFrameReferenceTrace reference;
+    TrackingFrameRecoveryTrace recovery;
+    TrackingFrameCoarseTrace coarse;
+    TrackingFrameQualityTrace quality;
+};
+
+inline TrackingFrameDiagnosticTrace frameDiagnosticTrace(
+    const TrackingFrameSummary& summary) noexcept
+{
+    TrackingFrameDiagnosticTrace trace;
+    trace.alignment.poseUpdateTranslationMm = summary.poseUpdateTranslationMm;
+    trace.alignment.poseUpdateRotationRad = summary.poseUpdateRotationRad;
+    trace.alignment.alignmentConfidence = summary.alignmentConfidence;
+    trace.alignment.alignmentStable = summary.alignmentStable;
+    trace.alignment.alignmentLargeUpdateRecoveryUsed =
+        summary.alignmentLargeUpdateRecoveryUsed;
+    trace.alignment.legacyProjectiveUsed = summary.legacyProjectiveUsed;
+    trace.alignment.legacyIcpUsed = summary.legacyIcpUsed;
+    trace.alignment.legacyParticleReferenceUsed =
+        summary.legacyParticleReferenceUsed;
+    trace.alignment.pclGicpUsed = summary.pclGicpUsed;
+    trace.alignment.pclGicpRecoveryUsed = summary.pclGicpRecoveryUsed;
+    trace.alignment.pclGicpDecision = summary.pclGicpDecision;
+
+    trace.reference.referenceValidCount = summary.referenceValidCount;
+    trace.reference.referenceOverlap = summary.referenceOverlap;
+    trace.reference.referenceSupportsLargeUpdateRecovery =
+        summary.referenceSupportsLargeUpdateRecovery;
+    trace.reference.selectedFromGuideFrame = summary.selectedFromGuideFrame;
+
+    trace.recovery.preRelocDecisionType = summary.preRelocDecisionType;
+    trace.recovery.preRelocDecisionReason = summary.preRelocDecisionReason;
+    trace.recovery.legacyIcpRelocEligible = summary.legacyIcpRelocEligible;
+    trace.recovery.legacyIcpFailureCount = summary.legacyIcpFailureCount;
+    trace.recovery.legacyIcpRelocTriggered = summary.legacyIcpRelocTriggered;
+    trace.recovery.relocAttempted = summary.relocAttempted;
+    trace.recovery.relocAccepted = summary.relocAccepted;
+
+    trace.coarse.coarseAttempted = summary.coarseAttempted;
+    trace.coarse.coarseUsed = summary.coarseUsed;
+    trace.coarse.coarseSource = summary.coarseSource;
+    trace.coarse.coarseResidual = summary.coarseResidual;
+    trace.coarse.coarseCorrespondenceCount =
+        summary.coarseCorrespondenceCount;
+    trace.coarse.coarseReferenceSource = summary.coarseReferenceSource;
+    trace.coarse.coarseReferenceFrameId = summary.coarseReferenceFrameId;
+    trace.coarse.coarseInitialToRefinedMm =
+        summary.coarseInitialToRefinedMm;
+    trace.coarse.coarseInitialToRefinedRad =
+        summary.coarseInitialToRefinedRad;
+
+    trace.quality.frameValidPointCount = summary.frameValidPointCount;
+    trace.quality.frameValidRatio = summary.frameValidRatio;
+    trace.quality.lastAcceptedFrameId = summary.lastAcceptedFrameId;
+    return trace;
+}
 
 struct TrackingFrameSourceSummary {
     TrackingMetricsLogLevel logLevel = TrackingMetricsLogLevel::Info;

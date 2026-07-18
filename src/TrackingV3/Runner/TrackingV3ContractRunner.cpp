@@ -1,10 +1,51 @@
 #include "TrackingV3/Runner/TrackingV3ContractRunner.h"
 
+#include "TrackingV3/Pipeline/TrackingPipeline.h"
 #include "TrackingV3/Source/SyntheticSurfaceFrameSource.h"
+
+#include <memory>
 
 namespace aidite::slam::tracking_v3 {
 
 namespace {
+
+TrackingPipelineResult makeContractPipelineResult(const TrackingPipelineInput& input,
+                                                  TrackingStatusCode status)
+{
+    TrackingPipelineResult result;
+    result.status = status;
+    result.completed = false;
+    result.decision.type = TrackingDecisionType::Dropped;
+    result.decision.reason = TrackingRiskReason::LegacyFailure;
+    if (input.frame != nullptr) {
+        result.frameId = input.frame->frameId();
+        result.decision.frameId = input.frame->frameId();
+    }
+    result.stageStatuses.push_back({TrackingPipelineStage::Pipeline, status});
+    return result;
+}
+
+class ContractRejectingPipeline final : public TrackingPipeline {
+public:
+    TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override
+    {
+        if (input.frame == nullptr) {
+            auto failure = TrackingResult<TrackingPipelineResult>::failure(
+                TrackingStatusCode::InvalidInput,
+                "ContractRejectingPipeline",
+                "contract pipeline input frame is missing");
+            failure.value = makeContractPipelineResult(input, TrackingStatusCode::InvalidInput);
+            return failure;
+        }
+
+        auto failure = TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::NotImplemented,
+            "ContractRejectingPipeline",
+            "contract runner installs an explicit rejecting pipeline");
+        failure.value = makeContractPipelineResult(input, TrackingStatusCode::NotImplemented);
+        return failure;
+    }
+};
 
 TrackingV3ContractRunSummary toContractRunSummary(const SourceDrivenTrackingRuntimeSummary& runtimeSummary) noexcept
 {
@@ -37,6 +78,7 @@ TrackingV3ContractRunSummary toContractRunSummary(const SourceDrivenTrackingRunt
 TrackingV3ContractRunner::TrackingV3ContractRunner(OptimizationMode mode)
 {
     facade_.setOptimizationMode(mode);
+    (void)facade_.installPipeline(std::make_unique<ContractRejectingPipeline>());
 }
 
 TrackingResult<TrackingV3ContractRunSummary> TrackingV3ContractRunner::runSequence(

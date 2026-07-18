@@ -1,7 +1,7 @@
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
 
-#include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
+#include "TrackingV3/Reference/TrackingResidentMapBackend.h"
 
 #include <algorithm>
 #include <chrono>
@@ -211,7 +211,10 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
     } else {
         resetGuideFrameConsecutiveCount();
     }
-    integrateCudaTsdfSurfaceState(request);
+    auto residentUpdate = integrateResidentMapBackend(request);
+    if (!residentUpdate) {
+        return residentUpdate;
+    }
 
     if (request.integrationMode ==
         SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
@@ -286,11 +289,11 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
             !willIntegrateFusionMap &&
             eligibility.reason == FusionEligibilityReason::RoutineFusionCadence;
         if (referenceOptions_
-                .suppressRoutineCadenceTrackingReferenceGuideRefresh &&
+                .deferRoutineCadenceTrackingReferenceGuideRefresh &&
             routineSupplementalTrackingReferenceUpdate) {
             trackingReferenceRequest.refreshReferenceGuide = false;
             ++referenceSummary_
-                  .trackingReferenceMapRoutineGuideRefreshSuppressedCount;
+                  .trackingReferenceMapRoutineGuideRefreshDeferredCount;
         }
         {
             ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
@@ -355,7 +358,7 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
                     (void)fusionMap_.integrate(guideUpdateRequest);
                 }
             } else {
-                ++referenceSummary_.skippedFusionGuideUpdateSuppressedRoutineCount;
+                ++referenceSummary_.skippedFusionGuideUpdateRoutineCadenceCount;
             }
         }
         SurfaceMapUpdateResult update = referenceUpdate.value;
@@ -397,16 +400,16 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
         SurfaceMapIntegrationAttribution::FinalFusion;
     if (bypassGateForInsufficientPoints) {
         fusionUpdateRequest.refreshReferenceGuide = false;
-        ++referenceSummary_.integratedGuideUpdateSuppressedInsufficientPointCount;
+        ++referenceSummary_.integratedGuideUpdateSkippedForInsufficientPointsCount;
     }
     if (fusionUpdateRequest.refreshReferenceGuide &&
         referenceOptions_
-            .suppressFinalFusionGuideRefreshWhenTrackingReferenceReady &&
+            .deferFinalFusionGuideRefreshWhenTrackingReferenceReady &&
         hasDedicatedTrackingReferenceMap() &&
         trackingReferenceMapReady_) {
         fusionUpdateRequest.refreshReferenceGuide = false;
         ++referenceSummary_
-              .finalFusionMapGuideRefreshSuppressedAfterTrackingReferenceReadyCount;
+              .finalFusionMapGuideRefreshDeferredAfterTrackingReferenceReadyCount;
     }
     if (referenceOptions_
             .skipFinalFusionConsistencyAfterTrackingReferenceReady &&
@@ -414,7 +417,7 @@ TrackingResult<SurfaceMapUpdateResult> TrackingFusionSurfaceMap::integrate(
         trackingReferenceMapReady_) {
         fusionUpdateRequest.skipFrameConsistencyFilter = true;
         ++referenceSummary_
-              .finalFusionMapConsistencySuppressedAfterTrackingReferenceReadyCount;
+              .finalFusionMapConsistencySkippedAfterTrackingReferenceReadyCount;
     }
     TrackingResult<SurfaceMapUpdateResult> fusionUpdate;
     const bool queuedFusionMapIntegration = shouldQueueFusionMapIntegration();
@@ -515,7 +518,10 @@ TrackingFusionSurfaceMap::updateTrackingReferenceOnly(
     } else {
         resetGuideFrameConsecutiveCount();
     }
-    integrateCudaTsdfSurfaceState(request);
+    auto residentUpdate = integrateResidentMapBackend(request);
+    if (!residentUpdate) {
+        return residentUpdate;
+    }
 
     if (request.integrationMode ==
         SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
@@ -591,11 +597,11 @@ TrackingFusionSurfaceMap::updateTrackingReferenceOnly(
             !trackingUpdateEligible &&
             eligibility.reason == FusionEligibilityReason::RoutineFusionCadence;
         if (referenceOptions_
-                .suppressRoutineCadenceTrackingReferenceGuideRefresh &&
+                .deferRoutineCadenceTrackingReferenceGuideRefresh &&
             routineSupplementalTrackingReferenceUpdate) {
             trackingReferenceRequest.refreshReferenceGuide = false;
             ++referenceSummary_
-                  .trackingReferenceMapRoutineGuideRefreshSuppressedCount;
+                  .trackingReferenceMapRoutineGuideRefreshDeferredCount;
         }
         {
             ScopedSeconds detailTimer(
@@ -766,24 +772,24 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
             name(),
             "map-projective rescue reference was not evaluated");
     bool mapProjectiveRescueAvailable = false;
-    bool mapProjectiveAdoptionDisabledPending = false;
+    bool mapProjectiveDiagnosticOnlyPending = false;
     TrackingResult<SurfaceMapReferenceResult> tsdfRaycastRescueReference =
         TrackingResult<SurfaceMapReferenceResult>::failure(
             TrackingStatusCode::NotImplemented,
             name(),
             "TSDF raycast rescue reference was not evaluated");
     bool tsdfRaycastRescueAvailable = false;
-    bool tsdfRaycastAdoptionDisabledPending = false;
-    auto recordPendingTsdfRaycastAdoptionDisabled = [&]() {
-        if (tsdfRaycastAdoptionDisabledPending) {
-            ++referenceSummary_.tsdfRaycastAdoptionDisabledCount;
-            tsdfRaycastAdoptionDisabledPending = false;
+    bool tsdfRaycastDiagnosticOnlyPending = false;
+    auto recordPendingTsdfRaycastDiagnosticOnly = [&]() {
+        if (tsdfRaycastDiagnosticOnlyPending) {
+            ++referenceSummary_.tsdfRaycastDiagnosticOnlyCount;
+            tsdfRaycastDiagnosticOnlyPending = false;
         }
     };
-    auto recordPendingMapProjectiveAdoptionDisabled = [&]() {
-        if (mapProjectiveAdoptionDisabledPending) {
-            ++referenceSummary_.mapProjectiveAdoptionDisabledCount;
-            mapProjectiveAdoptionDisabledPending = false;
+    auto recordPendingMapProjectiveDiagnosticOnly = [&]() {
+        if (mapProjectiveDiagnosticOnlyPending) {
+            ++referenceSummary_.mapProjectiveDiagnosticOnlyCount;
+            mapProjectiveDiagnosticOnlyPending = false;
         }
     };
     auto getPointMapReference = [&]() -> TrackingResult<SurfaceMapReferenceResult>& {
@@ -807,8 +813,8 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
         return pointMapReference;
     };
     auto returnPointMapFallback = [&]() -> TrackingResult<SurfaceMapReferenceResult> {
-        recordPendingTsdfRaycastAdoptionDisabled();
-        recordPendingMapProjectiveAdoptionDisabled();
+        recordPendingTsdfRaycastDiagnosticOnly();
+        recordPendingMapProjectiveDiagnosticOnly();
         auto fallback = getPointMapReference();
         fallback.value.reference.source = ReferenceSource::ProjectiveMapAssociation;
         ReferenceProvenance& provenance = fallback.value.reference.provenance;
@@ -840,7 +846,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
             ScopedSeconds timer(referenceSummary_.meshRefreshSeconds);
             (void)refreshMeshReferenceIfNeeded();
         }
-        if (referenceOptions_.meshPatchReferenceEnabled && meshReferenceAvailable_) {
+        if (referenceOptions_.useMeshPatchReferenceCandidate && meshReferenceAvailable_) {
             ++referenceSummary_.meshCandidateCount;
             diagnostic.meshEvaluated = true;
             if (!meshReferenceHasRequiredPose(request)) {
@@ -874,15 +880,15 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                     const int pointMapBetterBefore =
                         referenceSummary_.meshPointMapBetterRejectCount;
                     if (meshReferencePassesQualityGate(meshReference.value, pointMapValue)) {
-                        if (!referenceOptions_.adoptMeshPatchReference) {
+                        if (!referenceOptions_.selectMeshPatchReference) {
                             diagnostic.meshDecision =
-                                TrackingFusionReferenceDecision::AdoptionDisabled;
-                            ++referenceSummary_.meshAdoptionDisabledCount;
+                                TrackingFusionReferenceDecision::DiagnosticOnly;
+                            ++referenceSummary_.meshDiagnosticOnlyCount;
                         } else {
                             diagnostic.meshDecision =
                                 TrackingFusionReferenceDecision::Adopted;
                             ++referenceSummary_.meshReferenceCount;
-                            recordPendingTsdfRaycastAdoptionDisabled();
+                            recordPendingTsdfRaycastDiagnosticOnly();
                             return finishGroundedReference(
                                 meshReference,
                                 TrackingFusionReferenceCandidate::MeshPatch);
@@ -910,7 +916,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     const bool tsdfRaycastRequested = request.referenceSource == ReferenceSource::None ||
                                       explicitTsdfRaycastRequest ||
                                       request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
-    if (tsdfRaycastRequested && referenceOptions_.tsdfRaycastReferenceEnabled) {
+    if (tsdfRaycastRequested && referenceOptions_.useTsdfRaycastReferenceCandidate) {
         ++referenceSummary_.tsdfRaycastCandidateCount;
         diagnostic.tsdfRaycastEvaluated = true;
         if (!tsdfRaycastReferenceHasRequiredContext(request)) {
@@ -976,9 +982,9 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                 if (tsdfRaycastReferencePassesQualityGate(raycastReference.value,
                                                           pointMapValue,
                                                           request.allowReferenceRescue)) {
-                    if (!referenceOptions_.adoptTsdfRaycastReference) {
+                    if (!referenceOptions_.selectTsdfRaycastReference) {
                         diagnostic.tsdfRaycastDecision =
-                            TrackingFusionReferenceDecision::AdoptionDisabled;
+                            TrackingFusionReferenceDecision::DiagnosticOnly;
                         if (request.allowReferenceRescue &&
                             referenceOptions_.allowTsdfRaycastReferenceRescue) {
                             tsdfRaycastRescueReference = raycastReference;
@@ -986,12 +992,12 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                                 request.referenceSource;
                             tsdfRaycastRescueReference.value.reference.provenance.selectionKind =
                                 ReferenceSelectionKind::Rescue;
-                            tsdfRaycastRescueReference.value.reference.provenance.adoptionDisabled =
+                            tsdfRaycastRescueReference.value.reference.provenance.diagnosticOnly =
                                 true;
                             tsdfRaycastRescueAvailable = true;
-                            tsdfRaycastAdoptionDisabledPending = true;
+                            tsdfRaycastDiagnosticOnlyPending = true;
                         } else {
-                            ++referenceSummary_.tsdfRaycastAdoptionDisabledCount;
+                            ++referenceSummary_.tsdfRaycastDiagnosticOnlyCount;
                         }
                     } else {
                         diagnostic.tsdfRaycastDecision =
@@ -1024,8 +1030,8 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                             request.referenceSource;
                         tsdfRaycastRescueReference.value.reference.provenance.selectionKind =
                             ReferenceSelectionKind::Rescue;
-                        tsdfRaycastRescueReference.value.reference.provenance.adoptionDisabled =
-                            !referenceOptions_.adoptTsdfRaycastReference;
+                        tsdfRaycastRescueReference.value.reference.provenance.diagnosticOnly =
+                            !referenceOptions_.selectTsdfRaycastReference;
                         tsdfRaycastRescueAvailable = true;
                     }
                 }
@@ -1052,7 +1058,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
         request.referenceSource == ReferenceSource::None ||
         request.referenceSource == ReferenceSource::Cached ||
         request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
-    if (mapProjectiveRequested && referenceOptions_.mapProjectiveReferenceEnabled) {
+    if (mapProjectiveRequested && referenceOptions_.useMapProjectiveReferenceCandidate) {
         ++referenceSummary_.mapProjectiveCandidateCount;
         diagnostic.mapProjectiveEvaluated = true;
         if (!mapProjectiveReferenceHasRequiredContext(request)) {
@@ -1110,9 +1116,9 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                     referenceSummary_.mapProjectivePointMapBetterRejectCount;
                 if (mapProjectiveReferencePassesQualityGate(mapProjectiveReference.value,
                                                             pointMapValue)) {
-                    if (!referenceOptions_.adoptMapProjectiveReference) {
+                    if (!referenceOptions_.selectMapProjectiveReference) {
                         diagnostic.mapProjectiveDecision =
-                            TrackingFusionReferenceDecision::AdoptionDisabled;
+                            TrackingFusionReferenceDecision::DiagnosticOnly;
                         if (request.allowReferenceRescue &&
                             referenceOptions_.allowMapProjectiveReferenceRescue) {
                             mapProjectiveRescueReference = mapProjectiveReference;
@@ -1120,7 +1126,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                                 mapProjectiveRescueReference.value.reference.provenance;
                             provenance.requestedSource = request.referenceSource;
                             provenance.selectionKind = ReferenceSelectionKind::Rescue;
-                            provenance.adoptionDisabled = true;
+                            provenance.diagnosticOnly = true;
                             provenance.contributingFrameCount =
                                 diagnostic.mapProjectiveFrameCount;
                             provenance.groundedFrameCount =
@@ -1130,15 +1136,15 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                             provenance.pointCount =
                                 diagnostic.mapProjectivePointCount;
                             mapProjectiveRescueAvailable = true;
-                            mapProjectiveAdoptionDisabledPending = true;
+                            mapProjectiveDiagnosticOnlyPending = true;
                         } else {
-                            ++referenceSummary_.mapProjectiveAdoptionDisabledCount;
+                            ++referenceSummary_.mapProjectiveDiagnosticOnlyCount;
                         }
                     } else {
                         diagnostic.mapProjectiveDecision =
                             TrackingFusionReferenceDecision::Adopted;
                         ++referenceSummary_.mapProjectiveReferenceCount;
-                        recordPendingTsdfRaycastAdoptionDisabled();
+                        recordPendingTsdfRaycastDiagnosticOnly();
                         return finishGroundedReference(
                             mapProjectiveReference,
                             TrackingFusionReferenceCandidate::MapProjective);
@@ -1164,7 +1170,7 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     const bool guideRequested = request.referenceSource == ReferenceSource::None ||
                                 request.referenceSource == ReferenceSource::Cached ||
                                 request.referenceSource == ReferenceSource::ProjectiveMapAssociation;
-    if (guideRequested && referenceOptions_.guideFrameReferenceEnabled) {
+    if (guideRequested && referenceOptions_.useGuideFrameReferenceCandidate) {
         ++referenceSummary_.guideFrameCandidateCount;
         diagnostic.guideEvaluated = true;
         if (!guideFrameReferenceHasRequiredContext(request)) {
@@ -1245,10 +1251,10 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                         referenceSummary_.guideFramePointMapBetterRejectCount;
                     if (guideFrameReferencePassesQualityGate(guideReference.value,
                                                              pointMapValue)) {
-                        if (!referenceOptions_.adoptGuideFrameReference) {
+                        if (!referenceOptions_.selectGuideFrameReference) {
                             diagnostic.guideDecision =
-                                TrackingFusionReferenceDecision::AdoptionDisabled;
-                            ++referenceSummary_.guideFrameAdoptionDisabledCount;
+                                TrackingFusionReferenceDecision::DiagnosticOnly;
+                            ++referenceSummary_.guideFrameDiagnosticOnlyCount;
                             ++referenceSummary_.pointMapFallbackCount;
                             return returnPointMapFallback();
                         }
@@ -1258,8 +1264,8 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
                         if (guideStaleRestartBypass) {
                             ++referenceSummary_.guideFrameStaleRestartRecoveryCount;
                         }
-                        recordPendingTsdfRaycastAdoptionDisabled();
-                        recordPendingMapProjectiveAdoptionDisabled();
+                        recordPendingTsdfRaycastDiagnosticOnly();
+                        recordPendingMapProjectiveDiagnosticOnly();
                         return finishGroundedReference(
                             guideReference,
                             TrackingFusionReferenceCandidate::GuideFrame);
@@ -1283,9 +1289,9 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     if (tsdfRaycastRescueAvailable) {
         diagnostic.tsdfRaycastDecision =
             TrackingFusionReferenceDecision::Adopted;
-        tsdfRaycastAdoptionDisabledPending = false;
+        tsdfRaycastDiagnosticOnlyPending = false;
         ++referenceSummary_.tsdfRaycastReferenceCount;
-        recordPendingMapProjectiveAdoptionDisabled();
+        recordPendingMapProjectiveDiagnosticOnly();
         return finishGroundedReference(
             tsdfRaycastRescueReference,
             TrackingFusionReferenceCandidate::TsdfRaycast);
@@ -1774,20 +1780,20 @@ TrackingFusionSurfaceMap::referenceFrameDiagnostics() const noexcept
     return referenceFrameDiagnostics_;
 }
 
-void TrackingFusionSurfaceMap::setCudaTsdfSurfaceState(
-    CudaTsdfSurfaceState* state) noexcept
+void TrackingFusionSurfaceMap::setResidentMapBackend(
+    TrackingResidentMapBackend* backend) noexcept
 {
-    cudaTsdfSurfaceState_ = state;
+    residentMapBackend_ = backend;
 }
 
-void TrackingFusionSurfaceMap::setMeshPatchReferenceEnabled(bool enabled) noexcept
+void TrackingFusionSurfaceMap::setUseMeshPatchReferenceCandidate(bool useCandidate) noexcept
 {
-    referenceOptions_.meshPatchReferenceEnabled = enabled;
+    referenceOptions_.useMeshPatchReferenceCandidate = useCandidate;
 }
 
-bool TrackingFusionSurfaceMap::meshPatchReferenceEnabled() const noexcept
+bool TrackingFusionSurfaceMap::usesMeshPatchReferenceCandidate() const noexcept
 {
-    return referenceOptions_.meshPatchReferenceEnabled;
+    return referenceOptions_.useMeshPatchReferenceCandidate;
 }
 
 void TrackingFusionSurfaceMap::recordPointMapReferenceQuality(
@@ -1929,7 +1935,7 @@ bool TrackingFusionSurfaceMap::tsdfRaycastReferencePassesQualityGate(
         bool weakPointMapRescue = false;
         if (allowReferenceRescue &&
             referenceOptions_.allowTsdfRaycastReferenceRescue &&
-            !referenceOptions_.adoptTsdfRaycastReference &&
+            !referenceOptions_.selectTsdfRaycastReference &&
             pointMapReference != nullptr &&
             pointMapReference->reference.quality.validCount > 0) {
             const ReferenceQuality& pointMapQuality =
@@ -1978,7 +1984,7 @@ void TrackingFusionSurfaceMap::rememberProjectiveReferenceFrame(
     if (request.frame == nullptr || !request.poseValid) {
         return;
     }
-    if (!referenceOptions_.mapProjectiveReferenceEnabled) {
+    if (!referenceOptions_.useMapProjectiveReferenceCandidate) {
         return;
     }
     if (referenceOptions_.maxMapProjectiveStoredFrames <= 0 ||
@@ -2526,20 +2532,35 @@ void TrackingFusionSurfaceMap::configureReferencePointMap() noexcept
         referenceOptions_.maxPointMapSpatialIndexPointsPerVoxel);
 }
 
-void TrackingFusionSurfaceMap::integrateCudaTsdfSurfaceState(
-    const SurfaceMapIntegrationRequest& request) noexcept
+TrackingResult<SurfaceMapUpdateResult>
+TrackingFusionSurfaceMap::integrateResidentMapBackend(
+    const SurfaceMapIntegrationRequest& request)
 {
-    if (cudaTsdfSurfaceState_ == nullptr ||
+    if (residentMapBackend_ == nullptr ||
         request.frame == nullptr ||
         !request.poseValid ||
         request.integrationMode != SurfaceMapIntegrationMode::Full) {
-        return;
+        ++referenceSummary_.residentMapBackendIntegrateSkippedCount;
+        SurfaceMapUpdateResult skipped;
+        skipped.backendKind = SurfaceMapBackendKind::None;
+        skipped.frameId = request.frame != nullptr ? request.frame->frameId() : -1;
+        skipped.status = TrackingStatusCode::Ok;
+        skipped.integrated = false;
+        skipped.integratedPointCount = 0;
+        return TrackingResult<SurfaceMapUpdateResult>::success(
+            std::move(skipped));
     }
-    CudaTsdfSurfaceStateIntegrationInput input;
-    input.frame = request.frame;
-    input.frameToMapPose = request.frameToMapPose;
-    input.poseValid = request.poseValid;
-    (void)cudaTsdfSurfaceState_->integrateAcceptedFrame(input);
+    ++referenceSummary_.residentMapBackendIntegrateAttemptCount;
+    auto residentUpdate = residentMapBackend_->integrateAcceptedFrame(request);
+    referenceSummary_.lastResidentMapBackendStatus = residentUpdate.code;
+    if (!residentUpdate) {
+        ++referenceSummary_.residentMapBackendIntegrateFailureCount;
+        return residentUpdate;
+    }
+    if (residentUpdate.value.integrated) {
+        ++referenceSummary_.residentMapBackendIntegrateSuccessCount;
+    }
+    return residentUpdate;
 }
 
 void TrackingFusionSurfaceMap::recordTsdfRaycastBuildRequest(

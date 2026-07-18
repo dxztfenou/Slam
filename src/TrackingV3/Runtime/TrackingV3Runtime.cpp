@@ -1,0 +1,910 @@
+#include "TrackingV3/Runtime/TrackingV3Runtime.h"
+
+#include "CommonParameter.h"
+#include "Log.h"
+#include "TrackingV3/Runtime/TrackingV3SessionFactory.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <memory>
+#include <opencv2/core.hpp>
+#include <stdexcept>
+#include <utility>
+
+namespace {
+
+aidite::slam::tracking_v3::TrackingV3RealtimeMeshOptions
+LoadTrackingV3RealtimeMeshOptions(
+    const aidite::slam::tracking_v3::TrackingV3Config& config)
+{
+    aidite::slam::tracking_v3::TrackingV3RealtimeMeshOptions options;
+    const auto* trackingV3 = config.trackingV3();
+    if (trackingV3 == nullptr) {
+        return options;
+    }
+    if (!trackingV3->contains("slamInterfaceRealtimeMesh") ||
+        !(*trackingV3)["slamInterfaceRealtimeMesh"].is_object()) {
+        return options;
+    }
+
+    const auto& realtimeMesh = (*trackingV3)["slamInterfaceRealtimeMesh"];
+    if (realtimeMesh.contains("enabled") &&
+        realtimeMesh["enabled"].is_boolean()) {
+        options.enabled = realtimeMesh["enabled"].get<bool>();
+    }
+    if (realtimeMesh.contains("intervalAcceptedFrames") &&
+        realtimeMesh["intervalAcceptedFrames"].is_number_integer()) {
+        options.intervalAcceptedFrames =
+            std::max(realtimeMesh["intervalAcceptedFrames"].get<int>(), 1);
+    }
+    if (realtimeMesh.contains("minIntegratedFrames") &&
+        realtimeMesh["minIntegratedFrames"].is_number_integer()) {
+        options.minIntegratedFrames =
+            std::max(realtimeMesh["minIntegratedFrames"].get<int>(), 1);
+    }
+    if (realtimeMesh.contains("snapshotChunkId") &&
+        realtimeMesh["snapshotChunkId"].is_number_integer()) {
+        options.snapshotChunkId = realtimeMesh["snapshotChunkId"].get<int>();
+    }
+    return options;
+}
+
+aidite::slam::tracking_v3::SurfaceCameraModel CameraModelFromCommon(
+    const CommonParameter& common)
+{
+    const CameraInParam& camera = common.get_camPar();
+    aidite::slam::tracking_v3::SurfaceCameraModel model;
+    model.fx = camera.get_fx();
+    model.fy = camera.get_fy();
+    model.cx = camera.get_cx();
+    model.cy = camera.get_cy();
+    model.valid = model.fx > 0.0 && model.fy > 0.0;
+    return model;
+}
+
+struct TrackingV3FramePayload {
+    cv::Mat depth;
+    cv::Mat normal;
+    cv::Mat color;
+    cv::Mat mask;
+    std::vector<unsigned char> validity;
+    std::vector<unsigned char> colorsRgb;
+};
+
+bool IsValidXyz(const cv::Vec3f& xyz)
+{
+    return std::isfinite(xyz[0]) && std::isfinite(xyz[1]) &&
+        std::isfinite(xyz[2]) && xyz[2] > 0.0f;
+}
+
+bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
+    aidite::slam::tracking_v3::SurfaceFrame& surfaceFrame,
+    cv::Mat& imgDepth,
+    cv::Mat& imgColor,
+    cv::Mat& imgNorm,
+    cv::Mat& imgMask,
+    int id,
+    const CommonParameter& common,
+    const aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions& islandOptions)
+{
+    using namespace aidite::slam::tracking_v3;
+
+    payload = std::make_shared<TrackingV3FramePayload>();
+    auto& frame = *payload;
+
+    if (imgDepth.empty() || imgColor.empty() || imgNorm.empty()) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=empty_input", id);
+        return false;
+    }
+    if (imgDepth.type() != CV_32FC3 || imgNorm.type() != CV_32FC3 ||
+        imgColor.type() != CV_8UC3) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=unsupported_mat_type depthType={} normalType={} colorType={}",
+            id, imgDepth.type(), imgNorm.type(), imgColor.type());
+        return false;
+    }
+    if (imgDepth.rows != imgNorm.rows || imgDepth.cols != imgNorm.cols ||
+        imgDepth.rows != imgColor.rows || imgDepth.cols != imgColor.cols) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=extent_mismatch", id);
+        return false;
+    }
+
+    frame.depth = imgDepth.clone();
+    frame.normal = imgNorm.clone();
+    frame.color = imgColor.clone();
+    if (!imgMask.empty() && imgMask.type() == CV_8UC1 &&
+        imgMask.rows == imgDepth.rows && imgMask.cols == imgDepth.cols) {
+        frame.mask = imgMask.clone();
+    }
+
+    const int rows = frame.depth.rows;
+    const int cols = frame.depth.cols;
+    const std::size_t pixelCount =
+        static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
+    frame.validity.assign(pixelCount, 0);
+    frame.colorsRgb.assign(pixelCount * 3U, 0);
+
+    std::size_t rawValidCount = 0;
+    for (int v = 0; v < rows; ++v) {
+        const auto* depthRow = frame.depth.ptr<cv::Vec3f>(v);
+        const auto* colorRow = frame.color.ptr<cv::Vec3b>(v);
+        auto* validRow = frame.validity.data() +
+            static_cast<std::size_t>(v) * static_cast<std::size_t>(cols);
+        auto* rgbRow = frame.colorsRgb.data() +
+            static_cast<std::size_t>(v) * static_cast<std::size_t>(cols) * 3U;
+        for (int u = 0; u < cols; ++u) {
+            validRow[u] = IsValidXyz(depthRow[u]) ? 1U : 0U;
+            if (validRow[u] != 0U) {
+                ++rawValidCount;
+            }
+            const cv::Vec3b& bgr = colorRow[u];
+            const std::size_t base = static_cast<std::size_t>(u) * 3U;
+            rgbRow[base] = bgr[2];
+            rgbRow[base + 1U] = bgr[1];
+            rgbRow[base + 2U] = bgr[0];
+        }
+    }
+
+    SurfaceFrameIslandFilterInput islandInput;
+    islandInput.positions = reinterpret_cast<const float*>(frame.depth.ptr<cv::Vec3f>(0));
+    islandInput.width = cols;
+    islandInput.height = rows;
+    islandInput.positionChannels = 3;
+    islandInput.validity = frame.validity.data();
+    islandInput.validityChannels = 1;
+    islandInput.options = islandOptions;
+    const auto islandResult = filterSurfaceFrameIslands(islandInput);
+    if (!islandResult) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=island_filter_failed code={} detail={}",
+            id, static_cast<int>(islandResult.code), islandResult.error.reason);
+        return false;
+    }
+
+    const SurfaceCameraModel cameraModel = CameraModelFromCommon(common);
+    SurfaceFrameDescriptor descriptor;
+    descriptor.frameId = id;
+    descriptor.timestampNs = static_cast<int64_t>(id) * static_cast<int64_t>(1000000);
+    descriptor.extent.width = cols;
+    descriptor.extent.height = rows;
+    descriptor.extent.packedCount = rows * cols;
+    descriptor.camera = cameraModel;
+    descriptor.residency = FrameResidency::HostOnly;
+    descriptor.source.kind = SurfaceSourceKind::SurfaceTensor;
+    descriptor.source.sourceFrame = frame.depth.data;
+    descriptor.source.legacyFrame = frame.depth.data;
+    descriptor.source.legacyPointImageFrame = nullptr;
+    descriptor.source.ownerToken = payload.get();
+
+    SurfaceFrame ownedSurfaceFrame(descriptor, payload);
+    const auto image3 = SurfaceTensorShape::image(rows, cols, 3);
+    const auto image1 = SurfaceTensorShape::image(rows, cols, 1);
+    const bool tensorsAttached =
+        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Positions, SurfaceScalarType::Float32, image3,
+            frame.depth.ptr<void>(0), FrameResidency::HostOnly)) == TrackingStatusCode::Ok &&
+        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Normals, SurfaceScalarType::Float32, image3,
+            frame.normal.ptr<void>(0), FrameResidency::HostOnly)) == TrackingStatusCode::Ok &&
+        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Colors, SurfaceScalarType::UInt8, image3,
+            frame.colorsRgb.data(), FrameResidency::HostOnly)) == TrackingStatusCode::Ok &&
+        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Validity, SurfaceScalarType::UInt8, image1,
+            frame.validity.data(), FrameResidency::HostOnly)) == TrackingStatusCode::Ok;
+    if (!tensorsAttached) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=tensor_attach_failed", id);
+        return false;
+    }
+    if (!frame.mask.empty()) {
+        (void)ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+            SurfaceAttributeKey::Labels, SurfaceScalarType::UInt8, image1,
+            frame.mask.ptr<void>(0), FrameResidency::HostOnly));
+    }
+
+    surfaceFrame = std::move(ownedSurfaceFrame);
+    LogDebug("TRACKING_V3_INTERFACE_FRAME_BUILT frameId={} rawValid={} filteredValid={} removed={}",
+        id, rawValidCount, islandResult.value.outputValidCount,
+        islandResult.value.removedPointCount);
+    return true;
+}
+
+aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions
+MakeLegacyOctreeOptions(
+    const CommonParameter& common,
+    const aidite::slam::tracking_v3::TrackingV3Config& config)
+{
+    auto options = config.legacyOctreeOptions();
+    options.fallbackCamera = CameraModelFromCommon(common);
+    return options;
+}
+
+aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions
+MakeIslandFilterOptions(
+    const aidite::slam::tracking_v3::TrackingV3Config& config)
+{
+    return config.islandFilterOptions();
+}
+
+bool ShouldEmitTrackingV3RealtimeMeshSnapshot(
+    std::size_t acceptedFrameCount,
+    const aidite::slam::tracking_v3::TrackingV3RealtimeMeshOptions& options) noexcept
+{
+    if (!options.enabled || acceptedFrameCount == 0U) {
+        return false;
+    }
+    if (acceptedFrameCount == 1U) {
+        return true;
+    }
+    return acceptedFrameCount %
+        static_cast<std::size_t>(options.intervalAcceptedFrames) == 0U;
+}
+
+void NormalizeTrackingV3RuntimeMeshVectors(
+    aidite::slam::tracking_v3::TrackingV3RuntimeMeshData& mesh)
+{
+    const auto vertexCount = std::get<0>(mesh).size();
+    auto& colors = std::get<1>(mesh);
+    auto& normals = std::get<2>(mesh);
+    if (colors.size() < vertexCount) {
+        colors.resize(vertexCount, Eigen::Vector3f(0.72F, 0.72F, 0.72F));
+    }
+    if (normals.size() < vertexCount) {
+        normals.resize(vertexCount, Eigen::Vector3f(0.0F, 0.0F, 1.0F));
+    }
+}
+
+aidite::slam::tracking_v3::TrackingV3RuntimeMeshData
+BuildTrackingV3RuntimeMeshData(
+    aidite::slam::tracking_v3::SurfaceMapMeshResult mesh)
+{
+    aidite::slam::tracking_v3::TrackingV3RuntimeMeshData out;
+    std::get<0>(out) = std::move(mesh.vertices);
+    std::get<1>(out) = std::move(mesh.colors);
+    std::get<2>(out) = std::move(mesh.normals);
+    std::get<3>(out) = std::move(mesh.faces);
+    NormalizeTrackingV3RuntimeMeshVectors(out);
+    return out;
+}
+
+bool HasRuntimeMeshFaces(
+    const aidite::slam::tracking_v3::TrackingV3RuntimeMeshData& mesh)
+{
+    return !std::get<0>(mesh).empty() && !std::get<3>(mesh).empty();
+}
+
+} // namespace
+
+namespace aidite::slam::tracking_v3 {
+
+TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
+                                     const TrackingV3Config& config)
+    : legacyOctreeMap(MakeLegacyOctreeOptions(common, config))
+    , trackingReferenceOctreeMap(
+          MakeTrackingReferenceOctreeOptions(common, config))
+    , nativeReferenceRecoveryOctreeMap(
+          MakeTrackingReferenceOctreeOptions(common, config))
+    , surfaceMap(pointMap,
+                 legacyOctreeMap,
+                 trackingReferenceOctreeMap,
+                 config.fusionEligibilityOptions(),
+                 MakeReferenceOptions(config))
+    , trackingReferenceServiceOptions(
+          MakeTrackingReferenceServiceOptions(config))
+    , recoveryMapProjection(facade.acceptedFrames(),
+                            nativeReferenceRecoveryOctreeMap)
+    , outputFusionProjection(facade.acceptedFrames(), legacyOctreeMap)
+    , trackingReferenceService(pointMap,
+                               trackingReferenceOctreeMap,
+                               config.fusionEligibilityOptions(),
+                               trackingReferenceServiceOptions,
+                               nullptr,
+                               &recoveryMapProjection)
+    , referenceProvider(trackingReferenceService)
+    , poseProviderOptions(MakePoseProviderOptions(config))
+    , poseProvider(poseProviderOptions)
+    , motionPrior(poseProvider)
+    , diagnosticLkMotionPrior(config.diagnosticLkMotionPriorOptions())
+    , diagnosticMotionPrior(motionPrior, diagnosticLkMotionPrior)
+    , fineAlignerOptions(MakeFineAlignerOptions(config))
+    , coarseAlignerOptions(MakeCoarseAlignerOptions(fineAlignerOptions))
+    , coarseAligner(coarseAlignerOptions)
+    , fineAligner(fineAlignerOptions)
+    , poseValidator(config.poseValidatorOptions())
+    , relocAdapterOptions(makeLegacyFeatureReLOCAdapterOptions(
+          coarseAlignerOptions,
+          fineAlignerOptions))
+    , relocAdapter(relocAdapterOptions)
+    , islandFilterOptions(MakeIslandFilterOptions(config))
+    , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(config))
+{
+    activeMotionPrior = config.usesDiagnosticLkMotionPrior()
+        ? static_cast<MotionPriorEstimator*>(&diagnosticMotionPrior)
+        : static_cast<MotionPriorEstimator*>(&motionPrior);
+    const auto factoryResult = TrackingV3SessionFactory::createAndInstall(
+        facade,
+        {preprocessStage,
+         qualityEvaluator,
+         referenceProvider,
+         coarseAligner,
+         *activeMotionPrior,
+         poseInitializer,
+         fineAligner,
+         poseValidator,
+         relocAdapter,
+         nullptr,
+         facade.defaultComponents().metricsSink(),
+         facade.defaultComponents().publisher(),
+         facade.defaultComponents().scheduler(),
+         nullptr,
+         MakePipelineOptions(config),
+         &trackingReferenceService,
+         &recoveryMapProjection});
+    if (!factoryResult) {
+        throw std::runtime_error(
+            "TrackingV3Runtime failed to install tracking pipeline");
+    }
+    pipeline = factoryResult.value.pipeline;
+    context.requestedResidency = FrameResidency::HostOnly;
+    context.preferredBackend = ComputeBackendKind::Cpu;
+    context.allowCpuFallback = true;
+    const auto& referenceOptions = surfaceMap.referenceOptions();
+    LogInfo("TRACKING_V3_INTERFACE_REFERENCE_OPTIONS useTsdfRaycastReferenceCandidate={} allowTsdfRaycastReferenceRescue={} useGuideFrameReferenceCandidate={} allowGuideFramePointMapRescue={} allowGuideFrameStaleRestartRecovery={} useMapProjectiveReferenceCandidate={} allowMapProjectiveReferenceRescue={}",
+        referenceOptions.useTsdfRaycastReferenceCandidate,
+        referenceOptions.allowTsdfRaycastReferenceRescue,
+        referenceOptions.useGuideFrameReferenceCandidate,
+        referenceOptions.allowGuideFramePointMapRescue,
+        referenceOptions.allowGuideFrameStaleRestartRecovery,
+        referenceOptions.useMapProjectiveReferenceCandidate,
+        referenceOptions.allowMapProjectiveReferenceRescue);
+    LogInfo("TRACKING_V3_INTERFACE_POINT_MAP_OPTIONS retainedFrames={} retainedPoints={} indexPoints={} indexPointsPerVoxel={} voxelSizeMm={:.3f} updateFollowsFusionMap={} dedicatedTrackingReferenceTsdfMap={} trackingReferenceTsdfConsistencyFilter={} integrateRoutineCadenceTrackingReferenceMap={}",
+        referenceOptions.maxPointMapRetainedFrames,
+        referenceOptions.maxPointMapRetainedPoints,
+        referenceOptions.maxPointMapSpatialIndexPoints,
+        referenceOptions.maxPointMapSpatialIndexPointsPerVoxel,
+        referenceOptions.pointMapSpatialIndexVoxelSizeMm,
+        referenceOptions.pointMapUpdateFollowsFusionMap,
+        referenceOptions.useDedicatedTrackingReferenceTsdfMap,
+        referenceOptions.useTrackingReferenceTsdfConsistencyFilter,
+        referenceOptions.integrateRoutineCadenceTrackingReferenceMap);
+    LogInfo("TRACKING_V3_INTERFACE_PIPELINE_OPTIONS preferTsdfRaycastReference={} retryRecoverableWithTsdfRaycastReference={} retryRecoverableWithLegacyIcpReference={} retryRecoverableWithParticlePrior={} retryParticlePriorBeforeReferenceRescue={} arbitrateAcceptedUngroundedReference={} diagnoseLegacyIcpReferenceForRelocTrigger={} triggerRelocOnSustainedLegacyIcpFailure={} boundFeatureRelocToLostRecoveryEpisode={} legacyIcpFailureRelocThreshold={} legacyIcpFailureRelocMinValidPoints={} dropAcceptedPoseOnRelocFailure={} deferPrimaryCoarseAlignment={} usePrimaryCoarseArbiter={} useNativePrimaryInitializerArbiter={} nativePrimaryInitializerMaxConsecutiveBypassAccepted={} reuseRetainedFrameForMotionPriorNotify={} useLostRecoveryFastReject={} useLostRecoveryLightweightReacquisition={} lostRecoveryLightweightReacquisitionStride={}",
+        pipeline->options().preferTsdfRaycastReference,
+        pipeline->options().retryRecoverableWithTsdfRaycastReference,
+        pipeline->options().retryRecoverableWithLegacyIcpReference,
+        pipeline->options().retryRecoverableWithParticlePrior,
+        pipeline->options().retryParticlePriorBeforeReferenceRescue,
+        pipeline->options().arbitrateAcceptedUngroundedReference,
+        pipeline->options().diagnoseLegacyIcpReferenceForRelocTrigger,
+        pipeline->options().triggerRelocOnSustainedLegacyIcpFailure,
+        pipeline->options().boundFeatureRelocToLostRecoveryEpisode,
+        pipeline->options().legacyIcpFailureRelocThreshold,
+        pipeline->options().legacyIcpFailureRelocMinValidPoints,
+        pipeline->options().dropAcceptedPoseOnRelocFailure,
+        pipeline->options().deferPrimaryCoarseAlignment,
+        pipeline->options().usePrimaryCoarseArbiter,
+        pipeline->options().useNativePrimaryInitializerArbiter,
+        pipeline->options().nativePrimaryInitializerMaxConsecutiveBypassAccepted,
+        pipeline->options().reuseRetainedFrameForMotionPriorNotify,
+        pipeline->options().useLostRecoveryFastReject,
+        pipeline->options().useLostRecoveryLightweightReacquisition,
+        pipeline->options().lostRecoveryLightweightReacquisitionStride);
+    LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
+        coarseAlignerOptions.pointSampleCount,
+        coarseAlignerOptions.interDistanceMm,
+        coarseAlignerOptions.interNum,
+        coarseAlignerOptions.codeNum,
+        coarseAlignerOptions.corrRatio,
+        coarseAlignerOptions.corrDeleteRatio,
+        coarseAlignerOptions.sampleX,
+        coarseAlignerOptions.sampleY,
+        coarseAlignerOptions.residualConfidenceScaleMm);
+    LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS usePclGicp={} pclGicpRequireGroundedReference={} useLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} useLegacyIcpReferenceAlignment={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
+        fineAlignerOptions.usePclGicp,
+        fineAlignerOptions.pclGicpRequireGroundedReference,
+        fineAlignerOptions.useLegacyProjectiveGuideAlignment,
+        fineAlignerOptions.legacyProjectiveMaxPoseUpdateTranslationMm,
+        fineAlignerOptions.legacyProjectiveMaxPoseUpdateRotationRad,
+        fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm,
+        fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedRotationRad,
+        fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap,
+        fineAlignerOptions.useLegacyIcpReferenceAlignment,
+        fineAlignerOptions.maxIterations,
+        fineAlignerOptions.maxSourcePoints,
+        fineAlignerOptions.maxCorrespondenceDistanceMm,
+        fineAlignerOptions.maxPoseUpdateTranslationMm,
+        fineAlignerOptions.maxPoseUpdateRotationRad,
+        fineAlignerOptions.legacyParticleReferenceMaxResidualMm,
+        fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateTranslationMm,
+        fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateRotationRad);
+    LogInfo("TRACKING_V3_INTERFACE_MOTION_PRIOR_OPTIONS useLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} useTrackingOnlyPriorChain={} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} minCorrespondences={} legacyParticlePointSampleCount={}",
+        poseProviderOptions.useLegacyParticleFallback,
+        poseProviderOptions.largeLkStepParticleFallbackThresholdMm,
+        poseProviderOptions.useTrackingOnlyPriorChain,
+        poseProviderOptions.maxAcceptedStepTranslationMm,
+        poseProviderOptions.maxAcceptedStepRotationRad,
+        poseProviderOptions.forcedParticleRecoveryMaxStepTranslationMm,
+        poseProviderOptions.forcedParticleRecoveryMaxStepRotationRad,
+        poseProviderOptions.minCorrespondences,
+        poseProviderOptions.legacyParticlePointSampleCount);
+    LogInfo("TRACKING_V3_INTERFACE_CONFIG digest={} componentGraphDigest={} diagnosticLkEnabled={}",
+        config.digest(),
+        config.componentGraphDigest(),
+        config.usesDiagnosticLkMotionPrior());
+}
+
+bool TrackingV3Runtime::start(const CommonParameter* common)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    if (common == nullptr) {
+        LogError("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start status=failed reason=not_initialized");
+        return false;
+    }
+    if (facade.lifecycleState() == ScanLifecycleState::Idle) {
+        const auto initStatus = facade.init();
+        if (initStatus != TrackingStatusCode::Ok) {
+            LogError("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start status=failed initStatus={}",
+                static_cast<int>(initStatus));
+            return false;
+        }
+    }
+    const auto startStatus = facade.start();
+    if (startStatus != TrackingStatusCode::Ok) {
+        LogError("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start status=failed startStatus={}",
+            static_cast<int>(startStatus));
+        return false;
+    }
+    LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start status=running processed={} accepted={} rejected={}",
+        processedFrameCount, acceptedFrameCount, rejectedFrameCount);
+    return true;
+}
+
+TrackingStatusCode TrackingV3Runtime::pause()
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto status = facade.pause();
+    if (status != TrackingStatusCode::Ok) {
+        LogWarn("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Pause status=failed code={}",
+            static_cast<int>(status));
+        return status;
+    }
+    LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Pause status=paused");
+    return status;
+}
+
+TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
+{
+    FinishResult result;
+    std::lock_guard<std::mutex> lock(mutex);
+    result.status = facade.finish(timeoutMs);
+    result.snapshot = pointMap.snapshot();
+    result.processed = processedFrameCount;
+    result.accepted = acceptedFrameCount;
+    result.rejected = rejectedFrameCount;
+    result.mapFrames = pointMap.integratedFrameCount();
+    result.mapVertices = pointMap.vertexCount();
+    LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Finish status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={}",
+        static_cast<int>(result.status),
+        result.processed,
+        result.accepted,
+        result.rejected,
+        result.mapFrames,
+        result.mapVertices);
+    return result;
+}
+
+TrackingV3Runtime::StopResult TrackingV3Runtime::stop()
+{
+    StopResult result;
+    std::lock_guard<std::mutex> lock(mutex);
+    result.status = facade.stop();
+    result.processed = processedFrameCount;
+    result.accepted = acceptedFrameCount;
+    result.rejected = rejectedFrameCount;
+    result.mapFrames = pointMap.integratedFrameCount();
+    result.mapVertices = pointMap.vertexCount();
+    LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Stop status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={}",
+        static_cast<int>(result.status),
+        result.processed,
+        result.accepted,
+        result.rejected,
+        result.mapFrames,
+        result.mapVertices);
+    return result;
+}
+
+bool TrackingV3Runtime::isPaused()
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return facade.lifecycleState() == ScanLifecycleState::Paused;
+}
+
+TrackingStatusCode TrackingV3Runtime::setOptimizationMode(OptimizationMode mode)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return facade.setOptimizationMode(mode);
+}
+
+TrackingV3Runtime::FrameProcessingResult
+TrackingV3Runtime::processInterfaceMats(cv::Mat& imgDepth,
+                                        cv::Mat& imgColor,
+                                        cv::Mat& imgNorm,
+                                        cv::Mat& imgMask,
+                                        int frameId,
+                                        const CommonParameter& common)
+{
+    FrameProcessingResult result;
+    if (!canAcceptFrameInput(frameId)) {
+        result.interfaceReturnValue = false;
+        return result;
+    }
+
+    std::shared_ptr<TrackingV3FramePayload> payload;
+    SurfaceFrame surfaceFrame;
+    if (!BuildTrackingV3Frame(payload,
+                              surfaceFrame,
+                              imgDepth,
+                              imgColor,
+                              imgNorm,
+                              imgMask,
+                              frameId,
+                              common,
+                              islandFilterOptions)) {
+        return recordRejectedInputFrame(frameId);
+    }
+    return processInterfaceFrame(surfaceFrame);
+}
+
+bool TrackingV3Runtime::canAcceptFrameInput(int frameId)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    if (facade.lifecycleState() != ScanLifecycleState::Running) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=not_running",
+            frameId);
+        return false;
+    }
+    return true;
+}
+
+TrackingV3Runtime::FrameProcessingResult
+TrackingV3Runtime::recordRejectedInputFrame(int frameId)
+{
+    (void)frameId;
+    FrameProcessingResult result;
+    std::lock_guard<std::mutex> lock(mutex);
+    ++processedFrameCount;
+    ++rejectedFrameCount;
+    result.invokeTrackingCallback = true;
+    return result;
+}
+
+TrackingV3Runtime::FrameProcessingResult
+TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
+{
+    FrameProcessingResult result;
+    const int frameId = surfaceFrame.frameId();
+    std::lock_guard<std::mutex> lock(mutex);
+    if (facade.lifecycleState() != ScanLifecycleState::Running) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=not_running",
+            frameId);
+        result.interfaceReturnValue = false;
+        return result;
+    }
+
+    const auto frameResult = facade.processFrame(surfaceFrame, context);
+    result.accepted =
+        frameResult.value.decision.type == TrackingDecisionType::Accepted &&
+        frameResult.value.decision.poseValid;
+
+    ++processedFrameCount;
+    if (result.accepted) {
+        ++acceptedFrameCount;
+        result.realtimePose = frameResult.value.decision.pose;
+        lastAcceptedPose = result.realtimePose;
+        hasLastAcceptedPose = true;
+        if (ShouldEmitTrackingV3RealtimeMeshSnapshot(
+            acceptedFrameCount, realtimeMeshOptions)) {
+            result.realtimeMeshAttempted = true;
+            result.realtimeMeshSnapshotChunkId =
+                realtimeMeshOptions.snapshotChunkId;
+            auto mesh = outputFusionProjection.extractFinalMesh();
+            result.realtimeMeshStatus = mesh.code;
+            if (mesh) {
+                result.realtimeMeshIntegratedFrames =
+                    mesh.value.integratedFrameCount;
+                result.realtimeMeshVertices = mesh.value.vertices.size();
+                result.realtimeMeshFaces = mesh.value.faces.size();
+                if (mesh.value.integratedFrameCount >=
+                    realtimeMeshOptions.minIntegratedFrames) {
+                    result.realtimeMesh = std::move(mesh.value);
+                    result.hasRealtimeMeshSnapshot = true;
+                }
+            }
+        }
+    } else {
+        ++rejectedFrameCount;
+    }
+
+    result.invokeTrackingCallback = true;
+    result.logFrameResult = true;
+    result.resultCode = frameResult.code;
+    result.pipelineStatus = frameResult.value.status;
+    result.completed = frameResult.value.completed;
+    result.decisionReason =
+        static_cast<int>(frameResult.value.decision.reason);
+
+    const auto& metricsSink = facade.defaultComponents().metricsSink();
+    if (metricsSink.hasLastDecisionSummary()) {
+        const auto& stableSummary = metricsSink.lastDecisionSummary();
+        if (stableSummary.frameId == frameId) {
+            const auto& trace = metricsSink.lastDiagnosticTrace();
+            result.preRelocDecisionType =
+                static_cast<int>(trace.recovery.preRelocDecisionType);
+            result.preRelocDecisionReason =
+                static_cast<int>(trace.recovery.preRelocDecisionReason);
+            result.priorSource = static_cast<int>(stableSummary.priorSource);
+            result.referenceSource =
+                static_cast<int>(stableSummary.referenceSource);
+            result.decisionReason =
+                static_cast<int>(stableSummary.decisionReason);
+            result.alignmentResidual = stableSummary.residual;
+            result.alignmentOverlap = stableSummary.overlap;
+            result.alignmentCorrespondenceCount =
+                stableSummary.correspondenceCount;
+            result.poseUpdateTranslationMm =
+                trace.alignment.poseUpdateTranslationMm;
+            result.poseUpdateRotationRad =
+                trace.alignment.poseUpdateRotationRad;
+            result.alignmentConfidence =
+                trace.alignment.alignmentConfidence;
+            result.alignmentStable = trace.alignment.alignmentStable;
+            result.alignmentLargeUpdateRecoveryUsed =
+                trace.alignment.alignmentLargeUpdateRecoveryUsed;
+            result.legacyProjectiveUsed =
+                trace.alignment.legacyProjectiveUsed;
+            result.legacyIcpUsed = trace.alignment.legacyIcpUsed;
+            result.legacyParticleReferenceUsed =
+                trace.alignment.legacyParticleReferenceUsed;
+            result.pclGicpUsed = trace.alignment.pclGicpUsed;
+            result.pclGicpRecoveryUsed =
+                trace.alignment.pclGicpRecoveryUsed;
+            result.pclGicpDecision = trace.alignment.pclGicpDecision;
+            result.legacyIcpRelocEligible =
+                trace.recovery.legacyIcpRelocEligible;
+            result.legacyIcpFailureCount =
+                trace.recovery.legacyIcpFailureCount;
+            result.legacyIcpRelocTriggered =
+                trace.recovery.legacyIcpRelocTriggered;
+            result.relocAttempted = trace.recovery.relocAttempted;
+            result.relocAccepted = trace.recovery.relocAccepted;
+            result.coarseAttempted = trace.coarse.coarseAttempted;
+            result.coarseUsed = trace.coarse.coarseUsed;
+            result.coarseSource =
+                static_cast<int>(trace.coarse.coarseSource);
+            result.coarseResidual = trace.coarse.coarseResidual;
+            result.coarseCorrespondenceCount =
+                trace.coarse.coarseCorrespondenceCount;
+            result.coarseReferenceSource =
+                static_cast<int>(trace.coarse.coarseReferenceSource);
+            result.coarseReferenceFrameId =
+                trace.coarse.coarseReferenceFrameId;
+            result.coarseInitialToRefinedMm =
+                trace.coarse.coarseInitialToRefinedMm;
+            result.coarseInitialToRefinedRad =
+                trace.coarse.coarseInitialToRefinedRad;
+            result.referenceValidCount =
+                trace.reference.referenceValidCount;
+            result.referenceOverlap = trace.reference.referenceOverlap;
+            result.referenceSupportsLargeUpdateRecovery =
+                trace.reference.referenceSupportsLargeUpdateRecovery;
+            result.selectedFromGuideFrame =
+                trace.reference.selectedFromGuideFrame;
+            result.frameValidPointCount =
+                trace.quality.frameValidPointCount;
+            result.frameValidRatio = trace.quality.frameValidRatio;
+            result.lastAcceptedFrameId =
+                trace.quality.lastAcceptedFrameId;
+        }
+    }
+    result.mapFrames = pointMap.integratedFrameCount();
+    result.mapVertices = pointMap.vertexCount();
+    return result;
+}
+
+PointCloudSurfaceMapSnapshot TrackingV3Runtime::pointCloudSnapshot()
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    return pointMap.snapshot();
+}
+
+bool TrackingV3Runtime::getResumePose(Eigen::Matrix4f& pose)
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    pose = Eigen::Matrix4f::Identity();
+    if (hasLoadedResumePose) {
+        pose = loadedResumePose;
+        return true;
+    }
+    if (hasLastAcceptedPose) {
+        pose = lastAcceptedPose;
+        return true;
+    }
+    return false;
+}
+
+bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
+                                      bool isMesh)
+{
+    std::get<0>(outData).clear();
+    std::get<1>(outData).clear();
+    std::get<2>(outData).clear();
+    std::get<3>(outData).clear();
+
+    std::lock_guard<std::mutex> lock(mutex);
+    if (isMesh) {
+        if (hasLoadedMeshCache &&
+            pointMap.integratedFrameCount() == 0 &&
+            HasRuntimeMeshFaces(loadedMeshCache)) {
+            outData = loadedMeshCache;
+            LogInfo("TRACKING_V3_INTERFACE_OUTPUT kind=loadedMeshCache vertices={} normals={} colors={} faces={}",
+                std::get<0>(outData).size(),
+                std::get<2>(outData).size(),
+                std::get<1>(outData).size(),
+                std::get<3>(outData).size());
+            return true;
+        }
+        auto mesh = outputFusionProjection.extractFinalMesh();
+        if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
+            const int integratedFrames = mesh.value.integratedFrameCount;
+            const std::size_t vertexCount = mesh.value.vertices.size();
+            const std::size_t normalCount = mesh.value.normals.size();
+            const std::size_t colorCount = mesh.value.colors.size();
+            const std::size_t faceCount = mesh.value.faces.size();
+            outData = BuildTrackingV3RuntimeMeshData(std::move(mesh.value));
+            LogInfo("TRACKING_V3_INTERFACE_OUTPUT kind=mesh vertices={} normals={} colors={} faces={} integratedFrames={}",
+                vertexCount,
+                normalCount,
+                colorCount,
+                faceCount,
+                integratedFrames);
+            return true;
+        }
+        const int extractStatus = static_cast<int>(mesh.code);
+        const std::size_t vertexCount = mesh.value.vertices.size();
+        const std::size_t faceCount = mesh.value.faces.size();
+        LogWarn("TRACKING_V3_INTERFACE_OUTPUT kind=mesh status=fallback_point_map extractStatus={} vertices={} faces={} integratedFrames={}",
+            extractStatus,
+            vertexCount,
+            faceCount,
+            mesh.value.integratedFrameCount);
+        if (hasLoadedMeshCache && HasRuntimeMeshFaces(loadedMeshCache)) {
+            outData = loadedMeshCache;
+            LogInfo("TRACKING_V3_INTERFACE_OUTPUT kind=loadedMeshCache vertices={} normals={} colors={} faces={}",
+                std::get<0>(outData).size(),
+                std::get<2>(outData).size(),
+                std::get<1>(outData).size(),
+                std::get<3>(outData).size());
+            return true;
+        }
+    }
+
+    const auto snapshot = pointMap.snapshot();
+    std::get<0>(outData) = snapshot.vertices;
+    std::get<1>(outData) = snapshot.colors;
+    std::get<2>(outData) = snapshot.normals;
+    LogInfo("TRACKING_V3_INTERFACE_OUTPUT kind=pointCloud vertices={} normals={} colors={} faces=0 mapFrames={}",
+        std::get<0>(outData).size(),
+        std::get<2>(outData).size(),
+        std::get<1>(outData).size(),
+        snapshot.integratedFrameCount);
+    return true;
+}
+
+bool TrackingV3Runtime::snapshotMeshCacheForSave(
+    TrackingV3RuntimeMeshData& meshData,
+    Eigen::Matrix4f& resumePose)
+{
+    std::get<0>(meshData).clear();
+    std::get<1>(meshData).clear();
+    std::get<2>(meshData).clear();
+    std::get<3>(meshData).clear();
+    resumePose = Eigen::Matrix4f::Identity();
+
+    std::lock_guard<std::mutex> lock(mutex);
+    auto mesh = outputFusionProjection.extractFinalMesh();
+    if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
+        meshData = BuildTrackingV3RuntimeMeshData(std::move(mesh.value));
+    } else if (hasLoadedMeshCache) {
+        meshData = loadedMeshCache;
+    }
+    if (hasLastAcceptedPose) {
+        resumePose = lastAcceptedPose;
+    } else if (hasLoadedResumePose) {
+        resumePose = loadedResumePose;
+    }
+    return HasRuntimeMeshFaces(meshData);
+}
+
+void TrackingV3Runtime::restoreLoadedMeshCache(
+    TrackingV3RuntimeMeshData meshData,
+    const Eigen::Matrix4f& resumePose)
+{
+    NormalizeTrackingV3RuntimeMeshVectors(meshData);
+    std::lock_guard<std::mutex> lock(mutex);
+    loadedMeshCache = std::move(meshData);
+    loadedResumePose = resumePose;
+    hasLoadedMeshCache = true;
+    hasLoadedResumePose = true;
+}
+
+TrackingFusionReferenceOptions TrackingV3Runtime::MakeReferenceOptions(
+    const TrackingV3Config& config)
+{
+    return config.referenceOptions();
+}
+
+TrackingReferenceSurfaceMapServiceOptions
+TrackingV3Runtime::MakeTrackingReferenceServiceOptions(
+    const TrackingV3Config& config)
+{
+    const auto& referenceOptions = config.referenceOptions();
+    TrackingReferenceSurfaceMapServiceOptions options;
+    options.pointMapUpdateFollowsTrackingMap =
+        referenceOptions.pointMapUpdateFollowsFusionMap;
+    options.updatePointMapInHotPath = false;
+    options.allowPointMapReferenceFallback = false;
+    return options;
+}
+
+LegacyOctreeTsdfBackendOptions
+TrackingV3Runtime::MakeTrackingReferenceOctreeOptions(
+    const CommonParameter& common,
+    const TrackingV3Config& config)
+{
+    auto options = MakeLegacyOctreeOptions(common, config);
+    const auto& referenceOptions = config.referenceOptions();
+    options.useFrameConsistencyFilter =
+        referenceOptions.useTrackingReferenceTsdfConsistencyFilter;
+    options.useRaycastReferenceMapQuality = false;
+    return options;
+}
+
+SequentialSurfacePoseProviderOptions TrackingV3Runtime::MakePoseProviderOptions(
+    const TrackingV3Config& config)
+{
+    return config.motionPriorOptions();
+}
+
+PriorPoseFineAlignerOptions TrackingV3Runtime::MakeFineAlignerOptions(
+    const TrackingV3Config& config)
+{
+    return config.fineAlignerOptions();
+}
+
+LegacyRaycastParticleCoarseAlignerOptions
+TrackingV3Runtime::MakeCoarseAlignerOptions(
+    const PriorPoseFineAlignerOptions& fineAlignerOptions)
+{
+    LegacyRaycastParticleCoarseAlignerOptions options;
+    options.pointSampleCount =
+        fineAlignerOptions.legacyParticleReferencePointSampleCount;
+    options.interDistanceMm =
+        fineAlignerOptions.legacyParticleReferenceInterDistanceMm;
+    options.interNum = fineAlignerOptions.legacyParticleReferenceInterNum;
+    options.codeNum = fineAlignerOptions.legacyParticleReferenceCodeNum;
+    options.corrRatio = fineAlignerOptions.legacyParticleReferenceCorrRatio;
+    options.corrDeleteRatio =
+        fineAlignerOptions.legacyParticleReferenceCorrDeleteRatio;
+    options.sampleX = fineAlignerOptions.legacyParticleReferenceSampleX;
+    options.sampleY = fineAlignerOptions.legacyParticleReferenceSampleY;
+    options.residualConfidenceScaleMm =
+        fineAlignerOptions.legacyParticleReferenceMaxResidualMm;
+    return options;
+}
+
+BasicTrackingPipelineOptions TrackingV3Runtime::MakePipelineOptions(
+    const TrackingV3Config& config)
+{
+    return config.pipelineOptions();
+}
+
+} // namespace aidite::slam::tracking_v3

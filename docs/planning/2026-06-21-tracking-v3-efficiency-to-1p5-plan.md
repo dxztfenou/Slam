@@ -737,7 +737,7 @@ Rejected Phase 2i candidate: initial-geometry fast accept after primary-coarse d
   - `dist\bin\Release\TrackingV3ContractTest.exe`
 - The first output root `dist\tracking-v3-efficiency-1p5-current-fastaccept-focused` should not be used as candidate evidence because the temporary config was placed under the output root and got deleted by the matrix runner cleanup before V3 launched.
 - Real focused result used `dist\tracking-v3-efficiency-1p5-configs\algPara.v3.fastaccept.json` and `dist\tracking-v3-efficiency-1p5-current-fastaccept-focused2`:
-  - V3 config confirmed `deferPrimaryCoarseAlignment=true`, `suppressLkWhenPrimaryCoarseAlignment=true`, `enableInitialGeometryFastAccept=true`.
+  - V3 config confirmed `deferPrimaryCoarseAlignment=true`, `skipLkWhenPrimaryCoarseAlignment=true`, `enableInitialGeometryFastAccept=true`.
   - V3 harness `137.445s`, legacy `23.399s`, ratio `5.874x`.
   - V3 valid `141/300`, legacy valid `267/300`, common valid `127`.
   - V3 missed `frameId 16..161`, then resumed with large accumulated direct offset.
@@ -878,8 +878,8 @@ Rejected Phase 2m candidate: primary-coarse arbiter after ordered sampling fix.
 Rejected Phase 2n candidate: broad accepted-probe for arbiter bypass.
 
 - Why tested:
-  - Existing `probeAcceptedLocalBasinWithCoarseAlignment` already probes accepted deferred-primary poses with a coarse attempt when ordered-reference ICP appears locally unstable.
-  - A temporary implementation extended that probe to accepted primary-coarse arbiter bypasses, reusing the same probe/candidate arbitration path rather than adding thresholds.
+  - Existing `validateAcceptedLocalBasinWithCoarseAlignment` already validates accepted deferred-primary poses with a coarse attempt when ordered-reference ICP appears locally unstable.
+  - A temporary implementation extended that validation to accepted primary-coarse arbiter bypasses, reusing the same candidate arbitration path rather than adding thresholds.
 - The temporary code was reverted after focused evidence:
   - Config: `dist\tracking-v3-efficiency-1p5-configs\algPara.v3.arbiter-probe-existing.json`.
   - Output root: `dist\tracking-v3-efficiency-1p5-current-arbiter-probe-after-ordered-sampling`.
@@ -905,8 +905,8 @@ Accepted Phase 4c cut: remove speculative particle-prior confirmation from the d
     - `particlePriorRetryAttempted=80`, but only `15` accepted.
     - Some particle-prior retries were being run for accepted low-observable legacy-ICP results as a speculative comparison, not because the current frame had already failed.
 - Implementation:
-  - Added `BasicTrackingPipelineOptions::confirmAcceptedLowObservableLegacyIcpWithParticlePrior`, default `false`.
-  - Kept the old accepted-low-observable particle confirmation path available behind this explicit switch.
+  - Added `BasicTrackingPipelineOptions::validateAcceptedLowObservableLegacyIcpWithParticlePrior`, default `false`.
+  - Kept the old accepted-low-observable particle validation path available behind this explicit switch.
   - Changed the default `maybeRunParticlePriorRetry` gate so particle-prior retry runs for real alternative-hypothesis recovery, not for accepted-result speculation.
   - Added JSON parsing and run-log visibility in both `SlamSample` and `SlamInterface`.
   - No threshold tuning was used.

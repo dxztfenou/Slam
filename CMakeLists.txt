@@ -9,7 +9,6 @@ if(SLAM_ENABLE_CUDA)
 else()
     project(Slam LANGUAGES CXX)
 endif()
-
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     if(DEFINED ENV{AIDITE_MAIN_THIRDPARTY})
         set(_SLAM_INSTALL_PREFIX "$ENV{AIDITE_MAIN_THIRDPARTY}/SlamInstall")
@@ -390,8 +389,6 @@ set(SOURCE_FILES
     src/TrackingV3/Align/FineAligner.h
     src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
     src/TrackingV3/Align/LegacyIcpReferenceAligner.h
-    src/TrackingV3/Align/NullFineAligner.cpp
-    src/TrackingV3/Align/NullFineAligner.h
     src/TrackingV3/Align/PriorPoseFineAligner.cpp
     src/TrackingV3/Align/PriorPoseFineAligner.h
     src/TrackingV3/Backend/ComputeBackend.cpp
@@ -404,8 +401,8 @@ set(SOURCE_FILES
     src/TrackingV3/Backend/CudaDeviceFrameCache.h
     src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
     src/TrackingV3/Backend/CudaOrderedReferenceQuality.h
-    src/TrackingV3/Backend/CudaRuntimeProbe.cpp
-    src/TrackingV3/Backend/CudaRuntimeProbe.h
+    src/TrackingV3/Backend/CudaRuntimeAvailability.cpp
+    src/TrackingV3/Backend/CudaRuntimeAvailability.h
     src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
     src/TrackingV3/Backend/CudaTsdfSurfaceState.h
     src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
@@ -413,20 +410,20 @@ set(SOURCE_FILES
     src/TrackingV3/Backend/DeviceFrameCache.h
     src/TrackingV3/Backend/GpuResourceManager.h
     src/TrackingV3/Backend/GpuResourceTypes.h
-    src/TrackingV3/Backend/NullDeviceFrameCache.cpp
-    src/TrackingV3/Backend/NullDeviceFrameCache.h
-    src/TrackingV3/Backend/NullGpuResourceManager.cpp
-    src/TrackingV3/Backend/NullGpuResourceManager.h
     src/TrackingV3/Coarse/CoarseAligner.h
     src/TrackingV3/Coarse/CoarseAlignmentTypes.h
     src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
     src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h
-    src/TrackingV3/Coarse/NullCoarseAligner.cpp
-    src/TrackingV3/Coarse/NullCoarseAligner.h
     src/TrackingV3/Commit/HistoryStateCommitStage.cpp
     src/TrackingV3/Commit/HistoryStateCommitStage.h
-    src/TrackingV3/Commit/NullStateCommitStage.cpp
-    src/TrackingV3/Commit/NullStateCommitStage.h
+    src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp
+    src/TrackingV3/Commit/AcceptedFrameMapProjections.h
+    src/TrackingV3/Commit/AcceptedFrameStore.cpp
+    src/TrackingV3/Commit/AcceptedFrameStore.h
+    src/TrackingV3/Commit/AcceptedFrameCommitCoordinator.cpp
+    src/TrackingV3/Commit/AcceptedFrameCommitCoordinator.h
+    src/TrackingV3/Commit/AcceptedFrameProjections.cpp
+    src/TrackingV3/Commit/AcceptedFrameProjections.h
     src/TrackingV3/Commit/StateCommitStage.h
     src/TrackingV3/Commit/StateCommitTypes.h
     src/TrackingV3/FrameIngressStage.cpp
@@ -435,12 +432,8 @@ set(SOURCE_FILES
     src/TrackingV3/History/FrameHistoryTypes.h
     src/TrackingV3/History/InMemoryFrameHistory.cpp
     src/TrackingV3/History/InMemoryFrameHistory.h
-    src/TrackingV3/History/NullFrameHistory.cpp
-    src/TrackingV3/History/NullFrameHistory.h
     src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp
     src/TrackingV3/Init/HighestConfidencePoseInitializer.h
-    src/TrackingV3/Init/NullPoseInitializer.cpp
-    src/TrackingV3/Init/NullPoseInitializer.h
     src/TrackingV3/Init/PoseInitializer.h
     src/TrackingV3/Init/PoseInitializerTypes.h
     src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.cpp
@@ -449,8 +442,6 @@ set(SOURCE_FILES
     src/TrackingV3/Map/FusionEligibilityPolicy.h
     src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp
     src/TrackingV3/Map/LegacyOctreeTsdfBackend.h
-    src/TrackingV3/Map/NullSurfaceMap.cpp
-    src/TrackingV3/Map/NullSurfaceMap.h
     src/TrackingV3/Map/PointCloudSurfaceMap.cpp
     src/TrackingV3/Map/PointCloudSurfaceMap.h
     src/TrackingV3/Map/SurfaceCorrespondenceMap.h
@@ -459,8 +450,10 @@ set(SOURCE_FILES
     src/TrackingV3/Map/SurfacePointSetMap.h
     src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
     src/TrackingV3/Map/TrackingFusionSurfaceMap.h
-    src/TrackingV3/Metrics/NullTrackingMetricsSink.cpp
-    src/TrackingV3/Metrics/NullTrackingMetricsSink.h
+    src/TrackingV3/Metrics/CollectingTrackingMetricsSink.cpp
+    src/TrackingV3/Metrics/CollectingTrackingMetricsSink.h
+    src/TrackingV3/Metrics/StreamingTrackingMetricsSink.cpp
+    src/TrackingV3/Metrics/StreamingTrackingMetricsSink.h
     src/TrackingV3/Metrics/TrackingMetricsSink.h
     src/TrackingV3/Metrics/TrackingMetricsTypes.h
     src/TrackingV3/Optimization/OptimizationScheduler.cpp
@@ -470,8 +463,6 @@ set(SOURCE_FILES
     src/TrackingV3/Pipeline/BasicTrackingPipeline.h
     src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
     src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.h
-    src/TrackingV3/Pipeline/NullTrackingPipeline.cpp
-    src/TrackingV3/Pipeline/NullTrackingPipeline.h
     src/TrackingV3/Pipeline/TrackingPipeline.h
     src/TrackingV3/Pipeline/TrackingPipelineTypes.h
     src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
@@ -479,50 +470,42 @@ set(SOURCE_FILES
     src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
     src/TrackingV3/Pose/SequentialSurfacePoseProvider.h
     src/TrackingV3/Pose/SurfacePoseProvider.h
-    src/TrackingV3/Preprocess/NullPreprocessStage.cpp
-    src/TrackingV3/Preprocess/NullPreprocessStage.h
     src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
     src/TrackingV3/Preprocess/PassThroughPreprocessStage.h
     src/TrackingV3/Preprocess/PreprocessStage.h
     src/TrackingV3/Preprocess/PreprocessTypes.h
     src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
     src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.h
-    src/TrackingV3/Publish/NullResultPublisher.cpp
-    src/TrackingV3/Publish/NullResultPublisher.h
+    src/TrackingV3/Publish/CollectingResultPublisher.cpp
+    src/TrackingV3/Publish/CollectingResultPublisher.h
     src/TrackingV3/Publish/ResultPublisher.h
     src/TrackingV3/Publish/ResultPublisherTypes.h
+    src/TrackingV3/Publish/StreamingResultPublisher.cpp
+    src/TrackingV3/Publish/StreamingResultPublisher.h
     src/TrackingV3/Prior/MotionPriorEstimator.h
     src/TrackingV3/Prior/MotionPriorTypes.h
     src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
     src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.h
     src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
     src/TrackingV3/Prior/LkMotionPriorEstimator.h
-    src/TrackingV3/Prior/NullMotionPriorEstimator.cpp
-    src/TrackingV3/Prior/NullMotionPriorEstimator.h
     src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
     src/TrackingV3/Prior/SequentialMotionPriorEstimator.h
     src/TrackingV3/Quality/FrameQualityEvaluator.h
     src/TrackingV3/Quality/FrameQualityTypes.h
-    src/TrackingV3/Quality/NullFrameQualityEvaluator.cpp
-    src/TrackingV3/Quality/NullFrameQualityEvaluator.h
     src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
     src/TrackingV3/Quality/StaticFrameQualityEvaluator.h
     src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
     src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h
-    src/TrackingV3/Recovery/NullReLOCAdapter.cpp
-    src/TrackingV3/Recovery/NullReLOCAdapter.h
     src/TrackingV3/Recovery/ReLOCAdapter.h
     src/TrackingV3/Recovery/ReLOCTypes.h
-    src/TrackingV3/Reference/NullReferenceProvider.cpp
-    src/TrackingV3/Reference/NullReferenceProvider.h
     src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
     src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h
+    src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
+    src/TrackingV3/Reference/CudaResidentTrackingMapBackend.h
     src/TrackingV3/Reference/ReferenceProvider.h
     src/TrackingV3/Reference/ReferenceTypes.h
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.h
-    src/TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.cpp
-    src/TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.h
     src/TrackingV3/Reference/TrackingReferenceMapService.h
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h
@@ -532,6 +515,12 @@ set(SOURCE_FILES
     src/TrackingV3/Runner/TrackingV3ContractRunnerCli.h
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.h
+    src/TrackingV3/Runtime/TrackingV3Config.cpp
+    src/TrackingV3/Runtime/TrackingV3Config.h
+    src/TrackingV3/Runtime/TrackingV3Runtime.cpp
+    src/TrackingV3/Runtime/TrackingV3Runtime.h
+    src/TrackingV3/Runtime/TrackingV3SessionFactory.cpp
+    src/TrackingV3/Runtime/TrackingV3SessionFactory.h
     src/TrackingV3/Source/FrameSourceDiagnostics.h
     src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
     src/TrackingV3/Source/ScannerSurfaceFrameSource.h
@@ -540,10 +529,16 @@ set(SOURCE_FILES
     src/TrackingV3/Source/SyntheticSurfaceFrameSource.h
     src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.h
+    src/TrackingV3/Surface/LegacyOrderedSurfaceAccess.cpp
+    src/TrackingV3/Surface/LegacyOrderedSurfaceAccess.h
     src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
     src/TrackingV3/Surface/LegacyPointImageTensorBuilder.h
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.h
+    src/TrackingV3/Surface/FrameStorage.cpp
+    src/TrackingV3/Surface/FrameStorage.h
+    src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
+    src/TrackingV3/Surface/OrderedSurfaceAccess.h
     src/TrackingV3/Surface/RetainedSurfaceFrame.cpp
     src/TrackingV3/Surface/RetainedSurfaceFrame.h
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
@@ -564,11 +559,40 @@ set(SOURCE_FILES
     src/TrackingV3/TrackingSession.h
     src/TrackingV3/TrackingStatusCode.h
     src/TrackingV3/TrackingTypes.h
-    src/TrackingV3/Validate/NullPoseValidator.cpp
-    src/TrackingV3/Validate/NullPoseValidator.h
     src/TrackingV3/Validate/PoseValidator.h
     src/TrackingV3/Validate/SurfacePoseValidator.cpp
     src/TrackingV3/Validate/SurfacePoseValidator.h
+    src/TrackingV3/Workflow/TrackingModeStateMachine.cpp
+    src/TrackingV3/Workflow/TrackingModeStateMachine.h
+    src/TrackingV3/Workflow/AttemptPlanner.cpp
+    src/TrackingV3/Workflow/AttemptPlanner.h
+    src/TrackingV3/Workflow/AttemptExecutor.cpp
+    src/TrackingV3/Workflow/AttemptExecutor.h
+    src/TrackingV3/Workflow/AttemptTypes.h
+    src/TrackingV3/Workflow/CandidateSelector.cpp
+    src/TrackingV3/Workflow/CandidateSelector.h
+    src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp
+    src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.h
+    src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp
+    src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.h
+    src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.h
+    src/TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.h
+    src/TrackingV3/Workflow/RejectedFrameWorkflow.cpp
+    src/TrackingV3/Workflow/RejectedFrameWorkflow.h
+    src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.h
+    src/TrackingV3/Workflow/RecoveryAttemptEligibility.cpp
+    src/TrackingV3/Workflow/RecoveryAttemptEligibility.h
+    src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp
+    src/TrackingV3/Workflow/TrackingReferenceRequestFactory.h
+    src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp
+    src/TrackingV3/Workflow/RecoveryAttemptWorkflow.h
+    src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp
+    src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.h
+    src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp
+    src/TrackingV3/Workflow/InitialAttemptWorkflow.h
     src/TrackingV3/Validate/ValidationTypes.h
 
     # Utils
@@ -602,7 +626,7 @@ if(SLAM_ENABLE_CUDA)
         ${CMAKE_SOURCE_DIR}/src
     )
     target_compile_definitions(TrackingV3CudaKernels PRIVATE
-        AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+        AIDITE_SLAM_TRACKING_V3_WITH_CUDA=1
     )
     target_link_libraries(TrackingV3CudaKernels PUBLIC CUDA::cudart)
     set_target_properties(TrackingV3CudaKernels PROPERTIES
@@ -698,7 +722,7 @@ if(SLAM_ENABLE_CUDA)
     target_link_libraries(${PROJECT_NAME} PUBLIC CUDA::cudart)
     target_link_libraries(${PROJECT_NAME} PRIVATE TrackingV3CudaKernels)
     target_compile_definitions(${PROJECT_NAME} PRIVATE
-        AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+        AIDITE_SLAM_TRACKING_V3_WITH_CUDA=1
     )
 endif()
 
@@ -809,7 +833,6 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/Tracking/getIcpMat.cpp
         src/Tracking/IcpBaseOnCam.cpp
         src/Tracking/ParticalTrack.cpp
-        src/TrackingV3/Align/NullFineAligner.cpp
         src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
         src/TrackingV3/Align/PriorPoseFineAligner.cpp
         src/TrackingV3/Backend/ComputeBackend.cpp
@@ -817,71 +840,108 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Backend/CudaBackend.cpp
         src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
         src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
-        src/TrackingV3/Backend/CudaRuntimeProbe.cpp
+        src/TrackingV3/Backend/CudaRuntimeAvailability.cpp
         src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
         src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
-        src/TrackingV3/Backend/NullDeviceFrameCache.cpp
-        src/TrackingV3/Backend/NullGpuResourceManager.cpp
         src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
-        src/TrackingV3/Coarse/NullCoarseAligner.cpp
         src/TrackingV3/Commit/HistoryStateCommitStage.cpp
-        src/TrackingV3/Commit/NullStateCommitStage.cpp
+        src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp
+        src/TrackingV3/Commit/AcceptedFrameStore.cpp
+        src/TrackingV3/Commit/AcceptedFrameCommitCoordinator.cpp
+        src/TrackingV3/Commit/AcceptedFrameProjections.cpp
         src/TrackingV3/FrameIngressStage.cpp
         src/TrackingV3/History/InMemoryFrameHistory.cpp
-        src/TrackingV3/History/NullFrameHistory.cpp
         src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp
-        src/TrackingV3/Init/NullPoseInitializer.cpp
         src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.cpp
         src/TrackingV3/Map/FusionEligibilityPolicy.cpp
         src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp
-        src/TrackingV3/Map/NullSurfaceMap.cpp
         src/TrackingV3/Map/PointCloudSurfaceMap.cpp
         src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
-        src/TrackingV3/Metrics/NullTrackingMetricsSink.cpp
+        src/TrackingV3/Metrics/CollectingTrackingMetricsSink.cpp
+        src/TrackingV3/Metrics/StreamingTrackingMetricsSink.cpp
         src/TrackingV3/Optimization/OptimizationScheduler.cpp
         src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
         src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
-        src/TrackingV3/Pipeline/NullTrackingPipeline.cpp
         src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
         src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
-        src/TrackingV3/Preprocess/NullPreprocessStage.cpp
         src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
         src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
-        src/TrackingV3/Publish/NullResultPublisher.cpp
+        src/TrackingV3/Publish/CollectingResultPublisher.cpp
+        src/TrackingV3/Publish/StreamingResultPublisher.cpp
         src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
         src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
-        src/TrackingV3/Prior/NullMotionPriorEstimator.cpp
         src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
-        src/TrackingV3/Quality/NullFrameQualityEvaluator.cpp
         src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
-        src/TrackingV3/Recovery/NullReLOCAdapter.cpp
-        src/TrackingV3/Reference/NullReferenceProvider.cpp
         src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
+        src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
         src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
-        src/TrackingV3/Reference/TrackingReferenceRecoverySurfaceMap.cpp
         src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
         src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
         src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
         src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
+        src/TrackingV3/Runtime/TrackingV3Config.cpp
+        src/TrackingV3/Runtime/TrackingV3SessionFactory.cpp
         src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
         src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
         src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
+        src/TrackingV3/Surface/LegacyOrderedSurfaceAccess.cpp
         src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
         src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
+        src/TrackingV3/Surface/FrameStorage.cpp
+        src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
         src/TrackingV3/Surface/RetainedSurfaceFrame.cpp
         src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
         src/TrackingV3/Surface/SurfaceFrame.cpp
         src/TrackingV3/Surface/SurfaceStorage.cpp
         src/TrackingV3/Surface/SurfaceTensor.cpp
-        src/TrackingV3/Validate/NullPoseValidator.cpp
         src/TrackingV3/TrackingFacade.cpp
         src/TrackingV3/TrackingSession.cpp
         src/TrackingV3/Validate/SurfacePoseValidator.cpp
+        src/TrackingV3/Workflow/TrackingModeStateMachine.cpp
+        src/TrackingV3/Workflow/AttemptPlanner.cpp
+        src/TrackingV3/Workflow/AttemptExecutor.cpp
+        src/TrackingV3/Workflow/CandidateSelector.cpp
+        src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp
+        src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp
+        src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp
+        src/TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.cpp
+        src/TrackingV3/Workflow/RejectedFrameWorkflow.cpp
+        src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.cpp
+        src/TrackingV3/Workflow/RecoveryAttemptEligibility.cpp
+        src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp
+        src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp
+        src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp
+        src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp
     )
 
     add_executable(TrackingV3ContractTest
         ${TRACKING_V3_CONTRACT_SOURCES}
         tests/TrackingV3ContractTest.cpp
+        tests/TrackingV3AcceptedFrameStoreContract.cpp
+        tests/TrackingV3BackendResourceContract.cpp
+        tests/TrackingV3CoreContract.cpp
+        tests/TrackingV3FrameIngressContract.cpp
+        tests/TrackingV3FusionCadenceContract.cpp
+        tests/TrackingV3ReferenceStrategyContract.cpp
+        tests/TrackingV3PoseAlignContract.cpp
+        tests/TrackingV3ProjectionContract.cpp
+        tests/TrackingV3ConcretePipelineContract.cpp
+        tests/TrackingV3LegacyTsdfContract.cpp
+        tests/TrackingV3HistoryCommitContract.cpp
+        tests/TrackingV3LifecycleConfigContract.cpp
+        tests/TrackingV3MetricsContract.cpp
+        tests/TrackingV3RejectingComponentContract.cpp
+        tests/TrackingV3PublishContract.cpp
+        tests/TrackingV3RuntimeRunnerContract.cpp
+        tests/TrackingV3SurfaceAdapterContract.cpp
+        tests/TrackingV3ResidentMapContract.cpp
+        tests/TrackingV3SurfaceMapContract.cpp
+        tests/TrackingV3WorkflowContract.cpp
+        tests/TrackingV3CoarseValidationContract.cpp
+        tests/TrackingV3PipelineBehaviorContract.cpp
+        tests/TrackingV3PipelineRetryContract.cpp
+        tests/TrackingV3RelocPipelineContract.cpp
+        tests/TrackingV3RecoveryPipelineContract.cpp
     )
 
     target_include_directories(TrackingV3ContractTest PRIVATE
@@ -907,7 +967,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
     )
     if(SLAM_ENABLE_CUDA)
         target_compile_definitions(TrackingV3ContractTest PRIVATE
-            AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+            AIDITE_SLAM_TRACKING_V3_WITH_CUDA=1
         )
     endif()
     target_link_libraries(TrackingV3ContractTest PRIVATE
@@ -966,6 +1026,28 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         DEBUG_POSTFIX "d"
     )
     copy_slam_runtime_dlls(TrackingV3ContractRunner)
+
+    add_executable(SlamInterfacePublicApiContract
+        tests/SlamInterfacePublicApiContract.cpp
+    )
+    target_include_directories(SlamInterfacePublicApiContract PRIVATE
+        ${CMAKE_SOURCE_DIR}/src/Interface
+        ${OpenCV_INCLUDE_DIRS}
+        ${OpenMesh_INCLUDE_DIRS}
+        ${THIRDPARTY}/spdlog/include
+        ${THIRDPARTY}/Log/include
+    )
+    target_compile_definitions(SlamInterfacePublicApiContract PRIVATE
+        _USE_MATH_DEFINES
+    )
+    target_link_libraries(SlamInterfacePublicApiContract PRIVATE
+        ${PROJECT_NAME}
+    )
+    set_target_properties(SlamInterfacePublicApiContract PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${DIST_BIN_DIR}
+        DEBUG_POSTFIX "d"
+    )
+    copy_slam_runtime_dlls(SlamInterfacePublicApiContract)
 endif()
 
 # --- Installation Rules ---
@@ -1058,7 +1140,7 @@ if(SLAMSAMPLE_SOURCES)
     if(SLAM_ENABLE_CUDA)
         target_link_libraries(SlamSample PRIVATE CUDA::cudart TrackingV3CudaKernels)
         target_compile_definitions(SlamSample PRIVATE
-            AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA=1
+            AIDITE_SLAM_TRACKING_V3_WITH_CUDA=1
         )
     endif()
 

@@ -22,7 +22,7 @@ TrackingResult<MotionPriorCandidateSet> SequentialMotionPriorEstimator::estimate
 
     SurfacePoseRequest poseRequest;
     poseRequest.frame = request.frame;
-    poseRequest.enableLkCandidate = request.enableLkCandidate;
+    poseRequest.useLkCandidate = request.useLkCandidate;
     poseRequest.allowParticleFallback = request.allowParticleFallback;
     poseRequest.allowLargeStepParticleFallback =
         request.allowParticleFallback &&

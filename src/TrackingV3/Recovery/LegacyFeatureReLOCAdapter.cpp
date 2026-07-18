@@ -93,6 +93,67 @@ int meshFaceCount(const MeshTuple& mesh) noexcept
     return static_cast<int>(std::get<1>(mesh).size());
 }
 
+ReLOCCandidate makeFeaturePoseCandidate(int frameId,
+                                        const Eigen::Matrix4f& pose,
+                                        bool poseValid,
+                                        int candidateCount)
+{
+    ReLOCCandidate candidate;
+    candidate.frameId = frameId;
+    candidate.source = ReLOCCandidateSource::FeaturePose;
+    candidate.stage = ReLOCFailureStage::FeatureReLOC;
+    candidate.status = poseValid ? TrackingStatusCode::Ok
+                                 : TrackingStatusCode::ComputeFailed;
+    candidate.pose = pose;
+    candidate.poseValid = poseValid;
+    candidate.candidateValid = poseValid;
+    candidate.correspondenceCount = candidateCount;
+    candidate.selectable = false;
+    return candidate;
+}
+
+ReLOCCandidate makeCoarseCandidate(int frameId,
+                                   const CoarseAlignmentResult& coarse,
+                                   TrackingStatusCode status)
+{
+    ReLOCCandidate candidate;
+    candidate.frameId = frameId;
+    candidate.source = ReLOCCandidateSource::CoarseAlignment;
+    candidate.stage = ReLOCFailureStage::CoarseAlignment;
+    candidate.status = status;
+    candidate.pose = coarse.pose;
+    candidate.poseValid = coarse.poseValid;
+    candidate.residual = coarse.roughResidual;
+    candidate.correspondenceCount = coarse.correspondenceCount;
+    candidate.candidateValid = coarse.poseValid;
+    candidate.selectable = false;
+    return candidate;
+}
+
+ReLOCCandidate makeFineCandidate(int frameId,
+                                 const LegacyIcpReferenceAlignmentResult& fine,
+                                 TrackingStatusCode status,
+                                 bool poseValid,
+                                 double selectedDelta,
+                                 bool selectable)
+{
+    ReLOCCandidate candidate;
+    candidate.frameId = frameId;
+    candidate.source = ReLOCCandidateSource::FineAlignment;
+    candidate.stage = ReLOCFailureStage::FineAlignment;
+    candidate.status = status;
+    candidate.pose = fine.pose;
+    candidate.poseValid = poseValid;
+    candidate.residual = fine.residual;
+    candidate.overlap = fine.overlap;
+    candidate.correspondenceCount = fine.correspondenceCount;
+    candidate.candidateValid = fine.candidateValid;
+    candidate.retVal = fine.retVal;
+    candidate.selectedDelta = selectedDelta;
+    candidate.selectable = selectable;
+    return candidate;
+}
+
 void addTriangleIfValid(std::vector<Eigen::Vector3i>& faces,
                         const std::vector<Eigen::Vector3f>& vertices,
                         int a,
@@ -417,6 +478,10 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
                              ReLOCFailureStage::FeatureReLOC,
                              relocPose.error.reason);
     }
+    result.candidates.push_back(makeFeaturePoseCandidate(request.frameId,
+                                                         relocPose.value,
+                                                         true,
+                                                         candidateCount));
 
     SurfaceMapReferenceRequest referenceRequest;
     referenceRequest.frameId = request.frameId;
@@ -464,6 +529,10 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     result.coarseResidual = coarse.value.roughResidual;
     result.coarseCorrespondenceCount = coarse.value.correspondenceCount;
     result.coarsePoseValid = coarse.value.poseValid;
+    result.candidates.push_back(makeCoarseCandidate(
+        request.frameId,
+        coarse.value,
+        coarse ? TrackingStatusCode::Ok : coarse.code));
     if (!coarse || !coarse.value.poseValid) {
         return failWithValue(result,
                              coarse ? TrackingStatusCode::ComputeFailed
@@ -499,6 +568,19 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
                                 .block<3, 1>(0, 3)
                                 .norm());
     result.log.selectedDelta = result.selectedDelta;
+    const bool finePoseValid = refined && finitePose(refined.value.pose);
+    const bool fineCandidateSelectable =
+        refined &&
+        finePoseValid &&
+        refined.value.candidateValid &&
+        refined.value.residual <= options_.maxFineResidualMm;
+    result.candidates.push_back(makeFineCandidate(
+        request.frameId,
+        refined.value,
+        refined ? TrackingStatusCode::Ok : refined.code,
+        finePoseValid,
+        result.selectedDelta,
+        fineCandidateSelectable));
     if (!refined || !refined.value.candidateValid ||
         refined.value.residual > options_.maxFineResidualMm) {
         return failWithValue(

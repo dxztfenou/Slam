@@ -3,7 +3,7 @@
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 #include <cuda_runtime.h>
 #endif
 
@@ -182,7 +182,7 @@ bool computeGuideDepthRange(const SurfaceTensor& positions,
 
 } // namespace
 
-#ifndef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifndef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 TrackingStatusCode integrateAcceptedFrameCuda(
     CudaTsdfSurfaceStateDeviceInput&,
     CudaTsdfSurfaceStateStats&) noexcept
@@ -228,19 +228,19 @@ const CudaTsdfSurfaceStateStats& CudaTsdfSurfaceState::stats() const noexcept
 
 bool CudaTsdfSurfaceState::supportsReferenceOutput() const noexcept
 {
-    return options_.enableResidentReferenceOutput &&
+    return options_.useResidentReferenceOutput &&
            stats_.referenceOutputSupported;
 }
 
 bool CudaTsdfSurfaceState::supportsOrderedReferenceOutput() const noexcept
 {
-    return options_.enableResidentReferenceOutput &&
+    return options_.useResidentReferenceOutput &&
            stats_.orderedReferenceOutputSupported;
 }
 
 bool CudaTsdfSurfaceState::supportsRaycastReferenceOutput() const noexcept
 {
-    return options_.enableResidentReferenceOutput &&
+    return options_.useResidentReferenceOutput &&
            stats_.raycastReferenceOutputSupported;
 }
 
@@ -255,13 +255,13 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
     ++stats_.residentReferenceAttemptCount;
     const auto packStart = std::chrono::steady_clock::now();
 
-    if (!options_.enabled) {
+    if (!options_.useCudaTsdfSurfaceState) {
         result.status = TrackingStatusCode::DeviceUnavailable;
         ++stats_.residentReferenceFallbackCount;
         auto failure = TrackingResult<CudaTsdfGuidedRaycastReferenceResult>::failure(
             TrackingStatusCode::DeviceUnavailable,
             "CudaTsdfSurfaceState",
-            "CUDA TSDF surface state is disabled");
+            "CUDA TSDF surface state is not in use");
         failure.value = result;
         return failure;
     }
@@ -409,7 +409,7 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
     stats_.residentReferencePackSeconds += std::chrono::duration<double>(
         std::chrono::steady_clock::now() - packStart).count();
 
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     auto ensureDeviceBuffer = [](void** ptr,
                                  std::size_t& capacityBytes,
                                  std::size_t requiredBytes) noexcept {
@@ -514,8 +514,8 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
         static_cast<std::size_t>(guideNormalLayout.channels);
     deviceInput.guideWidth = guideWidth;
     deviceInput.guideHeight = guideHeight;
-    deviceInput.enableOccupancyFirstHitRaycast =
-        options_.enableOccupancyFirstHitRaycast;
+    deviceInput.useOccupancyFirstHitRaycast =
+        options_.useOccupancyFirstHitRaycast;
     deviceInput.cameraValid = request.guideFrame->camera().valid;
     deviceInput.fx = static_cast<float>(request.guideFrame->camera().fx);
     deviceInput.fy = static_cast<float>(request.guideFrame->camera().fy);
@@ -568,7 +568,7 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
         return failure;
     }
 
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     const auto transferStart = std::chrono::steady_clock::now();
     if (cudaMemcpy(impl_->referencePositions.data(),
                    impl_->residentReferencePositions,
@@ -682,18 +682,18 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
 
 TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
 {
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     stats_.compiledWithCuda = true;
 #else
     stats_.compiledWithCuda = false;
 #endif
 
-    if (!options_.enabled) {
+    if (!options_.useCudaTsdfSurfaceState) {
         stats_.status = TrackingStatusCode::DeviceUnavailable;
         return stats_.status;
     }
 
-#ifndef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifndef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     stats_.available = false;
     stats_.status = TrackingStatusCode::DeviceUnavailable;
     return stats_.status;
@@ -753,9 +753,9 @@ TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
     stats_.residentFrameBytes = 0U;
     stats_.residentNormalCapacity = 0U;
     stats_.residentNormalBytes = 0U;
-    stats_.referenceOutputSupported = options_.enableResidentReferenceOutput;
-    stats_.orderedReferenceOutputSupported = options_.enableResidentReferenceOutput;
-    stats_.raycastReferenceOutputSupported = options_.enableResidentReferenceOutput;
+    stats_.referenceOutputSupported = options_.useResidentReferenceOutput;
+    stats_.orderedReferenceOutputSupported = options_.useResidentReferenceOutput;
+    stats_.raycastReferenceOutputSupported = options_.useResidentReferenceOutput;
     impl_->originInitialized = false;
     impl_->origin = Eigen::Vector3f::Zero();
     stats_.originInitialized = false;
@@ -774,7 +774,7 @@ TrackingStatusCode CudaTsdfSurfaceState::reset() noexcept
         return stats_.status;
     }
 
-#ifndef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifndef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     stats_.status = TrackingStatusCode::DeviceUnavailable;
     return stats_.status;
 #else
@@ -797,13 +797,13 @@ TrackingStatusCode CudaTsdfSurfaceState::reset() noexcept
 TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
     const CudaTsdfSurfaceStateIntegrationInput& input) noexcept
 {
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     stats_.compiledWithCuda = true;
 #else
     stats_.compiledWithCuda = false;
 #endif
 
-    if (!options_.enabled) {
+    if (!options_.useCudaTsdfSurfaceState) {
         stats_.status = TrackingStatusCode::DeviceUnavailable;
         return stats_.status;
     }
@@ -1010,7 +1010,7 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
 
 void CudaTsdfSurfaceState::release() noexcept
 {
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
     if (impl_ != nullptr) {
         if (impl_->tsdf != nullptr) {
             cudaFree(impl_->tsdf);

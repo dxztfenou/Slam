@@ -34,7 +34,7 @@ Candidate 53 should add an evidence gate for resident state readiness before any
 
 ## Implementation plan
 
-1. Keep `cudaTsdfSurfaceState.enabled=false` in default `algPara.json`.
+1. Keep `cudaTsdfSurfaceState.useCudaTsdfSurfaceState=false` in default `algPara.json`.
 2. Add explicit stats for resident-state candidate usefulness:
    - integration attempts/success/fallback,
    - resident upload bytes/points,
@@ -72,7 +72,7 @@ Implemented a default-off resident TSDF capability gate rather than promoting CU
   - `raycastReferenceOutputSupported=false`
   - `usedForTrackingReference=false`
 - Extended `TRACKING_V3_CUDA_TSDF_STATE_SUMMARY` and `TRACKING_V3_CUDA_TSDF_STATE_FINAL_SUMMARY` logs with those fields.
-- Kept `SlamSample/algPara.json` default `trackingV3.cudaTsdfSurfaceState.enabled=false`.
+- Kept `SlamSample/algPara.json` default `trackingV3.cudaTsdfSurfaceState.useCudaTsdfSurfaceState=false`.
 - No reference source, fine aligner, validator, cadence, threshold, or default runtime path changed.
 
 Verification:

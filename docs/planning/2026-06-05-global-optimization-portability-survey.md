@@ -2,7 +2,7 @@
 
 ## 背景
 
-05 月中旬的 Tracking V3 概要设计已经明确：第一阶段只做逐帧 tracking 闭环，但必须从一开始预留 `OptimizationScheduler`，后续接入 continuous / batch optimization backend。当前代码里，V3 的 `SlamInterface::GlobalOptimization()` 仍是 `trackingOnly=true` 的 noop；老链路才会委托 `_fusionMgr->global_optimization()`。
+05 月中旬的 Tracking V3 概要设计已经明确：第一阶段只做逐帧 tracking 闭环，但必须从一开始预留 `OptimizationScheduler`，后续接入 continuous / batch optimization backend。2026-07-17 Phase 6 更新后，V3 的 `SlamInterface::GlobalOptimization()` 不再伪装成成功空操作；在优化后端未安装时记录 `status=unsupported reason=OptimizationBackendNotInstalled` 并返回 `false`。老链路仍委托 `_fusionMgr->global_optimization()`。
 
 这次调研的目标不是找一个完整 SLAM 系统整体替换 V3，而是判断哪些成熟项目的全局优化后端或建模方式能迁入牙扫数据链路。
 
@@ -60,7 +60,7 @@
 
 - 在 `src/TrackingV3/Optimization/` 下补 `OptimizationBackend` / `OptimizationProblem` / `OptimizationResult`。
 - `OptimizationScheduler` 从只记录事件升级为能生成 batch request，但默认仍可配置关闭。
-- `SlamInterface::GlobalOptimization()` 在 V3 下调用 scheduler/backend，而不是 noop。
+- `SlamInterface::GlobalOptimization()` 在 V3 下调用 scheduler/backend，而不是空操作。
 - 先实现 `NullOptimizationBackend` 和 `LegacyContinuousRegistrationAdapter` 两个后端，用于验证生命周期、日志、回调和 re-fusion 语义。
 
 ### Phase GO-2：Pose graph 原型

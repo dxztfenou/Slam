@@ -214,7 +214,7 @@ TrackingResult<CoarseAlignmentResult> LegacyRaycastParticleCoarseAligner::align(
 
     std::optional<RigidMatrix> predictedSearchCenter;
     std::vector<RigidMatrix> predictedGuideParticles;
-    if (options_.enablePredictedPoseSearchCenter &&
+    if (options_.usePredictedPoseSearchCenter &&
         request.predictedPoseValid &&
         poseFinite(request.predictedPose) &&
         poseFinite(request.reference.orderedReferencePose)) {
