@@ -105,6 +105,16 @@ void recordTransactionRuntime(const AcceptedFrameTransactionResult& result,
     summary.mapUpdateSeconds += result.mapUpdateSeconds;
 }
 
+void appendTransactionStageStatus(AcceptedFrameTransactionResult& result,
+                                  TrackingPipelineStage stage,
+                                  TrackingStatusCode status) noexcept
+{
+    if (result.stageStatusCount < result.stageStatuses.size()) {
+        result.stageStatuses[result.stageStatusCount] = {stage, status};
+        ++result.stageStatusCount;
+    }
+}
+
 void appendAcceptedStateAdvanceStages(AcceptedFrameTransactionResult& result)
 {
     if (!result.committed) {
@@ -113,7 +123,7 @@ void appendAcceptedStateAdvanceStages(AcceptedFrameTransactionResult& result)
     for (std::size_t i = 0;
          i < result.stateAdvance.motionPriorStatusCount;
          ++i) {
-        AcceptedFrameTransactionWorkflow::appendStageStatus(
+        appendTransactionStageStatus(
             result,
             TrackingPipelineStage::MotionPrior,
             result.stateAdvance.motionPriorStatuses[i]);
@@ -249,12 +259,12 @@ AcceptedFrameTransactionWorkflow::commitWithCoordinator(
         result.acceptedTrackingMapProjectionOrdinal ==
             result.acceptedCommitOrdinal &&
         result.acceptedMapProjectionStatus == TrackingStatusCode::Ok;
-    appendStageStatus(result,
-                      TrackingPipelineStage::MapUpdate,
-                      result.acceptedMapProjectionStatus);
-    appendStageStatus(result,
-                      TrackingPipelineStage::StateCommit,
-                      result.acceptedMotionHistoryProjectionStatus);
+    appendTransactionStageStatus(result,
+                                 TrackingPipelineStage::MapUpdate,
+                                 result.acceptedMapProjectionStatus);
+    appendTransactionStageStatus(result,
+                                 TrackingPipelineStage::StateCommit,
+                                 result.acceptedMotionHistoryProjectionStatus);
     result.committed =
         result.commit &&
         result.commit.value.state == AcceptedFrameRecordState::Committed;
@@ -333,7 +343,7 @@ AcceptedFrameTransactionWorkflow::commitWithLegacyFallback(
     result.commitResult = commit.value;
     result.committed = commit && commit.value.committed;
     result.acceptedRecordCommitted = result.committed;
-    appendStageStatus(result, TrackingPipelineStage::StateCommit, commit.code);
+    appendTransactionStageStatus(result, TrackingPipelineStage::StateCommit, commit.code);
 
     if (result.committed &&
         (surfaceMap_ != nullptr || trackingMapService_ != nullptr)) {
@@ -349,9 +359,9 @@ AcceptedFrameTransactionWorkflow::commitWithLegacyFallback(
             std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                           mapStart)
                 .count();
-        appendStageStatus(result,
-                          TrackingPipelineStage::MapUpdate,
-                          mapUpdate.code);
+        appendTransactionStageStatus(result,
+                                     TrackingPipelineStage::MapUpdate,
+                                     mapUpdate.code);
         result.promoteReferenceAnchor =
             !request.currentFrameStartsPendingRecovery &&
             mapUpdate &&
@@ -375,17 +385,6 @@ AcceptedFrameTransactionWorkflow::commitWithLegacyFallback(
     recordPrimaryCoarseArbiterAcceptedBucket(request, result);
     recordTransactionRuntime(result, request.runtimeSummary);
     return result;
-}
-
-void AcceptedFrameTransactionWorkflow::appendStageStatus(
-    AcceptedFrameTransactionResult& result,
-    TrackingPipelineStage stage,
-    TrackingStatusCode status) noexcept
-{
-    if (result.stageStatusCount < result.stageStatuses.size()) {
-        result.stageStatuses[result.stageStatusCount] = {stage, status};
-        ++result.stageStatusCount;
-    }
 }
 
 } // namespace aidite::slam::tracking_v3

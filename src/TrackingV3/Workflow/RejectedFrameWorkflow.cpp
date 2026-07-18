@@ -24,11 +24,44 @@ void appendStageStatus(TrackingPipelineResult& result,
 } // namespace
 
 RejectedFrameWorkflow::RejectedFrameWorkflow(
+    TrackingModeStateMachine& modeState,
     TrackingFrameSchedulerWorkflow& schedulerWorkflow,
     TrackingFramePublicationWorkflow& publicationWorkflow)
-    : schedulerWorkflow_(schedulerWorkflow)
+    : modeState_(modeState)
+    , schedulerWorkflow_(schedulerWorkflow)
     , publicationWorkflow_(publicationWorkflow)
 {
+}
+
+RejectedFrameWorkflowResult RejectedFrameWorkflow::recordRejectedTransition(
+    const RejectedFrameTransitionInput& input,
+    TrackingPipelineResult& result,
+    TrackingStatusCode& firstFailure)
+{
+    RejectedFrameWorkflowResult output;
+
+    if (input.pendingRecoveryWasContiguous) {
+        modeState_.abandonPendingRecovery();
+    }
+    modeState_.recordRejectedFrame();
+
+    TrackingMetrics metrics;
+    metrics.frameId = input.frameId;
+    metrics.correspondenceCount = input.correspondenceCount;
+    metrics.overlap = input.overlap;
+    metrics.riskReason = input.reason;
+
+    const TrackingFrameSchedulerResult schedulerResult =
+        schedulerWorkflow_.notifyFrameRejected(input.frameId,
+                                               input.reason,
+                                               metrics);
+    output.schedulerStatus = schedulerResult.status;
+    output.schedulerSeconds = schedulerResult.seconds;
+    appendStageStatus(result,
+                      TrackingPipelineStage::OptimizationScheduler,
+                      schedulerResult.status,
+                      firstFailure);
+    return output;
 }
 
 RejectedFrameWorkflowResult RejectedFrameWorkflow::publishRejectedFrame(
@@ -49,11 +82,10 @@ RejectedFrameWorkflowResult RejectedFrameWorkflow::publishRejectedFrame(
     metrics.referenceSource = ReferenceSource::None;
     metrics.riskReason = result.decision.reason;
 
-    TrackingRiskEvent event;
-    event.frameId = input.frameId;
-    event.reason = result.decision.reason;
     const TrackingFrameSchedulerResult schedulerResult =
-        schedulerWorkflow_.notifyTrackingRisk(event);
+        schedulerWorkflow_.notifyFrameRejected(input.frameId,
+                                               result.decision.reason,
+                                               metrics);
     output.schedulerStatus = schedulerResult.status;
     output.schedulerSeconds = schedulerResult.seconds;
     appendStageStatus(result,

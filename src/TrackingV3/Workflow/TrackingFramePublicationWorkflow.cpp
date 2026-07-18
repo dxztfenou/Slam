@@ -1,5 +1,7 @@
 #include "TrackingV3/Workflow/TrackingFramePublicationWorkflow.h"
 
+#include "TrackingV3/Workflow/RecoveryAttemptWorkflow.h"
+
 #include <chrono>
 
 namespace aidite::slam::tracking_v3 {
@@ -67,14 +69,16 @@ TrackingFrameSummary makeFinalFrameSummary(
 {
     const TrackingDecision& decision = *input.decision;
     const TrackingMetrics& metrics = *input.metrics;
-    const AlignmentResult& alignment = *input.alignment;
     const ReLOCResult& reloc = *input.reloc;
-    const CoarseAlignmentResult& coarse = input.coarseResult->value;
+    const TrackingPostSelectedAttemptPublicationTrace& postSelected =
+        *input.postSelectedAttempt;
+    const AlignmentResult& alignment = postSelected.alignment;
+    const CoarseAlignmentResult& coarse = postSelected.coarseResult.value;
     const PoseInitializerResult& initializer =
-        input.initializerResult->value;
-    const ReferenceResult& reference = input.referenceResult->value;
-    const FrameQuality& frameQuality = *input.frameQuality;
-    const TrackingPoseAttempt& finalAttempt = *input.finalAttempt;
+        postSelected.initializerResult.value;
+    const ReferenceResult& reference = postSelected.referenceResult.value;
+    const FrameQuality& frameQuality = postSelected.frameQuality;
+    const TrackingPoseAttempt& finalAttempt = postSelected.finalAttempt;
 
     const TrackingStatusCode decisionStatus =
         decision.type == TrackingDecisionType::Accepted
@@ -202,62 +206,120 @@ TrackingFrameSummary makeFinalFrameSummary(
     summary.acceptedInputHandleMatchesRecord =
         input.acceptedInputHandleMatchesRecord;
     summary.acceptedRecordCommitted = input.acceptedRecordCommitted;
-    summary.statePromotionDeferred = input.statePromotionDeferred;
+    summary.statePromotionDeferred = postSelected.primaryAttempt.statePromotionDeferred;
     summary.finalAttemptKind = finalAttempt.attemptKind;
     summary.primaryCoarseArbiterBypassed =
         finalAttempt.primaryCoarseArbiterBypassed;
     summary.primaryCoarseArbiterComparablePriorSource =
-        input.primaryCoarseArbiterComparablePriorSource;
+        postSelected.primaryAttempt.primaryCoarseArbiterComparablePriorSource;
     summary.primaryCoarseArbiterPriorStepMm =
-        input.primaryCoarseArbiterPriorStepMm;
+        postSelected.primaryAttempt.primaryCoarseArbiterPriorStepMm;
     summary.primaryCoarseArbiterPriorStepRad =
-        input.primaryCoarseArbiterPriorStepRad;
+        postSelected.primaryAttempt.primaryCoarseArbiterPriorStepRad;
     summary.primaryCoarseArbiterReferenceCoverage =
-        input.primaryCoarseArbiterReferenceCoverage;
+        postSelected.primaryAttempt.primaryCoarseArbiterReferenceCoverage;
     summary.primaryCoarseArbiterReferenceLowObservable =
-        input.primaryCoarseArbiterReferenceLowObservable;
+        postSelected.primaryAttempt.primaryCoarseArbiterReferenceLowObservable;
     summary.nativePrimaryInitializerBypassed =
         finalAttempt.nativePrimaryInitializerBypassed;
     summary.nativePrimaryInitializerRejectedLargeUpdate =
         finalAttempt.nativePrimaryInitializerRejectedLargeUpdate;
-    summary.primaryAttemptDecisionType = input.primaryAttemptDecision.type;
-    summary.primaryAttemptDecisionReason = input.primaryAttemptDecision.reason;
-    summary.tsdfRetryAttempted = input.retry.tsdfRetryAttempted;
-    summary.tsdfRetryAccepted = input.retry.tsdfRetryAccepted;
-    summary.tsdfRetryDecisionType = input.retry.tsdfRetryDecision.type;
-    summary.tsdfRetryDecisionReason = input.retry.tsdfRetryDecision.reason;
+    summary.primaryAttemptDecisionType = postSelected.primaryAttempt.primaryAttemptDecision.type;
+    summary.primaryAttemptDecisionReason = postSelected.primaryAttempt.primaryAttemptDecision.reason;
+    summary.tsdfRetryAttempted = postSelected.retry.tsdfRetryAttempted;
+    summary.tsdfRetryAccepted = postSelected.retry.tsdfRetryAccepted;
+    summary.tsdfRetryDecisionType = postSelected.retry.tsdfRetryDecision.type;
+    summary.tsdfRetryDecisionReason = postSelected.retry.tsdfRetryDecision.reason;
     summary.particlePriorRetryAttempted =
-        input.retry.particlePriorRetryAttempted;
+        postSelected.retry.particlePriorRetryAttempted;
     summary.particlePriorRetryStatus =
-        input.retry.particlePriorRetryStatus;
+        postSelected.retry.particlePriorRetryStatus;
     summary.particlePriorRetryLegacyCode =
-        input.retry.particlePriorRetryLegacyCode;
+        postSelected.retry.particlePriorRetryLegacyCode;
     summary.particlePriorRetryFailureReason =
-        input.retry.particlePriorRetryFailureReason;
+        postSelected.retry.particlePriorRetryFailureReason;
     summary.particlePriorRetryPriorAvailable =
-        input.retry.particlePriorRetryPriorAvailable;
+        postSelected.retry.particlePriorRetryPriorAvailable;
     summary.particlePriorRetryReferenceAvailable =
-        input.retry.particlePriorRetryReferenceAvailable;
+        postSelected.retry.particlePriorRetryReferenceAvailable;
     summary.particlePriorRetryAccepted =
-        input.retry.particlePriorRetryAccepted;
+        postSelected.retry.particlePriorRetryAccepted;
     summary.particlePriorRetryPriorSource =
-        input.retry.particlePriorRetryPriorSource;
+        postSelected.retry.particlePriorRetryPriorSource;
     summary.particlePriorRetryReferenceSource =
-        input.retry.particlePriorRetryReferenceSource;
+        postSelected.retry.particlePriorRetryReferenceSource;
     summary.particlePriorRetryDecisionType =
-        input.retry.particlePriorRetryDecision.type;
+        postSelected.retry.particlePriorRetryDecision.type;
     summary.particlePriorRetryDecisionReason =
-        input.retry.particlePriorRetryDecision.reason;
+        postSelected.retry.particlePriorRetryDecision.reason;
     summary.particlePriorRetryResidual =
-        input.retry.particlePriorRetryResidual;
+        postSelected.retry.particlePriorRetryResidual;
     summary.particlePriorRetryOverlap =
-        input.retry.particlePriorRetryOverlap;
+        postSelected.retry.particlePriorRetryOverlap;
     summary.particlePriorRetryCorrespondenceCount =
-        input.retry.particlePriorRetryCorrespondenceCount;
+        postSelected.retry.particlePriorRetryCorrespondenceCount;
     summary.event = decision.type == TrackingDecisionType::Accepted
         ? TrackingMetricsEvent::FrameAccepted
         : TrackingMetricsEvent::FrameRejected;
     return summary;
+}
+
+TrackingFinalFramePublicationInput makeFinalFramePublicationInput(
+    const TrackingFinalFramePublicationAssemblyInput& input)
+{
+    TrackingFinalFramePublicationInput output;
+    output.frameId = input.frameId;
+    output.pipelineStatus = input.pipelineStatus;
+    output.decision = &input.decision;
+    output.metrics = &input.metrics;
+    output.reloc = &input.reloc;
+    output.postSelectedAttempt = &input.postSelectedAttempt;
+
+    output.preRelocDecision = input.relocTrace.preRelocDecision;
+    output.legacyIcpRelocEligible =
+        input.relocTrace.legacyIcpRelocEligible;
+    output.legacyIcpFailureCount = input.relocTrace.legacyIcpFailureCount;
+    output.sustainedLegacyIcpFailureReloc =
+        input.relocTrace.sustainedLegacyIcpFailureReloc;
+    output.relocAttempted = input.relocTrace.relocAttempted;
+    output.relocAccepted = input.relocTrace.relocAccepted;
+
+    output.contextLastAcceptedPoseValid =
+        input.acceptedContext.lastAcceptedPoseValid;
+    output.contextLastAcceptedFrameId =
+        input.acceptedContext.lastAcceptedFrameId;
+    output.acceptedFrameOrdinalBeforeFrame =
+        input.acceptedContext.acceptedFrameOrdinalBeforeFrame;
+    output.contextLastAcceptedPriorSource =
+        input.acceptedContext.lastAcceptedPriorSource;
+    output.contextLastAcceptedReferenceSource =
+        input.acceptedContext.lastAcceptedReferenceSource;
+
+    output.acceptedCommitOrdinal =
+        input.acceptedCommit.acceptedCommitOrdinal;
+    output.acceptedTrackingMapProjectionOrdinal =
+        input.acceptedCommit.acceptedTrackingMapProjectionOrdinal;
+    output.acceptedMotionHistoryProjectionOrdinal =
+        input.acceptedCommit.acceptedMotionHistoryProjectionOrdinal;
+    output.acceptedMapProjectionFrameId =
+        input.acceptedCommit.acceptedMapProjectionFrameId;
+    output.acceptedMotionHistoryProjectionFrameId =
+        input.acceptedCommit.acceptedMotionHistoryProjectionFrameId;
+    output.acceptedMotionHistorySize =
+        input.acceptedCommit.acceptedMotionHistorySize;
+    output.acceptedMapProjectionStatus =
+        input.acceptedCommit.acceptedMapProjectionStatus;
+    output.acceptedMotionHistoryProjectionStatus =
+        input.acceptedCommit.acceptedMotionHistoryProjectionStatus;
+    output.acceptedMapProjectionUsesAcceptedHandle =
+        input.acceptedCommit.acceptedMapProjectionUsesAcceptedHandle;
+    output.acceptedInputHandleMatchesRecord =
+        input.acceptedCommit.acceptedInputHandleMatchesRecord;
+    output.acceptedRecordCommitted =
+        input.acceptedCommit.acceptedRecordCommitted;
+
+    output.committed = input.committed;
+    return output;
 }
 
 } // namespace
@@ -268,6 +330,58 @@ TrackingFramePublicationWorkflow::TrackingFramePublicationWorkflow(
     : metricsSink_(metricsSink)
     , resultPublisher_(resultPublisher)
 {
+}
+
+TrackingFrameRetryPublicationTrace
+TrackingFramePublicationWorkflow::makeRetryPublicationTrace(
+    const RecoveryAttemptTelemetry& telemetry)
+{
+    TrackingFrameRetryPublicationTrace trace;
+    trace.tsdfRetryAttempted = telemetry.tsdfRetryAttempted;
+    trace.tsdfRetryAccepted = telemetry.tsdfRetryAccepted;
+    trace.tsdfRetryDecision = telemetry.tsdfRetryDecision;
+    trace.particlePriorRetryAttempted =
+        telemetry.particlePriorRetryAttempted;
+    trace.particlePriorRetryStatus = telemetry.particlePriorRetryStatus;
+    trace.particlePriorRetryLegacyCode =
+        telemetry.particlePriorRetryLegacyCode;
+    trace.particlePriorRetryFailureReason =
+        telemetry.particlePriorRetryFailureReason;
+    trace.particlePriorRetryPriorAvailable =
+        telemetry.particlePriorRetryPriorAvailable;
+    trace.particlePriorRetryReferenceAvailable =
+        telemetry.particlePriorRetryReferenceAvailable;
+    trace.particlePriorRetryAccepted = telemetry.particlePriorRetryAccepted;
+    trace.particlePriorRetryPriorSource =
+        telemetry.particlePriorRetryPriorSource;
+    trace.particlePriorRetryReferenceSource =
+        telemetry.particlePriorRetryReferenceSource;
+    trace.particlePriorRetryDecision =
+        telemetry.particlePriorRetryDecision;
+    trace.particlePriorRetryResidual = telemetry.particlePriorRetryResidual;
+    trace.particlePriorRetryOverlap = telemetry.particlePriorRetryOverlap;
+    trace.particlePriorRetryCorrespondenceCount =
+        telemetry.particlePriorRetryCorrespondenceCount;
+    return trace;
+}
+
+TrackingFinalFramePrimaryAttemptPublicationTrace
+TrackingFramePublicationWorkflow::makePrimaryAttemptPublicationTrace(
+    const TrackingPoseAttempt& attempt)
+{
+    TrackingFinalFramePrimaryAttemptPublicationTrace trace;
+    trace.primaryCoarseArbiterComparablePriorSource =
+        attempt.primaryCoarseArbiterComparablePriorSource;
+    trace.primaryCoarseArbiterPriorStepMm =
+        attempt.primaryCoarseArbiterPriorStepMm;
+    trace.primaryCoarseArbiterPriorStepRad =
+        attempt.primaryCoarseArbiterPriorStepRad;
+    trace.primaryCoarseArbiterReferenceCoverage =
+        attempt.primaryCoarseArbiterReferenceCoverage;
+    trace.primaryCoarseArbiterReferenceLowObservable =
+        attempt.primaryCoarseArbiterReferenceLowObservable;
+    trace.primaryAttemptDecision = attempt.validationResult.value;
+    return trace;
 }
 
 TrackingFramePublicationResult
@@ -323,6 +437,17 @@ TrackingFramePublicationWorkflow::publishFinalFrameOutcome(
                                                   pipelineResult.stageStatuses,
                                                   input.decision->reason);
     return result;
+}
+
+TrackingFramePublicationResult
+TrackingFramePublicationWorkflow::publishFinalFrameOutcome(
+    const TrackingFinalFramePublicationAssemblyInput& input,
+    TrackingPipelineResult& pipelineResult,
+    TrackingStatusCode& firstFailure)
+{
+    return publishFinalFrameOutcome(makeFinalFramePublicationInput(input),
+                                    pipelineResult,
+                                    firstFailure);
 }
 
 double TrackingFramePublicationWorkflow::publishStageLogs(

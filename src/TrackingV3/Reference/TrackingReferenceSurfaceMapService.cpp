@@ -138,7 +138,8 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
         (!gateFusionMapIntegration || bypassGateForInsufficientPoints);
     const bool trackingEligible = eligibility.eligible || bypassFusionMapGate;
     if (residentMapBackend_ != nullptr &&
-        options_.preferResidentCudaReference) {
+        options_.preferResidentCudaReference &&
+        residentMapBackend_->support().acceptedFrameIntegration) {
         auto residentUpdate =
             residentMapBackend_->integrateAcceptedFrame(mapRequest);
         if (!residentUpdate) {
@@ -173,7 +174,8 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
     const bool residentCudaPrimaryReference =
         residentMapBackend_ != nullptr &&
         options_.preferResidentCudaReference &&
-        options_.allowResidentCudaReferenceAsPrimaryTsdf;
+        options_.allowResidentCudaReferenceAsPrimaryTsdf &&
+        residentMapBackend_->support().trackingReferenceQuery;
     const bool shouldUpdateTrackingMap =
         options_.updateTrackingMapInHotPath && !residentCudaPrimaryReference;
     if (!shouldUpdateTrackingMap) {
@@ -215,6 +217,7 @@ TrackingReferenceSurfaceMapService::tryAcquireResidentReference(
         residentMapBackend_ == nullptr ||
         !options_.preferResidentCudaReference ||
         !options_.allowResidentCudaReferenceAsPrimaryTsdf ||
+        !residentMapBackend_->support().trackingReferenceQuery ||
         request.referenceSource != ReferenceSource::TsdfRaycast) {
         ++stats_.residentReferenceFallbackCount;
         auto failure = TrackingResult<ReferenceResult>::failure(
@@ -250,6 +253,7 @@ TrackingReferenceSurfaceMapService::acquireReference(
         residentMapBackend_ != nullptr &&
         options_.preferResidentCudaReference &&
         options_.allowResidentCudaReferenceAsPrimaryTsdf &&
+        residentMapBackend_->support().trackingReferenceQuery &&
         request.referenceSource == ReferenceSource::TsdfRaycast) {
         auto residentReference = tryAcquireResidentReference(request);
         if (residentReference) {

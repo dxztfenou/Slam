@@ -14,6 +14,8 @@
 
 namespace aidite::slam::tracking_v3 {
 
+struct RecoveryAttemptTelemetry;
+
 struct TrackingFramePublicationResult {
     TrackingStatusCode metricsStatus = TrackingStatusCode::Ok;
     TrackingStatusCode publishStatus = TrackingStatusCode::Ok;
@@ -42,18 +44,68 @@ struct TrackingFrameRetryPublicationTrace {
     int particlePriorRetryCorrespondenceCount = 0;
 };
 
+struct TrackingFinalFrameRelocPublicationTrace {
+    TrackingDecision preRelocDecision{};
+    bool legacyIcpRelocEligible = false;
+    int legacyIcpFailureCount = 0;
+    bool sustainedLegacyIcpFailureReloc = false;
+    bool relocAttempted = false;
+    bool relocAccepted = false;
+};
+
+struct TrackingFinalFrameAcceptedContextPublicationTrace {
+    bool lastAcceptedPoseValid = false;
+    int lastAcceptedFrameId = -1;
+    int acceptedFrameOrdinalBeforeFrame = 0;
+    MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
+    ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
+};
+
+struct TrackingFinalFrameAcceptedCommitPublicationTrace {
+    uint64_t acceptedCommitOrdinal = 0U;
+    uint64_t acceptedTrackingMapProjectionOrdinal = 0U;
+    uint64_t acceptedMotionHistoryProjectionOrdinal = 0U;
+    int acceptedMapProjectionFrameId = -1;
+    int acceptedMotionHistoryProjectionFrameId = -1;
+    std::size_t acceptedMotionHistorySize = 0U;
+    TrackingStatusCode acceptedMapProjectionStatus =
+        TrackingStatusCode::NotImplemented;
+    TrackingStatusCode acceptedMotionHistoryProjectionStatus =
+        TrackingStatusCode::NotImplemented;
+    bool acceptedMapProjectionUsesAcceptedHandle = false;
+    bool acceptedInputHandleMatchesRecord = false;
+    bool acceptedRecordCommitted = false;
+};
+
+struct TrackingFinalFramePrimaryAttemptPublicationTrace {
+    bool statePromotionDeferred = false;
+    MotionPriorSource primaryCoarseArbiterComparablePriorSource =
+        MotionPriorSource::None;
+    double primaryCoarseArbiterPriorStepMm = 0.0;
+    double primaryCoarseArbiterPriorStepRad = 0.0;
+    double primaryCoarseArbiterReferenceCoverage = 0.0;
+    bool primaryCoarseArbiterReferenceLowObservable = false;
+    TrackingDecision primaryAttemptDecision{};
+};
+
+struct TrackingPostSelectedAttemptPublicationTrace {
+    const AlignmentResult& alignment;
+    const TrackingResult<CoarseAlignmentResult>& coarseResult;
+    const TrackingResult<PoseInitializerResult>& initializerResult;
+    const TrackingResult<ReferenceResult>& referenceResult;
+    const FrameQuality& frameQuality;
+    const TrackingPoseAttempt& finalAttempt;
+    TrackingFinalFramePrimaryAttemptPublicationTrace primaryAttempt{};
+    TrackingFrameRetryPublicationTrace retry{};
+};
+
 struct TrackingFinalFramePublicationInput {
     int frameId = -1;
     TrackingStatusCode pipelineStatus = TrackingStatusCode::Ok;
     const TrackingDecision* decision = nullptr;
     const TrackingMetrics* metrics = nullptr;
-    const AlignmentResult* alignment = nullptr;
     const ReLOCResult* reloc = nullptr;
-    const TrackingResult<CoarseAlignmentResult>* coarseResult = nullptr;
-    const TrackingResult<PoseInitializerResult>* initializerResult = nullptr;
-    const TrackingResult<ReferenceResult>* referenceResult = nullptr;
-    const FrameQuality* frameQuality = nullptr;
-    const TrackingPoseAttempt* finalAttempt = nullptr;
+    const TrackingPostSelectedAttemptPublicationTrace* postSelectedAttempt = nullptr;
 
     TrackingDecision preRelocDecision{};
     bool legacyIcpRelocEligible = false;
@@ -83,25 +135,36 @@ struct TrackingFinalFramePublicationInput {
     bool acceptedInputHandleMatchesRecord = false;
     bool acceptedRecordCommitted = false;
 
-    bool statePromotionDeferred = false;
-    MotionPriorSource primaryCoarseArbiterComparablePriorSource =
-        MotionPriorSource::None;
-    double primaryCoarseArbiterPriorStepMm = 0.0;
-    double primaryCoarseArbiterPriorStepRad = 0.0;
-    double primaryCoarseArbiterReferenceCoverage = 0.0;
-    bool primaryCoarseArbiterReferenceLowObservable = false;
-    TrackingDecision primaryAttemptDecision{};
-    TrackingFrameRetryPublicationTrace retry{};
+
+    bool committed = false;
+};
+
+struct TrackingFinalFramePublicationAssemblyInput {
+    int frameId = -1;
+    TrackingStatusCode pipelineStatus = TrackingStatusCode::Ok;
+    const TrackingDecision& decision;
+    const TrackingMetrics& metrics;
+    const ReLOCResult& reloc;
+    const TrackingPostSelectedAttemptPublicationTrace& postSelectedAttempt;
+    TrackingFinalFrameRelocPublicationTrace relocTrace{};
+    TrackingFinalFrameAcceptedContextPublicationTrace acceptedContext{};
+    TrackingFinalFrameAcceptedCommitPublicationTrace acceptedCommit{};
+
     bool committed = false;
 };
 
 // Owns the final externally-visible frame publication boundary. The pipeline
-// may still assemble the rich summary while workflow ownership is being split,
-// but it no longer calls metrics or result publishers directly.
+// owns frame summary / publish-record / stage-log emission, and it now owns the
+// final publication input assembly from grouped workflow facts.
 class TrackingFramePublicationWorkflow final {
 public:
     TrackingFramePublicationWorkflow(TrackingMetricsSink& metricsSink,
                                      ResultPublisher& resultPublisher);
+
+    static TrackingFrameRetryPublicationTrace makeRetryPublicationTrace(
+        const RecoveryAttemptTelemetry& telemetry);
+    static TrackingFinalFramePrimaryAttemptPublicationTrace
+    makePrimaryAttemptPublicationTrace(const TrackingPoseAttempt& attempt);
 
     TrackingFramePublicationResult publishFrameOutcome(
         const TrackingFrameSummary& summary,
@@ -109,6 +172,11 @@ public:
 
     TrackingFramePublicationResult publishFinalFrameOutcome(
         const TrackingFinalFramePublicationInput& input,
+        TrackingPipelineResult& pipelineResult,
+        TrackingStatusCode& firstFailure);
+
+    TrackingFramePublicationResult publishFinalFrameOutcome(
+        const TrackingFinalFramePublicationAssemblyInput& input,
         TrackingPipelineResult& pipelineResult,
         TrackingStatusCode& firstFailure);
 

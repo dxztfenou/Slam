@@ -6,14 +6,14 @@
 
 ## 当前目标
 
-Tracking V3 当前不是继续“完成 Phase 1~6 标签”，而是要把
-`2026-07-13` 架构复审文档中的九个原始目标逐项落到生产源码所有权上。
-Phase 1~6 仍是执行顺序，但任何 “complete” 标签、构建日志或 contract
-通过记录，都不能单独证明目标完成；只有源码中真实 owner、唯一 truth
-source、明确 projection/backend contract 和 public API 语义闭环才算收敛。
+Tracking V3 架构主干替换当前进入封箱状态：Phase 1~6 不再作为继续拆分的
+活动阶段；当前证据口径是 `source_evidenced + representative smoke accepted`。
 
-现有历史阶段表只作为证据索引，不作为当前工作优先级。后续优先级以
-`docs/planning/2026-07-18-tracking-v3-remaining-work-breakdown.md` 为准。
+后续优先级不再是“再做一个 Phase 3F/3G/3H”，而是：
+
+1. 保持 docs 和源码事实一致；
+2. 审查 dirty 范围并准备交付；
+3. 如需更多行为证据，只跑少量历史风险代表，不做 full matrix 或调参。
 
 ## 2026-07-18 目标偏离复盘
 
@@ -41,8 +41,8 @@ source、明确 projection/backend contract 和 public API 语义闭环才算收
 后续任何代码修改前，必须先遵守这个显式队列：
 `docs/planning/2026-07-18-tracking-v3-remaining-work-breakdown.md`。
 
-当前立即硬停止点：先稳定或只回退当前未验证的
-accepted-frame transaction-accounting 切片；在它闭环前不开始其他实现。
+当前 transaction-accounting 硬停止点已闭合；不要再把该切片作为下一轮入口。
+后续只能进入交付封箱或聚焦风险验证。
 
 
 完成审计已重新打开。此前的 phase 标签和验证日志只是实施历史，不是原始
@@ -56,12 +56,9 @@ immutable frame ownership、单一 `AcceptedFrameStore` 与 projection barrier�
 workflow replacement、adapter arbitration boundary、typed CUDA resident backend
 contract。
 
-Phase 2 目前已有已验证的 critical commit barrier：map/history projection
-失败会让 session 进入 degraded 且不对外发布，直到显式 replay 成功。
-`RecoveryMapProjection` 和 `OutputFusionProjection` 按 ordinal 消费 committed
-store；旧 reference-service final-mesh journal / native recovery cache 已移除。
-Phase 3 可以在不保留旧 journal ownership 模型的前提下继续替换有状态的
-`BasicTrackingPipeline::process()` workflow。
+Phase 1-6 的当前源码证据、验证和用户验收结果见下方
+`2026-07-13 Architecture Replacement Campaign` 表格，以及归档：
+`docs/planning/archive/2026-07-18-architecture-closure-and-smoke-acceptance.md`。
 
 ## 历史 Stage 索引
 
@@ -142,81 +139,48 @@ internal trunk is being replaced according to the six-phase ownership model.
 
 | Phase | Status | Exit boundary |
 |---|---|---|
-| 1. Real session, shared config, immutable frame ownership | audit_reopened | Reprove one runtime/session owner, shared factory/decoder, one host payload per frame, and no duplicate production JSON decoder/composition path. |
-| 2. AcceptedFrameStore and projection cursors | audit_reopened | Reprove `AcceptedFrameCommitCoordinator::commitOwned` is the production accepted-frame transaction; tracking-map, motion-history, recovery-map, and output-fusion projections advance by store ordinal; failed critical projection leaves the record degraded/unpublished until replay. |
-| 3. Mode/planner/executor/selector pipeline | audit_reopened | Source-audit whether `TrackingModeStateMachine`, `AttemptPlanner`, `AttemptExecutor`, and `CandidateSelector` truly own workflow execution, rather than `BasicTrackingPipeline::process()` retaining production ownership behind helper calls. |
-| 4. Algorithm aggregators and ReLOC workflow | audit_reopened | Source-audit whether `SequentialSurfacePoseProvider`, `PriorPoseFineAligner`, and `LegacyFeatureReLOCAdapter` return candidate facts only and no longer own workflow-level candidate arbitration. |
-| 5. Typed map projections and CUDA-resident backend | audit_reopened | Source-audit whether `TrackingResidentMapBackend` is the production contract and `CudaTsdfSurfaceState*` is not reachable as an effective side-channel bypass. |
-| 6. Observability and test closure | audit_reopened | Treat observability/test cleanup as supporting evidence only; it cannot close the campaign until Phases 1-5 are source-proven against the original architecture requirements. |
+| 1. Real session, shared config, immutable frame ownership | source_evidenced | `SlamInterface` RAII-owns `TrackingV3Runtime` via `std::unique_ptr`; no global `SlamInterface*` registry was found; V3 lifecycle is delegated to runtime/facade state; `SlamInterface` and `SlamSample` both use `TrackingV3ConfigLoader` and `TrackingV3SessionFactory`; production host input uses owner-backed `SurfaceFrame` / `FrameHandle`, and retained-frame capture no longer deep-copies transient frames. |
+| 2. AcceptedFrameStore and projection cursors | source_evidenced | `AcceptedFrameCommitCoordinator::commitOwned` is the accepted transaction boundary; tracking-map and motion-history critical projections gate publication; recovery/output projections consume `AcceptedFrameStore` records by commit ordinal; degraded records remain unpublished until replay. |
+| 3. Mode/planner/executor/selector pipeline | source_evidenced | `TrackingModeStateMachine`, `AttemptPlanner`, `AttemptExecutor`, `CandidateSelector`, `TrackingAttemptOrchestrationWorkflow`, transaction, scheduler, publication, and rejected-frame workflows own production policy; `BasicTrackingPipeline::process()` remains sequencing glue for preprocess/quality/prior/ReLOC/transaction ordering. |
+| 4. Algorithm aggregators and ReLOC workflow | source_evidenced | `FineAligner::alignCandidates()` / `PriorPoseFineAligner::alignCandidates()` no longer publish selected winners; `SequentialSurfacePoseProvider` returns fallback candidate facts; `LegacyFeatureReLOCAdapter` returns candidate facts while `ReLOCRecoveryWorkflow` owns accepted recovery outcome. |
+| 5. Typed map projections and CUDA-resident backend | source_evidenced | `TrackingResidentMapBackend` is the resident CUDA update/reference/output contract; runtime and SlamSample composition roots inject `CudaResidentTrackingMapBackend`, with `CudaTsdfSurfaceState` reachable only inside backend internals, config/options, composition ownership, or stats logging. |
+| 6. Observability and test closure | source_evidenced | Current source audit and documentation cleanup are recorded; `SlamSample`, `TrackingV3ContractTest`, and `SlamInterfacePublicApiContract` build/run gates passed on this worktree. |
 
-Phase 1 moved runtime/session ownership, removed the global Interface registry
-and production Null graph, introduced `FrameStorage`/`FrameHandle`, and removed
-the duplicated SlamSample/SlamInterface JSON decoders. Only pure host-adapter
-helpers remain beside the shared immutable config; they do not parse JSON.
+### 2026-07-18 Phase 6 Source Audit Snapshot
 
-Phase 2 moved the remaining accepted-frame copies out of
-`TrackingReferenceSurfaceMapService`: `RecoveryMapProjection` exposes the frozen
-ReLOC-facing `SurfaceMap` adapter while consuming `AcceptedFrameStore`, and
-`OutputFusionProjection` alone replays final mesh input. A recovery reference no
-longer flushes final-mesh history. Phase 3 is complete for the current
-architecture campaign: the explicit mode, planning, execution, selection,
-accepted-coarse validation, and ReLOC workflow objects are now in the production
-path. Phase 4 should now cut adapter responsibility: prior/fine/ReLOC adapters
-must return candidate facts and leave final arbitration at the workflow boundary.
-The first Phase 4 cut moves the motion-prior candidate path so
-`SequentialSurfacePoseProvider::estimateCandidates()` returns both the LK
-candidate and the legacy-particle fallback candidate when the old single-result
-path would have internally preferred the particle fallback for a large LK step.
-`estimate()` keeps the previous single-result order, so this is an ownership /
-candidate-surface cut rather than a parameter or threshold change.
-The workflow executor now calls `FineAligner::alignCandidates()` and preserves
-the returned candidate list on `TrackingPoseAttempt`; `CandidateSelector`
-chooses the authoritative fine-alignment candidate from that list. This
-establishes the production call surface needed to move
-`PriorPoseFineAligner`'s internal ordered/legacy/PCL candidate selection out to
-workflow-level selection.
-`PriorPoseFineAligner` now overrides that surface and returns
-`AlignmentResult` entries with `AlignmentCandidateSource` for initial-pose,
-internal ICP, ordered reference ICP, legacy projective guide, legacy ICP
-reference, and PCL GICP. The candidate list now carries real pose-valid
-refinement outputs when those refiners run. `CandidateSelector` now selects the
-authoritative fine-alignment winner from those candidates and `AttemptExecutor`
-normalizes the selected winner's diagnostics; wrapper failure no longer hides a
-usable candidate from workflow arbitration. `LegacyFeatureReLOCAdapter` now
-publishes `ReLOCCandidate` facts for feature-pose, coarse, and fine stages, and
-`ReLOCRecoveryWorkflow` derives the accepted ReLOC result from selectable fine
-candidates instead of blindly trusting adapter-level wrapper status. Phase 4 is complete for the current architecture campaign: accepted ReLOC now must come from selectable candidate facts, and the frame summary / CSV records the selected ReLOC candidate source. Phase 5 is complete for the current architecture campaign: the reference-service resident CUDA hook and the fusion surface map resident integration hook both use `TrackingResidentMapBackend`, with `CudaResidentTrackingMapBackend` as the sole adapter around `CudaTsdfSurfaceState`; backend integration failures now flow through normal `TrackingResult` error handling. Phase 6 is complete for the current architecture campaign: it removed the discarded metrics/publisher shims; `.gitignore` now explicitly tracks `src/TrackingV3/Publish/**`; focused metrics/publisher/public-API contracts are split out; V3 `GlobalOptimization()` no longer reports successful placeholder work when no optimization backend is installed; the production source table no longer carries Tracking V3 `Null*` shims (`NullGpuResourceManager`, `NullDeviceFrameCache`, `NullFrameHistory`, `NullSurfaceMap`, `NullStateCommitStage`, or pipeline-stage null components); component failure coverage now lives in `TrackingV3RejectingComponentContract`; production selection options now use `select*` wording; diagnostic LK, motion-prior, fine-aligner, pipeline, coarse/reference, resident CUDA, and legacy TSDF options now use explicit `use*` wording without old-key aliases; SlamInterface V3 activation uses backend selection rather than a bool enable alias; accepted-coarse workflow naming uses validation wording; active source/tests no longer carry no-op/placeholder/suppression wording and only keep `Adopted` as a result-state enum/string.
+This section replaces older completion prose. It is a current source-audit
+snapshot, not a historical phase label.
 
-Phase 4 boundary cleanup now also removes direct `PointImage` type access from
-`PriorPoseFineAligner`: ordered tensor/reference reading is routed through
-`OrderedSurfaceAccess`, while native legacy point-image reads are isolated in
-`LegacyOrderedSurfaceAccess`. This keeps the fine-aligner on a typed ordered
-surface access contract and leaves `PointImage` handling behind the legacy
-adapter boundary.
-
-Phase 6 retained-frame cleanup now also removes the production `retainSurfaceFrame()` deep-copy fallback: retained frames must carry an owner-backed `FrameHandle` / payload owner, and focused contract fixtures create owner-backed synthetic frames instead of relying on transient `SurfaceFrame(descriptor)` inputs.
-
-Phase 6 test-topology naming cleanup now also reserves `null*` wording for real pointer/nullopt semantics: focused rejecting-component fixtures use `rejecting*` / `failure*` variables rather than advertising failure fixtures as no-op/null defaults.
-
-Phase 6 CUDA runtime availability naming cleanup now removes active `probe*` wording from the CUDA runtime detection surface: `CudaRuntimeAvailability` / `queryCudaRuntimeAvailability()` describe capability detection without a phase-era probe surface.
-
-Phase 6 OptimizationScheduler request-surface cleanup now makes `pollRequest()` explicitly fail with `NotImplemented` when no optimization request backend is installed, instead of successfully returning an empty request.
-
-Phase 6 log-schema cleanup now anchors `TrackingLogSchema.md` to the current source-emitted `TRACKING_V3_*` labels from `SlamSample`, `SlamInterface`, and adapter summaries. Historical stage field lists remain diagnostic explanations only; new default labels or field moves must update the schema from the actual `LogInfo/LogDebug` strings rather than preserving stale phase-era field tables.
-
-Phase 6 CUDA compile-capability naming cleanup now replaces the internal build macro `AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA` with `AIDITE_SLAM_TRACKING_V3_WITH_CUDA`. The user-facing CMake option and JSON runtime capability fields are unchanged; this removes enable-era wording from the V3 source/test compile guards without adding a new runtime switch.
-
-Phase 6 reference-candidate naming cleanup now distinguishes candidate evaluation from final selection: mesh / TSDF raycast / map-projective / guide-frame reference candidate toggles use `use*ReferenceCandidate`, while `select*Reference` remains the only final-selection wording. No old JSON-key aliases were retained, and `SlamInterface` / `SlamSample` info logs use the same candidate wording.
-
-Phase 6 run-summary wording cleanup now removes enable-era field names from the primary-coarse arbiter, native-primary initializer, and final-fusion consistency-skip summaries. These run-level summaries now log `usePrimaryCoarseArbiter`, `useNativePrimaryInitializerArbiter`, and `skipFinalFusionConsistencyAfterTrackingReferenceReady`, matching the existing config/option field names without changing behavior.
-
-Phase 6 legacy octree / tracking-reference TSDF wording cleanup now replaces the remaining V3 map-backend enable-era option names with explicit use wording: depth-range filter, frame-consistency filter, raycast-reference map quality, CUDA ordered-reference quality, CUDA TSDF integration prepass, space-contribution stats, and the raycast geometry cache all use `use*` / `kUse*` names. The built-in JSON config and focused legacy-TSDF/lifecycle contracts use the new keys only; no old-key aliases were retained.
-
-Phase 6 CUDA TSDF surface-state wording cleanup now replaces the remaining V3 CUDA resident-state activation/output option names with explicit use wording: `useCudaTsdfSurfaceState`, `useResidentReferenceOutput`, and `useOccupancyFirstHitRaycast`. `SlamSample`, built-in JSON config, CUDA backend contracts, and lifecycle config parity now use the new keys only; no old-key aliases were retained.
-
-Phase 6 CUDA state documentation cleanup now updates dated planning references that still named retired CUDA state activation/output keys; current planning docs now point to the same `useCudaTsdfSurfaceState` / `useOccupancyFirstHitRaycast` JSON keys as the code and built-in config.
-
-Phase 6 active enabled-wording cleanup now changes the tracking-reference TSDF summary field from `enabled` to `active` and renames local helper parameters to `useCandidate`, leaving result-state `Adopted`, existing `SLAM_SAMPLE_ENABLE_VTK`, and legacy adapter `enableColor` semantics intact.
+- Phase 1 evidence: `SlamInterface` owns V3 through `_trackingV3Runtime` RAII;
+  V3 lifecycle calls delegate into `TrackingV3Runtime`; `_isRunning` and
+  `_resumePendingAfterLoad` remain legacy-chain state and are reset on V3 init.
+  `SlamInterface` and `SlamSample` both load JSON through
+  `TrackingV3ConfigLoader` and install sessions through
+  `TrackingV3SessionFactory`. Production runtime/SlamSample frames are
+  owner-backed; `retainSurfaceFrame()` now refuses transient frames instead of
+  deep-copying fallback storage.
+- Phase 2 evidence: `AcceptedFrameCommitCoordinator::commitOwned()` owns the
+  accepted transaction; critical tracking-map and motion-history projections
+  gate publication; recovery/output projections consume `AcceptedFrameStore`
+  by commit ordinal; degraded records are replayed explicitly before external
+  publication.
+- Phase 3 evidence: `BasicTrackingPipeline::process()` still sequences
+  preprocess, quality, motion-prior, ReLOC, transaction, scheduler and
+  publication ordering, but candidate/recovery-mode policy, transaction
+  accounting, scheduler events, publication records, and rejected-frame state
+  transitions live in explicit workflow objects.
+- Phase 4 evidence: align/motion/ReLOC adapters publish candidate facts rather
+  than final workflow winners; `AttemptExecutor + CandidateSelector` and
+  `ReLOCRecoveryWorkflow` own selected alignment and accepted recovery outcomes.
+- Phase 5 evidence: resident CUDA update/reference/output reaches
+  `CudaTsdfSurfaceState` only through `CudaResidentTrackingMapBackend`;
+  service/map/runtime/SlamSample consume the typed `TrackingResidentMapBackend`
+  contract.
+- Phase 6 evidence: observability wording was normalized against the current
+  source. The SlamInterface V3 init log reports `selection=JsonTrackingV3`
+  instead of the old enable-era `enabledByJson=true`, and the three required
+  gates passed: `SlamSample`, `TrackingV3ContractTest`, and
+  `SlamInterfacePublicApiContract`.
 
 - V3 current output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3`
 - Legacy reference output: `D:\code\slam-refactor\dist\tracking-v3-smoke40\legacy_compare`

@@ -88,10 +88,6 @@ public:
         const AcceptedFrameTransactionRequest& request);
 
 private:
-    static void appendStageStatus(AcceptedFrameTransactionResult& result,
-                                  TrackingPipelineStage stage,
-                                  TrackingStatusCode status) noexcept;
-
     AcceptedFrameTransactionResult commitWithCoordinator(
         const AcceptedFrameTransactionRequest& request);
     AcceptedFrameTransactionResult commitWithLegacyFallback(

@@ -12,12 +12,15 @@ public:
     TrackingReferenceMapBackendKind backendKind() const noexcept override;
     const char* name() const noexcept override;
     bool available() const noexcept override;
+    TrackingResidentMapBackendSupport support() const noexcept override;
 
     TrackingResult<SurfaceMapUpdateResult> integrateAcceptedFrame(
         const SurfaceMapIntegrationRequest& request) override;
 
     TrackingResult<ReferenceResult> acquireReference(
         const SurfaceMapReferenceRequest& request) override;
+
+    TrackingResult<SurfaceMapMeshResult> projectOutputSurface() override;
 
 private:
     CudaTsdfSurfaceState& state_;

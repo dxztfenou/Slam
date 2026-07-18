@@ -17,6 +17,7 @@
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
 #include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
+#include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
@@ -174,6 +175,8 @@ private:
     LegacyOctreeTsdfBackend legacyOctreeMap;
     LegacyOctreeTsdfBackend trackingReferenceOctreeMap;
     LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap;
+    CudaTsdfSurfaceState cudaTsdfState;
+    CudaResidentTrackingMapBackend cudaResidentMapBackend;
     TrackingFusionSurfaceMap surfaceMap;
     TrackingReferenceSurfaceMapServiceOptions trackingReferenceServiceOptions;
     RecoveryMapProjection recoveryMapProjection;

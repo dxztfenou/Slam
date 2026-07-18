@@ -11,6 +11,39 @@ TrackingFrameSchedulerWorkflow::TrackingFrameSchedulerWorkflow(
 }
 
 TrackingFrameSchedulerResult
+TrackingFrameSchedulerWorkflow::notifyAcceptedFrameOutcome(
+    int frameId,
+    const StateCommitResult& commitResult,
+    const TrackingDecision& decision,
+    const TrackingMetrics& metrics,
+    bool committed)
+{
+    if (committed) {
+        return notifyFrameAccepted(commitResult.frameRecord, decision, metrics);
+    }
+
+    TrackingRiskEvent event;
+    event.frameId = frameId;
+    event.reason = TrackingRiskReason::LegacyFailure;
+    event.correspondenceCount = metrics.correspondenceCount;
+    event.overlap = metrics.overlap;
+    return notifyTrackingRisk(event);
+}
+
+TrackingFrameSchedulerResult
+TrackingFrameSchedulerWorkflow::notifyFrameAccepted(
+    const AcceptedFrameRecord& record,
+    const TrackingDecision& decision,
+    const TrackingMetrics& metrics)
+{
+    TrackingFrameRecord frameRecord;
+    frameRecord.frameId = record.frameId;
+    frameRecord.pose = record.pose;
+    frameRecord.poseValid = record.decision.poseValid;
+    return notifyFrameAccepted(frameRecord, decision, metrics);
+}
+
+TrackingFrameSchedulerResult
 TrackingFrameSchedulerWorkflow::notifyFrameAccepted(
     const TrackingFrameRecord& record,
     const TrackingDecision& decision,
@@ -27,8 +60,21 @@ TrackingFrameSchedulerWorkflow::notifyFrameAccepted(
 }
 
 TrackingFrameSchedulerResult
-TrackingFrameSchedulerWorkflow::notifyTrackingRisk(
-    const TrackingRiskEvent& event)
+TrackingFrameSchedulerWorkflow::notifyFrameRejected(
+    int frameId,
+    TrackingRiskReason reason,
+    const TrackingMetrics& metrics)
+{
+    TrackingRiskEvent event;
+    event.frameId = frameId;
+    event.reason = reason;
+    event.correspondenceCount = metrics.correspondenceCount;
+    event.overlap = metrics.overlap;
+    return notifyTrackingRisk(event);
+}
+
+TrackingFrameSchedulerResult
+TrackingFrameSchedulerWorkflow::notifyTrackingRisk(const TrackingRiskEvent& event)
 {
     TrackingFrameSchedulerResult result;
     const auto start = std::chrono::steady_clock::now();

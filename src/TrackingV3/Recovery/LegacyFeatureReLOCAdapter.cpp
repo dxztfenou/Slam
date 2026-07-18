@@ -591,16 +591,20 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
                     : refined.error.reason);
     }
 
+    result.selectedDelta = 0.0;
     result.status = TrackingStatusCode::Ok;
-    result.accepted = true;
-    result.failureStage = ReLOCFailureStage::Accepted;
-    result.pose = refined.value.pose;
-    result.poseValid = true;
-    result.log.event = ReLOCLogEvent::RecoveryAccepted;
+    result.accepted = false;
+    result.failureStage = ReLOCFailureStage::FineAlignment;
+    result.pose = Eigen::Matrix4f::Identity();
+    result.poseValid = false;
+    result.selectedCandidateSource = ReLOCCandidateSource::None;
+    result.log.event = ReLOCLogEvent::RecoveryRequested;
     result.log.level = ReLOCLogLevel::Info;
     result.log.status = TrackingStatusCode::Ok;
+    result.log.selectedCandidateSource = ReLOCCandidateSource::None;
+    result.log.selectedDelta = 0.0;
     LogInfo(
-        "TRACKING_V3_RELOC_ADAPTER_SUMMARY frameId={} accepted=true stage={} status={} reason=accepted mapV={} mapF={} frameV={} frameF={} candidates={} selectedDeltaMm={:.3f} refValid={} refOverlap={:.3f} coarseResidual={:.6f} coarseCorr={} coarsePoseValid={} fineResidual={:.6f} fineOverlap={:.3f} fineCorr={} fineCandidateValid={} fineRetVal={}",
+        "TRACKING_V3_RELOC_ADAPTER_SUMMARY frameId={} accepted=false stage={} status={} reason=candidate_facts mapV={} mapF={} frameV={} frameF={} candidates={} selectedDeltaMm={:.3f} refValid={} refOverlap={:.3f} coarseResidual={:.6f} coarseCorr={} coarsePoseValid={} fineResidual={:.6f} fineOverlap={:.3f} fineCorr={} fineCandidateValid={} fineRetVal={}",
         result.frameId,
         relocStageName(result.failureStage),
         static_cast<int>(result.status),

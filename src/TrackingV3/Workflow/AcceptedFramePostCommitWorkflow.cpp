@@ -14,12 +14,12 @@ AcceptedFramePostCommitWorkflow::AcceptedFramePostCommitWorkflow(
     MotionPriorEstimator& motionPrior,
     TrackingMetricsSink& metricsSink,
     ResultPublisher& resultPublisher,
-    OptimizationScheduler& optimizationScheduler)
+    TrackingFrameSchedulerWorkflow& schedulerWorkflow)
     : modeState_(modeState)
     , motionPrior_(motionPrior)
     , metricsSink_(metricsSink)
     , resultPublisher_(resultPublisher)
-    , optimizationScheduler_(optimizationScheduler)
+    , schedulerWorkflow_(schedulerWorkflow)
 {
 }
 
@@ -29,14 +29,8 @@ TrackingStatusCode AcceptedFramePostCommitWorkflow::continueReplayCommit(
     const TrackingDecision& decision,
     const TrackingMetrics& metrics)
 {
-    TrackingFrameRecord frameRecord;
-    frameRecord.frameId = record.frameId;
-    frameRecord.pose = record.pose;
-    frameRecord.poseValid = record.decision.poseValid;
     TrackingStatusCode status =
-        optimizationScheduler_.notifyFrameAccepted(frameRecord,
-                                                   decision,
-                                                   metrics);
+        schedulerWorkflow_.notifyFrameAccepted(record, decision, metrics).status;
 
     TrackingFrameSummary summary;
     summary.frameId = record.frameId;

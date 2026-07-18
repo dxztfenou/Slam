@@ -833,9 +833,19 @@ void runTrackingV3PoseAlignContract()
     noLkPriorRequest.allowParticleFallback = false;
     auto noLkSecondPrior = noLkSequentialPrior.estimate(noLkPriorRequest);
     assert(noLkSecondPrior);
-    assert(noLkSecondPrior.value.size() == 1);
-    assert(noLkSecondPrior.value.front().source ==
-           MotionPriorSource::ConstantVelocity);
+    assert(noLkSecondPrior.value.size() >= 2);
+    bool sawNoLkConstantVelocityPrior = false;
+    bool sawNoLkCentroidPrior = false;
+    for (const auto& candidate : noLkSecondPrior.value) {
+        sawNoLkConstantVelocityPrior =
+            sawNoLkConstantVelocityPrior ||
+            candidate.source == MotionPriorSource::ConstantVelocity;
+        sawNoLkCentroidPrior =
+            sawNoLkCentroidPrior ||
+            candidate.source == MotionPriorSource::SurfaceCentroid;
+    }
+    assert(sawNoLkConstantVelocityPrior);
+    assert(sawNoLkCentroidPrior);
     assert(noLkPriorPoseProvider.summary().lkAcceptedFrameCount == 0);
     assert(noLkPriorPoseProvider.summary().constantVelocityFallbackFrameCount == 1);
 
@@ -1225,7 +1235,7 @@ void runTrackingV3PoseAlignContract()
             orderedReferenceIcpRequest);
     assert(orderedReferenceIcpCandidates);
     assert(!orderedReferenceIcpCandidates.value.empty());
-    assert(orderedReferenceIcpCandidates.value.front().selectedCandidate);
+    assert(!orderedReferenceIcpCandidates.value.front().selectedCandidate);
     assert(orderedReferenceIcpCandidates.value.front().candidateSource ==
            AlignmentCandidateSource::OrderedReferenceIcp);
     assert(orderedReferenceIcpCandidates.value.front()
@@ -1364,7 +1374,7 @@ void runTrackingV3PoseAlignContract()
         legacyIcpCandidateAligner.alignCandidates(legacyIcpSelectionRequest);
     assert(legacyIcpCandidates);
     assert(!legacyIcpCandidates.value.empty());
-    assert(legacyIcpCandidates.value.front().selectedCandidate);
+    assert(!legacyIcpCandidates.value.front().selectedCandidate);
     assert(legacyIcpCandidates.value.front().candidateSource ==
            AlignmentCandidateSource::LegacyIcpReference);
     assert(legacyIcpCandidates.value.front().legacyIcpUsed);
@@ -1401,7 +1411,7 @@ void runTrackingV3PoseAlignContract()
     }
     assert(sawOrderedReferencePoseCandidate);
     assert(sawLegacyIcpPoseCandidate);
-    assert(orderedAndLegacyCandidates.value.front().selectedCandidate);
+    assert(!orderedAndLegacyCandidates.value.front().selectedCandidate);
     assert(orderedAndLegacyCandidates.value.front().candidateSource ==
            AlignmentCandidateSource::LegacyIcpReference);
 

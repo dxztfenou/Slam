@@ -2,10 +2,10 @@
 
 #include "TrackingV3/Commit/AcceptedFrameCommitCoordinator.h"
 #include "TrackingV3/Metrics/TrackingMetricsSink.h"
-#include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Prior/MotionPriorEstimator.h"
 #include "TrackingV3/Publish/ResultPublisher.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
+#include "TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.h"
 #include "TrackingV3/Workflow/TrackingModeStateMachine.h"
 
 #include <array>
@@ -46,7 +46,7 @@ public:
                                     MotionPriorEstimator& motionPrior,
                                     TrackingMetricsSink& metricsSink,
                                     ResultPublisher& resultPublisher,
-                                    OptimizationScheduler& optimizationScheduler);
+                                    TrackingFrameSchedulerWorkflow& schedulerWorkflow);
 
     TrackingStatusCode continueReplayCommit(
         const AcceptedFrameRecord& record,
@@ -65,7 +65,7 @@ private:
     MotionPriorEstimator& motionPrior_;
     TrackingMetricsSink& metricsSink_;
     ResultPublisher& resultPublisher_;
-    OptimizationScheduler& optimizationScheduler_;
+    TrackingFrameSchedulerWorkflow& schedulerWorkflow_;
 };
 
 } // namespace aidite::slam::tracking_v3

@@ -499,7 +499,7 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
         pSlamBuffer = nullptr;
         _isRunning = false;
         _resumePendingAfterLoad = false;
-        LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Init enabledByJson=true");
+        LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Init selection=JsonTrackingV3");
         LogInfo("SlamInterface---> Init success (TrackingV3 backend).");
         return true;
     }

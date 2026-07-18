@@ -1355,6 +1355,10 @@ TrackingResult<SurfaceMapMeshResult> TrackingFusionSurfaceMap::extractMesh()
         failure.value = std::move(mesh);
         return failure;
     }
+    if (residentMapBackend_ != nullptr &&
+        residentMapBackend_->support().outputFusionProjection) {
+        return residentMapBackend_->projectOutputSurface();
+    }
     if (referenceOptions_.useTrackingReferenceMapForFinalMesh &&
         hasDedicatedTrackingReferenceMap()) {
         return trackingReferenceMap_->extractMesh();
@@ -2537,6 +2541,7 @@ TrackingFusionSurfaceMap::integrateResidentMapBackend(
     const SurfaceMapIntegrationRequest& request)
 {
     if (residentMapBackend_ == nullptr ||
+        !residentMapBackend_->support().acceptedFrameIntegration ||
         request.frame == nullptr ||
         !request.poseValid ||
         request.integrationMode != SurfaceMapIntegrationMode::Full) {

@@ -589,6 +589,8 @@ set(SOURCE_FILES
     src/TrackingV3/Workflow/TrackingReferenceRequestFactory.h
     src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp
     src/TrackingV3/Workflow/RecoveryAttemptWorkflow.h
+    src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.h
     src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp
     src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.h
     src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp
@@ -910,6 +912,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Workflow/RecoveryAttemptEligibility.cpp
         src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp
         src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp
+        src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp
         src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp
         src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp
     )

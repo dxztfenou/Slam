@@ -28,6 +28,7 @@
 #include "TrackingV3/Workflow/RejectedFrameWorkflow.h"
 #include "TrackingV3/Workflow/ReLOCRecoveryWorkflow.h"
 #include "TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.h"
+#include "TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.h"
 #include "TrackingV3/Workflow/TrackingFramePublicationWorkflow.h"
 #include "TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.h"
 #include "TrackingV3/Workflow/TrackingModeStateMachine.h"
@@ -295,12 +296,13 @@ private:
     AttemptExecutor attemptExecutor_;
     InitialAttemptWorkflow initialAttemptWorkflow_;
     RecoveryAttemptWorkflow recoveryAttemptWorkflow_;
+    TrackingAttemptOrchestrationWorkflow attemptOrchestrationWorkflow_;
     ReLOCRecoveryWorkflow relocRecoveryWorkflow_;
     TrackingRecoveryTransitionWorkflow recoveryTransitionWorkflow_;
-    AcceptedFramePostCommitWorkflow postCommitWorkflow_;
-    AcceptedFrameTransactionWorkflow transactionWorkflow_;
     TrackingFrameSchedulerWorkflow schedulerWorkflow_;
     TrackingFramePublicationWorkflow publicationWorkflow_;
+    AcceptedFramePostCommitWorkflow postCommitWorkflow_;
+    AcceptedFrameTransactionWorkflow transactionWorkflow_;
     RejectedFrameWorkflow rejectedFrameWorkflow_;
 };
 

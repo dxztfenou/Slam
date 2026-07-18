@@ -1,6 +1,7 @@
 #include "TrackingV3ResidentMapContract.h"
 
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
+#include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Reference/TrackingResidentMapBackend.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
@@ -102,6 +103,20 @@ public:
         return true;
     }
 
+    TrackingResidentMapBackendSupport support() const noexcept override
+    {
+        TrackingResidentMapBackendSupport result;
+        result.backendKind = backendKind();
+        result.surfaceBackendKind = SurfaceMapBackendKind::CudaTsdf;
+        result.preferredResidency = FrameResidency::DevicePreferred;
+        result.cpuFallbackAvailable = true;
+        result.acceptedFrameIntegration = supportAcceptedFrameIntegration;
+        result.trackingReferenceQuery = supportTrackingReferenceQuery;
+        result.guideReferenceProjection = supportTrackingReferenceQuery;
+        result.outputFusionProjection = supportOutputFusionProjection;
+        return result;
+    }
+
     TrackingResult<SurfaceMapUpdateResult> integrateAcceptedFrame(
         const SurfaceMapIntegrationRequest& request) override
     {
@@ -136,21 +151,61 @@ public:
         const SurfaceMapReferenceRequest& request) override
     {
         ++referenceCount;
+        lastReferenceRequest = request;
         ReferenceResult result;
         result.frameId = request.frameId;
         result.source = ReferenceSource::TsdfRaycast;
-        auto failure = TrackingResult<ReferenceResult>::failure(
-            TrackingStatusCode::NotImplemented,
-            name(),
-            "test backend only captures resident integration");
-        failure.value = result;
-        return failure;
+        result.quality.validCount = referenceValidCount;
+        result.quality.sourceValidCount = referenceSourceValidCount;
+        result.quality.overlap = referenceOverlap;
+        result.provenance.requestedSource = request.referenceSource;
+        result.provenance.selectionKind = ReferenceSelectionKind::Requested;
+        if (!supportTrackingReferenceQuery || failReference) {
+            auto failure = TrackingResult<ReferenceResult>::failure(
+                supportTrackingReferenceQuery ? TrackingStatusCode::ComputeFailed
+                                              : TrackingStatusCode::NotImplemented,
+                name(),
+                "resident reference query unavailable");
+            failure.value = result;
+            return failure;
+        }
+        return TrackingResult<ReferenceResult>::success(result);
+    }
+
+    TrackingResult<SurfaceMapMeshResult> projectOutputSurface() override
+    {
+        ++outputProjectionCount;
+        if (!supportOutputFusionProjection || failOutputProjection) {
+            SurfaceMapMeshResult mesh;
+            mesh.backendKind = SurfaceMapBackendKind::CudaTsdf;
+            mesh.status = supportOutputFusionProjection
+                ? TrackingStatusCode::ComputeFailed
+                : TrackingStatusCode::NotImplemented;
+            auto failure = TrackingResult<SurfaceMapMeshResult>::failure(
+                mesh.status,
+                name(),
+                "resident output projection unavailable");
+            failure.value = std::move(mesh);
+            return failure;
+        }
+        return TrackingResult<SurfaceMapMeshResult>::success(outputMesh);
     }
 
     int integrateCount = 0;
     int referenceCount = 0;
+    int outputProjectionCount = 0;
+    bool supportAcceptedFrameIntegration = true;
+    bool supportTrackingReferenceQuery = false;
+    bool supportOutputFusionProjection = false;
     bool failIntegration = false;
+    bool failReference = false;
+    bool failOutputProjection = false;
+    int referenceValidCount = 7;
+    int referenceSourceValidCount = 9;
+    double referenceOverlap = 0.75;
+    SurfaceMapMeshResult outputMesh{};
     SurfaceMapIntegrationRequest lastIntegrationRequest;
+    SurfaceMapReferenceRequest lastReferenceRequest;
     std::vector<int> integratedFrameIds;
     std::vector<SurfaceMapIntegrationMode> integrationModes;
 };
@@ -233,6 +288,66 @@ void runTrackingV3ResidentMapContract()
     assert(failingResidentSurfaceMap.referenceSummary()
                .lastResidentMapBackendStatus ==
            TrackingStatusCode::ComputeFailed);
+
+    CountingSurfaceMap unsupportedResidentReferenceMap;
+    CountingSurfaceMap unsupportedResidentFusionMap;
+    TrackingFusionSurfaceMap unsupportedResidentSurfaceMap(
+        unsupportedResidentReferenceMap,
+        unsupportedResidentFusionMap,
+        residentFusionEligibilityOptions);
+    CapturingResidentMapBackend unsupportedResidentBackend;
+    unsupportedResidentBackend.supportAcceptedFrameIntegration = false;
+    unsupportedResidentSurfaceMap.setResidentMapBackend(&unsupportedResidentBackend);
+    auto unsupportedResidentIntegration =
+        unsupportedResidentSurfaceMap.integrate(residentIntegrationRequest);
+    assert(unsupportedResidentIntegration);
+    assert(unsupportedResidentBackend.integrateCount == 0);
+    assert(unsupportedResidentSurfaceMap.referenceSummary()
+               .residentMapBackendIntegrateSkippedCount == 1);
+
+    PointCloudSurfaceMap residentServicePointMap;
+    CountingSurfaceMap residentServiceTrackingMap;
+    CapturingResidentMapBackend residentReferenceBackend;
+    residentReferenceBackend.supportTrackingReferenceQuery = true;
+    TrackingReferenceSurfaceMapServiceOptions residentServiceOptions;
+    residentServiceOptions.preferResidentCudaReference = true;
+    residentServiceOptions.allowResidentCudaReferenceAsPrimaryTsdf = true;
+    TrackingReferenceSurfaceMapService residentReferenceService(
+        residentServicePointMap,
+        residentServiceTrackingMap,
+        residentFusionEligibilityOptions,
+        residentServiceOptions,
+        &residentReferenceBackend);
+    SurfaceMapReferenceRequest residentReferenceRequest;
+    residentReferenceRequest.frameId = 99;
+    residentReferenceRequest.referenceSource = ReferenceSource::TsdfRaycast;
+    auto residentReference =
+        residentReferenceService.acquireReference(residentReferenceRequest);
+    assert(residentReference);
+    assert(residentReferenceBackend.referenceCount == 1);
+    assert(residentReference.value.source == ReferenceSource::TsdfRaycast);
+    assert(residentReference.value.quality.validCount ==
+           residentReferenceBackend.referenceValidCount);
+    assert(residentReferenceService.stats().residentReferenceAttemptCount == 1);
+    assert(residentReferenceService.stats().residentReferenceSuccessCount == 1);
+
+    CountingSurfaceMap residentOutputReferenceMap;
+    CountingSurfaceMap residentOutputFusionMap;
+    TrackingFusionSurfaceMap residentOutputSurfaceMap(
+        residentOutputReferenceMap,
+        residentOutputFusionMap,
+        residentFusionEligibilityOptions);
+    CapturingResidentMapBackend residentOutputBackend;
+    residentOutputBackend.supportOutputFusionProjection = true;
+    residentOutputBackend.outputMesh.backendKind = SurfaceMapBackendKind::CudaTsdf;
+    residentOutputBackend.outputMesh.status = TrackingStatusCode::Ok;
+    residentOutputBackend.outputMesh.integratedFrameCount = 3;
+    residentOutputSurfaceMap.setResidentMapBackend(&residentOutputBackend);
+    auto residentOutputMesh = residentOutputSurfaceMap.extractMesh();
+    assert(residentOutputMesh);
+    assert(residentOutputBackend.outputProjectionCount == 1);
+    assert(residentOutputMesh.value.backendKind == SurfaceMapBackendKind::CudaTsdf);
+    assert(residentOutputMesh.value.integratedFrameCount == 3);
 }
 
 } // namespace aidite::slam::tracking_v3::tests

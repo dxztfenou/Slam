@@ -4,6 +4,7 @@
 #include "TrackingV3/Backend/CpuBackend.h"
 #include "TrackingV3/Backend/CudaBackend.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
+#include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
 #include "TrackingV3/Map/SurfaceMap.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
 #include "TrackingV3/RetValAdapter.h"
@@ -269,40 +270,44 @@ void runTrackingV3CoreContract()
     assert(noFallbackPrepare.error.code ==
            TrackingStatusCode::DeviceUnavailable);
 
+    SurfaceMapReferenceRequest residentReferenceRequest;
+    residentReferenceRequest.frameId = 17;
+    residentReferenceRequest.referenceSource = ReferenceSource::TsdfRaycast;
+    residentReferenceRequest.predictedPoseValid = true;
+
     CudaTsdfSurfaceState inactiveCudaTsdfSurfaceState;
-    assert(!inactiveCudaTsdfSurfaceState.options().useCudaTsdfSurfaceState);
-    assert(!inactiveCudaTsdfSurfaceState.supportsReferenceOutput());
-    assert(!inactiveCudaTsdfSurfaceState.supportsOrderedReferenceOutput());
-    assert(!inactiveCudaTsdfSurfaceState.supportsRaycastReferenceOutput());
-    CudaTsdfGuidedRaycastReferenceRequest inactiveCudaReferenceRequest;
-    inactiveCudaReferenceRequest.frameId = 17;
-    inactiveCudaReferenceRequest.raycastViewPoseValid = true;
+    CudaResidentTrackingMapBackend inactiveCudaResidentBackend(
+        inactiveCudaTsdfSurfaceState);
+    assert(!inactiveCudaResidentBackend.support().acceptedFrameIntegration);
+    assert(!inactiveCudaResidentBackend.support().trackingReferenceQuery);
     auto inactiveCudaReference =
-        inactiveCudaTsdfSurfaceState.buildGuidedRaycastReference(
-            inactiveCudaReferenceRequest);
+        inactiveCudaResidentBackend.acquireReference(residentReferenceRequest);
     assert(!inactiveCudaReference);
     assert(inactiveCudaReference.code ==
            TrackingStatusCode::DeviceUnavailable);
     assert(inactiveCudaReference.value.frameId == 17);
-    assert(inactiveCudaReference.value.status ==
-           TrackingStatusCode::DeviceUnavailable);
     assert(!inactiveCudaTsdfSurfaceState.stats().usedForTrackingReference);
 
     CudaTsdfSurfaceStateOptions activeCudaTsdfOptions;
     activeCudaTsdfOptions.useCudaTsdfSurfaceState = true;
+    activeCudaTsdfOptions.useResidentReferenceOutput = true;
     CudaTsdfSurfaceState activeCudaTsdfSurfaceState(activeCudaTsdfOptions);
+    CudaResidentTrackingMapBackend activeCudaResidentBackend(
+        activeCudaTsdfSurfaceState);
+    assert(activeCudaResidentBackend.support().acceptedFrameIntegration);
+    assert(!activeCudaResidentBackend.support().outputFusionProjection);
     auto unimplementedCudaReference =
-        activeCudaTsdfSurfaceState.buildGuidedRaycastReference(
-            inactiveCudaReferenceRequest);
+        activeCudaResidentBackend.acquireReference(residentReferenceRequest);
     assert(!unimplementedCudaReference);
     assert(unimplementedCudaReference.code ==
            TrackingStatusCode::NotImplemented);
     assert(unimplementedCudaReference.value.frameId == 17);
-    assert(unimplementedCudaReference.value.status ==
-           TrackingStatusCode::NotImplemented);
-    assert(!activeCudaTsdfSurfaceState.supportsReferenceOutput());
-    assert(!activeCudaTsdfSurfaceState.supportsOrderedReferenceOutput());
-    assert(!activeCudaTsdfSurfaceState.supportsRaycastReferenceOutput());
+    auto unimplementedCudaOutput =
+        activeCudaResidentBackend.projectOutputSurface();
+    assert(!unimplementedCudaOutput);
+    assert(unimplementedCudaOutput.code == TrackingStatusCode::NotImplemented);
+    assert(unimplementedCudaOutput.value.backendKind ==
+           SurfaceMapBackendKind::CudaTsdf);
     assert(!activeCudaTsdfSurfaceState.stats().usedForTrackingReference);
 }
 

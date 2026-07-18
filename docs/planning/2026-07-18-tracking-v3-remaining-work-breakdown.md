@@ -35,31 +35,29 @@
 - 只看本仓库和内置 `SlamSample`；不看下游项目。
 - 保留现有 dirty worktree，不回退非本任务修改。
 
-## 2. 当前立即阻塞项：事务 accounting 迁移未闭环
+## 2. 当前封箱状态：架构主干 source-evidenced，典型 smoke 已验收
 
-最新被打断的实现尝试把 accepted-frame transaction accounting 从 `BasicTrackingPipeline::process(...)` 迁移到 `AcceptedFrameTransactionWorkflow`。这个切片尚未完成复核；在它闭环之前，不允许开始新的 feature/refactor 工作。
+2026-07-18 的 immediate blocker 已闭合：accepted-frame transaction accounting
+迁移已经归入 `AcceptedFrameTransactionWorkflow`，`BasicTrackingPipeline::process()`
+只保留 transaction request / publication 所需 facts 和 sequencing glue。不要再把该
+transaction-accounting 切片当作当前入口。
 
-必须只检查这些文件：
+当前封箱证据：
 
-- `src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.h`
-- `src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp`
-- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
-- `src/TrackingV3/Pipeline/BasicTrackingPipeline.h`
-- `CMakeLists.txt`
+- Phase 1-6 均有源码证据，详见 `docs/planning/task_plan.md` 的
+  `2026-07-13 Architecture Replacement Campaign` 表格。
+- `SlamSample`、`TrackingV3ContractTest`、`SlamInterfacePublicApiContract`
+  构建/运行 gates 均通过。
+- 代表性 smoke `bareEquip02_lower 201_500` 已完成 V3 / legacy 对比。
+- 用户已视觉审查并验收：
+  `dist/tracking-v3-smoke40/current_v3/TrackingV3OctreeTsdfFusionMesh.ply`。
+- 归档摘要：
+  `docs/planning/archive/2026-07-18-architecture-closure-and-smoke-acceptance.md`。
 
-处理顺序：
+当前不应继续拆 Phase 3F/3G/3H 或新增 Phase 7。后续只允许两类工作：
 
-1. 判断当前 partial migration 是否自洽。
-2. 如果自洽，完成这个 exact slice；如果不自洽，只回退该未完成切片，不碰其他 dirty work。
-3. 构建 `SlamSample`。
-4. 如果构建通过，运行一次 `TrackingV3ContractTest` target 和 executable。
-5. 把结果写入 `docs/planning/progress.md`。
-
-退出边界：
-
-- `AcceptedFrameTransactionWorkflow` 拥有 transaction accounting：retained snapshot 计数/耗时、map/update 计数/耗时、state commit 耗时、accepted-state advance 产生的 motion-prior stage statuses、primary-coarse accepted bucket counters。
-- `BasicTrackingPipeline::process()` 只保留 transaction request 构造和 publication 所需的 transaction result facts。
-- 不改变 commit 决策、critical projection barrier、degraded replay、scheduler/publication 调用顺序。
+1. 交付封箱：整理 docs、审查 dirty 范围、在用户明确要求时准备 commit。
+2. 聚焦风险验证：如需更多行为证据，只跑旧 12-pair 中少量历史风险代表，不调参、不跑全矩阵。
 
 ## 3. Phase 1 收口：Runtime / Session / Config / Frame Ownership
 
@@ -291,17 +289,14 @@
 
 ## 10. 推荐后续执行顺序
 
-1. 先闭环当前 transaction-accounting 切片；只完成或只回退这一个未完成切片。
-2. 按 Phase 3 顺序继续：
-   - transaction accounting
-   - scheduler/rejected-state transitions
-   - final outcome assembly
-   - post-selected-attempt fact ownership
-   - attempt orchestration replacement
-3. 回头重审 Phase 1 / Phase 2 的收口证据。
-4. 执行 Phase 4 adapter arbitration cleanup。
-5. 执行 Phase 5 typed CUDA resident backend cleanup。
-6. 执行 Phase 6 observability/contracts/final audit。
+1. 先保持封箱：不要继续新增 architecture phase 或 helper 拆分。
+2. 做 commit 范围审查：列出本任务应包含/应排除文件，尤其排除 `manual_replace/` 和生成物。
+3. 如用户需要更多替换就绪证据，只跑三个历史风险代表：
+   - `bareEquip04_upper 301_600`
+   - `bareEquip03_upper 301_600`
+   - `bareEquip03_upper 201_500`
+4. 若风险代表没有放大旧问题，再准备正式交付说明或 commit。
+5. 若风险代表暴露明显回归，只定位回归原因；不得直接调阈值或新增数据集 gate。
 
 ## 11. 每步落盘模板
 

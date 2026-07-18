@@ -1241,43 +1241,51 @@ SequentialSurfacePoseProvider::estimateCandidatesFromAnchor(
         }
     }
 
-    if (options_.useOrderedRigidFallback) {
-        auto orderedFallback = estimateOrderedRigidFallback(frame,
-                                                            previousFrame,
-                                                            previousFrameToMapPose,
-                                                            recordSummary);
-        if (orderedFallback) {
-            return TrackingResult<std::vector<SurfacePoseResult>>::success(
-                {orderedFallback.value});
-        }
-    }
-
     const char* reason = useLkCandidate
         ? (lkEstimate ? "LK confidence below threshold"
                       : lkEstimate.error.reason.c_str())
         : "LK candidate disabled by motion-prior request";
-    if (options_.useLegacyParticleFallback &&
-        allowLowConfidenceParticleFallback) {
-        auto particleFallback = estimateLegacyParticleFallback(frame,
-                                                              previousFrame,
-                                                              previousFrameToMapPose,
-                                                              reason,
-                                                              false,
-                                                              recordSummary);
-        if (particleFallback) {
-            return TrackingResult<std::vector<SurfacePoseResult>>::success(
-                {particleFallback.value});
-        }
+
+    std::vector<SurfacePoseResult> fallbackCandidates;
+    TrackingResult<SurfacePoseResult> fallbackFailure =
+        TrackingResult<SurfacePoseResult>::failure(
+            TrackingStatusCode::ComputeFailed,
+            kModule,
+            "no motion-prior fallback candidate succeeded");
+    fallbackFailure.value.frameId = frame.frameId();
+    const auto recordThisFallback = [&]() noexcept {
+        return recordSummary && fallbackCandidates.empty();
+    };
+    const auto appendFallbackCandidate =
+        [&](TrackingResult<SurfacePoseResult> candidate) {
+            if (candidate) {
+                fallbackCandidates.push_back(std::move(candidate.value));
+            } else {
+                fallbackFailure = std::move(candidate);
+            }
+        };
+
+    if (options_.useOrderedRigidFallback) {
+        appendFallbackCandidate(estimateOrderedRigidFallback(frame,
+                                                             previousFrame,
+                                                             previousFrameToMapPose,
+                                                             recordThisFallback()));
     }
 
-    auto constantVelocity = estimateConstantVelocityFallback(frame,
-                                                            previousFrameToMapPose,
-                                                            reason,
-                                                            recordSummary);
-    if (constantVelocity) {
-        return TrackingResult<std::vector<SurfacePoseResult>>::success(
-            {constantVelocity.value});
+    if (options_.useLegacyParticleFallback &&
+        allowLowConfidenceParticleFallback) {
+        appendFallbackCandidate(estimateLegacyParticleFallback(frame,
+                                                               previousFrame,
+                                                               previousFrameToMapPose,
+                                                               reason,
+                                                               false,
+                                                               recordThisFallback()));
     }
+
+    appendFallbackCandidate(estimateConstantVelocityFallback(frame,
+                                                             previousFrameToMapPose,
+                                                             reason,
+                                                             recordThisFallback()));
 
     TrackingResult<SurfacePoseResult> centroid =
         TrackingResult<SurfacePoseResult>::failure(
@@ -1290,15 +1298,18 @@ SequentialSurfacePoseProvider::estimateCandidatesFromAnchor(
                                             *previousCentroid,
                                             previousFrameToMapPose,
                                             reason,
-                                            recordSummary);
-    } else if (recordSummary) {
+                                            recordThisFallback());
+    } else if (recordSummary && fallbackCandidates.empty()) {
         centroid = estimateCentroidFallback(frame, reason);
     }
-    if (centroid) {
+    appendFallbackCandidate(std::move(centroid));
+
+    if (!fallbackCandidates.empty()) {
         return TrackingResult<std::vector<SurfacePoseResult>>::success(
-            {centroid.value});
+            std::move(fallbackCandidates));
     }
-    return poseVectorFailure(centroid);
+
+    return poseVectorFailure(fallbackFailure);
 }
 
 TrackingResult<SurfacePoseResult> SequentialSurfacePoseProvider::estimateOrderedRigidFallback(

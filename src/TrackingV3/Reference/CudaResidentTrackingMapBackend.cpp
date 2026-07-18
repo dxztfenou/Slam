@@ -26,6 +26,23 @@ bool CudaResidentTrackingMapBackend::available() const noexcept
     return state_.options().useCudaTsdfSurfaceState && state_.stats().available;
 }
 
+TrackingResidentMapBackendSupport
+CudaResidentTrackingMapBackend::support() const noexcept
+{
+    TrackingResidentMapBackendSupport result;
+    result.backendKind = backendKind();
+    result.surfaceBackendKind = SurfaceMapBackendKind::CudaTsdf;
+    result.preferredResidency = FrameResidency::DevicePreferred;
+    result.cpuFallbackAvailable = true;
+    result.acceptedFrameIntegration = state_.options().useCudaTsdfSurfaceState;
+    result.trackingReferenceQuery =
+        state_.supportsRaycastReferenceOutput() &&
+        state_.supportsOrderedReferenceOutput();
+    result.guideReferenceProjection = result.trackingReferenceQuery;
+    result.outputFusionProjection = false;
+    return result;
+}
+
 TrackingResult<SurfaceMapUpdateResult>
 CudaResidentTrackingMapBackend::integrateAcceptedFrame(
     const SurfaceMapIntegrationRequest& request)
@@ -112,6 +129,20 @@ CudaResidentTrackingMapBackend::acquireReference(
         residentReference.value.orderedReferencePoseValid;
     result.supportsLargeUpdateRecovery = true;
     return TrackingResult<ReferenceResult>::success(std::move(result));
+}
+
+TrackingResult<SurfaceMapMeshResult>
+CudaResidentTrackingMapBackend::projectOutputSurface()
+{
+    SurfaceMapMeshResult mesh;
+    mesh.backendKind = SurfaceMapBackendKind::CudaTsdf;
+    mesh.status = TrackingStatusCode::NotImplemented;
+    auto failure = TrackingResult<SurfaceMapMeshResult>::failure(
+        TrackingStatusCode::NotImplemented,
+        name(),
+        "resident CUDA output surface projection is not implemented");
+    failure.value = std::move(mesh);
+    return failure;
 }
 
 } // namespace aidite::slam::tracking_v3

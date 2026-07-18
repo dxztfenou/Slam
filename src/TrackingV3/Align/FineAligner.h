@@ -26,7 +26,7 @@ public:
             failure.value = {result.value};
             return failure;
         }
-        result.value.selectedCandidate = true;
+        result.value.selectedCandidate = false;
         return TrackingResult<std::vector<AlignmentResult>>::success(
             {result.value});
     }

@@ -440,17 +440,21 @@ public:
         ReLOCResult result;
         result.frameId = request.frameId;
         result.status = TrackingStatusCode::Ok;
-        result.accepted = true;
+        result.accepted = false;
+        const Eigen::Matrix4f candidatePose = [] {
+            Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+            pose(0, 3) = 9.0F;
+            return pose;
+        }();
         result.pose = Eigen::Matrix4f::Identity();
-        result.pose(0, 3) = 9.0F;
-        result.poseValid = true;
+        result.poseValid = false;
         result.residual = 0.02;
         result.overlap = 0.80;
         result.correspondenceCount = 2400;
         result.candidateCount = 1;
-        result.selectedCandidateSource = ReLOCCandidateSource::FineAlignment;
+        result.selectedCandidateSource = ReLOCCandidateSource::None;
         result.selectedDelta = 4.0;
-        result.failureStage = ReLOCFailureStage::Accepted;
+        result.failureStage = ReLOCFailureStage::FineAlignment;
         result.mapMeshVertexCount = 1000;
         result.mapMeshFaceCount = 500;
         result.frameMeshVertexCount = 320;
@@ -466,7 +470,7 @@ public:
         fineCandidate.source = ReLOCCandidateSource::FineAlignment;
         fineCandidate.stage = ReLOCFailureStage::FineAlignment;
         fineCandidate.status = TrackingStatusCode::Ok;
-        fineCandidate.pose = result.pose;
+        fineCandidate.pose = candidatePose;
         fineCandidate.poseValid = true;
         fineCandidate.residual = result.residual;
         fineCandidate.overlap = result.overlap;
@@ -476,12 +480,13 @@ public:
         fineCandidate.selectedDelta = result.selectedDelta;
         fineCandidate.selectable = true;
         result.candidates.push_back(fineCandidate);
-        result.log.event = ReLOCLogEvent::RecoveryAccepted;
+        result.selectedDelta = 0.0;
+        result.log.event = ReLOCLogEvent::RecoveryRequested;
         result.log.frameId = request.frameId;
         result.log.triggerReason = request.triggerReason;
         result.log.candidateCount = 1;
-        result.log.selectedCandidateSource = ReLOCCandidateSource::FineAlignment;
-        result.log.selectedDelta = 4.0;
+        result.log.selectedCandidateSource = ReLOCCandidateSource::None;
+        result.log.selectedDelta = 0.0;
         result.log.status = TrackingStatusCode::Ok;
         return TrackingResult<ReLOCResult>::success(result);
     }

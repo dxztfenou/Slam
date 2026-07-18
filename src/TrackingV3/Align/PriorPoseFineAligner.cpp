@@ -3631,6 +3631,13 @@ void appendFineAlignmentCandidateFacts(
     appendPclGicpCandidateFact(candidates, selected);
 }
 
+void clearAdapterCandidateSelection(std::vector<AlignmentResult>& candidates) noexcept
+{
+    for (AlignmentResult& candidate : candidates) {
+        candidate.selectedCandidate = false;
+    }
+}
+
 } // namespace
 
 PriorPoseFineAligner::PriorPoseFineAligner()
@@ -3656,10 +3663,11 @@ TrackingResult<std::vector<AlignmentResult>> PriorPoseFineAligner::alignCandidat
         AlignmentResult selectedResult = selected.value;
         selectedResult.candidateSource =
             selectedCandidateSourceFor(selectedResult);
-        selectedResult.selectedCandidate = static_cast<bool>(selected);
+        selectedResult.selectedCandidate = false;
         candidates.push_back(selectedResult);
         appendFineAlignmentCandidateFacts(candidates, selectedResult);
     }
+    clearAdapterCandidateSelection(candidates);
 
     if (!selected) {
         auto failure =

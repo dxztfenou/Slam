@@ -284,6 +284,8 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
           MakeTrackingReferenceOctreeOptions(common, config))
     , nativeReferenceRecoveryOctreeMap(
           MakeTrackingReferenceOctreeOptions(common, config))
+    , cudaTsdfState(config.cudaTsdfSurfaceStateOptions())
+    , cudaResidentMapBackend(cudaTsdfState)
     , surfaceMap(pointMap,
                  legacyOctreeMap,
                  trackingReferenceOctreeMap,
@@ -298,7 +300,10 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
                                trackingReferenceOctreeMap,
                                config.fusionEligibilityOptions(),
                                trackingReferenceServiceOptions,
-                               nullptr,
+                               config.cudaTsdfSurfaceStateOptions()
+                                       .useCudaTsdfSurfaceState
+                                   ? &cudaResidentMapBackend
+                                   : nullptr,
                                &recoveryMapProjection)
     , referenceProvider(trackingReferenceService)
     , poseProviderOptions(MakePoseProviderOptions(config))
@@ -318,6 +323,10 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     , islandFilterOptions(MakeIslandFilterOptions(config))
     , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(config))
 {
+    if (config.cudaTsdfSurfaceStateOptions().useCudaTsdfSurfaceState) {
+        (void)cudaTsdfState.ensureAllocated();
+        surfaceMap.setResidentMapBackend(&cudaResidentMapBackend);
+    }
     activeMotionPrior = config.usesDiagnosticLkMotionPrior()
         ? static_cast<MotionPriorEstimator*>(&diagnosticMotionPrior)
         : static_cast<MotionPriorEstimator*>(&motionPrior);
@@ -847,11 +856,21 @@ TrackingV3Runtime::MakeTrackingReferenceServiceOptions(
     const TrackingV3Config& config)
 {
     const auto& referenceOptions = config.referenceOptions();
+    const auto& cudaOptions = config.cudaTsdfSurfaceStateOptions();
     TrackingReferenceSurfaceMapServiceOptions options;
     options.pointMapUpdateFollowsTrackingMap =
         referenceOptions.pointMapUpdateFollowsFusionMap;
     options.updatePointMapInHotPath = false;
     options.allowPointMapReferenceFallback = false;
+    options.preferResidentCudaReference =
+        cudaOptions.useCudaTsdfSurfaceState &&
+        cudaOptions.useResidentReferenceOutput;
+    options.allowResidentCudaReferenceAsPrimaryTsdf =
+        cudaOptions.useCudaTsdfSurfaceState &&
+        cudaOptions.useResidentReferenceOutput &&
+        cudaOptions.allowResidentReferenceAsPrimaryTsdf;
+    options.updateTrackingMapInHotPath =
+        !options.allowResidentCudaReferenceAsPrimaryTsdf;
     return options;
 }
 
