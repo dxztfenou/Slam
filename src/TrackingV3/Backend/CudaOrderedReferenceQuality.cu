@@ -1,6 +1,6 @@
 #include "TrackingV3/Backend/CudaOrderedReferenceQuality.h"
 
-#ifdef AIDITE_SLAM_TRACKING_V3_ENABLE_CUDA
+#ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 
 #include <cuda_runtime.h>
 
