@@ -500,6 +500,8 @@ set(SOURCE_FILES
     src/TrackingV3/Recovery/ReLOCTypes.h
     src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
     src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h
+    src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp
+    src/TrackingV3/Reference/CudaResidentReferenceQuality.h
     src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
     src/TrackingV3/Reference/CudaResidentTrackingMapBackend.h
     src/TrackingV3/Reference/ReferenceProvider.h
@@ -876,6 +878,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
         src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
         src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
+        src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp
         src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
         src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
         src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp

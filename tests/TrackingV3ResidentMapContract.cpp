@@ -1,6 +1,7 @@
 #include "TrackingV3ResidentMapContract.h"
 
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
+#include "TrackingV3/Reference/CudaResidentReferenceQuality.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Reference/TrackingResidentMapBackend.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
@@ -10,6 +11,7 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <cmath>
 #include <vector>
 
 namespace aidite::slam::tracking_v3::tests {
@@ -40,6 +42,111 @@ SurfaceFrame makeResidentMapContractFrame()
                validity,
                FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
     return frame;
+}
+
+SurfaceFrame makeCudaResidentQualitySourceFrame()
+{
+    SurfaceFrameDescriptor descriptor;
+    descriptor.frameId = 120;
+    descriptor.timestampNs = 120000000;
+    descriptor.extent.width = 4;
+    descriptor.extent.height = 1;
+    descriptor.residency = FrameResidency::HostOnly;
+
+    SurfaceFrame frame(descriptor);
+    static float positions[12] = {
+        1.0F, 0.0F, 1.0F,
+        2.0F, 0.0F, 1.0F,
+        3.0F, 0.0F, 1.0F,
+        4.0F, 0.0F, 1.0F};
+    static unsigned char validity[4] = {1U, 1U, 1U, 1U};
+    assert(frame.storage().setTensor(SurfaceTensor::external(
+               SurfaceAttributeKey::Positions,
+               SurfaceScalarType::Float32,
+               SurfaceTensorShape::image(1, 4, 3),
+               positions,
+               FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    assert(frame.storage().setTensor(SurfaceTensor::external(
+               SurfaceAttributeKey::Validity,
+               SurfaceScalarType::UInt8,
+               SurfaceTensorShape::image(1, 4, 1),
+               validity,
+               FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    return frame;
+}
+
+SurfaceFrame makeCudaResidentQualityReferenceFrame()
+{
+    SurfaceFrameDescriptor descriptor;
+    descriptor.frameId = 119;
+    descriptor.timestampNs = 119000000;
+    descriptor.extent.width = 4;
+    descriptor.extent.height = 1;
+    descriptor.residency = FrameResidency::HostOnly;
+
+    SurfaceFrame frame(descriptor);
+    static float positions[12] = {
+        2.0F, 0.0F, 1.0F,
+        30.0F, 0.0F, 1.0F,
+        4.0F, 0.0F, 1.0F,
+        100.0F, 0.0F, 1.0F};
+    static unsigned char validity[4] = {1U, 1U, 1U, 0U};
+    assert(frame.storage().setTensor(SurfaceTensor::external(
+               SurfaceAttributeKey::Positions,
+               SurfaceScalarType::Float32,
+               SurfaceTensorShape::image(1, 4, 3),
+               positions,
+               FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    assert(frame.storage().setTensor(SurfaceTensor::external(
+               SurfaceAttributeKey::Validity,
+               SurfaceScalarType::UInt8,
+               SurfaceTensorShape::image(1, 4, 1),
+               validity,
+               FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    return frame;
+}
+
+void runCudaResidentReferenceQualityContract()
+{
+    SurfaceFrame sourceFrame = makeCudaResidentQualitySourceFrame();
+    SurfaceFrame referenceFrame = makeCudaResidentQualityReferenceFrame();
+
+    SurfaceMapReferenceRequest request;
+    request.frameId = 120;
+    request.frame = &sourceFrame;
+    request.predictedPose = Eigen::Matrix4f::Identity();
+    request.predictedPose(0, 3) = 11.0F;
+    request.predictedPoseValid = true;
+
+    CudaTsdfGuidedRaycastReferenceResult residentReference;
+    residentReference.frameId = 120;
+    residentReference.status = TrackingStatusCode::Ok;
+    residentReference.orderedReferenceFrame = &referenceFrame;
+    residentReference.orderedReferencePose = Eigen::Matrix4f::Identity();
+    residentReference.orderedReferencePose(0, 3) = 10.0F;
+    residentReference.orderedReferencePoseValid = true;
+    residentReference.orderedReferencePointCount = 40000U;
+    residentReference.validReferencePointCount = 12345U;
+    residentReference.overlap = 0.98;
+
+    const ReferenceQuality quality =
+        cuda_resident_reference_detail::makeResidentReferenceQuality(
+            request,
+            residentReference);
+
+    assert(quality.sourceValidCount == 12345);
+    assert(quality.validCount == 2);
+    assert(std::abs(quality.overlap - (2.0 / 3.0)) < 1.0e-9);
+
+    SurfaceMapReferenceRequest invalidComparableRequest = request;
+    invalidComparableRequest.predictedPoseValid = false;
+    const ReferenceQuality fallbackQuality =
+        cuda_resident_reference_detail::makeResidentReferenceQuality(
+            invalidComparableRequest,
+            residentReference);
+    assert(fallbackQuality.sourceValidCount == 12345);
+    assert(fallbackQuality.validCount == 12345);
+    assert(fallbackQuality.overlap == 1.0);
 }
 
 class CountingSurfaceMap final : public SurfaceMap {
@@ -214,6 +321,8 @@ public:
 
 void runTrackingV3ResidentMapContract()
 {
+    runCudaResidentReferenceQualityContract();
+
     SurfaceFrame surfaceFrame = makeResidentMapContractFrame();
     SurfaceMapIntegrationRequest mapIntegrationRequest;
     mapIntegrationRequest.frame = &surfaceFrame;

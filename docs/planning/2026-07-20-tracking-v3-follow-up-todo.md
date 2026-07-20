@@ -27,49 +27,35 @@
 
 ## 当前已知状态
 
-- 当前 HEAD：`7df22d13e8c48433c1fdf32a29c7a2fe7c835bea`。
+- 当前 HEAD：`3a5e7b4e813871ea91f3ccbd70f4ddd8244db2e5`。
 - 当前分支：`refactor`。
 - 当前 `progress.md` 已在 P0-final 中摘要归档并缩回活跃状态文件；详细日志见 `docs/planning/archive/2026-07-20-p0-final-progress-archive.md`。
 - 用户已视觉验收代表 smoke 输出：`dist/tracking-v3-smoke40/current_v3/TrackingV3OctreeTsdfFusionMesh.ply`。
 - 架构主干当前口径是 `source_evidenced + representative smoke accepted`，后续不再把 Phase 标签扩成新阶段。
 - `bareEquip03_upper 301_600` 的 `sourceIndex=460/frameId=160` public accepted false-positive 已通过 P1A/P1B/P1C 闭合：460 仍可作为内部 AcceptedFrameStore transaction/provisional reference record，但对外 world-pose diagnostics 现在写为 `hasWorldPose=0, poseSource=v3-provisional-deferred`，不再作为普通 `v3-committed` pose 参与 RT 对比；461 作为 `provisionalRecoveryConfirmation` 正常发布。
 - Reference diagnostics publication contract 已修复，`TrackingV3ReferenceDiagnostics.csv` 不再 header-only；该修复是观测契约闭合，不是行为修复。
-- P2 CUDA resident backend 真验证已完成：独立 CUDA build 下 resident backend 能 active，`usedForTrackingReference=true`；但 focused `bareEquip03_upper 301_600` 稍慢于 legacy，并在 `sourceIndex=460` 出现 adjacent RT hit，因此不能默认打开，也不能作为 speed win。
+- P2 CUDA resident backend 真验证已完成：独立 CUDA build 下 resident backend 能 active，`usedForTrackingReference=true`；后续 reference-quality contract 修复后，focused `bareEquip03_upper 301_600` 不再有 adjacent RT hit，但速度仍只作为 background-load sanity，默认 CUDA 仍不打开。
 
 ## 当前 dirty 范围
 
 当前 dirty worktree 需要保留，后续 commit 前必须重新审查，不得按对话记忆直接 stage。
 
-预计属于本轮 Tracking V3 source/docs/test 交付范围：
+当前 dirty 中预计属于本轮 P2 CUDA resident reference quality contract：
 
 - `CMakeLists.txt`
-- `SlamSample/SlamSample.cpp`
+- `docs/planning/2026-07-20-tracking-v3-follow-up-todo.md`
 - `docs/planning/progress.md`
-- `docs/planning/archive/2026-07-20-p0-final-progress-archive.md`
-- `src/TrackingV3/Map/TrackingFusionSurfaceMap.h`
-- `src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu`
-- `src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cu`
-- `src/TrackingV3/Backend/CudaTsdfSurfaceState.cu`
-- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
-- `src/TrackingV3/Publish/CollectingResultPublisher.cpp`
-- `src/TrackingV3/Publish/CollectingResultPublisher.h`
-- `src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp`
-- `src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h`
-- `src/TrackingV3/Reference/TrackingReferenceDiagnostics.h`
-- `src/TrackingV3/Workflow/AttemptExecutor.cpp`
-- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp`
-- `src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.cpp`
-- `src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.h`
-- `tests/TrackingV3RecoveryPipelineContract.cpp`
+- `src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp`
+- `src/TrackingV3/Reference/CudaResidentReferenceQuality.h`
+- `src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp`
 - `tests/TrackingV3ResidentMapContract.cpp`
-- `tests/TrackingV3WorkflowContract.cpp`
 
 明确排除：
 
 - `manual_replace/`：untracked，临时/手工替换目录，不进入本任务提交。
 - `dist/`、日志、PLY、CSV、build 输出：生成物，不进入提交，除非用户指定保留某个证据文件。
 
-本文件新增后，`docs/planning/2026-07-20-tracking-v3-follow-up-todo.md` 属于文档交付范围。
+当前分支已比 `origin/refactor` ahead 4；本轮未 commit、未 push。
 
 ## P0：交付与提交卫生
 
@@ -131,11 +117,33 @@
 - Focused `bareEquip03_upper 301_600` 结果：CUDA backend `compiledWithCuda=true available=true`，resident state `integrationSuccess=296/296`，tracking map service `residentReferenceSuccess=300/301`，final `usedForTrackingReference=true`。
 - Timing sanity：V3 process `29.563s` vs legacy process `25.875s`，V3 source-neutral runtime `12.262s` vs legacy no-feed runtime `8.922s`；该结果受后台负载影响，只能说明 CUDA path 不离谱但不是速度 win。
 - RT sanity：common `246`，direct max `3.334239mm / 2.094644deg`，adjacent relative max `3.702688mm / 2.412953deg`，first adjacent hit `159->160/sourceIndex=460`。
+- Alternating sanity：在用户提示后台有其他 SLAM 程序运行后，已用
+  `bareEquip03_upper 301_600` 交替跑 3 轮 V3 CUDA / legacy no-feed。三轮均确认
+  `compiledWithCuda=true available=true usedForTrackingReference=true`，tracking map
+  service 均为 `residentReferenceSuccess=300/301`。V3 source-neutral runtime 平均
+  `11.636s`，legacy no-feed runtime 平均 `8.886s`，平均 `1.31x`；该结论仍是
+  background-load sanity，不是最终 benchmark。三轮均稳定复现
+  `159->160/sourceIndex=460` adjacent hit，adjacent max 范围为
+  `3.065818..3.780874mm / 2.178476..2.518232deg`。
+- Reference-quality contract 修复：`CudaResidentTrackingMapBackend` 不再把 resident
+  output fill-rate 暴露成 workflow `ReferenceQuality.validCount/overlap`；它保留
+  resident support 为 `sourceValidCount`，用当前输入帧与 resident ordered
+  reference 的 reference-local comparable match 作为 `validCount/overlap`。
+- Focused r2 结果：`bareEquip03_upper 301_600` V3/legacy valid `272/265`，
+  common `243`；direct max `1.891636mm / 1.475843deg`，relative max
+  `1.605100mm / 1.240979deg`，adjacent max
+  `1.605100mm / 1.048269deg`，无 direct/relative/adjacent threshold hit。
+  CUDA 仍 active：`compiledWithCuda=true available=true usedForTrackingReference=true`，
+  resident state `integrationSuccess=296/296`，tracking map service
+  `residentReferenceSuccess=299/300`。
+- Contract seam 已补：`tests/TrackingV3ResidentMapContract.cpp` 直接断言 resident
+  quality 不再等同于 resident fill-rate，并覆盖
+  `orderedReferencePose.inverse() * predictedPose` 的坐标语义。
 
 行动：
 
 1. 不要把 CUDA resident backend 默认打开。
-2. 若继续 P2，只处理 CUDA resident reference 语义/parity：为什么 active resident reference 会在 `sourceIndex=460` 重新暴露 adjacent RT hit。
+2. 若继续 P2，不再重复 CUDA active/fallback 或速度证明；只允许处理新的 typed backend contract 缺口，或明确另开 workflow-policy 切片判断 CUDA 下 `sourceIndex=460` 是否也必须 deferred。
 3. 只允许改 typed backend / projection / resident reference semantics；不得用阈值、数据集特例或产品环境变量掩盖。
 4. 保留默认 CPU Release 验证口径；CUDA build 继续使用独立 `dist/build/x64-cuda-p2` 或后续明确命名的 CUDA build dir。
 
@@ -148,8 +156,9 @@
 退出边界：
 
 - 当前验证已明确：CUDA resident backend 是 active，不是 fallback。
-- 当前仍未满足：默认替换 readiness / speed win / RT parity。
-- 下一次进入 P2 前，必须先写新的 `progress.md` 切片，目标指向 CUDA resident reference 语义闭合，而不是再次证明 CUDA path 是否 active。
+- 当前已满足：focused `bareEquip03_upper 301_600` 的 resident reference quality / RT parity smoke。
+- 当前仍未满足：默认替换 readiness / speed win。
+- 若要求 CUDA 与 CPU/P1C 在 `sourceIndex=460` 的 deferred publication 形态完全一致，必须作为 workflow-policy contract 单独开切片，不能伪装成 CUDA backend quality 修复。
 
 ## P3：少量风险代表验证
 

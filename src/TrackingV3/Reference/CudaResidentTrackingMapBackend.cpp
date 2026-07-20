@@ -1,5 +1,7 @@
 #include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
 
+#include "TrackingV3/Reference/CudaResidentReferenceQuality.h"
+
 #include <utility>
 
 namespace aidite::slam::tracking_v3 {
@@ -112,11 +114,10 @@ CudaResidentTrackingMapBackend::acquireReference(
     ReferenceResult result;
     result.frameId = request.frameId;
     result.source = ReferenceSource::TsdfRaycast;
-    result.quality.validCount =
-        static_cast<int>(residentReference.value.validReferencePointCount);
-    result.quality.sourceValidCount =
-        static_cast<int>(residentReference.value.orderedReferencePointCount);
-    result.quality.overlap = residentReference.value.overlap;
+    result.quality =
+        cuda_resident_reference_detail::makeResidentReferenceQuality(
+            request,
+            residentReference.value);
     result.provenance.requestedSource = request.referenceSource;
     result.provenance.selectionKind = ReferenceSelectionKind::Requested;
     result.provenance.pointCount =
