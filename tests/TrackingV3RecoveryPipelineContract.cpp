@@ -587,13 +587,21 @@ void runTrackingV3RecoveryPipelineContract()
     auto promotedBranch1 = promotedBranchPipeline.process(branchInput);
     assert(promotedBranch1);
     assert(promotedBranch1.value.decision.type == TrackingDecisionType::Accepted);
-    assert(promotedBranchMetrics.frameSummaries().back().finalAttemptKind == 2);
+    const TrackingFrameSummary& promotedBranchStartSummary =
+        promotedBranchMetrics.frameSummaries().back();
+    assert(promotedBranchStartSummary.finalAttemptKind == 2);
+    assert(promotedBranchStartSummary.statePromotionDeferred);
+    assert(!promotedBranchPublisher.records().back().committed);
     assert(promotedBranchPrior.acceptedFrameIds.size() == 1);
     branchInput.frame = &branchFrame2.frame;
     auto promotedBranch2 = promotedBranchPipeline.process(branchInput);
     assert(promotedBranch2);
     assert(promotedBranch2.value.decision.type == TrackingDecisionType::Accepted);
-    assert(promotedBranchMetrics.frameSummaries().back().finalAttemptKind == 5);
+    const TrackingFrameSummary& promotedBranchConfirmSummary =
+        promotedBranchMetrics.frameSummaries().back();
+    assert(promotedBranchConfirmSummary.finalAttemptKind == 5);
+    assert(!promotedBranchConfirmSummary.statePromotionDeferred);
+    assert(promotedBranchPublisher.records().back().committed);
     assert(promotedBranchPipeline.runtimeSummary()
                .pendingRecoveryConfirmationPrioritizedCount > 0);
     assert(promotedBranchPipeline.runtimeSummary()

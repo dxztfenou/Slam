@@ -14,6 +14,7 @@
 #include "TrackingV3/Workflow/CandidateSelector.h"
 #include "TrackingV3/Workflow/InitialAttemptWorkflow.h"
 #include "TrackingV3/Workflow/RecoveryAttemptEligibility.h"
+#include "TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -205,6 +206,71 @@ void runTrackingV3WorkflowStateContract()
     assert(particleFirstRecoveryPlan[2] ==
            RecoveryAttemptKind::ParticlePriorRetry);
     assert(particleFirstRecoveryPlan[3] == RecoveryAttemptKind::TsdfRetry);
+
+    TrackingRecoveryTransitionWorkflow recoveryTransitionWorkflow;
+    TrackingWorkflowState transitionWorkflow;
+    transitionWorkflow.accepted.poseValid = true;
+    transitionWorkflow.accepted.frameId = 159;
+    BasicTrackingPipelineRuntimeSummary transitionSummary;
+    TrackingDecision transitionDecision;
+    transitionDecision.frameId = 160;
+    transitionDecision.type = TrackingDecisionType::Accepted;
+    transitionDecision.poseValid = true;
+    PoseInitializerResult transitionInitializer;
+    transitionInitializer.frameId = 160;
+    transitionInitializer.coarseAlignmentUsed = true;
+    transitionInitializer.selectedPriorSource =
+        MotionPriorSource::ParticleFallback;
+    AlignmentResult transitionAlignment;
+    transitionAlignment.frameId = 160;
+    transitionAlignment.orderedReferenceIcpUsed = true;
+    transitionAlignment.orderedReferenceIcpInitialStepTranslationMm = 0.25;
+    transitionAlignment.orderedReferenceIcpPoseUpdateTranslationMm = 3.0;
+    TrackingMetrics transitionMetrics;
+    transitionMetrics.frameId = 160;
+    transitionMetrics.priorSource = MotionPriorSource::ParticleFallback;
+    transitionMetrics.referenceSource = ReferenceSource::TsdfRaycast;
+    const TrackingRecoveryTransitionResult pendingPrimaryParticle =
+        recoveryTransitionWorkflow.classify({
+            transitionDecision,
+            transitionInitializer,
+            transitionAlignment,
+            transitionMetrics,
+            transitionWorkflow,
+            transitionSummary,
+            attempt_kind::kPrimaryReference,
+            true,
+            false,
+            true,
+            159,
+            false,
+            false,
+            false,
+            false,
+            false});
+    assert(pendingPrimaryParticle.currentFrameStartsPendingRecovery);
+    assert(!pendingPrimaryParticle.currentFrameConfirmsPendingRecovery);
+
+    transitionAlignment.orderedReferenceIcpPoseUpdateTranslationMm = 0.10;
+    const TrackingRecoveryTransitionResult ordinaryPrimaryParticle =
+        recoveryTransitionWorkflow.classify({
+            transitionDecision,
+            transitionInitializer,
+            transitionAlignment,
+            transitionMetrics,
+            transitionWorkflow,
+            transitionSummary,
+            attempt_kind::kPrimaryReference,
+            true,
+            false,
+            true,
+            159,
+            false,
+            false,
+            false,
+            false,
+            false});
+    assert(!ordinaryPrimaryParticle.currentFrameStartsPendingRecovery);
 }
 
 namespace {

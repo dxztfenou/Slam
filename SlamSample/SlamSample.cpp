@@ -1443,15 +1443,24 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
   for (const auto &frame : frames) {
     ++rows;
     const auto committedIt = committedRecordByFrameId.find(frame.frameId);
+    const bool hasCommittedRecord =
+        committedIt != committedRecordByFrameId.end();
+    const bool statePromotionDeferred =
+        hasCommittedRecord &&
+        committedIt->second->mapRequest.integrationMode ==
+            aidite::slam::tracking_v3::SurfaceMapIntegrationMode::
+                ReferenceOnlyProvisional;
     const bool hasPose =
-        committedIt != committedRecordByFrameId.end() &&
+        hasCommittedRecord && !statePromotionDeferred &&
         committedIt->second->decision.poseValid;
 
     if (!hasPose) {
       missingFrameIds.push_back(frame.frameId);
       missingSourceIndices.push_back(frame.sourceIndex);
       csv << frame.frameId << ',' << frame.sourceIndex << ','
-          << CsvEscape(frame.sourceFolder) << ",0,missing,-1,-1";
+          << CsvEscape(frame.sourceFolder) << ",0,"
+          << (statePromotionDeferred ? "v3-provisional-deferred" : "missing")
+          << ",-1,-1";
       for (int emptyColumn = 0; emptyColumn < 30; ++emptyColumn) {
         csv << ',';
       }

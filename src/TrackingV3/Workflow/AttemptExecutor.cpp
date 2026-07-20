@@ -225,6 +225,13 @@ bool failedLegacyRaycastParticleAttempt(
                MotionPriorSource::ParticleFallback;
 }
 
+bool recoveryCapableTrackingOnlyPrior(MotionPriorSource source) noexcept
+{
+    return source == MotionPriorSource::Lk ||
+           source == MotionPriorSource::ParticleFallback ||
+           source == MotionPriorSource::Reloc;
+}
+
 bool posesNearlyEqual(const Eigen::Matrix4f& lhs,
                       const Eigen::Matrix4f& rhs) noexcept
 {
@@ -885,7 +892,9 @@ TrackingPoseAttempt AttemptExecutor::execute(
             posesNearlyEqual(candidate.pose, selectedAttempt.initializerResult.value.pose)) {
             continue;
         }
-        if (candidate.trackingOnlyChain && !selectedAttemptNeedsAlternativeHypothesis) {
+        if (candidate.trackingOnlyChain &&
+            (!selectedAttemptNeedsAlternativeHypothesis ||
+             !recoveryCapableTrackingOnlyPrior(candidate.source))) {
             continue;
         }
         if (priorHypothesis == nullptr || candidate.confidence > priorHypothesis->confidence) {

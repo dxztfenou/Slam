@@ -1,5 +1,6 @@
 #pragma once
 
+#include "TrackingV3/Align/AlignmentTypes.h"
 #include "TrackingV3/TrackingTypes.h"
 #include "TrackingV3/Workflow/AttemptTypes.h"
 #include "TrackingV3/Workflow/TrackingModeStateMachine.h"
@@ -11,6 +12,7 @@ struct BasicTrackingPipelineRuntimeSummary;
 struct TrackingRecoveryTransitionRequest {
     const TrackingDecision& decision;
     const PoseInitializerResult& initializer;
+    const AlignmentResult& alignment;
     const TrackingMetrics& metrics;
     const TrackingWorkflowState& workflow;
     BasicTrackingPipelineRuntimeSummary& runtimeSummary;

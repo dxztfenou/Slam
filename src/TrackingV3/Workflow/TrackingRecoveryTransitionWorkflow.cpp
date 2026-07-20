@@ -30,12 +30,23 @@ TrackingRecoveryTransitionResult TrackingRecoveryTransitionWorkflow::classify(
         (selectedAttemptBaseKind !=
              attempt_kind::kProvisionalRecoveryConfirmation &&
          currentFrameBridgesMissingFrame && selectedAttemptUsesRecoveryPrior);
+    const bool primaryParticleCoarseOrderedRefinementNeedsConfirmation =
+        selectedAttemptBaseKind == attempt_kind::kPrimaryReference &&
+        request.initializer.coarseAlignmentUsed &&
+        request.initializer.selectedPriorSource ==
+            MotionPriorSource::ParticleFallback &&
+        request.metrics.referenceSource == ReferenceSource::TsdfRaycast &&
+        request.alignment.orderedReferenceIcpUsed &&
+        !request.alignment.legacyIcpUsed &&
+        request.alignment.orderedReferenceIcpPoseUpdateTranslationMm >
+            request.alignment.orderedReferenceIcpInitialStepTranslationMm;
 
     result.currentFrameStartsPendingRecovery =
         request.decision.type == TrackingDecisionType::Accepted &&
         !request.relocAccepted &&
         request.selectedAttemptWasAccepted &&
         (selectedAttemptIsRecoveryBranch ||
+         primaryParticleCoarseOrderedRefinementNeedsConfirmation ||
          (request.stageLowObservableParticleAfterArbiterBypassAsPendingRecovery &&
           request.usePrimaryCoarseArbiter &&
           request.selectedAttemptFollowsPrimaryCoarseArbiterBypass &&

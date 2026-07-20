@@ -420,7 +420,8 @@ TrackingFramePublicationWorkflow::publishFinalFrameOutcome(
     publishRecord.frameId = input.frameId;
     publishRecord.status = summary.status;
     publishRecord.decision = *input.decision;
-    publishRecord.committed = input.committed;
+    publishRecord.committed =
+        input.committed && !summary.statePromotionDeferred;
 
     TrackingFramePublicationResult result =
         publishFrameOutcome(summary, publishRecord);

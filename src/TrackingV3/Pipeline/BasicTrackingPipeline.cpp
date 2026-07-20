@@ -452,6 +452,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         recoveryTransitionWorkflow_.classify({
             result.decision,
             initializerResult.value,
+            alignmentResult.value,
             metrics,
             modeState_.state(),
             runtimeSummary_,
@@ -469,6 +470,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         recoveryTransition.currentFrameStartsPendingRecovery;
     const bool currentFrameConfirmsPendingRecovery =
         recoveryTransition.currentFrameConfirmsPendingRecovery;
+    primaryAttemptTrace.statePromotionDeferred =
+        statePromotionDeferred || currentFrameStartsPendingRecovery;
 
     uint64_t acceptedCommitOrdinal = 0U;
     uint64_t acceptedTrackingMapProjectionOrdinal = 0U;
