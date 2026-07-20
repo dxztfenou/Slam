@@ -3555,7 +3555,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     LogInfo("TRACKING_V3_POSE_DIAGNOSTICS_CSV file={} rows={}",
             kTrackingV3PoseDiagnosticsCsv, poseDiagnostics.size());
   }
-  const auto &referenceDiagnostics = surfaceMap.referenceFrameDiagnostics();
+  const auto &referenceDiagnostics =
+      trackingReferenceService.referenceFrameDiagnostics();
   if (WriteTrackingV3ReferenceDiagnosticsCsv(
           referenceDiagnostics, frameInfos, kTrackingV3ReferenceDiagnosticsCsv)) {
     LogInfo("TRACKING_V3_REFERENCE_DIAGNOSTICS_CSV file={} rows={}",

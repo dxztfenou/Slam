@@ -506,6 +506,7 @@ set(SOURCE_FILES
     src/TrackingV3/Reference/ReferenceTypes.h
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.h
+    src/TrackingV3/Reference/TrackingReferenceDiagnostics.h
     src/TrackingV3/Reference/TrackingReferenceMapService.h
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h

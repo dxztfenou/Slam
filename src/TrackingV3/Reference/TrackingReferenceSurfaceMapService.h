@@ -3,7 +3,10 @@
 #include "TrackingV3/Map/FusionEligibilityPolicy.h"
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/SurfaceMap.h"
+#include "TrackingV3/Reference/TrackingReferenceDiagnostics.h"
 #include "TrackingV3/Reference/TrackingReferenceMapService.h"
+
+#include <vector>
 
 namespace aidite::slam::tracking_v3 {
 
@@ -41,6 +44,8 @@ public:
     const TrackingReferenceServiceStats& stats() const noexcept override;
 
     const FusionEligibilitySummary& fusionEligibilitySummary() const noexcept;
+    const std::vector<TrackingFusionReferenceFrameDiagnostic>&
+    referenceFrameDiagnostics() const noexcept;
 
 private:
     TrackingResult<SurfaceMapUpdateResult> makeSkippedUpdate(
@@ -55,6 +60,8 @@ private:
     TrackingReferenceSurfaceMapServiceOptions options_{};
     TrackingResidentMapBackend* residentMapBackend_ = nullptr;
     TrackingReferenceServiceStats stats_{};
+    std::vector<TrackingFusionReferenceFrameDiagnostic>
+        referenceFrameDiagnostics_{};
     int trackingMapIntegratedFrameCount_ = 0;
 };
 

@@ -65,6 +65,92 @@ ReferenceResult makeBootstrapReference(const SurfaceMap& surfaceMap,
     return bootstrapReference;
 }
 
+TrackingFusionReferenceFrameDiagnostic
+makeReferenceDiagnostic(const SurfaceMapReferenceRequest& request) noexcept
+{
+    TrackingFusionReferenceFrameDiagnostic diagnostic;
+    diagnostic.frameId = request.frameId;
+    diagnostic.requestedSource = request.referenceSource;
+    diagnostic.predictedPoseValid = request.predictedPoseValid;
+    diagnostic.predictedPoseSource = request.predictedPoseSource;
+    diagnostic.predictedPoseConfidence = request.predictedPoseConfidence;
+    diagnostic.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
+    diagnostic.lastAcceptedFrameId = request.lastAcceptedFrameId;
+    diagnostic.allowReferenceRescue = request.allowReferenceRescue;
+    return diagnostic;
+}
+
+TrackingFusionReferenceCandidate referenceCandidateForSource(
+    ReferenceSource source,
+    ReferenceSource requestedSource) noexcept
+{
+    switch (source != ReferenceSource::None ? source : requestedSource) {
+    case ReferenceSource::TsdfRaycast:
+        return TrackingFusionReferenceCandidate::TsdfRaycast;
+    case ReferenceSource::MeshPatch:
+        return TrackingFusionReferenceCandidate::MeshPatch;
+    case ReferenceSource::ProjectiveMapAssociation:
+        return TrackingFusionReferenceCandidate::PointMap;
+    case ReferenceSource::LocalSurfel:
+        return TrackingFusionReferenceCandidate::GuideFrame;
+    case ReferenceSource::Cached:
+    case ReferenceSource::None:
+    default:
+        return TrackingFusionReferenceCandidate::None;
+    }
+}
+
+void recordReferenceAttempt(
+    TrackingFusionReferenceFrameDiagnostic& diagnostic,
+    TrackingFusionReferenceCandidate candidate,
+    TrackingStatusCode status,
+    const ReferenceResult& reference,
+    TrackingFusionReferenceDecision decision) noexcept
+{
+    switch (candidate) {
+    case TrackingFusionReferenceCandidate::TsdfRaycast:
+        diagnostic.tsdfRaycastEvaluated = true;
+        diagnostic.tsdfRaycastStatus = status;
+        diagnostic.tsdfRaycastValidCount = reference.quality.validCount;
+        diagnostic.tsdfRaycastSourceValidCount =
+            reference.quality.sourceValidCount;
+        diagnostic.tsdfRaycastOverlap = reference.quality.overlap;
+        diagnostic.tsdfRaycastDecision = decision;
+        break;
+    case TrackingFusionReferenceCandidate::MeshPatch:
+        diagnostic.meshEvaluated = true;
+        diagnostic.meshStatus = status;
+        diagnostic.meshValidCount = reference.quality.validCount;
+        diagnostic.meshOverlap = reference.quality.overlap;
+        diagnostic.meshDecision = decision;
+        break;
+    case TrackingFusionReferenceCandidate::PointMap:
+        diagnostic.pointMapEvaluated = true;
+        diagnostic.pointMapStatus = status;
+        diagnostic.pointMapValidCount = reference.quality.validCount;
+        diagnostic.pointMapOverlap = reference.quality.overlap;
+        diagnostic.pointMapDecision = decision;
+        break;
+    case TrackingFusionReferenceCandidate::GuideFrame:
+        diagnostic.guideEvaluated = true;
+        diagnostic.guideStatus = status;
+        diagnostic.guideValidCount = reference.quality.validCount;
+        diagnostic.guideOverlap = reference.quality.overlap;
+        diagnostic.guideDecision = decision;
+        break;
+    case TrackingFusionReferenceCandidate::MapProjective:
+        diagnostic.mapProjectiveEvaluated = true;
+        diagnostic.mapProjectiveStatus = status;
+        diagnostic.mapProjectiveValidCount = reference.quality.validCount;
+        diagnostic.mapProjectiveOverlap = reference.quality.overlap;
+        diagnostic.mapProjectiveDecision = decision;
+        break;
+    case TrackingFusionReferenceCandidate::None:
+    default:
+        break;
+    }
+}
+
 } // namespace
 
 TrackingReferenceSurfaceMapService::TrackingReferenceSurfaceMapService(
@@ -248,6 +334,18 @@ TrackingReferenceSurfaceMapService::acquireReference(
 {
     ++stats_.acquireReferenceCount;
     ScopedServiceSeconds timer(stats_.acquireReferenceSeconds);
+    TrackingFusionReferenceFrameDiagnostic diagnostic =
+        makeReferenceDiagnostic(request);
+    auto finishWithDiagnostic =
+        [&](TrackingResult<ReferenceResult> result,
+            TrackingFusionReferenceCandidate selectedCandidate)
+            -> TrackingResult<ReferenceResult> {
+        diagnostic.selectedCandidate = selectedCandidate;
+        diagnostic.selectedStatus = result.code;
+        diagnostic.selectedSource = result.value.source;
+        referenceFrameDiagnostics_.push_back(diagnostic);
+        return result;
+    };
 
     if (!request.requireNativeLegacyReference &&
         residentMapBackend_ != nullptr &&
@@ -256,8 +354,18 @@ TrackingReferenceSurfaceMapService::acquireReference(
         residentMapBackend_->support().trackingReferenceQuery &&
         request.referenceSource == ReferenceSource::TsdfRaycast) {
         auto residentReference = tryAcquireResidentReference(request);
+        recordReferenceAttempt(
+            diagnostic,
+            TrackingFusionReferenceCandidate::TsdfRaycast,
+            residentReference.code,
+            residentReference.value,
+            residentReference
+                ? TrackingFusionReferenceDecision::Adopted
+                : TrackingFusionReferenceDecision::CandidateFailed);
         if (residentReference) {
-            return residentReference;
+            return finishWithDiagnostic(
+                std::move(residentReference),
+                TrackingFusionReferenceCandidate::TsdfRaycast);
         }
     }
 
@@ -273,24 +381,52 @@ TrackingReferenceSurfaceMapService::acquireReference(
             stats_.trackingReferenceAcquireSeconds);
         return referenceMap->buildReference(request);
     }();
+    TrackingFusionReferenceCandidate trackingReferenceCandidate =
+        referenceCandidateForSource(
+            trackingReference.value.reference.source,
+            request.referenceSource);
+    recordReferenceAttempt(
+        diagnostic,
+        trackingReferenceCandidate,
+        trackingReference.code,
+        trackingReference.value.reference,
+        trackingReference
+            ? TrackingFusionReferenceDecision::Adopted
+            : TrackingFusionReferenceDecision::CandidateFailed);
     if (!trackingReference && usedDedicatedNativeReferenceMap) {
         trackingReference = [&]() {
             ScopedServiceSeconds trackingReferenceTimer(
                 stats_.trackingReferenceAcquireSeconds);
             return trackingMap_.buildReference(request);
         }();
+        trackingReferenceCandidate = referenceCandidateForSource(
+            trackingReference.value.reference.source,
+            request.referenceSource);
+        recordReferenceAttempt(
+            diagnostic,
+            trackingReferenceCandidate,
+            trackingReference.code,
+            trackingReference.value.reference,
+            trackingReference
+                ? TrackingFusionReferenceDecision::Adopted
+                : TrackingFusionReferenceDecision::CandidateFailed);
     }
     if (trackingReference) {
         ++stats_.trackingReferenceAcquireSuccessCount;
-        return TrackingResult<ReferenceResult>::success(
-            std::move(trackingReference.value.reference));
+        return finishWithDiagnostic(
+            TrackingResult<ReferenceResult>::success(
+                std::move(trackingReference.value.reference)),
+            trackingReferenceCandidate);
     }
 
     if (!options_.allowPointMapReferenceFallback) {
         if (trackingReference.code == TrackingStatusCode::InvalidInput) {
             ++stats_.bootstrapReferenceAcquireCount;
-            return TrackingResult<ReferenceResult>::success(
+            auto bootstrapReference = TrackingResult<ReferenceResult>::success(
                 makeBootstrapReference(pointMap_, request));
+            return finishWithDiagnostic(
+                std::move(bootstrapReference),
+                TrackingFusionReferenceCandidate::None);
         }
         auto failure = TrackingResult<ReferenceResult>::failure(
             trackingReference.code,
@@ -298,7 +434,9 @@ TrackingReferenceSurfaceMapService::acquireReference(
             trackingReference.error.reason,
             trackingReference.error.legacyCode);
         failure.value = std::move(trackingReference.value.reference);
-        return failure;
+        return finishWithDiagnostic(
+            std::move(failure),
+            TrackingFusionReferenceCandidate::None);
     }
 
     auto pointMapReference = [&]() {
@@ -306,20 +444,33 @@ TrackingReferenceSurfaceMapService::acquireReference(
             stats_.pointMapFallbackAcquireSeconds);
         return pointMap_.buildReference(request);
     }();
+    recordReferenceAttempt(
+        diagnostic,
+        TrackingFusionReferenceCandidate::PointMap,
+        pointMapReference.code,
+        pointMapReference.value.reference,
+        pointMapReference
+            ? TrackingFusionReferenceDecision::Fallback
+            : TrackingFusionReferenceDecision::CandidateFailed);
     if (pointMapReference) {
         ++stats_.pointMapFallbackAcquireSuccessCount;
         ReferenceResult fallback = std::move(pointMapReference.value.reference);
         fallback.source = ReferenceSource::ProjectiveMapAssociation;
         fallback.provenance.requestedSource = request.referenceSource;
         fallback.provenance.selectionKind = ReferenceSelectionKind::Fallback;
-        return TrackingResult<ReferenceResult>::success(std::move(fallback));
+        return finishWithDiagnostic(
+            TrackingResult<ReferenceResult>::success(std::move(fallback)),
+            TrackingFusionReferenceCandidate::PointMap);
     }
 
     if (trackingReference.code == TrackingStatusCode::InvalidInput ||
         pointMapReference.code == TrackingStatusCode::InvalidInput) {
         ++stats_.bootstrapReferenceAcquireCount;
-        return TrackingResult<ReferenceResult>::success(
+        auto bootstrapReference = TrackingResult<ReferenceResult>::success(
             makeBootstrapReference(pointMap_, request));
+        return finishWithDiagnostic(
+            std::move(bootstrapReference),
+            TrackingFusionReferenceCandidate::None);
     }
 
     auto failure = TrackingResult<ReferenceResult>::failure(
@@ -328,7 +479,9 @@ TrackingReferenceSurfaceMapService::acquireReference(
         trackingReference.error.reason,
         trackingReference.error.legacyCode);
     failure.value = std::move(trackingReference.value.reference);
-    return failure;
+    return finishWithDiagnostic(
+        std::move(failure),
+        TrackingFusionReferenceCandidate::None);
 }
 
 const TrackingReferenceServiceStats&
@@ -341,6 +494,12 @@ const FusionEligibilitySummary&
 TrackingReferenceSurfaceMapService::fusionEligibilitySummary() const noexcept
 {
     return fusionEligibility_.summary();
+}
+
+const std::vector<TrackingFusionReferenceFrameDiagnostic>&
+TrackingReferenceSurfaceMapService::referenceFrameDiagnostics() const noexcept
+{
+    return referenceFrameDiagnostics_;
 }
 
 } // namespace aidite::slam::tracking_v3

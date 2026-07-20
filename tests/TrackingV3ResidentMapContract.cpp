@@ -330,6 +330,27 @@ void runTrackingV3ResidentMapContract()
            residentReferenceBackend.referenceValidCount);
     assert(residentReferenceService.stats().residentReferenceAttemptCount == 1);
     assert(residentReferenceService.stats().residentReferenceSuccessCount == 1);
+    assert(residentReferenceService.referenceFrameDiagnostics().size() == 1);
+    const auto& residentReferenceDiagnostic =
+        residentReferenceService.referenceFrameDiagnostics().back();
+    assert(residentReferenceDiagnostic.frameId == 99);
+    assert(residentReferenceDiagnostic.requestedSource ==
+           ReferenceSource::TsdfRaycast);
+    assert(residentReferenceDiagnostic.selectedCandidate ==
+           TrackingFusionReferenceCandidate::TsdfRaycast);
+    assert(residentReferenceDiagnostic.selectedSource ==
+           ReferenceSource::TsdfRaycast);
+    assert(residentReferenceDiagnostic.selectedStatus ==
+           TrackingStatusCode::Ok);
+    assert(residentReferenceDiagnostic.tsdfRaycastEvaluated);
+    assert(residentReferenceDiagnostic.tsdfRaycastStatus ==
+           TrackingStatusCode::Ok);
+    assert(residentReferenceDiagnostic.tsdfRaycastValidCount ==
+           residentReferenceBackend.referenceValidCount);
+    assert(residentReferenceDiagnostic.tsdfRaycastSourceValidCount ==
+           residentReferenceBackend.referenceSourceValidCount);
+    assert(residentReferenceDiagnostic.tsdfRaycastOverlap ==
+           residentReferenceBackend.referenceOverlap);
 
     CountingSurfaceMap residentOutputReferenceMap;
     CountingSurfaceMap residentOutputFusionMap;
