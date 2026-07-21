@@ -12,6 +12,7 @@
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
 #include "TrackingV3/Metrics/CollectingTrackingMetricsSink.h"
+#include "TrackingV3/Metrics/StreamingTrackingMetricsSink.h"
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
@@ -20,6 +21,7 @@
 #include "TrackingV3/Prior/DiagnosticMotionPriorEstimator.h"
 #include "TrackingV3/Prior/LkMotionPriorEstimator.h"
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
+#include "TrackingV3/Publish/StreamingResultPublisher.h"
 #include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
 #include "TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h"
@@ -27,6 +29,7 @@
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Runtime/SourceDrivenTrackingRuntime.h"
+#include "TrackingV3/Runtime/TrackingV3ComponentGraph.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
 #include "TrackingV3/Runtime/TrackingV3SessionFactory.h"
 #include "TrackingV3/Source/SurfaceFrameSource.h"
@@ -433,45 +436,6 @@ cv::Mat ContinuousClone(const cv::Mat &image) { return image.clone(); }
 bool IsValidXyz(const cv::Vec3f &xyz) {
   return std::isfinite(xyz[0]) && std::isfinite(xyz[1]) &&
          std::isfinite(xyz[2]) && xyz[2] > 0.0f;
-}
-
-struct TrackingV3DiagnosticLkMotionPriorConfig {
-  bool useCandidate = false;
-  aidite::slam::tracking_v3::LkMotionPriorEstimatorOptions options{};
-};
-
-aidite::slam::tracking_v3::LegacyRaycastParticleCoarseAlignerOptions
-MakeLegacyRaycastParticleCoarseAlignerOptions(
-    const aidite::slam::tracking_v3::PriorPoseFineAlignerOptions
-        &fineAlignerOptions) {
-  aidite::slam::tracking_v3::LegacyRaycastParticleCoarseAlignerOptions options;
-  options.pointSampleCount =
-      fineAlignerOptions.legacyParticleReferencePointSampleCount;
-  options.interDistanceMm =
-      fineAlignerOptions.legacyParticleReferenceInterDistanceMm;
-  options.interNum =
-      fineAlignerOptions.legacyParticleReferenceInterNum;
-  options.codeNum =
-      fineAlignerOptions.legacyParticleReferenceCodeNum;
-  options.corrRatio =
-      fineAlignerOptions.legacyParticleReferenceCorrRatio;
-  options.corrDeleteRatio =
-      fineAlignerOptions.legacyParticleReferenceCorrDeleteRatio;
-  options.sampleX =
-      fineAlignerOptions.legacyParticleReferenceSampleX;
-  options.sampleY =
-      fineAlignerOptions.legacyParticleReferenceSampleY;
-  options.residualConfidenceScaleMm =
-      fineAlignerOptions.legacyParticleReferenceMaxResidualMm;
-  options.usePredictedPoseSearchCenter =
-      fineAlignerOptions.legacyParticleReferenceUsePredictedPoseSearchCenter;
-  options.allowParticleFallbackPredictedPoseSearchCenter =
-      fineAlignerOptions
-          .legacyParticleReferenceAllowParticleFallbackPredictedPoseSearchCenter;
-  options.allowNonContiguousParticleFallbackPredictedPoseSearchCenter =
-      fineAlignerOptions
-          .legacyParticleReferenceAllowNonContiguousParticleFallbackPredictedPoseSearchCenter;
-  return options;
 }
 
 bool BuildTrackingV3SmokeSurfaceFrame(
@@ -2386,33 +2350,19 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                        const aidite::slam::tracking_v3::
                            SurfaceFrameIslandFilterOptions
                                &islandFilterOptions,
-                        const aidite::slam::tracking_v3::
-                            LegacyOctreeTsdfBackendOptions
-                                &legacyOctreeOptions,
-                        const aidite::slam::tracking_v3::
-                            CudaTsdfSurfaceStateOptions
-                                &cudaTsdfStateOptions,
-                        const aidite::slam::tracking_v3::FusionEligibilityOptions
-                            &fusionEligibilityOptions,
-                        const aidite::slam::tracking_v3::
-                            SequentialSurfacePoseProviderOptions
-                                &poseProviderOptions,
-                        const TrackingV3DiagnosticLkMotionPriorConfig
-                            &diagnosticLkPriorConfig,
-                        const aidite::slam::tracking_v3::
-                            PriorPoseFineAlignerOptions &fineAlignerOptions,
-                        const aidite::slam::tracking_v3::
-                            LegacyRaycastParticleCoarseAlignerOptions
-                                &coarseAlignerOptions,
-                        const aidite::slam::tracking_v3::
-                            SurfacePoseValidatorOptions &poseValidatorOptions,
                        const aidite::slam::tracking_v3::
-                           BasicTrackingPipelineOptions &pipelineOptions,
-                       const aidite::slam::tracking_v3::
-                           TrackingFusionReferenceOptions &referenceOptions,
-                        aidite::slam::tracking_v3::TrackingV3FallbackPolicy fallbackPolicy,
+                           TrackingV3ComponentGraphOptions &graphOptions,
+                       aidite::slam::tracking_v3::TrackingV3FallbackPolicy fallbackPolicy,
                        const TrackingV3SmokeOutputOptions &outputOptions) {
   using namespace aidite::slam::tracking_v3;
+
+  const auto &legacyOctreeOptions = graphOptions.legacyOctreeOptions;
+  const auto &cudaTsdfStateOptions = graphOptions.cudaTsdfSurfaceStateOptions;
+  const auto &poseProviderOptions = graphOptions.poseProviderOptions;
+  const auto &fineAlignerOptions = graphOptions.fineAlignerOptions;
+  const auto &coarseAlignerOptions = graphOptions.coarseAlignerOptions;
+  const auto &pipelineOptions = graphOptions.pipelineOptions;
+  const auto &referenceOptions = graphOptions.referenceOptions;
 
   const auto secondsBetween =
       [](const std::chrono::steady_clock::time_point &begin,
@@ -2457,23 +2407,29 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   }
 
   TrackingFacade facade;
-  PointCloudSurfaceMap pointMap;
-  LegacyOctreeTsdfBackend legacyOctreeMap(legacyOctreeOptions);
+  TrackingV3ComponentGraph componentGraph(facade, graphOptions);
+  auto &pointMap = componentGraph.pointMap();
+  auto &legacyOctreeMap = componentGraph.legacyOctreeMap();
+  auto &trackingReferenceOctreeMap =
+      componentGraph.trackingReferenceOctreeMap();
+  auto &surfaceMap = componentGraph.surfaceMap();
+  auto &trackingReferenceService = componentGraph.trackingReferenceService();
+  auto &poseProvider = componentGraph.poseProvider();
+  auto &coarseAligner = componentGraph.coarseAligner();
+  auto &fineAligner = componentGraph.fineAligner();
+  auto &poseValidator = componentGraph.poseValidator();
+  auto &recoveryMapProjection = componentGraph.recoveryMapProjection();
+  auto &outputFusionProjection = componentGraph.outputFusionProjection();
+  const auto &cudaTsdfState = componentGraph.cudaTsdfState();
+  const TrackingStatusCode cudaStartupStatus =
+      componentGraph.cudaStartupStatus();
+  const bool gpuSessionSelected = componentGraph.gpuSessionSelected();
+  const bool startupCpuFallback = componentGraph.startupCpuFallback();
   LegacyOctreeTsdfBackendOptions trackingReferenceOctreeOptions =
       legacyOctreeOptions;
   trackingReferenceOctreeOptions.useFrameConsistencyFilter =
       referenceOptions.useTrackingReferenceTsdfConsistencyFilter;
   trackingReferenceOctreeOptions.useRaycastReferenceMapQuality = false;
-  LegacyOctreeTsdfBackend trackingReferenceOctreeMap(
-      trackingReferenceOctreeOptions);
-  LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap(
-      trackingReferenceOctreeOptions);
-  SurfaceMap& trackingReferenceMap = trackingReferenceOctreeMap;
-  TrackingFusionSurfaceMap surfaceMap(pointMap,
-                                      legacyOctreeMap,
-                                      trackingReferenceMap,
-                                      fusionEligibilityOptions,
-                                      referenceOptions);
   const auto cudaRuntimeAvailability = aidite::slam::tracking_v3::queryCudaRuntimeAvailability();
   LogInfo("TRACKING_V3_CUDA_BACKEND_SUMMARY compiledWithCuda={} available={} deviceCount={} selectedDevice={} deviceName={} computeCapability={}.{} totalMemoryMb={} fallbackReason={}",
           cudaRuntimeAvailability.compiledWithCuda,
@@ -2485,22 +2441,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           cudaRuntimeAvailability.computeCapabilityMinor,
           static_cast<unsigned long long>(cudaRuntimeAvailability.totalMemoryBytes / (1024ULL * 1024ULL)),
           cudaRuntimeAvailability.failureReason.empty() ? "none" : cudaRuntimeAvailability.failureReason);
-  CudaTsdfSurfaceState cudaTsdfState(cudaTsdfStateOptions);
-  const TrackingStatusCode cudaStartupStatus = cudaTsdfState.ensureAllocated();
-  const bool gpuSessionSelected = isOk(cudaStartupStatus);
-  const bool startupCpuFallback =
-      cudaTsdfStateOptions.useCudaTsdfSurfaceState && !gpuSessionSelected &&
-      (cudaStartupStatus == TrackingStatusCode::DeviceUnavailable ||
-       cudaStartupStatus == TrackingStatusCode::DeviceMemory);
-  if (cudaTsdfStateOptions.useCudaTsdfSurfaceState && !gpuSessionSelected &&
-      !startupCpuFallback) {
+  if (!componentGraph.validCudaConfiguration()) {
     LogError("TRACKING_V3_SESSION_BACKEND requestedGpu=true selectedBackend=none startupStatus={} reason=invalid_cuda_configuration",
              static_cast<int>(cudaStartupStatus));
     return -1;
   }
-  CudaResidentTrackingMapBackend cudaResidentMapBackend(cudaTsdfState);
-  surfaceMap.setResidentMapBackend(
-      gpuSessionSelected ? &cudaResidentMapBackend : nullptr);
   LogInfo("TRACKING_V3_SESSION_BACKEND requestedGpu={} selectedBackend={} startupStatus={} compiledWithCuda={} available={} allocated={} selectedDevice={} cpuFallbackAtStartup={} fallbackReason={}",
           cudaTsdfStateOptions.useCudaTsdfSurfaceState,
           gpuSessionSelected ? "cuda" : "cpu",
@@ -2510,11 +2455,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           cudaTsdfState.stats().allocated,
           cudaTsdfState.stats().selectedDevice,
           startupCpuFallback,
-          gpuSessionSelected
-              ? "none"
-              : (cudaTsdfStateOptions.useCudaTsdfSurfaceState
-                     ? "cuda_startup_unavailable"
-                     : "cuda_disabled"));
+          componentGraph.cudaFallbackReason());
   LogInfo("TRACKING_V3_CUDA_TSDF_STATE_SUMMARY useCudaTsdfSurfaceState={} useResidentReferenceOutput={} allowResidentReferenceAsPrimaryTsdf={} useOccupancyFirstHitRaycast={} voxelSizeMm={:.3f} truncationDistanceMm={:.3f} gridDim={}x{}x{} minResidentReferenceValidCount={} residentReferenceSubsample={} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferencePoints={} residentReferenceValid={} residentReferencePackSec={:.6f} residentReferenceKernelSec={:.6f} residentReferenceTransferSec={:.6f} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
           cudaTsdfStateOptions.useCudaTsdfSurfaceState,
           cudaTsdfStateOptions.useResidentReferenceOutput,
@@ -2639,47 +2580,6 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           pipelineOptions.useLostRecoveryFastReject,
           pipelineOptions.useLostRecoveryLightweightReacquisition,
           pipelineOptions.lostRecoveryLightweightReacquisitionStride);
-  PassThroughPreprocessStage preprocessStage;
-  StaticFrameQualityEvaluator qualityEvaluator;
-  TrackingReferenceSurfaceMapServiceOptions trackingReferenceServiceOptions;
-  trackingReferenceServiceOptions.pointMapUpdateFollowsTrackingMap =
-      referenceOptions.pointMapUpdateFollowsFusionMap;
-  trackingReferenceServiceOptions.updatePointMapInHotPath = false;
-  trackingReferenceServiceOptions.allowPointMapReferenceFallback = false;
-  trackingReferenceServiceOptions.preferResidentCudaReference =
-      gpuSessionSelected &&
-      cudaTsdfStateOptions.useResidentReferenceOutput;
-  trackingReferenceServiceOptions.allowResidentCudaReferenceAsPrimaryTsdf =
-      gpuSessionSelected &&
-      cudaTsdfStateOptions.useResidentReferenceOutput &&
-      cudaTsdfStateOptions.allowResidentReferenceAsPrimaryTsdf;
-  trackingReferenceServiceOptions.updateTrackingMapInHotPath =
-      !trackingReferenceServiceOptions.allowResidentCudaReferenceAsPrimaryTsdf;
-  RecoveryMapProjection recoveryMapProjection(
-      facade.acceptedFrames(), nativeReferenceRecoveryOctreeMap);
-  OutputFusionProjection outputFusionProjection(
-      facade.acceptedFrames(), legacyOctreeMap);
-  TrackingReferenceSurfaceMapService trackingReferenceService(
-      pointMap,
-      trackingReferenceOctreeMap,
-      fusionEligibilityOptions,
-      trackingReferenceServiceOptions,
-      gpuSessionSelected ? &cudaResidentMapBackend : nullptr,
-      &recoveryMapProjection);
-  SurfaceMapReferenceProvider referenceProvider(trackingReferenceService);
-  SequentialSurfacePoseProvider poseProvider(poseProviderOptions);
-  SequentialMotionPriorEstimator motionPrior(poseProvider);
-  LkMotionPriorEstimator diagnosticLkPrior(
-      diagnosticLkPriorConfig.options);
-  DiagnosticMotionPriorEstimator diagnosticMotionPrior(motionPrior,
-                                                       diagnosticLkPrior);
-  MotionPriorEstimator *activeMotionPrior = &motionPrior;
-  if (diagnosticLkPriorConfig.useCandidate) {
-    activeMotionPrior = &diagnosticMotionPrior;
-  }
-  HighestConfidencePoseInitializer poseInitializer;
-  PriorPoseFineAligner fineAligner(fineAlignerOptions);
-  LegacyRaycastParticleCoarseAligner coarseAligner(coarseAlignerOptions);
   LogInfo("TRACKING_V3_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f} usePredictedPoseSearchCenter={} allowParticleFallbackPredictedPoseSearchCenter={} allowNonContiguousParticleFallbackPredictedPoseSearchCenter={}",
           coarseAlignerOptions.pointSampleCount,
           coarseAlignerOptions.interDistanceMm,
@@ -2761,7 +2661,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           poseProviderOptions.maxForwardBackwardErrorPx,
           poseProviderOptions.maxRawPairDistanceMm,
           poseProviderOptions.maxAcceptedResidualMm,
-          diagnosticLkPriorConfig.useCandidate,
+          graphOptions.useDiagnosticLkMotionPrior,
           poseProviderOptions.useOrderedRigidFallback,
           poseProviderOptions.orderedFallbackStridePx,
           poseProviderOptions.maxOrderedFallbackPairs,
@@ -2783,45 +2683,32 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           poseProviderOptions.legacyParticleSampleX,
           poseProviderOptions.legacyParticleSampleY,
           poseProviderOptions.useTrackingOnlyPriorChain);
-  SurfacePoseValidator poseValidator(poseValidatorOptions);
-  LegacyFeatureReLOCAdapterOptions relocAdapterOptions =
-      makeLegacyFeatureReLOCAdapterOptions(coarseAlignerOptions,
-                                           fineAlignerOptions);
+  const auto &relocAdapterOptions = componentGraph.relocAdapterOptions();
   LogInfo("TRACKING_V3_RELOC_ADAPTER_OPTIONS source=LegacyFeatureReLOC minMapVertices={} minFrameVertices={} minFrameFaces={} maxFineResidualMm={:.6f} flareRx={:.3f}",
           relocAdapterOptions.minMapMeshVertices,
           relocAdapterOptions.minFrameMeshVertices,
           relocAdapterOptions.minFrameMeshFaces,
           relocAdapterOptions.maxFineResidualMm,
           relocAdapterOptions.flareTangentRadiusInMeshResolution);
-  LegacyFeatureReLOCAdapter relocAdapter(relocAdapterOptions);
+  StreamingTrackingMetricsSink sessionMetricsSink;
+  StreamingResultPublisher sessionResultPublisher;
+  OptimizationScheduler sessionScheduler;
   CollectingTrackingMetricsSink diagnosticMetricsSink;
   TrackingV3DiagnosticMetricsTee metricsSink(
-      facade.defaultComponents().metricsSink(), diagnosticMetricsSink);
-  const auto factoryResult = TrackingV3SessionFactory::createAndInstall(
+      sessionMetricsSink, diagnosticMetricsSink);
+  const auto factoryResult = componentGraph.install(
       facade,
-      {preprocessStage,
-       qualityEvaluator,
-       referenceProvider,
-       coarseAligner,
-       *activeMotionPrior,
-       poseInitializer,
-       fineAligner,
-       poseValidator,
-       relocAdapter,
-       nullptr,
-       metricsSink,
-       facade.defaultComponents().publisher(),
-       facade.defaultComponents().scheduler(),
-       nullptr,
-       pipelineOptions,
-       &trackingReferenceService,
-       &recoveryMapProjection});
+      metricsSink,
+      sessionResultPublisher,
+      sessionScheduler,
+      &sessionMetricsSink,
+      &sessionResultPublisher);
   if (!factoryResult) {
     LogError("TrackingV3 smoke failed to install the session pipeline: {}",
              factoryResult.error.reason);
     return -2;
   }
-  BasicTrackingPipeline *surfaceMapPipeline = factoryResult.value.pipeline;
+  BasicTrackingPipeline *surfaceMapPipeline = componentGraph.pipeline();
   SourceDrivenTrackingRuntime runtime;
   ComputeContext context;
   context.requestedResidency = FrameResidency::HostOnly;
@@ -3597,7 +3484,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
             kTrackingV3ReferenceDiagnosticsCsv,
             referenceDiagnostics.size());
   }
-  if (diagnosticLkPriorConfig.useCandidate) {
+  if (graphOptions.useDiagnosticLkMotionPrior) {
+    const auto &diagnosticLkPrior =
+        componentGraph.diagnosticLkMotionPrior();
     const auto &lkSummary = diagnosticLkPrior.summary();
     LogInfo("TRACKING_V3_MOTION_PRIOR_LK_DIAGNOSTIC_SUMMARY requested={} candidate={} usable={} diagnosticOnly={} skipped={} failed={} lastCorr={} lastTracked={} lastInlier={} lastConfidence={:.3f} lastActualConfidence={:.3f} lastResidual={:.3f} lastOverlap={:.3f} lastFailure={}",
             lkSummary.requestedFrameCount,
@@ -4798,41 +4687,21 @@ int main(int argc, char *argv[]) {
     const auto& sharedTrackingV3Config = trackingV3Config.value;
     const auto islandFilterOptions = sharedTrackingV3Config.islandFilterOptions();
     auto legacyOctreeOptions = sharedTrackingV3Config.legacyOctreeOptions();
-    const auto cudaTsdfStateOptions =
-        sharedTrackingV3Config.cudaTsdfSurfaceStateOptions();
     const auto legacyCamera =
         TrackingV3CameraModelFromLegacyMatrix(cameraParamsQ);
     if (legacyCamera.valid) {
       legacyOctreeOptions.fallbackCamera = legacyCamera;
     }
-    const auto fusionEligibilityOptions =
-        sharedTrackingV3Config.fusionEligibilityOptions();
-    const auto motionPriorOptions = sharedTrackingV3Config.motionPriorOptions();
+    const auto graphOptions =
+        aidite::slam::tracking_v3::TrackingV3ComponentGraph::makeOptions(
+            sharedTrackingV3Config, legacyOctreeOptions);
     const auto fallbackPolicy = sharedTrackingV3Config.fallbackPolicy();
-    const auto diagnosticLkMotionPriorConfig = TrackingV3DiagnosticLkMotionPriorConfig{
-        sharedTrackingV3Config.usesDiagnosticLkMotionPrior(),
-        sharedTrackingV3Config.diagnosticLkMotionPriorOptions()};
-    const auto fineAlignerOptions = sharedTrackingV3Config.fineAlignerOptions();
-    const auto coarseAlignerOptions =
-        MakeLegacyRaycastParticleCoarseAlignerOptions(fineAlignerOptions);
-    const auto poseValidatorOptions = sharedTrackingV3Config.poseValidatorOptions();
-    const auto trackingV3ReferenceOptions = sharedTrackingV3Config.referenceOptions();
-    const auto trackingV3PipelineOptions = sharedTrackingV3Config.pipelineOptions();
     LogInfo("SlamSample: Running Tracking V3 smoke mode '{}' with path={} startIdx={} endIdx={} step={}.",
             endMode, path, startIdx, endIdx, step);
     return RunTrackingV3Smoke(path, startIdx, endIdx, step,
                               IsTrackingV3Smoke20Mode(endMode),
                               islandFilterOptions,
-                              legacyOctreeOptions,
-                              cudaTsdfStateOptions,
-                              fusionEligibilityOptions,
-                              motionPriorOptions,
-                              diagnosticLkMotionPriorConfig,
-                              fineAlignerOptions,
-                              coarseAlignerOptions,
-                              poseValidatorOptions,
-                              trackingV3PipelineOptions,
-                              trackingV3ReferenceOptions,
+                              graphOptions,
                               fallbackPolicy,
                               trackingV3SmokeOutputOptions);
   }

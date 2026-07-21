@@ -497,7 +497,6 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
         _fusionMgr.reset();
         _addFrameWorker.reset();
         pSlamBuffer = nullptr;
-        _isRunning = false;
         _resumePendingAfterLoad = false;
         LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Init selection=JsonTrackingV3");
         LogInfo("SlamInterface---> Init success (TrackingV3 backend).");
@@ -1162,7 +1161,6 @@ bool SlamInterface::LoadTsdfVolume(const std::string& path)
         _trackingV3Runtime->restoreLoadedMeshCache(std::move(meshData), resumePose);
 
         pSlamBuffer = nullptr;
-        _isRunning = false;
         _resumePendingAfterLoad = true;
         LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=LoadTsdfVolume status=loaded_mesh_cache path={}", path);
         return true;

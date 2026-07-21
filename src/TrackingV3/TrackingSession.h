@@ -20,6 +20,17 @@ public:
                                                         const ComputeContext& context);
     TrackingResult<AcceptedFrameRecord> replayDegradedAcceptedFrame();
 
+    TrackingStatusCode openInput() noexcept;
+    TrackingStatusCode pauseInput() noexcept;
+    TrackingStatusCode finishInput(int timeoutMs) noexcept;
+    TrackingStatusCode cancelInput() noexcept;
+
+    bool acceptsInput() const noexcept;
+    int lastFinishTimeoutMs() const noexcept;
+    std::size_t drainCount() const noexcept;
+    std::size_t flushCount() const noexcept;
+    std::size_t cancelCount() const noexcept;
+
     std::size_t processedFrameCount() const noexcept;
     int lastFrameId() const noexcept;
     bool hasPipeline() const noexcept;
@@ -32,6 +43,11 @@ private:
     std::unique_ptr<TrackingPipeline> pipeline_;
     std::size_t processedFrameCount_ = 0;
     int lastFrameId_ = -1;
+    bool acceptsInput_ = false;
+    int lastFinishTimeoutMs_ = 0;
+    std::size_t drainCount_ = 0;
+    std::size_t flushCount_ = 0;
+    std::size_t cancelCount_ = 0;
     AcceptedFrameStore acceptedFrames_{};
     AcceptedFrameCommitCoordinator acceptedFrameCommitCoordinator_{acceptedFrames_};
 };

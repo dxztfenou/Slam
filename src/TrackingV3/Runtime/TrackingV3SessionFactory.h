@@ -1,6 +1,8 @@
 #pragma once
 
+#include "TrackingV3/Metrics/StreamingTrackingMetricsSink.h"
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
+#include "TrackingV3/Publish/StreamingResultPublisher.h"
 #include "TrackingV3/TrackingFacade.h"
 
 namespace aidite::slam::tracking_v3 {
@@ -21,6 +23,8 @@ struct TrackingV3SessionFactoryInput {
     TrackingMetricsSink& metricsSink;
     ResultPublisher& resultPublisher;
     OptimizationScheduler& optimizationScheduler;
+    StreamingTrackingMetricsSink* streamingMetricsSink = nullptr;
+    StreamingResultPublisher* streamingResultPublisher = nullptr;
     SurfaceMap* surfaceMap = nullptr;
     BasicTrackingPipelineOptions pipelineOptions{};
     TrackingReferenceMapService* trackingMapService = nullptr;

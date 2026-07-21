@@ -209,16 +209,6 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
     return true;
 }
 
-aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions
-MakeLegacyOctreeOptions(
-    const CommonParameter& common,
-    const aidite::slam::tracking_v3::TrackingV3Config& config)
-{
-    auto options = config.legacyOctreeOptions();
-    options.fallbackCamera = CameraModelFromCommon(common);
-    return options;
-}
-
 aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions
 MakeIslandFilterOptions(
     const aidite::slam::tracking_v3::TrackingV3Config& config)
@@ -279,98 +269,36 @@ namespace aidite::slam::tracking_v3 {
 
 TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
                                      const TrackingV3Config& config)
-    : legacyOctreeMap(MakeLegacyOctreeOptions(common, config))
-    , trackingReferenceOctreeMap(
-          MakeTrackingReferenceOctreeOptions(common, config))
-    , nativeReferenceRecoveryOctreeMap(
-          MakeTrackingReferenceOctreeOptions(common, config))
-    , cudaTsdfState(config.cudaTsdfSurfaceStateOptions())
-    , cudaStartupStatus(cudaTsdfState.ensureAllocated())
-    , gpuSessionSelected(isOk(cudaStartupStatus))
-    , cudaResidentMapBackend(cudaTsdfState)
-    , surfaceMap(pointMap,
-                 legacyOctreeMap,
-                 trackingReferenceOctreeMap,
-                 config.fusionEligibilityOptions(),
-                 MakeReferenceOptions(config))
-    , trackingReferenceServiceOptions(
-          MakeTrackingReferenceServiceOptions(config, gpuSessionSelected))
-    , recoveryMapProjection(facade.acceptedFrames(),
-                            nativeReferenceRecoveryOctreeMap)
-    , outputFusionProjection(facade.acceptedFrames(), legacyOctreeMap)
-    , trackingReferenceService(pointMap,
-                               trackingReferenceOctreeMap,
-                               config.fusionEligibilityOptions(),
-                               trackingReferenceServiceOptions,
-                               gpuSessionSelected ? &cudaResidentMapBackend
-                                                  : nullptr,
-                               &recoveryMapProjection)
-    , referenceProvider(trackingReferenceService)
-    , poseProviderOptions(MakePoseProviderOptions(config))
-    , poseProvider(poseProviderOptions)
-    , motionPrior(poseProvider)
-    , diagnosticLkMotionPrior(config.diagnosticLkMotionPriorOptions())
-    , diagnosticMotionPrior(motionPrior, diagnosticLkMotionPrior)
-    , fineAlignerOptions(MakeFineAlignerOptions(config))
-    , coarseAlignerOptions(MakeCoarseAlignerOptions(fineAlignerOptions))
-    , coarseAligner(coarseAlignerOptions)
-    , fineAligner(fineAlignerOptions)
-    , poseValidator(config.poseValidatorOptions())
-    , relocAdapterOptions(makeLegacyFeatureReLOCAdapterOptions(
-          coarseAlignerOptions,
-          fineAlignerOptions))
-    , relocAdapter(relocAdapterOptions)
+    : componentGraph(facade, TrackingV3ComponentGraph::makeOptions(common, config))
     , islandFilterOptions(MakeIslandFilterOptions(config))
     , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(config))
 {
-    const bool cudaRequested =
-        config.cudaTsdfSurfaceStateOptions().useCudaTsdfSurfaceState;
-    const bool startupCpuFallback =
-        cudaRequested && !gpuSessionSelected &&
-        (cudaStartupStatus == TrackingStatusCode::DeviceUnavailable ||
-         cudaStartupStatus == TrackingStatusCode::DeviceMemory);
-    if (cudaRequested && !gpuSessionSelected && !startupCpuFallback) {
+    const auto& graphOptions = componentGraph.options();
+    const auto& cudaTsdfState = componentGraph.cudaTsdfState();
+    const bool cudaRequested = componentGraph.cudaRequested();
+    const bool gpuSessionSelected = componentGraph.gpuSessionSelected();
+    const bool startupCpuFallback = componentGraph.startupCpuFallback();
+    if (!componentGraph.validCudaConfiguration()) {
         throw std::runtime_error(
             "TrackingV3Runtime CUDA session initialization failed");
     }
-    if (gpuSessionSelected) {
-        surfaceMap.setResidentMapBackend(&cudaResidentMapBackend);
-    }
-    const char* fallbackReason = gpuSessionSelected
-        ? "none"
-        : (cudaRequested ? "cuda_startup_unavailable" : "cuda_disabled");
     LogInfo("TRACKING_V3_SESSION_BACKEND requestedGpu={} selectedBackend={} startupStatus={} compiledWithCuda={} available={} allocated={} selectedDevice={} cpuFallbackAtStartup={} fallbackReason={}",
         cudaRequested,
         gpuSessionSelected ? "cuda" : "cpu",
-        static_cast<int>(cudaStartupStatus),
+        static_cast<int>(componentGraph.cudaStartupStatus()),
         cudaTsdfState.stats().compiledWithCuda,
         cudaTsdfState.stats().available,
         cudaTsdfState.stats().allocated,
         cudaTsdfState.stats().selectedDevice,
         startupCpuFallback,
-        fallbackReason);
-    activeMotionPrior = config.usesDiagnosticLkMotionPrior()
-        ? static_cast<MotionPriorEstimator*>(&diagnosticMotionPrior)
-        : static_cast<MotionPriorEstimator*>(&motionPrior);
-    const auto factoryResult = TrackingV3SessionFactory::createAndInstall(
+        componentGraph.cudaFallbackReason());
+    const auto factoryResult = componentGraph.install(
         facade,
-        {preprocessStage,
-         qualityEvaluator,
-         referenceProvider,
-         coarseAligner,
-         *activeMotionPrior,
-         poseInitializer,
-         fineAligner,
-         poseValidator,
-         relocAdapter,
-         nullptr,
-         facade.defaultComponents().metricsSink(),
-         facade.defaultComponents().publisher(),
-         facade.defaultComponents().scheduler(),
-         nullptr,
-         MakePipelineOptions(config),
-         &trackingReferenceService,
-         &recoveryMapProjection});
+        metricsSink,
+        resultPublisher,
+        optimizationScheduler,
+        &metricsSink,
+        &resultPublisher);
     if (!factoryResult) {
         throw std::runtime_error(
             "TrackingV3Runtime failed to install tracking pipeline");
@@ -379,7 +307,7 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     context.requestedResidency = FrameResidency::HostOnly;
     context.preferredBackend = ComputeBackendKind::Cpu;
     context.allowCpuFallback = true;
-    const auto& referenceOptions = surfaceMap.referenceOptions();
+    const auto& referenceOptions = componentGraph.surfaceMap().referenceOptions();
     LogInfo("TRACKING_V3_INTERFACE_REFERENCE_OPTIONS useTsdfRaycastReferenceCandidate={} allowTsdfRaycastReferenceRescue={} useGuideFrameReferenceCandidate={} allowGuideFramePointMapRescue={} allowGuideFrameStaleRestartRecovery={} useMapProjectiveReferenceCandidate={} allowMapProjectiveReferenceRescue={}",
         referenceOptions.useTsdfRaycastReferenceCandidate,
         referenceOptions.allowTsdfRaycastReferenceRescue,
@@ -420,43 +348,43 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
         pipeline->options().useLostRecoveryLightweightReacquisition,
         pipeline->options().lostRecoveryLightweightReacquisitionStride);
     LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
-        coarseAlignerOptions.pointSampleCount,
-        coarseAlignerOptions.interDistanceMm,
-        coarseAlignerOptions.interNum,
-        coarseAlignerOptions.codeNum,
-        coarseAlignerOptions.corrRatio,
-        coarseAlignerOptions.corrDeleteRatio,
-        coarseAlignerOptions.sampleX,
-        coarseAlignerOptions.sampleY,
-        coarseAlignerOptions.residualConfidenceScaleMm);
+        graphOptions.coarseAlignerOptions.pointSampleCount,
+        graphOptions.coarseAlignerOptions.interDistanceMm,
+        graphOptions.coarseAlignerOptions.interNum,
+        graphOptions.coarseAlignerOptions.codeNum,
+        graphOptions.coarseAlignerOptions.corrRatio,
+        graphOptions.coarseAlignerOptions.corrDeleteRatio,
+        graphOptions.coarseAlignerOptions.sampleX,
+        graphOptions.coarseAlignerOptions.sampleY,
+        graphOptions.coarseAlignerOptions.residualConfidenceScaleMm);
     LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS usePclGicp={} pclGicpRequireGroundedReference={} useLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} useLegacyIcpReferenceAlignment={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
-        fineAlignerOptions.usePclGicp,
-        fineAlignerOptions.pclGicpRequireGroundedReference,
-        fineAlignerOptions.useLegacyProjectiveGuideAlignment,
-        fineAlignerOptions.legacyProjectiveMaxPoseUpdateTranslationMm,
-        fineAlignerOptions.legacyProjectiveMaxPoseUpdateRotationRad,
-        fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm,
-        fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedRotationRad,
-        fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap,
-        fineAlignerOptions.useLegacyIcpReferenceAlignment,
-        fineAlignerOptions.maxIterations,
-        fineAlignerOptions.maxSourcePoints,
-        fineAlignerOptions.maxCorrespondenceDistanceMm,
-        fineAlignerOptions.maxPoseUpdateTranslationMm,
-        fineAlignerOptions.maxPoseUpdateRotationRad,
-        fineAlignerOptions.legacyParticleReferenceMaxResidualMm,
-        fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateTranslationMm,
-        fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateRotationRad);
+        graphOptions.fineAlignerOptions.usePclGicp,
+        graphOptions.fineAlignerOptions.pclGicpRequireGroundedReference,
+        graphOptions.fineAlignerOptions.useLegacyProjectiveGuideAlignment,
+        graphOptions.fineAlignerOptions.legacyProjectiveMaxPoseUpdateTranslationMm,
+        graphOptions.fineAlignerOptions.legacyProjectiveMaxPoseUpdateRotationRad,
+        graphOptions.fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedTranslationMm,
+        graphOptions.fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedRotationRad,
+        graphOptions.fineAlignerOptions.legacyProjectiveMaxStepFromLastAcceptedFrameGap,
+        graphOptions.fineAlignerOptions.useLegacyIcpReferenceAlignment,
+        graphOptions.fineAlignerOptions.maxIterations,
+        graphOptions.fineAlignerOptions.maxSourcePoints,
+        graphOptions.fineAlignerOptions.maxCorrespondenceDistanceMm,
+        graphOptions.fineAlignerOptions.maxPoseUpdateTranslationMm,
+        graphOptions.fineAlignerOptions.maxPoseUpdateRotationRad,
+        graphOptions.fineAlignerOptions.legacyParticleReferenceMaxResidualMm,
+        graphOptions.fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateTranslationMm,
+        graphOptions.fineAlignerOptions.legacyParticleReferenceMaxPoseUpdateRotationRad);
     LogInfo("TRACKING_V3_INTERFACE_MOTION_PRIOR_OPTIONS useLegacyParticleFallback={} largeLkStepParticleFallbackThresholdMm={:.3f} useTrackingOnlyPriorChain={} maxAcceptedStepTranslationMm={:.3f} maxAcceptedStepRotationRad={:.6f} forcedParticleRecoveryMaxStepTranslationMm={:.3f} forcedParticleRecoveryMaxStepRotationRad={:.6f} minCorrespondences={} legacyParticlePointSampleCount={}",
-        poseProviderOptions.useLegacyParticleFallback,
-        poseProviderOptions.largeLkStepParticleFallbackThresholdMm,
-        poseProviderOptions.useTrackingOnlyPriorChain,
-        poseProviderOptions.maxAcceptedStepTranslationMm,
-        poseProviderOptions.maxAcceptedStepRotationRad,
-        poseProviderOptions.forcedParticleRecoveryMaxStepTranslationMm,
-        poseProviderOptions.forcedParticleRecoveryMaxStepRotationRad,
-        poseProviderOptions.minCorrespondences,
-        poseProviderOptions.legacyParticlePointSampleCount);
+        graphOptions.poseProviderOptions.useLegacyParticleFallback,
+        graphOptions.poseProviderOptions.largeLkStepParticleFallbackThresholdMm,
+        graphOptions.poseProviderOptions.useTrackingOnlyPriorChain,
+        graphOptions.poseProviderOptions.maxAcceptedStepTranslationMm,
+        graphOptions.poseProviderOptions.maxAcceptedStepRotationRad,
+        graphOptions.poseProviderOptions.forcedParticleRecoveryMaxStepTranslationMm,
+        graphOptions.poseProviderOptions.forcedParticleRecoveryMaxStepRotationRad,
+        graphOptions.poseProviderOptions.minCorrespondences,
+        graphOptions.poseProviderOptions.legacyParticlePointSampleCount);
     LogInfo("TRACKING_V3_INTERFACE_CONFIG digest={} componentGraphDigest={} diagnosticLkEnabled={}",
         config.digest(),
         config.componentGraphDigest(),
@@ -507,12 +435,12 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     FinishResult result;
     std::lock_guard<std::mutex> lock(mutex);
     result.status = facade.finish(timeoutMs);
-    result.snapshot = pointMap.snapshot();
+    result.snapshot = componentGraph.pointMap().snapshot();
     result.processed = processedFrameCount;
     result.accepted = acceptedFrameCount;
     result.rejected = rejectedFrameCount;
-    result.mapFrames = pointMap.integratedFrameCount();
-    result.mapVertices = pointMap.vertexCount();
+    result.mapFrames = componentGraph.pointMap().integratedFrameCount();
+    result.mapVertices = componentGraph.pointMap().vertexCount();
     LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Finish status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={}",
         static_cast<int>(result.status),
         result.processed,
@@ -531,8 +459,8 @@ TrackingV3Runtime::StopResult TrackingV3Runtime::stop()
     result.processed = processedFrameCount;
     result.accepted = acceptedFrameCount;
     result.rejected = rejectedFrameCount;
-    result.mapFrames = pointMap.integratedFrameCount();
-    result.mapVertices = pointMap.vertexCount();
+    result.mapFrames = componentGraph.pointMap().integratedFrameCount();
+    result.mapVertices = componentGraph.pointMap().vertexCount();
     LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Stop status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={}",
         static_cast<int>(result.status),
         result.processed,
@@ -588,8 +516,8 @@ TrackingV3Runtime::processInterfaceMats(cv::Mat& imgDepth,
 bool TrackingV3Runtime::canAcceptFrameInput(int frameId)
 {
     std::lock_guard<std::mutex> lock(mutex);
-    if (facade.lifecycleState() != ScanLifecycleState::Running) {
-        LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=not_running",
+    if (!facade.canAcceptFrameInput()) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=input_closed",
             frameId);
         return false;
     }
@@ -614,8 +542,8 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
     FrameProcessingResult result;
     const int frameId = surfaceFrame.frameId();
     std::lock_guard<std::mutex> lock(mutex);
-    if (facade.lifecycleState() != ScanLifecycleState::Running) {
-        LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=not_running",
+    if (!facade.canAcceptFrameInput()) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=input_closed",
             frameId);
         result.interfaceReturnValue = false;
         return result;
@@ -637,7 +565,7 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
             result.realtimeMeshAttempted = true;
             result.realtimeMeshSnapshotChunkId =
                 realtimeMeshOptions.snapshotChunkId;
-            auto mesh = outputFusionProjection.extractFinalMesh();
+            auto mesh = componentGraph.outputFusionProjection().extractFinalMesh();
             result.realtimeMeshStatus = mesh.code;
             if (mesh) {
                 result.realtimeMeshIntegratedFrames =
@@ -663,7 +591,6 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
     result.decisionReason =
         static_cast<int>(frameResult.value.decision.reason);
 
-    const auto& metricsSink = facade.defaultComponents().metricsSink();
     if (metricsSink.hasLastDecisionSummary()) {
         const auto& stableSummary = metricsSink.lastDecisionSummary();
         if (stableSummary.frameId == frameId) {
@@ -736,15 +663,15 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
                 trace.quality.lastAcceptedFrameId;
         }
     }
-    result.mapFrames = pointMap.integratedFrameCount();
-    result.mapVertices = pointMap.vertexCount();
+    result.mapFrames = componentGraph.pointMap().integratedFrameCount();
+    result.mapVertices = componentGraph.pointMap().vertexCount();
     return result;
 }
 
 PointCloudSurfaceMapSnapshot TrackingV3Runtime::pointCloudSnapshot()
 {
     std::lock_guard<std::mutex> lock(mutex);
-    return pointMap.snapshot();
+    return componentGraph.pointMap().snapshot();
 }
 
 bool TrackingV3Runtime::getResumePose(Eigen::Matrix4f& pose)
@@ -773,7 +700,7 @@ bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
     std::lock_guard<std::mutex> lock(mutex);
     if (isMesh) {
         if (hasLoadedMeshCache &&
-            pointMap.integratedFrameCount() == 0 &&
+            componentGraph.pointMap().integratedFrameCount() == 0 &&
             HasRuntimeMeshFaces(loadedMeshCache)) {
             outData = loadedMeshCache;
             LogInfo("TRACKING_V3_INTERFACE_OUTPUT kind=loadedMeshCache vertices={} normals={} colors={} faces={}",
@@ -783,7 +710,7 @@ bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
                 std::get<3>(outData).size());
             return true;
         }
-        auto mesh = outputFusionProjection.extractFinalMesh();
+        auto mesh = componentGraph.outputFusionProjection().extractFinalMesh();
         if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
             const int integratedFrames = mesh.value.integratedFrameCount;
             const std::size_t vertexCount = mesh.value.vertices.size();
@@ -818,7 +745,7 @@ bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
         }
     }
 
-    const auto snapshot = pointMap.snapshot();
+    const auto snapshot = componentGraph.pointMap().snapshot();
     std::get<0>(outData) = snapshot.vertices;
     std::get<1>(outData) = snapshot.colors;
     std::get<2>(outData) = snapshot.normals;
@@ -841,7 +768,7 @@ bool TrackingV3Runtime::snapshotMeshCacheForSave(
     resumePose = Eigen::Matrix4f::Identity();
 
     std::lock_guard<std::mutex> lock(mutex);
-    auto mesh = outputFusionProjection.extractFinalMesh();
+    auto mesh = componentGraph.outputFusionProjection().extractFinalMesh();
     if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
         meshData = BuildTrackingV3RuntimeMeshData(std::move(mesh.value));
     } else if (hasLoadedMeshCache) {
@@ -865,88 +792,6 @@ void TrackingV3Runtime::restoreLoadedMeshCache(
     loadedResumePose = resumePose;
     hasLoadedMeshCache = true;
     hasLoadedResumePose = true;
-}
-
-TrackingFusionReferenceOptions TrackingV3Runtime::MakeReferenceOptions(
-    const TrackingV3Config& config)
-{
-    return config.referenceOptions();
-}
-
-TrackingReferenceSurfaceMapServiceOptions
-TrackingV3Runtime::MakeTrackingReferenceServiceOptions(
-    const TrackingV3Config& config,
-    bool gpuSessionSelected)
-{
-    const auto& referenceOptions = config.referenceOptions();
-    const auto& cudaOptions = config.cudaTsdfSurfaceStateOptions();
-    TrackingReferenceSurfaceMapServiceOptions options;
-    options.pointMapUpdateFollowsTrackingMap =
-        referenceOptions.pointMapUpdateFollowsFusionMap;
-    options.updatePointMapInHotPath = false;
-    options.allowPointMapReferenceFallback = false;
-    options.preferResidentCudaReference =
-        gpuSessionSelected &&
-        cudaOptions.useResidentReferenceOutput;
-    options.allowResidentCudaReferenceAsPrimaryTsdf =
-        gpuSessionSelected &&
-        cudaOptions.useResidentReferenceOutput &&
-        cudaOptions.allowResidentReferenceAsPrimaryTsdf;
-    options.updateTrackingMapInHotPath =
-        !options.allowResidentCudaReferenceAsPrimaryTsdf;
-    return options;
-}
-
-LegacyOctreeTsdfBackendOptions
-TrackingV3Runtime::MakeTrackingReferenceOctreeOptions(
-    const CommonParameter& common,
-    const TrackingV3Config& config)
-{
-    auto options = MakeLegacyOctreeOptions(common, config);
-    const auto& referenceOptions = config.referenceOptions();
-    options.useFrameConsistencyFilter =
-        referenceOptions.useTrackingReferenceTsdfConsistencyFilter;
-    options.useRaycastReferenceMapQuality = false;
-    return options;
-}
-
-SequentialSurfacePoseProviderOptions TrackingV3Runtime::MakePoseProviderOptions(
-    const TrackingV3Config& config)
-{
-    return config.motionPriorOptions();
-}
-
-PriorPoseFineAlignerOptions TrackingV3Runtime::MakeFineAlignerOptions(
-    const TrackingV3Config& config)
-{
-    return config.fineAlignerOptions();
-}
-
-LegacyRaycastParticleCoarseAlignerOptions
-TrackingV3Runtime::MakeCoarseAlignerOptions(
-    const PriorPoseFineAlignerOptions& fineAlignerOptions)
-{
-    LegacyRaycastParticleCoarseAlignerOptions options;
-    options.pointSampleCount =
-        fineAlignerOptions.legacyParticleReferencePointSampleCount;
-    options.interDistanceMm =
-        fineAlignerOptions.legacyParticleReferenceInterDistanceMm;
-    options.interNum = fineAlignerOptions.legacyParticleReferenceInterNum;
-    options.codeNum = fineAlignerOptions.legacyParticleReferenceCodeNum;
-    options.corrRatio = fineAlignerOptions.legacyParticleReferenceCorrRatio;
-    options.corrDeleteRatio =
-        fineAlignerOptions.legacyParticleReferenceCorrDeleteRatio;
-    options.sampleX = fineAlignerOptions.legacyParticleReferenceSampleX;
-    options.sampleY = fineAlignerOptions.legacyParticleReferenceSampleY;
-    options.residualConfidenceScaleMm =
-        fineAlignerOptions.legacyParticleReferenceMaxResidualMm;
-    return options;
-}
-
-BasicTrackingPipelineOptions TrackingV3Runtime::MakePipelineOptions(
-    const TrackingV3Config& config)
-{
-    return config.pipelineOptions();
 }
 
 } // namespace aidite::slam::tracking_v3

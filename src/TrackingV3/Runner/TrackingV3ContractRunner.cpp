@@ -77,6 +77,11 @@ TrackingV3ContractRunSummary toContractRunSummary(const SourceDrivenTrackingRunt
 
 TrackingV3ContractRunner::TrackingV3ContractRunner(OptimizationMode mode)
 {
+    (void)facade_.installSessionServices(metricsSink_,
+                                          resultPublisher_,
+                                          scheduler_,
+                                          &metricsSink_,
+                                          &resultPublisher_);
     facade_.setOptimizationMode(mode);
     (void)facade_.installPipeline(std::make_unique<ContractRejectingPipeline>());
 }

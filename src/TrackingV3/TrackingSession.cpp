@@ -79,6 +79,59 @@ TrackingResult<AcceptedFrameRecord> TrackingSession::replayDegradedAcceptedFrame
     return acceptedFrameCommitCoordinator_.replayPending();
 }
 
+TrackingStatusCode TrackingSession::openInput() noexcept
+{
+    acceptsInput_ = true;
+    return TrackingStatusCode::Ok;
+}
+
+TrackingStatusCode TrackingSession::pauseInput() noexcept
+{
+    acceptsInput_ = false;
+    return TrackingStatusCode::Ok;
+}
+
+TrackingStatusCode TrackingSession::finishInput(int timeoutMs) noexcept
+{
+    acceptsInput_ = false;
+    lastFinishTimeoutMs_ = timeoutMs;
+    ++drainCount_;
+    ++flushCount_;
+    return TrackingStatusCode::Ok;
+}
+
+TrackingStatusCode TrackingSession::cancelInput() noexcept
+{
+    acceptsInput_ = false;
+    ++cancelCount_;
+    return TrackingStatusCode::Ok;
+}
+
+bool TrackingSession::acceptsInput() const noexcept
+{
+    return acceptsInput_;
+}
+
+int TrackingSession::lastFinishTimeoutMs() const noexcept
+{
+    return lastFinishTimeoutMs_;
+}
+
+std::size_t TrackingSession::drainCount() const noexcept
+{
+    return drainCount_;
+}
+
+std::size_t TrackingSession::flushCount() const noexcept
+{
+    return flushCount_;
+}
+
+std::size_t TrackingSession::cancelCount() const noexcept
+{
+    return cancelCount_;
+}
+
 std::size_t TrackingSession::processedFrameCount() const noexcept
 {
     return processedFrameCount_;

@@ -1447,3 +1447,250 @@ Focused 双轮结果：
 
 - 计划不再把 `12/12 comparable` 或失败补齐写成自动阻塞条件；失败时报告 incomplete 并停止，
   是否另行验证只由用户决定。
+
+## 2026-07-21 文档项：对照 R143 与 remaining-work 评估未完成架构事项
+
+目标：
+
+- 在 CUDA/default-GPU 总结提交 `afdaa4fb913c50ef0b9725dc54c838fa2131d753` 之后，
+  对照 `2026-07-13-tracking-v3-r143-architecture-review-for-dage.md` 和
+  `2026-07-18-tracking-v3-remaining-work-breakdown.md`，以当前源码 owner 判断剩余事项。
+
+非目标：
+
+- 不运行实验、不修改 C++、不新增 phase 标签，不把“有接口/能 build”写成架构完成。
+- 不重新打开 CUDA tracking-core 效率优化；不处理 dataset-specific tracking 异常。
+
+触碰文件：
+
+- `docs/planning/2026-07-21-tracking-v3-remaining-work-assessment.md`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- 文档给出已完成/部分完成/未完成矩阵、源码证据、优先级、非目标和下一对话入口。
+- 只执行文档 `git diff --check`，不启动 build、SlamSample 或矩阵。
+
+## 2026-07-21 队列项：P0-1A 删除 facade 默认组件 owner
+
+目标：
+
+- 先收口 production/replay lifecycle graph 的最小真实 ownership 切片：`TrackingFacade` 不再拥有第二套
+  `DefaultTrackingPipelineComponents`。
+- 让 metrics sink、result publisher、optimization scheduler 由同一条 session factory 安装路径注入；
+  facade 只观察已安装 session services 并执行 lifecycle command side effects。
+- 保留当前 pose 决策、tracking 参数、fallback policy、CUDA session contract 和 ReLOC internals。
+
+非目标：
+
+- 不在本切片重写 prior/aligner/validator/ReLOC 算法，不移动 `PointImage` / `RangeImage` 到 V3 core。
+- 不跑 CUDA/no-mesh 矩阵、mesh 矩阵或异常行；不处理 `bareEquip02_lower 000_300`。
+- 不新增产品环境变量、dataset gate、阈值试错或 speculative abstraction。
+
+真实 owner：
+
+- 生产事实：`TrackingV3Runtime` 仍手工构造完整 graph，`SlamSample::RunTrackingV3Smoke` 也手工构造同构 graph；
+  `TrackingV3SessionFactory` 当前只安装 `BasicTrackingPipeline`。
+- 本切片 owner 移动：metrics/publisher/scheduler 从 facade-owned default graph 改为 factory-installed session graph services。
+
+删除的重复生产路径：
+
+- 删除 `TrackingFacade` 内部默认 `DefaultTrackingPipelineComponents` 成员及公开 accessor，避免 facade 自带第二套默认 graph。
+
+触碰文件：
+
+- `src/TrackingV3/TrackingFacade.*`
+- `src/TrackingV3/Runtime/TrackingV3SessionFactory.*`
+- `src/TrackingV3/Runtime/TrackingV3Runtime.*`
+- `SlamSample/SlamSample.cpp`
+- 相关 contract 测试
+- `docs/planning/progress.md`
+
+退出边界：
+
+- production 和 replay 仍通过同一 `TrackingV3SessionFactory::createAndInstall()` 安装 pipeline 与 session services。
+- `finish/stop/publishFrameSourceSummary/setOptimizationMode/snapshotSummary` 不再读取 facade-owned default components。
+- 相关 lifecycle/runtime/component contracts 通过，且默认 Release `SlamSample` build 通过。
+
+结果：
+
+- `TrackingFacade` 已删除 `DefaultTrackingPipelineComponents` 成员和 accessor；facade 不再自带第二套
+  metrics/publisher/scheduler graph。
+- `TrackingV3SessionFactory::createAndInstall()` 现在同时安装 pipeline 与 session services。
+- `TrackingV3Runtime` 和 `SlamSample::RunTrackingV3Smoke` 分别拥有自己的 session services，并通过同一
+  factory 注入；SlamSample 的 diagnostic tee 只作为 replay diagnostic sink。
+- tests/contract runner 已改为显式安装 services，避免继续依赖 facade 默认 graph。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`
+  -> 工具 124s 超时，无编译错误输出；无残留 MSBuild/CL/link 进程。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `git diff --check` -> 通过，仅既有 CRLF 提示。
+
+未完成项：
+
+- production/replay 算法对象完整构造仍分别在 `TrackingV3Runtime` 与 `SlamSample`；下一切片继续收口。
+
+## 2026-07-21 队列项：P0-1B lifecycle input/drain/flush/cancel effect
+
+目标：
+
+- 让 `Start/Pause/Finish/Stop` 不只是 `ScanLifecycleStateMachine` 状态记录，而是驱动
+  `TrackingSession` 的真实 input gate、drain、flush 和 cancel effect。
+- `TrackingSession/runtime` 成为扫描 lifecycle effect owner；`SlamInterface` 继续只是 public API shell。
+
+非目标：
+
+- 不改变 pose 决策、tracking threshold、fallback policy、CUDA session contract 或 ReLOC internals。
+- 不新增后台 worker、产品环境变量、dataset gate 或异步队列抽象；当前 V3 输入仍是同步处理。
+- 不跑数据矩阵；只跑 contract/build。
+
+真实 owner：
+
+- `TrackingFacade` 负责 command 路由；`TrackingSession` 保存 input acceptance 与 lifecycle effect 计数。
+- `TrackingV3Runtime` 通过 facade/session 状态拒绝后续 frame input，不再只依赖 state machine 文本状态。
+
+删除的重复生产路径：
+
+- 删除 “Finish 后 state 回到 Running 就继续接收输入” 的隐式第二状态语义；Start 才重新打开输入。
+
+触碰文件：
+
+- `src/TrackingV3/TrackingSession.*`
+- `src/TrackingV3/TrackingFacade.*`
+- `src/TrackingV3/Runtime/TrackingV3Runtime.cpp`
+- lifecycle/runtime contract tests
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `Start` 打开 input；`Pause` 关闭 input；`Finish` 关闭 input 并记录 drain/flush/timeout effect；
+  `Stop` 关闭 input 并记录 cancel effect。
+- `processFrame` 和 `TrackingV3Runtime::canAcceptFrameInput()` 都消费同一 session input gate。
+- `TrackingV3ContractTest` executable 与默认 Release `SlamSample` build 通过。
+
+结果：
+
+- `TrackingSession` 已持有 input gate 与 lifecycle effect 计数；`TrackingFacade` 的 command 路由会驱动
+  `openInput/pauseInput/finishInput/cancelInput`。
+- `TrackingV3Runtime` 的输入入口已改为消费 facade/session 统一 gate；Finish 后即使 lifecycle 文本状态仍为
+  Running，也不会继续接受 frame input。
+- contract 覆盖了 Start 重开输入、Pause 关闭输入、Finish drain/flush/timeout、Stop cancel，以及
+  source-driven runtime summary 暴露 cancel count。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+
+## 2026-07-21 队列项：P0-1C production/replay component graph owner
+
+目标：
+
+- 将 maps、CUDA backend、reference service、prior、aligner、validator、ReLOC、metrics/publisher/scheduler
+  的 production/replay algorithm component graph 统一到一个 shared graph owner。
+- `TrackingV3Runtime` 和 `SlamSample::RunTrackingV3Smoke` 只请求安装同一个 graph，不再分别 new 同一批
+  算法对象。
+
+非目标：
+
+- 不改 pose 决策、算法阈值、fallback policy、CUDA session contract 或 ReLOC internals。
+- 不把 replay 改成下游项目验证，不跑 CUDA/mesh 矩阵，不新增产品环境变量或 dataset gate。
+- 不隐藏 replay 诊断；SlamSample 仍可读取 graph-owned summaries 做日志输出。
+
+真实 owner：
+
+- `TrackingV3SessionFactory` 旁的 component graph 成为 immutable algorithm/service graph owner。
+- `TrackingV3Runtime` 和 replay harness 只持有 graph，并通过 `TrackingV3SessionFactory::createAndInstall()`
+  安装 graph refs 到 session/facade。
+
+删除的重复生产路径：
+
+- 删除 `SlamSample::RunTrackingV3Smoke` 中手工装配 point map / octree maps / CUDA backend /
+  reference service / prior / aligner / validator / ReLOC / service sink 的 replay-only graph。
+- 删除 `TrackingV3Runtime` 自己持有并构造同一套 algorithm objects 的 production-only graph。
+
+触碰文件：
+
+- `src/TrackingV3/Runtime/TrackingV3ComponentGraph.*`
+- `src/TrackingV3/Runtime/TrackingV3Runtime.*`
+- `src/TrackingV3/Runtime/TrackingV3SessionFactory.*`
+- `SlamSample/SlamSample.cpp`
+- `CMakeLists.txt`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- production/replay 均通过同一个 graph owner + `TrackingV3SessionFactory::createAndInstall()` 完成装配。
+- SlamSample 只提供 replay source、diagnostic metrics tee、output policy 和日志读取，不再直接构造算法对象。
+- 默认 Release `SlamSample` build 与 `TrackingV3ContractTest.exe` 通过。
+
+结果：
+
+- 新增 `TrackingV3ComponentGraph`，集中持有 point map、octree maps、CUDA resident backend、tracking reference
+  service、reference provider、pose provider、motion prior、aligner、validator、ReLOC、pipeline service refs。
+- `TrackingV3Runtime` 改为持有 `TrackingV3ComponentGraph`，并通过 `componentGraph.install()` 安装到
+  `TrackingV3SessionFactory`；旧的 runtime-local MakeReference/MakePrior/MakeAligner helper 已删除。
+- `SlamSample::RunTrackingV3Smoke` 改为通过 `TrackingV3ComponentGraph` 构造 replay graph；replay 只保留
+  source、diagnostic metrics tee、output policy 和日志读取。
+- Contract target 的 source/link 边界补齐到真实 graph 依赖，包含 ReLOC adapter/source、VTK、Log/spdlog。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+## 2026-07-21 队列项：P0-1D SlamInterface V3 dual-state owner cleanup
+
+目标：
+
+- 让 V3 public API shell 不再写 `_isRunning`，消除 `_isRunning` 与 V3 runtime/session lifecycle 的双状态 owner。
+- 保留 legacy backend 对 `_isRunning` 的原有语义。
+
+非目标：
+
+- 不改 V3 pose 决策、输入处理、Finish/Stop effect 或 legacy lifecycle 行为。
+- 不新增 public API 状态查询或环境变量。
+
+真实 owner：
+
+- V3 lifecycle truth 由 `TrackingV3Runtime` / `TrackingFacade` / `TrackingSession` 持有。
+- `SlamInterface` 在 V3 分支只负责 public API 调度、common parameter 生命周期和回调桥接。
+
+删除的重复生产路径：
+
+- 删除 V3 Init/LoadTsdfVolume 分支对 `_isRunning` 的写入；legacy path 继续使用 `_isRunning`。
+
+触碰文件：
+
+- `src/Interface/SlamInterface.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `rg "_isRunning" src/Interface/SlamInterface.cpp` 中 V3 分支不再写 `_isRunning`。
+- `SlamSample` build 与 `TrackingV3ContractTest.exe` 仍通过。
+
+结果：
+
+- 删除 `SlamInterface::Init()` V3 分支对 `_isRunning` 的写入，V3 初始化后运行状态不再由
+  public API shell 镜像保存。
+- 删除 `SlamInterface::LoadTsdfVolume()` V3 分支对 `_isRunning` 的写入；V3 load/save 后续仍
+  通过 `TrackingV3Runtime` 判断真实 runtime/session 状态。
+- legacy path 的 `_isRunning` 读写保持不变，避免改变 legacy public API 语义。
+
+验证：
+
+- `rg -n "_isRunning|_trackingV3Runtime|TrackingV3" src\Interface\SlamInterface.cpp`
+  -> V3 分支不再写 `_isRunning`，剩余 `_isRunning` 读写属于 legacy 分支。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。

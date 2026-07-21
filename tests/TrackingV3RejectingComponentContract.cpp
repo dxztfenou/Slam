@@ -413,13 +413,21 @@ void runTrackingV3RejectingComponentContract()
 
     const auto diagnostics = makeRejectingContractFrameSourceDiagnostics();
     TrackingFacade summaryFacade;
+    StreamingTrackingMetricsSink summaryMetrics;
+    StreamingResultPublisher summaryPublisher;
+    OptimizationScheduler summaryScheduler;
+    assert(summaryFacade.installSessionServices(summaryMetrics,
+                                                summaryPublisher,
+                                                summaryScheduler,
+                                                &summaryMetrics,
+                                                &summaryPublisher) == TrackingStatusCode::Ok);
     assert(summaryFacade.publishFrameSourceSummary(diagnostics) == TrackingStatusCode::Ok);
     const auto summaryFacadeSnapshot = summaryFacade.snapshotSummary();
     assert(summaryFacadeSnapshot.lifecycleState == ScanLifecycleState::Idle);
     assert(summaryFacadeSnapshot.frameSourceSummaryCount == 1);
-    assert(summaryFacade.defaultComponents().metricsSink().hasLastFrameSourceSummary());
-    assert(summaryFacade.defaultComponents().metricsSink().lastFrameSourceSummary().diagnostics.frameCount == 3);
-    assert(summaryFacade.defaultComponents().metricsSink().lastFrameSourceSummary().diagnostics.surfaceTensorCount == 1);
+    assert(summaryMetrics.hasLastFrameSourceSummary());
+    assert(summaryMetrics.lastFrameSourceSummary().diagnostics.frameCount == 3);
+    assert(summaryMetrics.lastFrameSourceSummary().diagnostics.surfaceTensorCount == 1);
 }
 
 } // namespace aidite::slam::tracking_v3::tests

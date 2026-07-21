@@ -264,6 +264,14 @@ void runTrackingV3LifecycleConfigContract()
     assert(invalidTrackingV3Config.code == TrackingStatusCode::InvalidInput);
 
     TrackingFacade facade;
+    StreamingTrackingMetricsSink facadeMetrics;
+    StreamingResultPublisher facadePublisher;
+    OptimizationScheduler facadeScheduler;
+    assert(facade.installSessionServices(facadeMetrics,
+                                          facadePublisher,
+                                          facadeScheduler,
+                                          &facadeMetrics,
+                                          &facadePublisher) == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Idle);
     assert(facade.optimizationMode() == OptimizationMode::Mode00);
 
@@ -271,14 +279,26 @@ void runTrackingV3LifecycleConfigContract()
     assert(facade.lifecycleState() == ScanLifecycleState::Ready);
     assert(facade.start() == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Running);
+    assert(facade.canAcceptFrameInput());
 
     assert(facade.setOptimizationMode(OptimizationMode::Mode01) == TrackingStatusCode::Ok);
     assert(facade.optimizationMode() == OptimizationMode::Mode01);
     assert(facade.finish(3000) == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Running);
-    assert(facade.scheduler().events().back().type == OptimizationEventType::FinishRequested);
-    assert(facade.scheduler().events().back().mode == OptimizationMode::Mode01);
-    auto facadeRequest = facade.scheduler().pollRequest();
+    assert(!facade.canAcceptFrameInput());
+    assert(!facade.session().acceptsInput());
+    assert(facade.session().lastFinishTimeoutMs() == 3000);
+    assert(facade.session().drainCount() == 1);
+    assert(facade.session().flushCount() == 1);
+    const auto finishSnapshot = facade.snapshotSummary();
+    assert(!finishSnapshot.acceptingInput);
+    assert(finishSnapshot.lastFinishTimeoutMs == 3000);
+    assert(finishSnapshot.drainCount == 1);
+    assert(finishSnapshot.flushCount == 1);
+    assert(facade.scheduler() == &facadeScheduler);
+    assert(facadeScheduler.events().back().type == OptimizationEventType::FinishRequested);
+    assert(facadeScheduler.events().back().mode == OptimizationMode::Mode01);
+    auto facadeRequest = facadeScheduler.pollRequest();
     assert(!facadeRequest);
     assert(facadeRequest.code == TrackingStatusCode::NotImplemented);
     assert(facadeRequest.error.module == "OptimizationScheduler");
@@ -306,11 +326,15 @@ void runTrackingV3LifecycleConfigContract()
 
     assert(facade.pause() == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Paused);
+    assert(!facade.canAcceptFrameInput());
     assert(facade.start() == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Running);
+    assert(facade.canAcceptFrameInput());
     assert(facade.stop() == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Idle);
-    assert(facade.scheduler().events().back().type == OptimizationEventType::StopRequested);
+    assert(!facade.canAcceptFrameInput());
+    assert(facade.session().cancelCount() == 1);
+    assert(facadeScheduler.events().back().type == OptimizationEventType::StopRequested);
 }
 
 } // namespace aidite::slam::tracking_v3::tests

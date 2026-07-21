@@ -107,6 +107,14 @@ void runTrackingV3RuntimeRunnerContract()
     assert(pipelineSession.lastFrameId() == 31);
 
     TrackingFacade frameFacade;
+    StreamingTrackingMetricsSink frameMetrics;
+    StreamingResultPublisher framePublisher;
+    OptimizationScheduler frameScheduler;
+    assert(frameFacade.installSessionServices(frameMetrics,
+                                              framePublisher,
+                                              frameScheduler,
+                                              &frameMetrics,
+                                              &framePublisher) == TrackingStatusCode::Ok);
     assert(frameFacade.installPipeline(std::make_unique<ContractTestRejectingPipeline>()) ==
            TrackingStatusCode::Ok);
     auto idleFacadeFrameResult = frameFacade.processFrame(ingressInput, context);
@@ -115,8 +123,9 @@ void runTrackingV3RuntimeRunnerContract()
 
     assert(frameFacade.init() == TrackingStatusCode::Ok);
     assert(frameFacade.setOptimizationMode(OptimizationMode::Mode11) == TrackingStatusCode::Ok);
-    assert(frameFacade.defaultComponents().scheduler().mode() == OptimizationMode::Mode11);
+    assert(frameScheduler.mode() == OptimizationMode::Mode11);
     assert(frameFacade.start() == TrackingStatusCode::Ok);
+    assert(frameFacade.canAcceptFrameInput());
     auto facadeFrameResult = frameFacade.processFrame(ingressInput, context);
     assert(!facadeFrameResult);
     assert(facadeFrameResult.code == TrackingStatusCode::NotImplemented);
@@ -129,15 +138,16 @@ void runTrackingV3RuntimeRunnerContract()
     assert(hasStageStatus(facadeFrameResult.value.stageStatuses,
                           TrackingPipelineStage::Pipeline,
                           TrackingStatusCode::NotImplemented));
-    assert(frameFacade.defaultComponents().scheduler().eventCount() == 0);
-    assert(frameFacade.defaultComponents().metricsSink().frameSummaryCount() == 0);
-    assert(frameFacade.defaultComponents().metricsSink().frameSourceSummaryCount() == 0);
-    assert(frameFacade.defaultComponents().publisher().publishCount() == 0);
+    assert(frameScheduler.eventCount() == 0);
+    assert(frameMetrics.frameSummaryCount() == 0);
+    assert(frameMetrics.frameSourceSummaryCount() == 0);
+    assert(framePublisher.publishCount() == 0);
     assert(frameFacade.session().processedFrameCount() == 1);
     assert(frameFacade.session().lastFrameId() == 31);
     const auto frameFacadeSnapshot = frameFacade.snapshotSummary();
     assert(frameFacadeSnapshot.lifecycleState == ScanLifecycleState::Running);
     assert(frameFacadeSnapshot.optimizationMode == OptimizationMode::Mode11);
+    assert(frameFacadeSnapshot.acceptingInput);
     assert(frameFacadeSnapshot.processedFrameCount == 1);
     assert(frameFacadeSnapshot.lastFrameId == 31);
     assert(frameFacadeSnapshot.frameSummaryCount == 0);
@@ -150,6 +160,14 @@ void runTrackingV3RuntimeRunnerContract()
     assert(facadeSourceFrame.value.frameId == 301);
 
     TrackingFacade surfaceFacade;
+    StreamingTrackingMetricsSink surfaceMetrics;
+    StreamingResultPublisher surfacePublisher;
+    OptimizationScheduler surfaceScheduler;
+    assert(surfaceFacade.installSessionServices(surfaceMetrics,
+                                                surfacePublisher,
+                                                surfaceScheduler,
+                                                &surfaceMetrics,
+                                                &surfacePublisher) == TrackingStatusCode::Ok);
     assert(surfaceFacade.installPipeline(std::make_unique<ContractTestRejectingPipeline>()) ==
            TrackingStatusCode::Ok);
     assert(surfaceFacade.init() == TrackingStatusCode::Ok);
@@ -161,6 +179,8 @@ void runTrackingV3RuntimeRunnerContract()
     assert(surfaceFacade.session().processedFrameCount() == 1);
     assert(surfaceFacade.session().lastFrameId() == 301);
     assert(surfaceFacade.stop() == TrackingStatusCode::Ok);
+    assert(!surfaceFacade.canAcceptFrameInput());
+    assert(surfaceFacade.session().cancelCount() == 1);
     const auto surfaceFacadeSnapshot = surfaceFacade.snapshotSummary();
     assert(surfaceFacadeSnapshot.lifecycleState == ScanLifecycleState::Idle);
     assert(surfaceFacadeSnapshot.processedFrameCount == 1);
@@ -168,6 +188,14 @@ void runTrackingV3RuntimeRunnerContract()
     assert(surfaceFacadeSnapshot.frameSourceSummaryCount == 0);
 
     TrackingFacade runtimeFacade;
+    StreamingTrackingMetricsSink runtimeMetrics;
+    StreamingResultPublisher runtimePublisher;
+    OptimizationScheduler runtimeScheduler;
+    assert(runtimeFacade.installSessionServices(runtimeMetrics,
+                                                runtimePublisher,
+                                                runtimeScheduler,
+                                                &runtimeMetrics,
+                                                &runtimePublisher) == TrackingStatusCode::Ok);
     assert(runtimeFacade.setOptimizationMode(OptimizationMode::Mode10) == TrackingStatusCode::Ok);
     assert(runtimeFacade.installPipeline(std::make_unique<ContractTestRejectingPipeline>()) ==
            TrackingStatusCode::Ok);
@@ -190,6 +218,7 @@ void runTrackingV3RuntimeRunnerContract()
     assert(runtimeRunResult.value.facadeSummary.schedulerEventCount == 1);
     assert(runtimeRunResult.value.facadeSummary.trackingRiskEventCount == 0);
     assert(runtimeRunResult.value.facadeSummary.stopEventCount == 1);
+    assert(runtimeRunResult.value.facadeSummary.cancelCount == 1);
     assert(runtimeRunResult.value.facadeSummary.frameSummaryCount == 0);
     assert(runtimeRunResult.value.facadeSummary.frameSourceSummaryCount == 1);
     assert(runtimeRunResult.value.facadeSummary.publishCount == 0);

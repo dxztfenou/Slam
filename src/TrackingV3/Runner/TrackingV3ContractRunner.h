@@ -52,6 +52,9 @@ public:
     const TrackingFacade& facade() const noexcept;
 
 private:
+    StreamingTrackingMetricsSink metricsSink_;
+    StreamingResultPublisher resultPublisher_;
+    OptimizationScheduler scheduler_;
     TrackingFacade facade_;
 };
 

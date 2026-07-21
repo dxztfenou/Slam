@@ -18,6 +18,17 @@ TrackingV3SessionFactory::createAndInstall(TrackingFacade& facade,
         input.trackingMapService, input.recoverySurfaceMap,
         &facade.acceptedFrameCommitCoordinator());
     BasicTrackingPipeline* const observer = pipeline.get();
+    const TrackingStatusCode serviceStatus = facade.installSessionServices(
+        input.metricsSink,
+        input.resultPublisher,
+        input.optimizationScheduler,
+        input.streamingMetricsSink,
+        input.streamingResultPublisher);
+    if (serviceStatus != TrackingStatusCode::Ok) {
+        return TrackingResult<TrackingV3SessionFactoryResult>::failure(
+            serviceStatus, "TrackingV3SessionFactory",
+            "failed to install session graph services");
+    }
     const TrackingStatusCode status = facade.installPipeline(std::move(pipeline));
     if (status != TrackingStatusCode::Ok) {
         return TrackingResult<TrackingV3SessionFactoryResult>::failure(

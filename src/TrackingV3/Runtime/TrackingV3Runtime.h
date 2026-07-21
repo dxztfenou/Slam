@@ -1,28 +1,15 @@
 #pragma once
 
-#include "TrackingV3/Align/PriorPoseFineAligner.h"
-#include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
-#include "TrackingV3/Commit/AcceptedFrameMapProjections.h"
-#include "TrackingV3/Init/HighestConfidencePoseInitializer.h"
-#include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/SurfaceMapTypes.h"
-#include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
+#include "TrackingV3/Metrics/StreamingTrackingMetricsSink.h"
+#include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
-#include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
-#include "TrackingV3/Preprocess/PassThroughPreprocessStage.h"
 #include "TrackingV3/Preprocess/SurfaceFrameIslandFilter.h"
-#include "TrackingV3/Prior/DiagnosticMotionPriorEstimator.h"
-#include "TrackingV3/Prior/LkMotionPriorEstimator.h"
-#include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
-#include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
-#include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
-#include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
-#include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
-#include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
+#include "TrackingV3/Publish/StreamingResultPublisher.h"
+#include "TrackingV3/Runtime/TrackingV3ComponentGraph.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
 #include "TrackingV3/TrackingFacade.h"
-#include "TrackingV3/Validate/SurfacePoseValidator.h"
 
 #include <Eigen/Core>
 
@@ -171,36 +158,10 @@ private:
 
     std::mutex mutex;
     TrackingFacade facade;
-    PointCloudSurfaceMap pointMap;
-    LegacyOctreeTsdfBackend legacyOctreeMap;
-    LegacyOctreeTsdfBackend trackingReferenceOctreeMap;
-    LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap;
-    CudaTsdfSurfaceState cudaTsdfState;
-    TrackingStatusCode cudaStartupStatus = TrackingStatusCode::DeviceUnavailable;
-    bool gpuSessionSelected = false;
-    CudaResidentTrackingMapBackend cudaResidentMapBackend;
-    TrackingFusionSurfaceMap surfaceMap;
-    TrackingReferenceSurfaceMapServiceOptions trackingReferenceServiceOptions;
-    RecoveryMapProjection recoveryMapProjection;
-    OutputFusionProjection outputFusionProjection;
-    TrackingReferenceSurfaceMapService trackingReferenceService;
-    PassThroughPreprocessStage preprocessStage;
-    StaticFrameQualityEvaluator qualityEvaluator;
-    SurfaceMapReferenceProvider referenceProvider;
-    SequentialSurfacePoseProviderOptions poseProviderOptions;
-    SequentialSurfacePoseProvider poseProvider;
-    SequentialMotionPriorEstimator motionPrior;
-    LkMotionPriorEstimator diagnosticLkMotionPrior;
-    DiagnosticMotionPriorEstimator diagnosticMotionPrior;
-    MotionPriorEstimator* activeMotionPrior = nullptr;
-    HighestConfidencePoseInitializer poseInitializer;
-    PriorPoseFineAlignerOptions fineAlignerOptions;
-    LegacyRaycastParticleCoarseAlignerOptions coarseAlignerOptions;
-    LegacyRaycastParticleCoarseAligner coarseAligner;
-    PriorPoseFineAligner fineAligner;
-    SurfacePoseValidator poseValidator;
-    LegacyFeatureReLOCAdapterOptions relocAdapterOptions;
-    LegacyFeatureReLOCAdapter relocAdapter;
+    StreamingTrackingMetricsSink metricsSink;
+    StreamingResultPublisher resultPublisher;
+    OptimizationScheduler optimizationScheduler;
+    TrackingV3ComponentGraph componentGraph;
     BasicTrackingPipeline* pipeline = nullptr;
     ComputeContext context;
     SurfaceFrameIslandFilterOptions islandFilterOptions;
@@ -215,22 +176,6 @@ private:
     std::size_t acceptedFrameCount = 0;
     std::size_t rejectedFrameCount = 0;
 
-    static TrackingFusionReferenceOptions MakeReferenceOptions(
-        const TrackingV3Config& config);
-    static TrackingReferenceSurfaceMapServiceOptions
-    MakeTrackingReferenceServiceOptions(const TrackingV3Config& config,
-                                        bool gpuSessionSelected);
-    static LegacyOctreeTsdfBackendOptions MakeTrackingReferenceOctreeOptions(
-        const CommonParameter& common,
-        const TrackingV3Config& config);
-    static SequentialSurfacePoseProviderOptions MakePoseProviderOptions(
-        const TrackingV3Config& config);
-    static PriorPoseFineAlignerOptions MakeFineAlignerOptions(
-        const TrackingV3Config& config);
-    static LegacyRaycastParticleCoarseAlignerOptions MakeCoarseAlignerOptions(
-        const PriorPoseFineAlignerOptions& fineAlignerOptions);
-    static BasicTrackingPipelineOptions MakePipelineOptions(
-        const TrackingV3Config& config);
 };
 
 } // namespace aidite::slam::tracking_v3

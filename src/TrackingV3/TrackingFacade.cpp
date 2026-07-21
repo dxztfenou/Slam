@@ -24,19 +24,34 @@ TrackingStatusCode TrackingFacade::init()
 
 TrackingStatusCode TrackingFacade::start()
 {
-    return lifecycle_.start();
+    const TrackingStatusCode status = lifecycle_.start();
+    if (status == TrackingStatusCode::Ok) {
+        return session_.openInput();
+    }
+    return status;
 }
 
 TrackingStatusCode TrackingFacade::pause()
 {
-    return lifecycle_.pause();
+    const TrackingStatusCode status = lifecycle_.pause();
+    if (status == TrackingStatusCode::Ok) {
+        return session_.pauseInput();
+    }
+    return status;
 }
 
 TrackingStatusCode TrackingFacade::finish(int timeoutMs)
 {
     const TrackingStatusCode status = lifecycle_.finish(timeoutMs);
-    if (status == TrackingStatusCode::Ok) {
-        defaultComponents_.scheduler().notifyFinishRequested();
+    if (status != TrackingStatusCode::Ok) {
+        return status;
+    }
+    const TrackingStatusCode finishInputStatus = session_.finishInput(timeoutMs);
+    if (finishInputStatus != TrackingStatusCode::Ok) {
+        return finishInputStatus;
+    }
+    if (status == TrackingStatusCode::Ok && optimizationScheduler_ != nullptr) {
+        optimizationScheduler_->notifyFinishRequested();
     }
     return status;
 }
@@ -44,8 +59,15 @@ TrackingStatusCode TrackingFacade::finish(int timeoutMs)
 TrackingStatusCode TrackingFacade::stop()
 {
     const TrackingStatusCode status = lifecycle_.stop();
-    if (status == TrackingStatusCode::Ok) {
-        defaultComponents_.scheduler().notifyStopRequested();
+    if (status != TrackingStatusCode::Ok) {
+        return status;
+    }
+    const TrackingStatusCode cancelInputStatus = session_.cancelInput();
+    if (cancelInputStatus != TrackingStatusCode::Ok) {
+        return cancelInputStatus;
+    }
+    if (optimizationScheduler_ != nullptr) {
+        optimizationScheduler_->notifyStopRequested();
     }
     return status;
 }
@@ -55,10 +77,25 @@ TrackingStatusCode TrackingFacade::installPipeline(std::unique_ptr<TrackingPipel
     return session_.installPipeline(std::move(pipeline));
 }
 
+TrackingStatusCode TrackingFacade::installSessionServices(
+    TrackingMetricsSink& metricsSink,
+    ResultPublisher& resultPublisher,
+    OptimizationScheduler& optimizationScheduler,
+    StreamingTrackingMetricsSink* streamingMetricsSink,
+    StreamingResultPublisher* streamingResultPublisher)
+{
+    metricsSink_ = &metricsSink;
+    resultPublisher_ = &resultPublisher;
+    optimizationScheduler_ = &optimizationScheduler;
+    streamingMetricsSink_ = streamingMetricsSink;
+    streamingResultPublisher_ = streamingResultPublisher;
+    return TrackingStatusCode::Ok;
+}
+
 TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const FrameIngressInput& input,
                                                                     const ComputeContext& context)
 {
-    if (lifecycle_.state() != ScanLifecycleState::Running) {
+    if (!canAcceptFrameInput()) {
         TrackingPipelineResult result;
         result.frameId = input.frameId;
         result.status = TrackingStatusCode::InvalidInput;
@@ -83,7 +120,7 @@ TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const FrameI
 TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const SurfaceFrame& frame,
                                                                     const ComputeContext& context)
 {
-    if (lifecycle_.state() != ScanLifecycleState::Running) {
+    if (!canAcceptFrameInput()) {
         TrackingPipelineResult result;
         result.frameId = frame.frameId();
         result.status = TrackingStatusCode::InvalidInput;
@@ -120,19 +157,26 @@ TrackingStatusCode TrackingFacade::replayDegradedAcceptedFrame()
 
 TrackingStatusCode TrackingFacade::setOptimizationMode(OptimizationMode mode)
 {
-    return defaultComponents_.scheduler().setOptimizationMode(mode);
+    if (optimizationScheduler_ == nullptr) {
+        return TrackingStatusCode::InvalidInput;
+    }
+    return optimizationScheduler_->setOptimizationMode(mode);
 }
 
 TrackingStatusCode TrackingFacade::publishFrameSourceSummary(const FrameSourceDiagnostics& diagnostics)
 {
+    if (metricsSink_ == nullptr) {
+        return TrackingStatusCode::InvalidInput;
+    }
     TrackingFrameSourceSummary sourceSummary;
     sourceSummary.diagnostics = diagnostics;
-    return defaultComponents_.metricsSink().publishFrameSourceSummary(sourceSummary);
+    return metricsSink_->publishFrameSourceSummary(sourceSummary);
 }
 
 OptimizationMode TrackingFacade::optimizationMode() const noexcept
 {
-    return defaultComponents_.scheduler().mode();
+    return optimizationScheduler_ != nullptr ? optimizationScheduler_->mode()
+                                             : OptimizationMode::Mode00;
 }
 
 TrackingFacadeSummary TrackingFacade::snapshotSummary() const noexcept
@@ -143,15 +187,28 @@ TrackingFacadeSummary TrackingFacade::snapshotSummary() const noexcept
     summary.processedFrameCount = session_.processedFrameCount();
     summary.lastFrameId = session_.lastFrameId();
     summary.historySize = session_.acceptedFrames().summary().committedCount;
-    summary.schedulerEventCount = defaultComponents_.scheduler().eventCount();
-    summary.trackingRiskEventCount =
-        countEvents(defaultComponents_.scheduler(), OptimizationEventType::TrackingRisk);
-    summary.frameAcceptedEventCount =
-        countEvents(defaultComponents_.scheduler(), OptimizationEventType::FrameAccepted);
-    summary.stopEventCount = countEvents(defaultComponents_.scheduler(), OptimizationEventType::StopRequested);
-    summary.frameSummaryCount = defaultComponents_.metricsSink().frameSummaryCount();
-    summary.frameSourceSummaryCount = defaultComponents_.metricsSink().frameSourceSummaryCount();
-    summary.publishCount = defaultComponents_.publisher().publishCount();
+    summary.acceptingInput = session_.acceptsInput();
+    summary.lastFinishTimeoutMs = session_.lastFinishTimeoutMs();
+    summary.drainCount = session_.drainCount();
+    summary.flushCount = session_.flushCount();
+    summary.cancelCount = session_.cancelCount();
+    if (optimizationScheduler_ != nullptr) {
+        summary.schedulerEventCount = optimizationScheduler_->eventCount();
+        summary.trackingRiskEventCount =
+            countEvents(*optimizationScheduler_, OptimizationEventType::TrackingRisk);
+        summary.frameAcceptedEventCount =
+            countEvents(*optimizationScheduler_, OptimizationEventType::FrameAccepted);
+        summary.stopEventCount =
+            countEvents(*optimizationScheduler_, OptimizationEventType::StopRequested);
+    }
+    if (streamingMetricsSink_ != nullptr) {
+        summary.frameSummaryCount = streamingMetricsSink_->frameSummaryCount();
+        summary.frameSourceSummaryCount =
+            streamingMetricsSink_->frameSourceSummaryCount();
+    }
+    if (streamingResultPublisher_ != nullptr) {
+        summary.publishCount = streamingResultPublisher_->publishCount();
+    }
     return summary;
 }
 
@@ -160,14 +217,20 @@ ScanLifecycleState TrackingFacade::lifecycleState() const noexcept
     return lifecycle_.state();
 }
 
+bool TrackingFacade::canAcceptFrameInput() const noexcept
+{
+    return lifecycle_.state() == ScanLifecycleState::Running &&
+        session_.acceptsInput();
+}
+
 const ScanLifecycleStateMachine& TrackingFacade::lifecycle() const noexcept
 {
     return lifecycle_;
 }
 
-const OptimizationScheduler& TrackingFacade::scheduler() const noexcept
+const OptimizationScheduler* TrackingFacade::scheduler() const noexcept
 {
-    return defaultComponents_.scheduler();
+    return optimizationScheduler_;
 }
 
 AcceptedFrameStore& TrackingFacade::acceptedFrames() noexcept
@@ -190,14 +253,16 @@ const TrackingSession& TrackingFacade::session() const noexcept
     return session_;
 }
 
-DefaultTrackingPipelineComponents& TrackingFacade::defaultComponents() noexcept
+const StreamingTrackingMetricsSink*
+TrackingFacade::streamingMetricsSink() const noexcept
 {
-    return defaultComponents_;
+    return streamingMetricsSink_;
 }
 
-const DefaultTrackingPipelineComponents& TrackingFacade::defaultComponents() const noexcept
+const StreamingResultPublisher*
+TrackingFacade::streamingResultPublisher() const noexcept
 {
-    return defaultComponents_;
+    return streamingResultPublisher_;
 }
 
 } // namespace aidite::slam::tracking_v3

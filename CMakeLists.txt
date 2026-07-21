@@ -518,6 +518,8 @@ set(SOURCE_FILES
     src/TrackingV3/Runner/TrackingV3ContractRunnerCli.h
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.h
+    src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
+    src/TrackingV3/Runtime/TrackingV3ComponentGraph.h
     src/TrackingV3/Runtime/TrackingV3Config.cpp
     src/TrackingV3/Runtime/TrackingV3Config.h
     src/TrackingV3/Runtime/TrackingV3Runtime.cpp
@@ -838,6 +840,11 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/Tracking/getIcpMat.cpp
         src/Tracking/IcpBaseOnCam.cpp
         src/Tracking/ParticalTrack.cpp
+        src/ReLoc/ReLOC.cpp
+        src/ReLoc/ReLOC_Hough.cpp
+        src/ReLoc/ReLOC_LRF.cpp
+        src/ReLoc/ReLOC_RANSAC.cpp
+        src/ReLoc/ReLOC_utils.cpp
         src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
         src/TrackingV3/Align/PriorPoseFineAligner.cpp
         src/TrackingV3/Backend/ComputeBackend.cpp
@@ -877,6 +884,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
         src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
         src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
+        src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
         src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
         src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp
         src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
@@ -885,6 +893,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
         src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
         src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
+        src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
         src/TrackingV3/Runtime/TrackingV3Config.cpp
         src/TrackingV3/Runtime/TrackingV3SessionFactory.cpp
         src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
@@ -958,15 +967,23 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         ${CMAKE_SOURCE_DIR}/src/Interface
         ${CMAKE_SOURCE_DIR}/src/IO
         ${CMAKE_SOURCE_DIR}/src/Octree
+        ${CMAKE_SOURCE_DIR}/src/Parameters
         ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
         ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+        ${CMAKE_SOURCE_DIR}/src/ReLoc
         ${CMAKE_SOURCE_DIR}/src/Utils
         ${OpenCV_INCLUDE_DIRS}
         ${TBB_INCLUDE_DIRS}
         ${OpenMesh_INCLUDE_DIRS}
+        ${VTK_INCLUDE_DIRS}
         ${PCL_INCLUDE_DIRS}
         ${THIRDPARTY}/spdlog/include
         ${THIRDPARTY}/Log/include
+    )
+    target_link_directories(TrackingV3ContractTest PRIVATE
+        ${THIRDPARTY}/spdlog/lib
+        ${THIRDPARTY}/Log/lib
+        ${PCL_LIBRARY_DIRS}
     )
     target_compile_definitions(TrackingV3ContractTest PRIVATE
         _USE_MATH_DEFINES
@@ -982,7 +999,10 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         TBB::tbb
         OpenMeshCore
         OpenMeshTools
+        ${VTK_LIBRARIES}
         ${PCL_LIBRARIES}
+        $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+        $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
     if(SLAM_ENABLE_CUDA)
         target_link_libraries(TrackingV3ContractTest PRIVATE CUDA::cudart TrackingV3CudaKernels)
@@ -1006,15 +1026,23 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         ${CMAKE_SOURCE_DIR}/src/Interface
         ${CMAKE_SOURCE_DIR}/src/IO
         ${CMAKE_SOURCE_DIR}/src/Octree
+        ${CMAKE_SOURCE_DIR}/src/Parameters
         ${CMAKE_SOURCE_DIR}/src/Parameters/Camera
         ${CMAKE_SOURCE_DIR}/src/Parameters/Fusion
+        ${CMAKE_SOURCE_DIR}/src/ReLoc
         ${CMAKE_SOURCE_DIR}/src/Utils
         ${OpenCV_INCLUDE_DIRS}
         ${TBB_INCLUDE_DIRS}
         ${OpenMesh_INCLUDE_DIRS}
+        ${VTK_INCLUDE_DIRS}
         ${PCL_INCLUDE_DIRS}
         ${THIRDPARTY}/spdlog/include
         ${THIRDPARTY}/Log/include
+    )
+    target_link_directories(TrackingV3ContractRunner PRIVATE
+        ${THIRDPARTY}/spdlog/lib
+        ${THIRDPARTY}/Log/lib
+        ${PCL_LIBRARY_DIRS}
     )
     target_compile_definitions(TrackingV3ContractRunner PRIVATE
         _USE_MATH_DEFINES
@@ -1025,7 +1053,10 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         TBB::tbb
         OpenMeshCore
         OpenMeshTools
+        ${VTK_LIBRARIES}
         ${PCL_LIBRARIES}
+        $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
+        $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
 
     set_target_properties(TrackingV3ContractRunner PROPERTIES
@@ -1110,6 +1141,7 @@ if(SLAMSAMPLE_SOURCES)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Fusion
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Interface
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Octree
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/Parameters
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Parameters/Camera
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Parameters/Fusion
         ${CMAKE_CURRENT_SOURCE_DIR}/src/Utils
@@ -1171,15 +1203,6 @@ if(SLAMSAMPLE_SOURCES)
     if(DEFINED TRACKING_V3_CONTRACT_SOURCES)
         target_sources(SlamSample PRIVATE ${TRACKING_V3_CONTRACT_SOURCES})
     endif()
-
-    target_sources(SlamSample PRIVATE
-        src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
-        src/ReLoc/ReLOC.cpp
-        src/ReLoc/ReLOC_Hough.cpp
-        src/ReLoc/ReLOC_LRF.cpp
-        src/ReLoc/ReLOC_RANSAC.cpp
-        src/ReLoc/ReLOC_utils.cpp
-    )
 
     # --- SlamSample Dependency ---
     add_dependencies(SlamSample ${PROJECT_NAME})
