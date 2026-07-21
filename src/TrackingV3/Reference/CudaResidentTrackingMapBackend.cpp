@@ -35,8 +35,9 @@ CudaResidentTrackingMapBackend::support() const noexcept
     result.backendKind = backendKind();
     result.surfaceBackendKind = SurfaceMapBackendKind::CudaTsdf;
     result.preferredResidency = FrameResidency::DevicePreferred;
-    result.cpuFallbackAvailable = true;
-    result.acceptedFrameIntegration = state_.options().useCudaTsdfSurfaceState;
+    result.cpuFallbackAvailable = false;
+    result.acceptedFrameIntegration =
+        state_.options().useCudaTsdfSurfaceState;
     result.trackingReferenceQuery =
         state_.supportsRaycastReferenceOutput() &&
         state_.supportsOrderedReferenceOutput();

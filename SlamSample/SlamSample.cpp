@@ -2486,10 +2486,35 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           static_cast<unsigned long long>(cudaRuntimeAvailability.totalMemoryBytes / (1024ULL * 1024ULL)),
           cudaRuntimeAvailability.failureReason.empty() ? "none" : cudaRuntimeAvailability.failureReason);
   CudaTsdfSurfaceState cudaTsdfState(cudaTsdfStateOptions);
-  (void)cudaTsdfState.ensureAllocated();
+  const TrackingStatusCode cudaStartupStatus = cudaTsdfState.ensureAllocated();
+  const bool gpuSessionSelected = isOk(cudaStartupStatus);
+  const bool startupCpuFallback =
+      cudaTsdfStateOptions.useCudaTsdfSurfaceState && !gpuSessionSelected &&
+      (cudaStartupStatus == TrackingStatusCode::DeviceUnavailable ||
+       cudaStartupStatus == TrackingStatusCode::DeviceMemory);
+  if (cudaTsdfStateOptions.useCudaTsdfSurfaceState && !gpuSessionSelected &&
+      !startupCpuFallback) {
+    LogError("TRACKING_V3_SESSION_BACKEND requestedGpu=true selectedBackend=none startupStatus={} reason=invalid_cuda_configuration",
+             static_cast<int>(cudaStartupStatus));
+    return -1;
+  }
   CudaResidentTrackingMapBackend cudaResidentMapBackend(cudaTsdfState);
   surfaceMap.setResidentMapBackend(
-      cudaTsdfStateOptions.useCudaTsdfSurfaceState ? &cudaResidentMapBackend : nullptr);
+      gpuSessionSelected ? &cudaResidentMapBackend : nullptr);
+  LogInfo("TRACKING_V3_SESSION_BACKEND requestedGpu={} selectedBackend={} startupStatus={} compiledWithCuda={} available={} allocated={} selectedDevice={} cpuFallbackAtStartup={} fallbackReason={}",
+          cudaTsdfStateOptions.useCudaTsdfSurfaceState,
+          gpuSessionSelected ? "cuda" : "cpu",
+          static_cast<int>(cudaStartupStatus),
+          cudaTsdfState.stats().compiledWithCuda,
+          cudaTsdfState.stats().available,
+          cudaTsdfState.stats().allocated,
+          cudaTsdfState.stats().selectedDevice,
+          startupCpuFallback,
+          gpuSessionSelected
+              ? "none"
+              : (cudaTsdfStateOptions.useCudaTsdfSurfaceState
+                     ? "cuda_startup_unavailable"
+                     : "cuda_disabled"));
   LogInfo("TRACKING_V3_CUDA_TSDF_STATE_SUMMARY useCudaTsdfSurfaceState={} useResidentReferenceOutput={} allowResidentReferenceAsPrimaryTsdf={} useOccupancyFirstHitRaycast={} voxelSizeMm={:.3f} truncationDistanceMm={:.3f} gridDim={}x{}x{} minResidentReferenceValidCount={} residentReferenceSubsample={} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferencePoints={} residentReferenceValid={} residentReferencePackSec={:.6f} residentReferenceKernelSec={:.6f} residentReferenceTransferSec={:.6f} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
           cudaTsdfStateOptions.useCudaTsdfSurfaceState,
           cudaTsdfStateOptions.useResidentReferenceOutput,
@@ -2622,10 +2647,10 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   trackingReferenceServiceOptions.updatePointMapInHotPath = false;
   trackingReferenceServiceOptions.allowPointMapReferenceFallback = false;
   trackingReferenceServiceOptions.preferResidentCudaReference =
-      cudaTsdfStateOptions.useCudaTsdfSurfaceState &&
+      gpuSessionSelected &&
       cudaTsdfStateOptions.useResidentReferenceOutput;
   trackingReferenceServiceOptions.allowResidentCudaReferenceAsPrimaryTsdf =
-      cudaTsdfStateOptions.useCudaTsdfSurfaceState &&
+      gpuSessionSelected &&
       cudaTsdfStateOptions.useResidentReferenceOutput &&
       cudaTsdfStateOptions.allowResidentReferenceAsPrimaryTsdf;
   trackingReferenceServiceOptions.updateTrackingMapInHotPath =
@@ -2639,7 +2664,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
       trackingReferenceOctreeMap,
       fusionEligibilityOptions,
       trackingReferenceServiceOptions,
-      cudaTsdfStateOptions.useCudaTsdfSurfaceState ? &cudaResidentMapBackend : nullptr,
+      gpuSessionSelected ? &cudaResidentMapBackend : nullptr,
       &recoveryMapProjection);
   SurfaceMapReferenceProvider referenceProvider(trackingReferenceService);
   SequentialSurfacePoseProvider poseProvider(poseProviderOptions);
@@ -4184,7 +4209,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   }
 
   const auto smokeEndTime = std::chrono::steady_clock::now();
-  LogInfo("TRACKING_V3_CUDA_TSDF_STATE_FINAL_SUMMARY useCudaTsdfSurfaceState={} voxelSizeMm={:.3f} gridDim={}x{}x{} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
+  LogInfo("TRACKING_V3_CUDA_TSDF_STATE_FINAL_SUMMARY useCudaTsdfSurfaceState={} voxelSizeMm={:.3f} gridDim={}x{}x{} compiledWithCuda={} available={} allocated={} voxelCapacity={} allocatedBytes={} residentFrameCapacity={} residentFrameBytes={} selectedDevice={} allocateSec={:.6f} resetSec={:.6f} resetCount={} originInitialized={} originMm={:.3f},{:.3f},{:.3f} integrationAttempts={} integrationSuccess={} integrationFallback={} uploadedPoints={} integratedPoints={} droppedPoints={} updatedVoxels={} residentFrameUploads={} residentFrameUploadReuse={} residentFramePoints={} referenceOutputSupported={} orderedReferenceOutputSupported={} raycastReferenceOutputSupported={} usedForTrackingReference={} residentReferenceAttempts={} residentReferenceSuccess={} residentReferenceFallback={} residentReferencePoints={} residentReferenceValid={} residentReferencePackSec={:.6f} residentReferenceKernelSec={:.6f} residentReferenceTransferSec={:.6f} integrationPackSec={:.6f} integrationUploadSec={:.6f} integrationKernelSec={:.6f} status={}",
           cudaTsdfStateOptions.useCudaTsdfSurfaceState,
           cudaTsdfStateOptions.voxelSizeMm,
           cudaTsdfStateOptions.gridDimX,
@@ -4219,6 +4244,14 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           cudaTsdfState.stats().orderedReferenceOutputSupported,
           cudaTsdfState.stats().raycastReferenceOutputSupported,
           cudaTsdfState.stats().usedForTrackingReference,
+          cudaTsdfState.stats().residentReferenceAttemptCount,
+          cudaTsdfState.stats().residentReferenceSuccessCount,
+          cudaTsdfState.stats().residentReferenceFallbackCount,
+          static_cast<unsigned long long>(cudaTsdfState.stats().residentReferencePointCount),
+          static_cast<unsigned long long>(cudaTsdfState.stats().residentReferenceValidCount),
+          cudaTsdfState.stats().residentReferencePackSeconds,
+          cudaTsdfState.stats().residentReferenceKernelSeconds,
+          cudaTsdfState.stats().residentReferenceTransferSeconds,
           cudaTsdfState.stats().integrationPackSeconds,
           cudaTsdfState.stats().integrationUploadSeconds,
           cudaTsdfState.stats().integrationKernelSeconds,

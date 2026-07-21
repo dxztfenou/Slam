@@ -179,6 +179,7 @@ public:
     TrackingResult<SurfaceMapReferenceResult> buildReference(
         const SurfaceMapReferenceRequest& request) override
     {
+        ++referenceCount;
         SurfaceMapReferenceResult result;
         result.backendKind = backendKind();
         result.status = TrackingStatusCode::Ok;
@@ -190,6 +191,7 @@ public:
     }
 
     int integrateCount = 0;
+    int referenceCount = 0;
     SurfaceMapBackendKind backendKindValue = SurfaceMapBackendKind::PointCloud;
 };
 
@@ -460,6 +462,30 @@ void runTrackingV3ResidentMapContract()
            residentReferenceBackend.referenceSourceValidCount);
     assert(residentReferenceDiagnostic.tsdfRaycastOverlap ==
            residentReferenceBackend.referenceOverlap);
+
+    PointCloudSurfaceMap failingResidentServicePointMap;
+    CountingSurfaceMap failingResidentServiceTrackingMap;
+    CapturingResidentMapBackend failingResidentReferenceBackend;
+    failingResidentReferenceBackend.supportTrackingReferenceQuery = true;
+    failingResidentReferenceBackend.failReference = true;
+    TrackingReferenceSurfaceMapService failingResidentReferenceService(
+        failingResidentServicePointMap,
+        failingResidentServiceTrackingMap,
+        residentFusionEligibilityOptions,
+        residentServiceOptions,
+        &failingResidentReferenceBackend);
+    auto failingResidentReference =
+        failingResidentReferenceService.acquireReference(
+            residentReferenceRequest);
+    assert(!failingResidentReference);
+    assert(failingResidentReference.code == TrackingStatusCode::ComputeFailed);
+    assert(failingResidentReferenceBackend.referenceCount == 1);
+    assert(failingResidentServiceTrackingMap.referenceCount == 0);
+    assert(failingResidentReferenceService.stats()
+               .residentReferenceFallbackCount == 1);
+    assert(failingResidentReferenceService.referenceFrameDiagnostics().size() == 1);
+    assert(failingResidentReferenceService.referenceFrameDiagnostics().back()
+               .selectedStatus == TrackingStatusCode::ComputeFailed);
 
     CountingSurfaceMap residentOutputReferenceMap;
     CountingSurfaceMap residentOutputFusionMap;

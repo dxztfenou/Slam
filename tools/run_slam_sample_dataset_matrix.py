@@ -58,10 +58,12 @@ class RunCase:
     dataset: DatasetCase
     range_case: RangeCase
     mode: str
+    repetition: int = 1
 
     @property
     def label(self) -> str:
-        return f"{self.dataset.name}_{self.range_case.label}_{self.mode}"
+        suffix = f"_run{self.repetition}" if self.repetition > 1 else ""
+        return f"{self.dataset.name}_{self.range_case.label}_{self.mode}{suffix}"
 
 
 DEFAULT_DATASETS = [
@@ -135,6 +137,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--plot-script", type=Path, default=DEFAULT_PLOT_SCRIPT)
     parser.add_argument("--timeout-sec", type=int, default=600)
     parser.add_argument("--finish-timeout-ms", type=int, default=600000)
+    parser.add_argument(
+        "--repetitions",
+        type=int,
+        choices=(1, 2),
+        default=1,
+        help=(
+            "Run each V3/legacy row once or twice. With 2, execution order is "
+            "V3-1, legacy-1, V3-2, legacy-2."
+        ),
+    )
     parser.add_argument(
         "--legacy-feed-sleep-ms",
         type=int,
@@ -547,6 +559,13 @@ def prune_extra_ply(run_dir: Path) -> None:
             print(f"warning: failed to delete {path}: {exc}", file=sys.stderr)
 
 
+def run_dir_for_case(
+    output_root: Path, case: RunCase, repetitions: int
+) -> Path:
+    base = output_root / case.dataset.name / case.range_case.label / case.mode
+    return base if repetitions == 1 else base / f"run_{case.repetition}"
+
+
 def run_process(
     cmd: Sequence[str], cwd: Path, timeout_sec: int, env: Dict[str, str]
 ) -> Dict[str, object]:
@@ -642,6 +661,7 @@ def run_case(
         "end": case.range_case.end,
         "requestedFrames": requested_frames,
         "mode": case.mode,
+        "repetition": case.repetition,
         "runDir": win_path(run_dir),
         "config": win_path(config_path),
         "command": " ".join(cmd),
@@ -681,18 +701,30 @@ def run_plot_for_pair(
     range_case: RangeCase,
     args: argparse.Namespace,
     output_root: Path,
+    repetition: int = 1,
 ) -> Dict[str, object]:
-    v3_dir = output_root / dataset.name / range_case.label / "v3"
+    v3_dir = run_dir_for_case(
+        output_root, RunCase(dataset, range_case, "v3", repetition), args.repetitions
+    )
     legacy_root = args.legacy_baseline_root if args.legacy_baseline_root else output_root
-    legacy_dir = legacy_root / dataset.name / range_case.label / "legacy"
+    legacy_dir = run_dir_for_case(
+        legacy_root,
+        RunCase(dataset, range_case, "legacy", repetition),
+        args.repetitions,
+    )
     analysis_dir = output_root / dataset.name / range_case.label / "analysis"
+    if args.repetitions > 1:
+        analysis_dir /= f"run_{repetition}"
     analysis_dir.mkdir(parents=True, exist_ok=True)
     label = f"{dataset.name}_{range_case.label}"
+    if args.repetitions > 1:
+        label += f"_run{repetition}"
     v3_csv = v3_dir / "TrackingV3WorldPoseDiagnostics.csv"
     legacy_csv = legacy_dir / "LegacyWorldPoseDiagnostics.csv"
     row: Dict[str, object] = {
         "dataset": dataset.name,
         "range": range_case.label,
+        "repetition": repetition,
         "analysisDir": win_path(analysis_dir),
         "plotReturnCode": "",
         "directMeanMm": "",
@@ -820,22 +852,144 @@ def write_csv_rows(path: Path, rows: List[Dict[str, object]]) -> None:
             writer.writerow(row)
 
 
-def get_row(rows: List[Dict[str, object]], dataset: str, range_label: str, mode: str):
+def get_row(
+    rows: List[Dict[str, object]],
+    dataset: str,
+    range_label: str,
+    mode: str,
+    repetition: int = 1,
+):
     for row in rows:
-        if row["dataset"] == dataset and row["range"] == range_label and row["mode"] == mode:
+        row_repetition = int(row.get("repetition", 1))
+        if (
+            row["dataset"] == dataset
+            and row["range"] == range_label
+            and row["mode"] == mode
+            and row_repetition == repetition
+        ):
             return row
     return None
+
+
+def make_paired_rows(
+    run_rows: List[Dict[str, object]],
+    datasets: Sequence[DatasetCase],
+    ranges: Sequence[RangeCase],
+    repetitions: int,
+) -> List[Dict[str, object]]:
+    paired: List[Dict[str, object]] = []
+    for dataset in datasets:
+        for range_case in ranges:
+            row: Dict[str, object] = {
+                "dataset": dataset.name,
+                "range": range_case.label,
+                "repetitions": repetitions,
+                "comparable": False,
+                "v3SourceNeutralRun1": "",
+                "legacyNoFeedRun1": "",
+                "ratioRun1": "",
+                "v3SourceNeutralRun2": "",
+                "legacyNoFeedRun2": "",
+                "ratioRun2": "",
+                "ratioMean": "",
+                "ratioSpread": "",
+            }
+            ratios: List[float] = []
+            v3_values: List[float] = []
+            legacy_values: List[float] = []
+            for repetition in range(1, repetitions + 1):
+                v3 = get_row(run_rows, dataset.name, range_case.label, "v3", repetition)
+                legacy = get_row(
+                    run_rows, dataset.name, range_case.label, "legacy", repetition
+                )
+                v3_value = (
+                    parse_float(str(v3.get("harnessRuntimeRunSourceNeutralSec", "")))
+                    if v3
+                    else None
+                )
+                legacy_value = (
+                    parse_float(str(legacy.get("harnessRuntimeRunNoFeedSleepSec", "")))
+                    if legacy
+                    else None
+                )
+                v3_ok = v3 is not None and str(v3.get("returnCode", "")) == "0"
+                legacy_ok = (
+                    legacy is not None and str(legacy.get("returnCode", "")) == "0"
+                )
+                ratio = (
+                    v3_value / legacy_value
+                    if v3_ok
+                    and legacy_ok
+                    and v3_value is not None
+                    and legacy_value is not None
+                    and legacy_value > 0.0
+                    else None
+                )
+                row[f"v3SourceNeutralRun{repetition}"] = (
+                    f"{v3_value:.6f}" if v3_value is not None else ""
+                )
+                row[f"legacyNoFeedRun{repetition}"] = (
+                    f"{legacy_value:.6f}" if legacy_value is not None else ""
+                )
+                row[f"ratioRun{repetition}"] = (
+                    f"{ratio:.6f}x" if ratio is not None else ""
+                )
+                if ratio is not None:
+                    ratios.append(ratio)
+                    v3_values.append(v3_value)
+                    legacy_values.append(legacy_value)
+            if len(ratios) == repetitions:
+                row["comparable"] = True
+                row["ratioMean"] = f"{sum(ratios) / len(ratios):.6f}x"
+                row["ratioSpread"] = f"{max(ratios) - min(ratios):.6f}x"
+            paired.append(row)
+    return paired
+
+
+def paired_efficiency_summary(
+    paired_rows: List[Dict[str, object]],
+) -> Dict[str, object]:
+    ratios: List[float] = []
+    v3_values: List[float] = []
+    legacy_values: List[float] = []
+    for row in paired_rows:
+        ratio = parse_float(str(row.get("ratioMean", "").rstrip("x")))
+        if ratio is None:
+            continue
+        ratios.append(ratio)
+        repetitions = int(row.get("repetitions", 1))
+        for repetition in range(1, repetitions + 1):
+            v3 = parse_float(
+                str(row.get(f"v3SourceNeutralRun{repetition}", ""))
+            )
+            legacy = parse_float(
+                str(row.get(f"legacyNoFeedRun{repetition}", ""))
+            )
+            if v3 is not None and legacy is not None and legacy > 0.0:
+                v3_values.append(v3)
+                legacy_values.append(legacy)
+    return {
+        "comparable": len(ratios),
+        "mean": sum(ratios) / len(ratios) if ratios else None,
+        "aggregate": sum(v3_values) / sum(legacy_values)
+        if legacy_values and sum(legacy_values) > 0.0
+        else None,
+        "max": max(ratios) if ratios else None,
+        "under08": sum(1 for ratio in ratios if ratio <= 0.8),
+    }
 
 
 def write_markdown(
     path: Path,
     run_rows: List[Dict[str, object]],
     compare_rows: List[Dict[str, object]],
+    paired_rows: List[Dict[str, object]],
     datasets: Sequence[DatasetCase],
     ranges: Sequence[RangeCase],
 ) -> None:
     compare_lookup = {
-        (row["dataset"], row["range"]): row for row in compare_rows
+        (row["dataset"], row["range"], int(row.get("repetition", 1))): row
+        for row in compare_rows
     }
     lines: List[str] = []
     lines.append("# SlamSample Dataset Matrix Summary")
@@ -936,6 +1090,48 @@ def write_markdown(
                 )
             )
     lines.append("")
+    lines.append("## Paired Source-Neutral Efficiency")
+    lines.append("")
+    lines.append(
+        "| Dataset | Range | Comparable | Ratio run 1 | Ratio run 2 | Ratio mean | Ratio spread |"
+    )
+    lines.append("|---|---:|---:|---:|---:|---:|---:|")
+    for row in paired_rows:
+        lines.append(
+            "| {dataset} | {range} | {comparable} | {run1} | {run2} | {mean} | {spread} |".format(
+                dataset=row.get("dataset", ""),
+                range=row.get("range", ""),
+                comparable=row.get("comparable", False),
+                run1=row.get("ratioRun1", ""),
+                run2=row.get("ratioRun2", ""),
+                mean=row.get("ratioMean", ""),
+                spread=row.get("ratioSpread", ""),
+            )
+        )
+    paired_summary = paired_efficiency_summary(paired_rows)
+    lines.append("")
+    lines.append(
+        "- Comparable rows: {comparable}; mean ratio: {mean}; aggregate ratio: {aggregate}; max ratio: {max_ratio}; <=0.8x: {under08}/{comparable}".format(
+            comparable=paired_summary["comparable"],
+            mean=(
+                f"{paired_summary['mean']:.3f}x"
+                if paired_summary["mean"] is not None
+                else ""
+            ),
+            aggregate=(
+                f"{paired_summary['aggregate']:.3f}x"
+                if paired_summary["aggregate"] is not None
+                else ""
+            ),
+            max_ratio=(
+                f"{paired_summary['max']:.3f}x"
+                if paired_summary["max"] is not None
+                else ""
+            ),
+            under08=paired_summary["under08"],
+        )
+    )
+    lines.append("")
     lines.append("## RT Comparison")
     lines.append("")
     lines.append(
@@ -944,7 +1140,7 @@ def write_markdown(
     lines.append("|---|---:|---:|---:|---:|---:|---:|---|")
     for dataset in datasets:
         for range_case in ranges:
-            row = compare_lookup.get((dataset.name, range_case.label), {})
+            row = compare_lookup.get((dataset.name, range_case.label, 1), {})
             first_hit = row.get("firstAdjacentHitPair", "")
             if first_hit:
                 first_hit = (
@@ -974,6 +1170,7 @@ def write_markdown(
     lines.append("")
     lines.append(f"- Run CSV: `{path.parent / 'run_results.csv'}`")
     lines.append(f"- Compare CSV: `{path.parent / 'comparison_results.csv'}`")
+    lines.append(f"- Paired CSV: `{path.parent / 'paired_results.csv'}`")
     lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
 
@@ -1022,16 +1219,17 @@ def main() -> int:
     ensure_clean_output(args.output_root, not preserve_existing_output)
 
     cases = [
-        RunCase(dataset, range_case, mode)
+        RunCase(dataset, range_case, mode, repetition)
         for dataset in datasets
         for range_case in ranges
+        for repetition in range(1, args.repetitions + 1)
         for mode in ("v3", "legacy")
         if args.mode_set == "both" or args.mode_set == mode
     ]
     run_rows: List[Dict[str, object]] = []
     started = time.monotonic()
     for index, case in enumerate(cases, start=1):
-        run_dir = args.output_root / case.dataset.name / case.range_case.label / case.mode
+        run_dir = run_dir_for_case(args.output_root, case, args.repetitions)
         print(f"[{index:02d}/{len(cases)}] {case.label}", flush=True)
         row = run_case(case, args, run_dir)
         run_rows.append(row)
@@ -1040,12 +1238,32 @@ def main() -> int:
     compare_rows: List[Dict[str, object]] = []
     for dataset in datasets:
         for range_case in ranges:
-            compare_rows.append(run_plot_for_pair(dataset, range_case, args, args.output_root))
+            for repetition in range(1, args.repetitions + 1):
+                compare_rows.append(
+                    run_plot_for_pair(
+                        dataset,
+                        range_case,
+                        args,
+                        args.output_root,
+                        repetition,
+                    )
+                )
+
+    paired_rows = make_paired_rows(
+        run_rows, datasets, ranges, args.repetitions
+    )
 
     write_csv_rows(args.output_root / "run_results.csv", run_rows)
     write_csv_rows(args.output_root / "comparison_results.csv", compare_rows)
-    write_markdown(args.output_root / "summary.md", run_rows, compare_rows,
-                   datasets, ranges)
+    write_csv_rows(args.output_root / "paired_results.csv", paired_rows)
+    write_markdown(
+        args.output_root / "summary.md",
+        run_rows,
+        compare_rows,
+        paired_rows,
+        datasets,
+        ranges,
+    )
     elapsed = time.monotonic() - started
     manifest = {
         "elapsedSec": elapsed,
@@ -1056,6 +1274,7 @@ def main() -> int:
         "v3Config": win_path(args.v3_config),
         "legacyConfig": win_path(args.legacy_config),
         "skipV3TsdfMesh": args.skip_v3_tsdf_mesh,
+        "repetitions": args.repetitions,
         "outputRoot": win_path(args.output_root),
         "cases": len(cases),
         "datasets": [dataset.name for dataset in datasets],

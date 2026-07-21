@@ -176,6 +176,8 @@ private:
     LegacyOctreeTsdfBackend trackingReferenceOctreeMap;
     LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap;
     CudaTsdfSurfaceState cudaTsdfState;
+    TrackingStatusCode cudaStartupStatus = TrackingStatusCode::DeviceUnavailable;
+    bool gpuSessionSelected = false;
     CudaResidentTrackingMapBackend cudaResidentMapBackend;
     TrackingFusionSurfaceMap surfaceMap;
     TrackingReferenceSurfaceMapServiceOptions trackingReferenceServiceOptions;
@@ -216,7 +218,8 @@ private:
     static TrackingFusionReferenceOptions MakeReferenceOptions(
         const TrackingV3Config& config);
     static TrackingReferenceSurfaceMapServiceOptions
-    MakeTrackingReferenceServiceOptions(const TrackingV3Config& config);
+    MakeTrackingReferenceServiceOptions(const TrackingV3Config& config,
+                                        bool gpuSessionSelected);
     static LegacyOctreeTsdfBackendOptions MakeTrackingReferenceOctreeOptions(
         const CommonParameter& common,
         const TrackingV3Config& config);

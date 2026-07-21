@@ -362,11 +362,9 @@ TrackingReferenceSurfaceMapService::acquireReference(
             residentReference
                 ? TrackingFusionReferenceDecision::Adopted
                 : TrackingFusionReferenceDecision::CandidateFailed);
-        if (residentReference) {
-            return finishWithDiagnostic(
-                std::move(residentReference),
-                TrackingFusionReferenceCandidate::TsdfRaycast);
-        }
+        return finishWithDiagnostic(
+            std::move(residentReference),
+            TrackingFusionReferenceCandidate::TsdfRaycast);
     }
 
     SurfaceMap* referenceMap = &trackingMap_;

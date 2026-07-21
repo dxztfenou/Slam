@@ -285,6 +285,8 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     , nativeReferenceRecoveryOctreeMap(
           MakeTrackingReferenceOctreeOptions(common, config))
     , cudaTsdfState(config.cudaTsdfSurfaceStateOptions())
+    , cudaStartupStatus(cudaTsdfState.ensureAllocated())
+    , gpuSessionSelected(isOk(cudaStartupStatus))
     , cudaResidentMapBackend(cudaTsdfState)
     , surfaceMap(pointMap,
                  legacyOctreeMap,
@@ -292,7 +294,7 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
                  config.fusionEligibilityOptions(),
                  MakeReferenceOptions(config))
     , trackingReferenceServiceOptions(
-          MakeTrackingReferenceServiceOptions(config))
+          MakeTrackingReferenceServiceOptions(config, gpuSessionSelected))
     , recoveryMapProjection(facade.acceptedFrames(),
                             nativeReferenceRecoveryOctreeMap)
     , outputFusionProjection(facade.acceptedFrames(), legacyOctreeMap)
@@ -300,10 +302,8 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
                                trackingReferenceOctreeMap,
                                config.fusionEligibilityOptions(),
                                trackingReferenceServiceOptions,
-                               config.cudaTsdfSurfaceStateOptions()
-                                       .useCudaTsdfSurfaceState
-                                   ? &cudaResidentMapBackend
-                                   : nullptr,
+                               gpuSessionSelected ? &cudaResidentMapBackend
+                                                  : nullptr,
                                &recoveryMapProjection)
     , referenceProvider(trackingReferenceService)
     , poseProviderOptions(MakePoseProviderOptions(config))
@@ -323,10 +323,32 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     , islandFilterOptions(MakeIslandFilterOptions(config))
     , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(config))
 {
-    if (config.cudaTsdfSurfaceStateOptions().useCudaTsdfSurfaceState) {
-        (void)cudaTsdfState.ensureAllocated();
+    const bool cudaRequested =
+        config.cudaTsdfSurfaceStateOptions().useCudaTsdfSurfaceState;
+    const bool startupCpuFallback =
+        cudaRequested && !gpuSessionSelected &&
+        (cudaStartupStatus == TrackingStatusCode::DeviceUnavailable ||
+         cudaStartupStatus == TrackingStatusCode::DeviceMemory);
+    if (cudaRequested && !gpuSessionSelected && !startupCpuFallback) {
+        throw std::runtime_error(
+            "TrackingV3Runtime CUDA session initialization failed");
+    }
+    if (gpuSessionSelected) {
         surfaceMap.setResidentMapBackend(&cudaResidentMapBackend);
     }
+    const char* fallbackReason = gpuSessionSelected
+        ? "none"
+        : (cudaRequested ? "cuda_startup_unavailable" : "cuda_disabled");
+    LogInfo("TRACKING_V3_SESSION_BACKEND requestedGpu={} selectedBackend={} startupStatus={} compiledWithCuda={} available={} allocated={} selectedDevice={} cpuFallbackAtStartup={} fallbackReason={}",
+        cudaRequested,
+        gpuSessionSelected ? "cuda" : "cpu",
+        static_cast<int>(cudaStartupStatus),
+        cudaTsdfState.stats().compiledWithCuda,
+        cudaTsdfState.stats().available,
+        cudaTsdfState.stats().allocated,
+        cudaTsdfState.stats().selectedDevice,
+        startupCpuFallback,
+        fallbackReason);
     activeMotionPrior = config.usesDiagnosticLkMotionPrior()
         ? static_cast<MotionPriorEstimator*>(&diagnosticMotionPrior)
         : static_cast<MotionPriorEstimator*>(&motionPrior);
@@ -853,7 +875,8 @@ TrackingFusionReferenceOptions TrackingV3Runtime::MakeReferenceOptions(
 
 TrackingReferenceSurfaceMapServiceOptions
 TrackingV3Runtime::MakeTrackingReferenceServiceOptions(
-    const TrackingV3Config& config)
+    const TrackingV3Config& config,
+    bool gpuSessionSelected)
 {
     const auto& referenceOptions = config.referenceOptions();
     const auto& cudaOptions = config.cudaTsdfSurfaceStateOptions();
@@ -863,10 +886,10 @@ TrackingV3Runtime::MakeTrackingReferenceServiceOptions(
     options.updatePointMapInHotPath = false;
     options.allowPointMapReferenceFallback = false;
     options.preferResidentCudaReference =
-        cudaOptions.useCudaTsdfSurfaceState &&
+        gpuSessionSelected &&
         cudaOptions.useResidentReferenceOutput;
     options.allowResidentCudaReferenceAsPrimaryTsdf =
-        cudaOptions.useCudaTsdfSurfaceState &&
+        gpuSessionSelected &&
         cudaOptions.useResidentReferenceOutput &&
         cudaOptions.allowResidentReferenceAsPrimaryTsdf;
     options.updateTrackingMapInHotPath =

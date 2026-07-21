@@ -465,3 +465,985 @@ Focused P2 evidence（读取已有 r2 输出，未重新跑速度样本）：
 未完成项：
 
 - 提交后仍不 push，除非用户明确要求。
+
+## 2026-07-20 队列项：CPU/GPU Slam.dll 下游检验包
+
+目标：
+
+- 分别形成默认 CPU Release 与 CUDA P2 Release 的 `Slam.dll`，用于
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release` 下游检验。
+- 在下游 Release 目录保留可明确区分的命名副本，并备份原有 `Slam.dll`。
+- 构建 CUDA 后恢复 `dist/bin/Release` 为默认 CPU Release 输出，避免后续默认命令误用 CUDA 产物。
+
+非目标：
+
+- 不修改生产代码、不改 DSSI 配置、不启动 UI 自动检验。
+- 不把 CUDA resident backend 默认打开，不调整阈值或数据集 gate。
+- 不 commit、不 push；保留 `manual_replace/` 和下游目录既有文件。
+
+将触碰/操作文件：
+
+- `docs/planning/progress.md`
+- `dist/bin/Release/Slam.dll`
+- `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.dll`
+- `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.cpu.Release.dll`
+- `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.gpu.Release.dll`
+- `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.pre-trackingv3-*.dll`
+
+退出边界：
+
+- CPU 与 GPU 两个 `Slam.dll` 版本都完成 build，并复制到下游 Release 目录。
+- 记录每个 DLL 的大小、时间戳和 SHA256。
+- 下游 active `Slam.dll` 明确指向哪个版本；另一个版本可通过复制命名文件手动切换。
+
+结果：
+
+- 初次增量构建后 CPU/GPU DLL 哈希相同，判断为两个 build dir 共享
+  `dist/bin/Release` 输出导致增量产物混淆；已改用 `--clean-first` 分别强制重建。
+- 默认 CPU build：
+  `cmake --build dist/build/x64 --config Release --target Slam --clean-first --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过；仅既有 ReLOC `sprintf` / `CloudWithWeight` warning。
+- CUDA P2 build：
+  `cmake --build dist/build/x64-cuda-p2 --config Release --target Slam --clean-first --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过；日志确认 nvcc 编译 `CudaOrderedReferenceQuality.cu`、
+  `CudaTsdfIntegrationPrepass.cu`、`CudaTsdfSurfaceState.cu`，并带
+  `AIDITE_SLAM_TRACKING_V3_WITH_CUDA=1`。
+- 已再次强制重建默认 CPU `Slam`，恢复 `dist/bin/Release/Slam.dll` 为 CPU 输出。
+
+下游 Release DLL：
+
+- `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.cpu.Release.dll`
+  - size `3330048`
+  - SHA256 `DF74D6249EF1EFC8EE44B6C9ACEB24C8D78905BA9F6698DE938AC541569CD672`
+  - `dumpbin /dependents` 未显示 `cudart64_12.dll`
+- `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.gpu.Release.dll`
+  - size `3461120`
+  - SHA256 `F4707E11F0469F8F1FCCEDE026D2454A602BF3499E5600678BF31B37D870DFFB`
+  - `dumpbin /dependents` 显示 `cudart64_12.dll`
+- active `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.dll`
+  当前等于 GPU 版，SHA256
+  `F4707E11F0469F8F1FCCEDE026D2454A602BF3499E5600678BF31B37D870DFFB`。
+- 原 active DLL 已备份为
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.pre-trackingv3-20260720-120557.dll`。
+- 下游 Release 目录存在 `cudart64_12.dll`。
+
+切换命令：
+
+```powershell
+Copy-Item D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.cpu.Release.dll D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.dll -Force
+Copy-Item D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.gpu.Release.dll D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.dll -Force
+```
+
+补充修复：
+
+- 用户双击 DSSI 无法启动后，检查 active `Slam.dll` direct dependencies，确认
+  `pcl_registration.dll`、`pcl_search.dll`、`pcl_common.dll` 等 PCL 运行库在
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release` 缺失。
+- 已从 `D:\code\ThirdPartyLibraries\PCL 1.14.1` 复制运行库到下游 Release：
+  - `bin\pcl_*.dll`
+  - `3rdParty\FLANN\bin\*.dll`
+  - `3rdParty\Qhull\bin\*.dll`
+- 初次复制 FLANN 时带入旧 VC runtime 后，DSSI 启动探测仍以
+  `0xC0000005` 退出；已用 `C:\Windows\System32` 的 release VC runtime
+  覆盖本地 `concrt140.dll`、`msvcp140*.dll`、`vcruntime140*.dll`。
+- 修复后短启动探测：
+  - CPU active `Slam.dll`：进程 6 秒后仍存活，随后 `CloseMainWindow` 正常关闭。
+  - GPU active `Slam.dll`：进程 6 秒后仍存活，随后 `CloseMainWindow` 正常关闭。
+- 当前 active `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.dll`
+  仍为 GPU 版，SHA256
+  `F4707E11F0469F8F1FCCEDE026D2454A602BF3499E5600678BF31B37D870DFFB`。
+
+## 2026-07-20 队列项：SlamSample 当前 12x V3/legacy 矩阵复跑
+
+目标：
+
+- 回到 repo-local `SlamSample`，复跑此前 12 组矩阵：4 个内置数据集 x
+  `000_300` / `201_500` / `301_600`。
+- 每组同时输出当前 V3 和 legacy PLY 路径，并记录 V3/legacy 耗时。
+- 仅做当前效果复核，不做参数试错、不做架构代码修改。
+
+非目标：
+
+- 不调阈值、不新增数据集 gate、不改 `algPara.json`。
+- 不切换到下游 DSSI 检验，不使用 GPU DLL 作为本轮默认。
+- 不把 `dist/` 生成物纳入提交。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-20-slamsample-current-12x-matrix.md`
+- 生成输出根：
+  `D:\code\slam-refactor\dist\slamsample-dataset-matrix\current-20260720`
+
+退出边界：
+
+- `SlamSample` Release 可运行。
+- 12 组 V3/legacy 全部完成，24 个主 PLY 均存在。
+- 记录每组 V3/legacy elapsed time、主要 RT 信号和 PLY 路径。
+
+执行：
+
+- 先构建：
+  `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过；仅既有 `CloudWithWeight.h` C4172 与 `ReLOC_LRF.cpp` C4477 warning。
+- 矩阵命令：
+  `python tools\run_slam_sample_dataset_matrix.py --output-root dist\slamsample-dataset-matrix\current-20260720 --timeout-sec 900 --finish-timeout-ms 600000 --legacy-feed-sleep-ms 0`
+  -> 通过，24/24 returnCode `0`，总耗时 `496.062s`。
+
+结果记录：
+
+- 详细表与 PLY 路径已写入
+  `docs/planning/2026-07-20-slamsample-current-12x-matrix.md`。
+- 生成汇总：
+  - `D:\code\slam-refactor\dist\slamsample-dataset-matrix\current-20260720\summary.md`
+  - `D:\code\slam-refactor\dist\slamsample-dataset-matrix\current-20260720\run_results.csv`
+  - `D:\code\slam-refactor\dist\slamsample-dataset-matrix\current-20260720\comparison_results.csv`
+- 当前 V3 export-on elapsed ratio 仍为 `1.87x` 到 `3.39x` legacy。
+- V3 TSDF mesh extraction 仍是主要耗时之一，约 `2.671s` 到 `12.976s`。
+- 用户完成 PLY 视觉检查后给出权威覆盖结论：前端扫描稳定性不输 legacy。
+  偶发 RT 大偏差作为诊断信号保留，但不覆盖用户对牙体覆盖的视觉验收。
+- 视觉胜负：
+  - V3 胜：`bareEquip01_upper 000_300`（多 2 颗牙）、
+    `bareEquip03_upper 201_500`（多 1 颗牙）、
+    `bareEquip04_upper 000_300`（多 3 颗牙）、
+    `bareEquip04_upper 201_500`（多半颗牙）。
+  - V3 败：`bareEquip02_lower 000_300`（少 1 颗牙）、
+    `bareEquip03_upper 000_300`（少 1 颗牙）。
+  - 其余 6 组打平。
+- 结论口径：12 组矩阵按视觉覆盖为 4 胜 / 2 败 / 6 平；从前端扫描稳定性看，
+  当前 V3 没有输给 legacy。
+- 后续若继续质量收敛，应优先看两个真实视觉败方：
+  `bareEquip02_lower 000_300` 与 `bareEquip03_upper 000_300`；
+  其余 RT outlier 先作为内部一致性诊断，不作为覆盖败方。
+
+## 2026-07-20 队列项：Tracking V3 CUDA/GPU 加速回溯与默认 GPU 化验证
+
+目标：
+
+- 只围绕 Tracking V3 CUDA/GPU 加速路线复盘和验证，不继续处理两个视觉覆盖败方。
+- 先恢复/确认历史 CUDA / no-mesh / source-neutral 速度口径，再讨论默认 GPU 化实现。
+- 用 R101/R126 等历史 CSV 和当前同一 12 组矩阵对齐，避免把 CPU/export-on elapsed 慢速现象误解为历史 GPU 结论失效。
+
+非目标：
+
+- 不做阈值试错、不新增数据集特例 gate、不新增产品环境变量逻辑。
+- 不改 ReLOC internals；只允许后续分析 adapter、trigger、result integration 和 logging。
+- 不把 `PointImage` / `RangeImage` 放回 V3 core。
+- 不提交、不 push、不回退现有 dirty worktree。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- 仅生成本轮 CUDA/no-mesh/source-neutral 验证输出到 `dist/` 下的新目录。
+- 如需临时 CUDA benchmark 配置，只放在本轮 `dist/` 输出目录内，不改变默认 `SlamSample/algPara.json`。
+
+退出边界：
+
+- 现场确认 CUDA build 产物是否真的加载 `cudart64_12.dll`。
+- 复跑或最小恢复同一 12 组 no-mesh/source-neutral 口径，输出 comparable rows、aggregate ratio、mean ratio、max ratio、`<=0.8x` 行数。
+- 默认 GPU 化只给设计和最小实现步骤；源码默认改动等用户再次确认后执行。
+
+执行结果：
+
+- 已 clean 构建 CUDA P2 `Slam`：
+  `cmake --build dist/build/x64-cuda-p2 --config Release --target Slam --clean-first --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过；输出 `dist/bin/Release/Slam.dll` SHA256
+  `78DF26A8FE965505DC9209E119FF2D11E205AB3252F92AD47B220BD9E27B3073`，
+  size `3461120`，dumpbin `/dependents` 显示 `cudart64_12.dll`。
+- 已重建 CUDA P2 `SlamSample`：
+  `cmake --build dist/build/x64-cuda-p2 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- 已复跑 12 组 CUDA/no-mesh/source-neutral：
+  `python tools\run_slam_sample_dataset_matrix.py --output-root dist\tracking-v3-cuda-default-plan-20260720-matrix12 --v3-config dist\tracking-v3-cuda-p2-config-2026-07-20\algPara.cuda-v3.json --legacy-config SlamSample\algPara.json --timeout-sec 900 --finish-timeout-ms 600000 --legacy-feed-sleep-ms 0 --skip-v3-tsdf-mesh --prune-extra-ply --no-plot`
+  -> 24/24 `returnCode=0`。
+- 本轮 CUDA/no-mesh 结果：12 comparable，V3 source-neutral sum `112.744s`，
+  legacy no-feed sum `106.290s`，aggregate `1.061x`，mean `1.070x`，
+  max `2.948x`，`<=0.8x` 为 `4/12`。
+- CUDA active 证据：12/12 V3 log 均 `compiledWithCuda=true available=true`，
+  final state 均 `usedForTrackingReference=true status=Ok`。
+- 当前未恢复历史 R126/R101 速度优势；主要回退行是
+  `bareEquip02_lower 000_300`（`2.948x`）和
+  `bareEquip01_upper 000_300`（`1.593x`）。剔除这两行后 aggregate 约
+  `0.823x`。按后续确认口径，这两行先归入通用 tracking 回退候选，不自动归因于
+  CUDA，也不阻塞 CUDA 默认化；当前 CUDA 门槛状态是 mean `1.070x` 已通过、
+  `<=0.8x` 仅 `4/12`，还差至少 2 行。
+- 已新增专题计划：
+  `docs/planning/2026-07-20-tracking-v3-cuda-gpu-default-plan.md`。
+
+## 2026-07-20 队列项：细化 CUDA/GPU 后续执行方案（docs only）
+
+目标：
+
+- 根据用户确认的产品行为和速度口径，细化 Tracking V3 CUDA/GPU 后续方案。
+- 把 CUDA 效率问题与其他 tracking 代码回退明确分流，避免把少数慢行自动归因于 CUDA。
+- 给出可直接执行的 benchmark、归因、优化、默认 GPU 化和 mesh 成本评估顺序。
+
+非目标：
+
+- 本项只修改规划文档，不改 C++、Python runner、CMake 或运行时 JSON。
+- 不运行新的 build、矩阵或 Optuna 控制脚本。
+- 不暂停后台 Optuna，不执行桌面 `临时暂停.bat` / `resume.bat`。
+- 不处理两个视觉覆盖问题，不做 threshold、dataset gate、ReLOC internals 或 legacy 类型回流。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-20-tracking-v3-cuda-gpu-default-plan.md`
+
+退出边界：
+
+- 速度门槛改为 12 行最终 ratio 的算术平均 `<=1.1x`，且至少 `6/12 <=0.8x`；
+  aggregate ratio 只记录、不作为门槛。
+- 每行按 `V3/legacy/V3/legacy` 交替两轮，最终行 ratio 为两次配对 ratio 的算术平均。
+- 增加同一 CUDA-capable binary、同一 HEAD 的 V3 GPU/CPU A/B 归因步骤。
+- 默认 GPU 语义明确为 session 启动时一次选择：有可用 GPU 则全程 GPU；无可用 GPU
+  才整段 CPU；GPU session 运行中 backend/kernel 失败必须显式失败，不静默切 CPU。
+- 默认新 CMake build 将 `SLAM_ENABLE_CUDA` 设为 `ON`，复用现有 JSON 字段，不新增
+  backend 枚举或产品环境变量。
+
+执行结果：
+
+- 已细化 `docs/planning/2026-07-20-tracking-v3-cuda-gpu-default-plan.md`，加入已确认决策、
+  CUDA owner 决策树、8 个最小实施步骤、暂停/恢复检查表和计划停止条件。
+- 已核对现有矩阵 runner：当前 case 顺序已经是逐行 `V3 -> legacy`，但没有 repetition
+  参数；后续只扩展现有 runner，不创建第二套工具。
+- 已核对默认 GPU 的当前 contract 差距：
+  - `CMakeLists.txt` 当前 `SLAM_ENABLE_CUDA` 默认仍为 `OFF`；
+  - `SlamSample/algPara.json` 三个 V3 CUDA resident 字段当前仍为 `false`；
+  - `TrackingV3Runtime` 当前忽略 `ensureAllocated()` 返回状态；
+  - `TrackingReferenceSurfaceMapService` 当前在 resident reference 失败后继续 CPU map；
+  - `CudaResidentTrackingMapBackend` 当前固定报告 `cpuFallbackAvailable=true`。
+- 本项未修改 C++、Python、CMake 或 JSON，未执行 build/benchmark，未暂停 Optuna，
+  未 commit、未 push，`manual_replace/` 继续明确排除。
+- 文档验证：`git diff --check` 通过；仅有既有 `progress.md` CRLF 转 LF warning，
+  无 whitespace error。
+
+## 2026-07-20 执行项：CUDA 配对双跑 runner
+
+目标：
+
+- 扩展现有矩阵 runner，使同一行按 `V3-1 -> legacy-1 -> V3-2 -> legacy-2`
+  执行并输出可复算的配对 ratio。
+- 保持默认 `--repetitions 1` 的既有运行和目录语义。
+
+非目标：
+
+- 不修改 Slam/Tracking V3 C++、CMake、运行时 JSON 或算法行为。
+- 不创建第二套 benchmark runner，不改变 no-mesh/source-neutral timing 定义。
+- 不暂停 Optuna，不处理异常慢行或视觉覆盖问题。
+
+触碰文件：
+
+- `tools/run_slam_sample_dataset_matrix.py`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- CLI 支持 `--repetitions {1,2}`，默认值为 1。
+- repetitions=2 时每行产生 4 个独立运行目录和 4 条 run CSV 记录，顺序正确。
+- `paired_results.csv` 输出 `ratioRun1`、`ratioRun2`、`ratioMean`、`ratioSpread`；
+  `ratioMean=(ratioRun1+ratioRun2)/2`。
+- `python -m py_compile`、`--help`、focused 一行真实双跑和 `git diff --check` 通过。
+
+当前实现：
+
+- 已完成 runner 代码修改；语法检查、CLI help 和文件级 `git diff --check` 已通过。
+- focused 一行真实双跑已通过：4/4 `returnCode=0`，顺序为
+  `V3-1 -> legacy-1 -> V3-2 -> legacy-2`，`paired_results.csv` 的 ratio 为
+  `0.536322x`、`0.618893x`、均值 `0.577608x`。
+
+## 2026-07-20 执行项：CUDA/no-mesh/source-neutral 12x 双轮基线
+
+目标：
+
+- 在后台 Optuna 继续运行的条件下，建立当前 CUDA P2、no-mesh、source-neutral 的
+  12 行双轮配对基线。
+- 使用步骤 0 的 `ratioRun1`、`ratioRun2`、`ratioMean`、`ratioSpread` 作为后续统一口径。
+
+非目标：
+
+- 不暂停 Optuna，不改源码、配置或 CMake。
+- 不把 process elapsed、mesh extraction 或 RT outlier 纳入 tracking-core 速度门槛。
+- 不因两条明显慢行中断本轮矩阵；它们后续按 CUDA A/B 与公共 tracking bucket 分流。
+
+触碰文件：
+
+- 只生成 `dist/tracking-v3-cuda-paired-baseline-matrix12` 下的运行输出。
+- 继续排除 `manual_replace/` 和所有非本任务 dirty 文件。
+
+退出边界：
+
+- 48/48 run 完成且 `returnCode=0`，12 行 paired comparable。
+- 记录 mean、aggregate、max、`<=0.8x` 行数、每行 spread 和 CUDA summary。
+- 如后台负载导致 spread 无法解释，再进入暂停协议；否则不暂停。
+
+未暂停执行中断记录：
+
+- 未暂停矩阵运行到 41/48 时已有 1 个 legacy timeout；第二个 legacy run 在已生成
+  `FinalFusionFront.ply` 后再次长期不退出。
+- 两个挂起均表现为日志/文件停止更新且 SlamSample 进程继续存活，不是 runner 覆盖目录。
+- 因完整 paired comparable 已不可能达成，已停止本次 runner 及其
+  `D:\code\slam-refactor\dist\bin\Release\SlamSample.exe` 子进程；未直接终止
+  `D:\code\slam-framework` 的 Optuna SlamSample。
+- 进入用户允许的暂停协议：执行桌面 `PlanA_Pause_After_Current.bat`，等待至少 8 分钟并
+  验证 worker 确实停止后，使用新的 `paused` output root 重跑；完成后必须执行
+  `PlanA_Start_Resume.bat` 并验证恢复。
+
+暂停矩阵结果：
+
+- 17:29:33 写入 pause marker，等待到 17:38:36 后确认 Plan A auto-loop、evaluate trial
+  和 `slam-framework` SlamSample 均已退出。
+- `dist/tracking-v3-cuda-paired-baseline-paused-matrix12` 完成 48 个 case，其中 47 个
+  `returnCode=0`，`bareEquip03_upper 301_600 legacy-2` 在最后一帧 ReLOC 失败后无 timing
+  marker 并于 900 秒 timeout。
+- 24/24 V3 log 均确认 CUDA final active。
+- 11 个 paired comparable 行：mean `1.089x`、aggregate `1.075x`、max `3.115x`、
+  `<=0.8x` 为 `5/11`；尚不能作为 12 行验收。
+- 将对失败行重新执行完整 `V3/legacy/V3/legacy` 四联，不把旧 V3 或 legacy 单次结果
+  拼接进 retry。
+- 已执行桌面 `PlanA_Start_Resume.bat`，但该脚本启动的是旧 hierarchical_v2 study，
+  被 Slam.dll hash guard 拒绝；正确 v3 study 同样要求历史 `6b40169b...` DLL，而当前
+  `slam-framework` DLL 为 `0506b8dc...`。用户已明确“不恢复”，因此不再修改或启动
+  外部 Plan A；本仓库任务继续。
+
+基线补跑与最终统计：
+
+- `bareEquip03_upper 301_600` 完整四联 retry 4/4 成功，ratio 为 `1.042268x`、
+  `1.002667x`，整行均值 `1.022467x`；该 retry 整行替代 timeout 行，不拼接旧单次结果。
+- 最终 12 行 paired 基线：mean `1.083859x`、aggregate `1.070931x`、max `3.115065x`、
+  `<=0.8x` 为 `5/12`，V3/legacy 两轮 runtime sum 为 `199.146s/185.956s`。
+- 当前效率门槛只差 1 行进入 `<=0.8x`；mean `<=1.1x` 已通过。
+
+## 2026-07-20 执行项：同 HEAD CUDA-capable binary 的 V3 GPU/CPU A/B
+
+目标：
+
+- 用同一个 CUDA-capable `Slam.dll` 和同一 HEAD 区分 CUDA owner 成本与公共 tracking 成本。
+- 根据既有 pack/transfer/kernel/service/attempt bucket 选择一个结构性降耗 owner。
+
+非目标：
+
+- A/B 不作为最终 V3/legacy 门槛，不修改算法 threshold、subsample 或 dataset gate。
+- 不使用 CPU build 与 CUDA build 直接比较，不改 ReLOC internals。
+- 不为 A/B 增加第二个 runner 或产品配置入口。
+
+触碰文件：
+
+- 只在 `dist/tracking-v3-cuda-ab-config` 生成两个实验 JSON；GPU config 复用当前 P2 配置，
+  CPU config 仅关闭三个现有 `trackingV3.cudaTsdfSurfaceState` 布尔字段。
+- 只生成 focused A/B output 和分析表；源码保持不变，直到 owner 证据明确。
+
+focused 行：
+
+- 稳定通过：`bareEquip02_lower 301_600`。
+- 接近门槛：`bareEquip04_upper 301_600`、`bareEquip03_upper 201_500`。
+- 大异常归因：`bareEquip02_lower 000_300`。
+
+退出边界：
+
+- 每个 config 每行双跑，全部 `returnCode=0`。
+- 提取 source-neutral runtime、CUDA pack/transfer/kernel、map service 和 attempt/recovery 数量。
+- 给出 CUDA-owned 与公共 tracking-owned 分类；无法解释的 bucket 不进入代码修改。
+
+A/B 初步结果：
+
+- GPU/CPU 均为 18/18 `returnCode=0`；9 行两轮 source-neutral sum 的 GPU/CPU ratio
+  为 `0.582x`（按每行双轮均值汇总：GPU `79.341s` / CPU `136.410s`）。
+- GPU map-service sum `11.882s`，CPU 为 `60.848s`；GPU integration
+  upload+kernel sum 仅 `2.674s`。
+- `bareEquip02_lower 000_300` GPU/CPU 为 `0.93x`，说明该大异常不是“CUDA 比 CPU 慢”；
+  它的高总耗时主要在公共 tracking 工作量，继续留在独立 tracking 回退队列。
+- 正常 GPU 行剩余 map-service 约 `0.9~1.2s/行`，主要是 resident reference acquisition。
+- 现有 `CudaTsdfSurfaceStateStats` 已累计 resident reference 的 pack/kernel/transfer，
+  但 V3 smoke final summary 未打印这些最终值，无法继续拆分 owner。
+
+## 2026-07-20 执行项：补齐 resident reference final timing 日志
+
+目标：
+
+- 在现有 `TRACKING_V3_CUDA_TSDF_STATE_FINAL_SUMMARY` 中打印已经累计的 resident
+  reference attempt/success/fallback、point/valid、pack/kernel/transfer 字段。
+- 用 focused CUDA run 判断剩余约 1 秒 map-service 是 pack、kernel 还是 transfer。
+
+非目标：
+
+- 不新增计时器、不改 CUDA kernel、reference 选择、fallback 或任何算法行为。
+- 不用日志改动宣称速度改善，不增加逐帧 info 日志。
+
+触碰文件：
+
+- `SlamSample/SlamSample.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- CUDA P2 `SlamSample` build 通过。
+- focused run 的 final summary 可解析新增字段，且 attempt/success/fallback 与 map-service
+  summary 一致。
+- 只根据实测最大子 bucket 决定后续优化 owner。
+
+执行结果：
+
+- CUDA P2 `SlamSample` build 通过；只改 final summary 格式和现有 stats 参数。
+- focused `bareEquip04_upper 301_600`：map-service resident reference `0.799s`，其中
+  transfer `0.493826s`、kernel `0.176416s`、pack `0.066163s`；306 attempts / 305 success /
+  1 fallback 与 map-service summary 一致。
+- 同一行 integration upload `0.308257s`、kernel `0.075098s`；当前最大 CUDA-owned
+  子 bucket 是 transfer，但尚未证明具体哪次传输可删除。
+- 下一步先回溯 R126→HEAD 和真实 device residency owner，不直接做 copy shaving。
+
+## 2026-07-20 执行项：复用 accepted resident frame 作为 CUDA guide
+
+目标：
+
+- 当 resident TSDF 中最后一次成功 integration 的 frame 与下一次
+  `request.guideFrame` 完全一致时，直接复用已上传的 device positions/normals/validity。
+- 删除同一个 accepted frame 在 integration 后又作为 reference guide 重复 H2D 上传的路径。
+
+历史/owner 证据：
+
+- R126 版本已存在独立 guide upload 和 reference readback；它不是 R126→HEAD 新增回退。
+- 当前正常行约 `0.8s` resident reference 中 transfer `0.494s` 为最大子 bucket。
+- `CudaResidentTrackingMapBackend` 明确以 `lastAcceptedFrame` 作为 guide；
+  `CudaTsdfSurfaceState::integrateAcceptedFrame` 已保存同一 frame 的 device buffers、descriptor
+  和 accepted pose，但 reference 路径没有消费这些 owner 数据。
+- R126 与当前 pipeline attempt 统计差异很大，属于公共 tracking 行为/统计语义变化；
+  不在本 CUDA 切片中修改。
+
+非目标：
+
+- 不删除 reference D2H readback，不重写 GPU aligner，不新增 cache 类。
+- 不改 kernel、quality contract、threshold、subsample、fallback 或 ReLOC internals。
+- 只在 frame id、image layout、buffer capacity 和 accepted pose 都一致时复用；否则保持原上传。
+
+触碰文件：
+
+- `src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- CUDA P2 `TrackingV3ContractTest`、`SlamSample` build/run 通过。
+- focused 正常行 `residentFrameUploadReuse` 接近 reference attempts，transfer 明显下降；
+  fallback/success、valid pose 和 reference quality 不出现无法解释变化。
+- 若 transfer 未下降，停止该方向，不叠加第二个微优化。
+
+验证补充：
+
+- 首次 candidate focused run 的 `residentFrameUploadReuse=302/303`，证明复用条件命中；
+  但跨日系统负载使 combined transfer 不能与旧 probe 公平比较。
+- 将在同一时段临时编译一个 `reuseResidentGuide=false` control，跑同一行后立即恢复
+  candidate 并重建；control 源码状态不保留、不新增产品配置。
+- 只比较相邻 control/candidate 的 transfer、map-service、source-neutral、attempt/success/
+  fallback 和 valid pose；candidate 无明确收益则删除本优化。
+
+相邻编译 A/B 结果与退出决定：
+
+- control 与 candidate 均使用同一 CUDA P2 build dir、同一 GPU config、同一
+  `bareEquip04_upper 301_600`、V3/no-mesh/source-neutral 口径，且均 `returnCode=0`。
+- control：source-neutral `14.431s`，resident map-service `1.804s`，resident reference
+  transfer `1.304645s`，`306/305/1` attempts/success/fallback，valid pose `272/300`，
+  lost-recovery `28`。
+- candidate：source-neutral `20.454s`，resident map-service `1.042s`，resident reference
+  transfer `0.569483s`，`256/255/1` attempts/success/fallback，valid pose `222/300`，
+  lost-recovery `77`，resident upload reuse `255`。
+- candidate 确实减少了 guide H2D transfer，但改变了 reference/tracking 行为，导致更多
+  bootstrap/lost-recovery 和更高总耗时；accepted-frame resident tensor 不能按当前条件视为
+  guide tensor 的等价 device 表示。
+- 触发本切片退出边界：删除 resident-guide 复用候选，不继续叠加 copy/cache 微优化；保留
+  runner 双轮能力和 final timing 日志。输出保存在
+  `dist/tracking-v3-cuda-resident-guide-adjacent-ab/{control,candidate}`。
+
+相邻 A/B 口径复核：
+
+- 删除候选并恢复 control 后，同一行再次运行得到 source-neutral `6.261s`、valid pose
+  `274/300`、resident reference transfer `0.382245s`；此前 control 为 `14.431s` 和
+  `1.304645s`。control 自身跨编译/时段波动超过候选预期收益，单次相邻编译 A/B 不能完成
+  因果归因。
+- 首个 control/candidate pose 数值分叉出现在 source `315`，初始 translation 差异接近
+  浮点噪声，后续在 source `324` 被 tracking/recovery 放大；单次 candidate 的 `222` valid
+  pose 不能脱离 control 自身波动直接认定为 tensor 语义回退。
+- 将验证协议改为保存两个独立 runtime 快照，并在不重新编译的同一时段按
+  `control/candidate/control/candidate` 运行；只有双轮 timing 均显示收益且 valid pose、
+  lost-recovery 不超出 control 双轮波动，才重新考虑保留候选。
+
+## 2026-07-21 执行项：resident guide 严格身份 contract 的双 runtime A/B
+
+目标：
+
+- 验证 accepted-frame device tensor 复用是否能在严格同一 immutable frame/tensor 身份下
+  安全删除重复 guide H2D。
+- 用独立 runtime 快照消除两次 build 之间的 GPU/系统状态漂移。
+
+非目标：
+
+- 不新增产品配置、环境变量、cache 类或数据集 gate。
+- 不修改 CUDA kernel、threshold、subsample、tracking attempts 或 ReLOC internals。
+- 不把该 focused A/B 当作 12 行效率门槛。
+
+触碰文件：
+
+- `src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp`
+- `docs/planning/progress.md`
+- 生成 `dist/tracking-v3-cuda-resident-guide-binary-ab/runtime-{control,candidate}` 与运行输出。
+
+contract：
+
+- 仅在 frame id/timestamp、accepted pose、ordered layout、同一 `FrameHandle`、positions/
+  normals/validity host data pointer 与 validity presence 全部一致时复用 integration device
+  tensor；任一项不一致即走原 guide upload。
+- integration 失败或 reset 后清除 resident identity，不允许消费旧 device tensor。
+
+退出边界：
+
+- 两个 runtime 分别固定 SHA256，连续按 control/candidate/control/candidate 完成四次运行。
+- candidate 双轮均减少 resident transfer/map-service；valid pose、reference attempts、
+  lost-recovery 不出现超出 control 双轮波动的回退。
+- 任一条件失败则再次删除候选，并停止这一 CUDA copy 方向。
+
+双 runtime A/B 结果：
+
+- runtime-control：`Slam.dll` SHA256
+  `9407E927EF2C327618A34F11AB1EE6C87255ADDC6270FCA1086EE1D320DEA0D7`。
+- runtime-candidate：`Slam.dll` SHA256
+  `E9AEBD760CA044CD56F8F6599E35AD9ADA1901A241F4E4132A924ADF5924239D`。
+- 连续四次运行均 `returnCode=0`，顺序为 control1/candidate1/control2/candidate2。
+- control：source-neutral `6.260s/6.360s`，valid pose `270/268`，lost-recovery
+  `30/32`，resident transfer `0.399078s/0.371959s`，resident map-service
+  `0.640s/0.596s`。
+- candidate：source-neutral `6.003s/8.970s`，valid pose `273/225`，lost-recovery
+  `27/74`，resident transfer `0.259685s/0.170508s`，resident map-service
+  `0.505s/0.351s`，reuse `300/255`。
+- candidate transfer 均值为 control 的 `0.558x`、map-service 为 `0.693x`，但 source-neutral
+  均值为 control 的 `1.186x`，且第二轮行为明显超出 control 波动。
+- 结论：即使增加 immutable `FrameHandle` 和 exact tensor identity，直接把 integration
+  resident buffers 当作 guide input 仍不能保持稳定 tracking 行为。再次删除候选，并按退出
+  边界停止 guide copy/cache 方向；不以 candidate1 单行收益覆盖 candidate2 回退。
+
+## 2026-07-21 执行项：恢复 R126 normal-path coarse ownership contract
+
+目标：
+
+- 验证当前 HEAD 的主要速度回退是否来自 normal contiguous frame 每帧执行 legacy particle
+  coarse，而不是 CUDA backend。
+- 以 R126 已验证的三字段组合恢复 normal-path owner：routine frame defer coarse，保留 recovery
+  coarse，并让 deferred normal path 使用 lightweight prior。
+
+证据：
+
+- R126 `bareEquip04_upper 301_600`：source-neutral `3.870s`、coarse `13` 次、lost-recovery
+  `5`、valid pose `298/300`；当前 control 约 `6.26~6.36s`、coarse `128` 次、
+  lost-recovery `30~32`、valid pose `268~270`。
+- R126 `bareEquip03_upper 201_500`：source-neutral `4.154s`、coarse `18` 次、
+  lost-recovery `7`、valid pose `299/300`；当前 paired baseline 为 `7.27~7.28s`、
+  valid pose `263/300`。
+- R126 真实 config 明确为 `deferPrimaryCoarseAlignment=true`、
+  `suppressLkWhenPrimaryCoarseAlignment=false`、
+  `useLightweightPriorWhenPrimaryCoarseDeferred=true`。当前字段改名后对应
+  `deferPrimaryCoarseAlignment=true`、`skipLkWhenPrimaryCoarseAlignment=false`、
+  `useLightweightPriorWhenPrimaryCoarseDeferred=true`。
+- 这不是恢复 7 月 4 日已拒绝的 defer-only 候选；R126 的完整 12 行在后续 lifecycle/
+  sampling 修复后已用该组合达到 `10/12 <=0.8x`。
+
+非目标：
+
+- 不改 threshold、subsample、dataset gate、ReLOC internals 或 CUDA 文件。
+- focused A/B 不直接修改默认 JSON；只有当前 HEAD 双轮行为和速度均成立后才进入 12 行矩阵。
+
+触碰文件：
+
+- 生成 `dist/tracking-v3-cuda-deferred-coarse-ab-config/algPara.cuda-v3-r126-normal-path.json`。
+- 生成 `dist/tracking-v3-cuda-deferred-coarse-focused-ab` 运行输出。
+- `docs/planning/progress.md`。
+
+退出边界：
+
+- `bareEquip03_upper 201_500`、`bareEquip04_upper 301_600` 各按
+  current/candidate/current/candidate 双轮运行。
+- candidate 必须显著减少 coarse calls/coarseSec，source-neutral 双轮均改善；valid pose、
+  lost-recovery 不得比 current 双轮更差。
+- 失败则停止，不把三字段拆开继续试错；通过才进入完整 paired 12 行。
+
+Focused 双轮结果：
+
+- `bareEquip03_upper 201_500`：current source-neutral `7.999s/7.020s`，candidate
+  `3.215s/3.207s`，candidate/current mean `0.428x`；coarse calls `151/154 -> 7/7`，
+  valid pose `267/265 -> 298/298`，lost-recovery `32/34 -> 2/2`。
+- `bareEquip04_upper 301_600`：current source-neutral `6.148s/5.972s`，candidate
+  `2.984s/3.169s`，candidate/current mean `0.508x`；coarse calls `130/130 -> 10/12`，
+  valid pose `271/272 -> 297/296`，lost-recovery `29/28 -> 3/4`。
+- candidate 没有把 coarse 成本转移给 motion prior：03 motion prior 约
+  `1.51/1.35s -> 0.28/0.27s`；04 约 `1.15/1.04s -> 0.34/0.39s`。
+- 三字段 normal-path ownership contract 通过 focused 退出边界，进入完整 paired 12 行；
+  尚未修改默认 JSON 或源代码默认值。
+
+## 2026-07-21 执行项：R126 normal-path contract 的 CUDA paired matrix12
+
+目标：
+
+- 在当前 HEAD、CUDA/no-mesh/source-neutral 口径下验证三字段组合是否满足用户确认的
+  mean `<=1.1x` 且至少 `6/12 <=0.8x`。
+
+非目标：
+
+- 不修改代码/default config，不因单个慢行改 threshold 或 recovery gate。
+- 不把 mesh、process elapsed 或 RT outlier 混入效率 gate。
+
+触碰文件：
+
+- 只生成 `dist/tracking-v3-cuda-r126-normal-path-paired-matrix12`。
+- `docs/planning/progress.md`。
+
+退出边界：
+
+- 48/48 run 成功，12 行 paired comparable，24 个 V3 session 全部 CUDA active。
+- 报告 mean、aggregate、max、`<=0.8x` 行数和每行 ratio/spread。
+- 达到门槛后停止效率优化，进入默认 GPU/session contract；未达到则按 owner bucket 归因，
+  不继续配置拆分试错。
+
+完整 paired matrix12 结果：
+
+- 输出：`dist/tracking-v3-cuda-r126-normal-path-paired-matrix12`。
+- 48/48 run `returnCode=0`，12/12 paired comparable；24/24 V3 session 均确认
+  `compiledWithCuda=true available=true`、resident reference active、
+  `deferPrimaryCoarseAlignment=true`。
+- mean `0.633405x`，aggregate `0.6139999x`，max `2.955448x`，`<=0.8x`
+  为 `11/12`；V3/legacy 两轮 source-neutral sum 为 `112.354s/182.987s`。
+- 11 条非异常行 ratio 为 `0.319x~0.664x`。唯一慢行
+  `bareEquip02_lower 000_300=2.955x` 与此前 GPU/CPU `0.93x` 归因一致，保留在公共
+  tracking 回退清单，不作为 CUDA 效率 blocker。
+- 用户确认的效率门槛已通过；停止 CUDA/normal-path 效率优化，不继续追更低 ratio。
+
+## 2026-07-21 执行项：默认 GPU build/config 与 session backend contract
+
+目标：
+
+- 默认 CMake configure 生成 CUDA-capable build；检测到可用 GPU 时，Tracking V3 session
+  全程选择 GPU resident backend。
+- GPU session 启动后，integration/reference runtime 失败必须显式失败，不静默切 CPU。
+- 无 CUDA 编译能力或启动时无可用设备时，才允许选择 CPU session fallback，并记录原因。
+- 将已通过矩阵的 R126 normal-path 三字段组合写入默认 JSON。
+
+非目标：
+
+- 不新增环境变量、backend enum、第二套 config loader 或手动 DLL 复制产品流程。
+- 不修改 threshold、ReLOC internals、PointImage/RangeImage ownership 或 mesh 路径。
+- 不把 `bareEquip02_lower 000_300` 的公共 tracking 回退混进 backend contract。
+
+预计触碰文件：
+
+- `CMakeLists.txt`
+- `SlamSample/algPara.json`
+- `src/TrackingV3/Runtime/TrackingV3Runtime.*`
+- `src/TrackingV3/Reference/CudaResidentTrackingMapBackend.*`
+- `src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.*`
+- `tests/TrackingV3ContractTest.cpp`
+- 必要的 `SlamSample/SlamSample.cpp` session summary（若现有日志不足）
+- `docs/planning/progress.md`
+
+退出边界：
+
+- 先通过现有代码/contract 审计确定真实 fallback owner，再最小修改；不凭计划文件猜 owner。
+- CUDA available + 默认 JSON 选择 GPU；CPU-only build 或 startup unavailable 选择 CPU。
+- GPU session runtime backend failure 向上传播，不调用 CPU map/reference fallback。
+- CUDA 默认 build 与显式 `SLAM_ENABLE_CUDA=OFF` build 的最小 contract/build 均通过。
+
+## 2026-07-21 执行项：修正 resident backend capability contract
+
+目标：
+
+- 恢复 `TrackingResidentMapBackendSupport` 的 capability 语义：配置启用 CUDA TSDF 时，
+  `acceptedFrameIntegration` 表示 backend 具备该能力，不依赖 session 启动分配是否已经完成。
+- 保持默认 GPU session 的严格运行边界：设备可用性仍由 `ensureAllocated()` 与 runtime session
+  选择判定，GPU session 运行中失败仍不得静默切换 CPU。
+
+非目标：
+
+- 不改变 backend 选择策略、CPU fallback 条件、CUDA kernel、tracking 参数或数据集行为。
+- 不恢复 resident guide-buffer reuse 候选。
+
+触碰文件：
+
+- `src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `activeCudaResidentBackend.support().acceptedFrameIntegration` contract 恢复通过。
+- `cpuFallbackAvailable=false` 与 resident-reference runtime failure 向上传播 contract 保持通过。
+- CUDA P2 的 `TrackingV3ContractTest` 和 `SlamSample` 定向构建成功，contract executable 返回 0。
+
+结果：
+
+- `CudaResidentTrackingMapBackend::support()` 的 `acceptedFrameIntegration` 已恢复为
+  `useCudaTsdfSurfaceState` capability；`cpuFallbackAvailable=false` 保持不变。
+- `cmake --build dist/build/x64-cuda-p2 --config Release --target TrackingV3ContractTest SlamSample -- /m:1`
+  成功。
+- `dist/bin/Release/TrackingV3ContractTest.exe` 返回 0，既有 core contract 与新增
+  resident-reference failure propagation contract 均通过。
+
+## 2026-07-21 执行项：验证默认 CUDA build capability
+
+目标：
+
+- 用全新 build directory 且不传 `SLAM_ENABLE_CUDA` 参数，证明默认 configure 选择 CUDA。
+- 证明生成的 `Slam.dll` 真实导入 CUDA runtime，而不是只依据 CMake 日志或文件名判断。
+
+非目标：
+
+- 本步骤不运行 12 组矩阵，不验证 CPU fallback，不手工复制 DLL。
+- 不修改源码或 runtime 配置。
+
+触碰文件：
+
+- 仅生成 `dist/build/x64-cuda-default` 及共享 `dist/bin/Release` 构建产物。
+- `docs/planning/progress.md`。
+
+退出边界：
+
+- 新 cache 为 `SLAM_ENABLE_CUDA:BOOL=ON`。
+- `TrackingV3ContractTest`、`SlamSample` 构建并运行 contract 成功。
+- `Slam.dll` 的 PE import/dumpbin 证据包含 `cudart64_12.dll`，记录 SHA256。
+
+结果：
+
+- 全新目录执行 `cmake -S . -B dist/build/x64-cuda-default -DCMAKE_BUILD_TYPE=Release`，
+  未传 `SLAM_ENABLE_CUDA`；configure 检出 CUDA 12.8.61，cache 为
+  `SLAM_ENABLE_CUDA:BOOL=ON`。
+- `TrackingV3ContractTest` 与 `SlamSample` 构建成功，contract executable 返回 0。
+- 默认 CUDA `dist/bin/Release/Slam.dll` SHA256 为
+  `062F150BBE00CA2A4CDB57116BB639928A1FFEBB1AB62440369DD7D0CF292AAF`。
+- Visual Studio `dumpbin /dependents` 明确列出 `cudart64_12.dll`；该产物不是 CPU DLL。
+- `SlamSample/algPara.json` 与构建复制的 `dist/bin/Release/algPara.json` SHA256 均为
+  `05B46EB98A1095F109368EF11819D54B6F2A33E8242E1FDC387EA369C0FDA8B8`。
+
+## 2026-07-21 执行项：验证显式 CPU build 的 startup fallback
+
+目标：
+
+- 证明 `-DSLAM_ENABLE_CUDA=OFF` 仍是可构建、可运行的极端 fallback 产物。
+- 默认 JSON 保持请求 CUDA；CPU-only binary 应在 session 启动时因 compiled capability 缺失
+  选择 CPU，而不是要求第二份产品配置。
+
+非目标：
+
+- 不把 CPU 恢复为自动偏好，不允许 GPU session runtime failure 切 CPU。
+- 不用 CPU 跑性能矩阵，不修改默认 JSON。
+
+触碰文件：
+
+- 仅生成 `dist/build/x64-cpu-explicit` 及共享 `dist/bin/Release` 构建产物。
+- 生成 focused CPU smoke 输出。
+- `docs/planning/progress.md`。
+
+退出边界：
+
+- cache 为 `SLAM_ENABLE_CUDA:BOOL=OFF`，contract/build 成功，DLL import 不含 `cudart`。
+- 同一默认 JSON 的 focused V3 smoke 返回 0，日志包含 `selectedBackend=cpu` 和仅限启动阶段的
+  fallback reason。
+
+结果：
+
+- `dist/build/x64-cpu-explicit/CMakeCache.txt` 为 `SLAM_ENABLE_CUDA:BOOL=OFF`；
+  `TrackingV3ContractTest`、`SlamSample` 构建成功，contract executable 返回 0。
+- CPU-only `Slam.dll` SHA256 为
+  `099F7ABE754F9828DDD553528C58D551221B3776F4B2472633E5215CFDE2EABE`，
+  `dumpbin /dependents` 不含 `cudart`。
+- 默认 JSON focused smoke 输出：`dist/tracking-v3-default-backend-smoke/cpu-explicit`；
+  run 返回 0，source-neutral `11.173s`，valid pose `293/300`。
+- session 日志为 `requestedGpu=true selectedBackend=cpu startupStatus=-5 compiledWithCuda=false
+  available=false allocated=false cpuFallbackAtStartup=true fallbackReason=cuda_startup_unavailable`。
+  fallback 发生在 session 启动边界，未使用第二份 CPU 配置。
+
+## 2026-07-21 执行项：验证默认 JSON 的 GPU session 选择
+
+目标：
+
+- 从默认 CUDA build 重新生成共享 `dist/bin/Release`，使用与 CPU smoke 相同的默认 JSON 和
+  focused case，证明设备可用时默认选择 GPU resident session。
+- 确认三个 resident 配置与 R126 normal-path 三字段均实际生效。
+
+非目标：
+
+- focused smoke 不承担性能 gate；不与 CPU smoke 比速度。
+- 不通过手工 DLL 复制或环境变量选择 backend。
+
+触碰文件：
+
+- 重新生成 `dist/build/x64-cuda-default` 的构建产物。
+- 生成 `dist/tracking-v3-default-backend-smoke/cuda-default`。
+- `docs/planning/progress.md`。
+
+退出边界：
+
+- 重新确认 DLL hash/import 为 CUDA 产物。
+- run 返回 0；日志为 `requestedGpu=true selectedBackend=cuda`、`allocated=true`、
+  `cpuFallbackAtStartup=false`，resident reference active。
+
+首次结果与根因：
+
+- 默认 CUDA DLL 已恢复，SHA256 为
+  `B2D686E34DE1B3189146368BF3FD1173FF76E4DBA313B1C88D486CC9A9368627`，
+  `dumpbin` 包含 `cudart64_12.dll`，contract executable 返回 0。
+- focused run 在 tracking 前以 `startupStatus=-2 reason=invalid_cuda_configuration` 返回；
+  CUDA availability 已是 `compiledWithCuda=true available=true`，因此不是设备不可用。
+- 默认 `SlamSample/algPara.json` 的 `gridDimX/Y/Z` 为 `0/0/0`，导致
+  `checkedVoxelCapacity()` 返回 0；通过矩阵的 R126 config 为 `512/512/512`。
+
+修复目标：
+
+- 将默认 JSON 的 resident CUDA TSDF grid 恢复为 R126 已验证的 `512/512/512`，使默认
+  GPU session 具有有效且已验证的 volume allocation contract。
+
+修复非目标：
+
+- 不把零维解释成 auto-sizing，不改变 `CudaTsdfSurfaceState` 默认值或分配算法。
+- 不修改 CUDA kernel、tracking 参数、fallback 状态码或设备选择。
+
+修复触碰文件：
+
+- `SlamSample/algPara.json`
+- `docs/planning/progress.md`
+
+修复退出边界：
+
+- 重新构建复制默认 JSON 后，同一 focused run 返回 0，并满足本节原 GPU session 日志边界。
+- 若分配返回 `DeviceMemory`，只验证启动 CPU fallback；若返回其他错误，继续作为配置/实现
+  错误处理，不允许静默切 CPU。
+
+修复结果：
+
+- 默认 JSON 的 `gridDimX/Y/Z` 已恢复为 `512/512/512`，构建流程复制后的 JSON 与源文件
+  SHA256 均为 `6FC0F6BA2F8C3416D8E7B336CC5D5952BBF72D2026D14FBEFD4E57A18063A041`。
+- 默认 CUDA `Slam.dll` SHA256 为
+  `B03B89AF132F080E43EF3154CFC0821E9D82527406B9188C24D447F3D2EEECE9`。
+- 同一 focused run 返回 0：source-neutral `3.275s`，valid pose `298/300`。
+- session 日志为 `requestedGpu=true selectedBackend=cuda startupStatus=0 compiledWithCuda=true
+  available=true allocated=true cpuFallbackAtStartup=false fallbackReason=none`；初始 state 为
+  `gridDim=512x512x512`、allocated bytes `1073741824`。
+- final state 为 integration `300/300` 成功、resident reference `299/300` 成功且
+  `usedForTrackingReference=true`；默认 GPU 不是只完成分配但仍走 CPU reference。
+
+## 2026-07-21 执行项：默认 JSON 的 CUDA paired matrix12
+
+目标：
+
+- 不传 `--v3-config`，用仓库默认 `SlamSample/algPara.json` 复跑相同 12 行，证明默认 GPU
+  配置保留已通过的 no-mesh/source-neutral 效率门槛。
+- 每行严格按 V3/legacy/V3/legacy 交替两轮，降低持续后台负载对单一 mode 的系统偏差。
+
+非目标：
+
+- 不暂停或恢复后台 Optuna，不将当前机器负载下单次 process elapsed 当 tracking-core 口径。
+- 不导出 V3 final mesh，不因单个异常行继续效率调参。
+
+触碰文件：
+
+- 仅生成 `dist/tracking-v3-cuda-default-paired-matrix12`。
+- `docs/planning/progress.md`。
+
+退出边界：
+
+- 48/48 run 成功，12/12 paired comparable，24/24 V3 session 均
+  `selectedBackend=cuda` 且 resident reference active。
+- 统计 source-neutral V3 / no-feed legacy 的 mean、aggregate、max、`<=0.8x` 行数与每行
+  paired ratio；门槛为 mean `<=1.1x` 且至少 `6/12 <=0.8x`。
+- 通过即停止 tracking-core 效率优化；mesh-enabled export 另立口径评估。
+
+首次矩阵完整性检查：
+
+- 24/24 V3 session 均 `selectedBackend=cuda` 且 final summary
+  `usedForTrackingReference=true`。
+- 48 个 summary 中 46 个成功；两个 legacy repetition 失败，不能据此宣称 12/12 双轮可比：
+  `bareEquip02_lower 000_300 legacy run_1` 返回 `0xC0000005`，
+  `bareEquip04_upper 201_500 legacy run_1` 在 `600.188s` timeout。
+- 两条失败都不是 V3/CUDA session，且对应 legacy run_2 成功；仍必须重跑，不能用单轮值填补。
+
+重跑策略：
+
+- 只删除上述两个受影响 row 的生成目录，各自整行按 V3/legacy/V3/legacy 重跑；保留其余
+  40 个成功 run。
+- 不只补 legacy 单次，避免破坏用户指定的行内交替配对。
+- 重跑后仍要求 48/48 成功与 12/12 双轮 comparable；再次失败则如实停止在环境/legacy
+  稳定性 blocker，不调整 V3 或 CUDA 参数。
+
+重跑与最终结果：
+
+- 两个受影响 row 的首次目录保留为 `.failed-first-attempt`，原路径均按
+  V3/legacy/V3/legacy 整行重跑成功；随后用 `--skip-existing` 重建完整汇总。
+- 最终 `run_results.csv` 为 48/48 `returnCode=0`、0 timeout；`paired_results.csv` 为
+  12/12 双轮 comparable。
+- 24/24 V3 session 均 `selectedBackend=cuda`、`allocated=true`、
+  `cpuFallbackAtStartup=false`，且 final summary `usedForTrackingReference=true`。
+- source-neutral paired 结果：mean `0.615x`、aggregate `0.600x`、max `2.806x`、
+  `<=0.8x` 为 `11/12`。通过用户门槛 mean `<=1.1x` 且至少 `6/12 <=0.8x`。
+- 唯一慢行仍为 `bareEquip02_lower 000_300=2.806x`；其余 11 行
+  `0.339x~0.685x`。按既定边界停止 tracking-core/CUDA 效率优化。
+
+## 2026-07-21 执行项：独立评估 mesh-enabled export 成本
+
+目标：
+
+- 在默认 CUDA session 下单独运行 V3 12 行、启用 final TSDF mesh extraction/export，量化
+  mesh service extraction、PCA summary、export 与总 process elapsed。
+- 与刚通过的 no-mesh V3 run_1 source-neutral/process 数据按相同行配对，报告 mesh 阶段新增
+  成本，不改写 tracking-core 结论。
+
+非目标：
+
+- 不与 legacy 做效率 gate，不将 mesh-enabled process ratio 混入 `0.615x` tracking-core 结果。
+- 不优化 mesh、不修改 final-mesh input、ReLOC、tracking 参数或 CUDA backend。
+
+触碰文件：
+
+- 仅生成 `dist/tracking-v3-cuda-default-mesh-enabled-matrix12`。
+- `docs/planning/progress.md`。
+
+退出边界：
+
+- 12/12 V3 run 成功且 12/12 选择 CUDA resident session。
+- 汇总 mesh extract/export 分阶段 mean/sum/max，以及相对 no-mesh 同行的 process elapsed delta；
+  只形成独立成本基线，不继续调参。
+
+## 2026-07-21 文档项：CUDA/GPU 数小时执行总结与后续对话交接
+
+目标：
+
+- 基于已经存在的 CSV、日志、Git 状态总结本轮实际成果、时间浪费、剩余异常及已证伪方向。
+- 给后续专题对话提供单一入口，避免重跑已经完成的矩阵或重新尝试失败方向。
+
+非目标：
+
+- 不运行任何新实验，不补跑失败行，不修改算法、配置、测试工具或生成产物。
+- 不把 `bareEquip02_lower 000_300` 重新归入 CUDA 效率优化。
+
+触碰文件：
+
+- `docs/planning/2026-07-21-tracking-v3-cuda-gpu-execution-summary.md`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- 文档明确给出当前 CUDA/legacy 12 行原始 ratio、门槛结论、异常 owner、未解决原因、
+  无效方向、dirty worktree 和后续对话硬边界。
+- 只执行 `git diff --check`，不再启动 SlamSample、build 或矩阵脚本。
+
+## 2026-07-21 提交前文档一致性修正：失败直接跳过
+
+目标：
+
+- 将 CUDA/default-GPU 计划中的实验失败规则更新为用户最新明确要求：记录并跳过，禁止补跑。
+
+非目标：
+
+- 不修改效率数值门槛，不运行实验，不修改代码。
+
+触碰文件：
+
+- `docs/planning/2026-07-20-tracking-v3-cuda-gpu-default-plan.md`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- 计划不再把 `12/12 comparable` 或失败补齐写成自动阻塞条件；失败时报告 incomplete 并停止，
+  是否另行验证只由用户决定。

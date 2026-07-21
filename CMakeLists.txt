@@ -2,7 +2,7 @@
 # 251220
 cmake_minimum_required(VERSION 3.15)
 
-option(SLAM_ENABLE_CUDA "Enable optional Tracking V3 CUDA backend experiments" OFF)
+option(SLAM_ENABLE_CUDA "Enable the Tracking V3 CUDA backend" ON)
 
 if(SLAM_ENABLE_CUDA)
     project(Slam LANGUAGES CXX CUDA)
