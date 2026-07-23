@@ -1694,3 +1694,1247 @@ Focused 双轮结果：
 - `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
   -> 通过。
 - `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+
+## 2026-07-21 队列项：P0-2A FrameStorage owns tensor descriptors for immutable handles
+
+目标：
+
+- 让 `FrameHandle` 不再只是 `SurfaceFrameDescriptor + payloadOwner` token，而是同时持有当前帧的 `SurfaceStorage` tensor descriptors。
+- 为后续删除 `AcceptedFrameStore` 中 `RetainedSurfaceFrame + FrameHandle` 双保存建立真实 owner 基础。
+- 先迁移 production runtime/replay 的 V3-owned SurfaceTensor 输入，让 handle 本身可重建可消费的 `SurfaceFrame`。
+
+非目标：
+
+- 不删除所有 `RetainedSurfaceFrame` 调用，不重写 prior/map/mode state，不改 pose 决策或 fallback policy。
+- 不改 ReLOC internals，不把 `PointImage` / `RangeImage` 放入 V3 core。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `FrameStorage` 是 immutable frame payload lifetime owner，同时保存 tensor descriptor storage。
+- `SurfaceFrame` 是 handle-backed view；从 `FrameHandle` 构造时应恢复 descriptor 与 tensor storage。
+
+删除的重复生产路径：
+
+- 删除 production/replay V3 输入中“payload owner 在 handle，tensor descriptors 只在临时 SurfaceFrame copy”这条分裂路径。
+- 本切片不删除 `RetainedSurfaceFrame` 类型本身；只先让其未来可以退化为 handle alias。
+
+触碰文件：
+
+- `src/TrackingV3/Surface/FrameStorage.*`
+- `src/TrackingV3/Surface/SurfaceFrame.*`
+- `src/TrackingV3/Runtime/TrackingV3Runtime.cpp`
+- `SlamSample/SlamSample.cpp`
+- focused frame-storage/contract tests as needed
+- `docs/planning/progress.md`
+
+退出边界：
+
+- runtime 与 SlamSample 构造的 V3 `SurfaceFrame` 在 tensor 写入后 capture immutable `FrameHandle`，且从 handle 重构的 frame 保留 tensors。
+- 现有 `retainSurfaceFrame()` 继续无深拷贝，只复用 handle。
+- 最小 contract/build 通过：优先 `TrackingV3ContractTest` 与 Release `SlamSample` build；不跑数据矩阵。
+
+结果：
+
+- `FrameStorage` 现在保存 `SurfaceFrameDescriptor + payloadOwner + SurfaceStorage`，`FrameHandle` 可携带 tensor descriptors，而不只是 payload lifetime token。
+- `SurfaceFrame(FrameHandle)` 会恢复 descriptor 与 tensor storage；`SurfaceFrame(descriptor, payload)` 不再提前生成空-storage handle。
+- 新增 `SurfaceFrame::captureStorage(payloadOwner)`，要求 tensor storage 已绑定后才能生成 immutable handle。
+- production `TrackingV3Runtime::BuildTrackingV3Frame()` 与 replay `SlamSample::BuildTrackingV3SmokeSurfaceFrame()` 均在 SurfaceTensor 全部绑定后 capture handle。
+- `retainSurfaceFrame()` 收紧为必须有 payload owner 且 handle 内 storage 非空，旧的“payload handle + 临时 frame storage”路径不能再通过 retained-frame gate。
+- focused contracts/test helpers 同步 capture owned frames，新增 `FrameStorage` handle-backed frame 可恢复 tensor 的断言。
+
+验证：
+
+- `git diff --check` -> 通过，仅 CRLF 提示。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+
+未完成项：
+
+- `AcceptedFrameStore` 仍保留 `RetainedSurfaceFrame + FrameHandle` 双字段，后续 P0-2B 可在本切片基础上把 record 收成单一 handle-backed frame owner。
+- `retainSurfaceFrame()` 调用点仍存在于 prior/map/transaction/post-commit；本切片只移走空-storage handle 路径，没有声明 P0-2 全部完成。
+
+## 2026-07-21 队列项：P0-2B AcceptedFrameStore single handle-backed frame owner
+
+目标：
+
+- 删除 `AcceptedFrameStore` 中 `RetainedSurfaceFrame + FrameHandle` 双字段，让 accepted-store record 只保存一个 handle-backed `SurfaceFrame`。
+- 让 transaction/store/projection/replay 都从 record.frame.handle() 取得 immutable frame identity。
+- 把 `retainSurfaceFrame()` 从 accepted-store prepare/record 路径移走；需要 RetainedSurfaceFrame 的 mode/prior 边界只在 post-commit 临时转换。
+
+非目标：
+
+- 不删除 `RetainedSurfaceFrame` 类型，不迁移 `TrackingModeStateMachine`、motion prior 内部 retained-frame 状态。
+- 不改 pose 决策、projection 顺序、fallback policy、threshold、ReLOC internals 或 CUDA contract。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `AcceptedFrameStore` 的 accepted frame truth 是 `AcceptedFrameRecord::frame`，该 `SurfaceFrame` 必须有 captured immutable `FrameHandle`。
+- `FrameHandle` 仍由 `FrameStorage` 持有 descriptor、payload owner 和 tensor descriptors。
+
+删除的重复生产路径：
+
+- 删除 store record 同时保存 `RetainedSurfaceFrame frame` 和 `FrameHandle frameHandle` 的重复 accepted-frame owner。
+- 删除 transaction 提交前为 store 专门 `retainSurfaceFrame(request.frame)` 的路径；store 直接消费已 capture 的 input frame。
+
+触碰文件：
+
+- `src/TrackingV3/Commit/AcceptedFrameStore.*`
+- `src/TrackingV3/Commit/AcceptedFrameProjections.cpp`
+- `src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp`
+- `src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp`
+- `src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp`
+- focused accepted-frame/projection contracts
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `rg "RetainedSurfaceFrame frame|frameHandle" src/TrackingV3/Commit/AcceptedFrameStore.*` 不再命中 store 双字段。
+- `AcceptedFrameStore::prepare()` 拒绝没有 captured handle/storage 的 frame。
+- `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+执行中：
+
+- 当前代码 owner 已移到 `AcceptedFrameRecord::frame`，但 focused tests 仍把 `RetainedSurfaceFrame`
+  直接赋给 draft，导致 `TrackingV3ContractTest` 编译失败。
+- 下一步只修正 tests 的旧调用面，让 draft 使用 `RetainedSurfaceFrame::frame`
+  这个 handle-backed `SurfaceFrame`；不回退 store 的 owner 迁移，不重新引入 `frameHandle`。
+
+结果：
+
+- `AcceptedFrameStore` record/draft 已收成单一 `SurfaceFrame` owner，store 不再保存
+  `RetainedSurfaceFrame frame + FrameHandle frameHandle` 双字段。
+- `AcceptedFrameStore::prepare()` 现在要求 draft frame 已 capture immutable handle、payload owner 与非空 tensor storage。
+- transaction 提交前不再为 store 专门 `retainSurfaceFrame(request.frame)`；projection/replay 从
+  `record.frame.handle()` 读取 immutable identity。
+- 仍需要 retained-frame 的 mode/prior 边界只在 post-commit/replay 临时构造，不再作为 accepted-store
+  持久 owner。
+
+验证：
+
+- `rg -n "RetainedSurfaceFrame frame|frameHandle" src\TrackingV3\Commit tests\TrackingV3AcceptedFrameStoreContract.cpp tests\TrackingV3ProjectionContract.cpp`
+  -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`
+  -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- `RetainedSurfaceFrame` 仍存在于 tracking mode / motion prior / reference-map 边界；下一步只处理能删除真实重复 owner
+  的边界，不做 helper 拆分或类改名。
+
+## 2026-07-21 队列项：P0-2C remove RetainedSurfaceFrame wrapper owner
+
+目标：
+
+- 删除 `RetainedSurfaceFrame` 作为第二层 frame owner，让 mode state、motion prior、pose provider 与 deferred map queue
+  都直接持有 handle-backed `SurfaceFrame`。
+- 删除 `retainSurfaceFrame()` 生产路径；持久化前统一检查 `SurfaceFrame::handle()` 是否带 payload owner 与 storage。
+- 让 `FrameStorage + SurfaceFrame` 成为 immutable frame lifetime 的唯一 V3 core owner。
+
+非目标：
+
+- 不改 pose 决策、LK/particle fallback、tracking threshold、fusion eligibility、ReLOC internals 或 CUDA session contract。
+- 不引入 PointImage/RangeImage 到 V3 core，不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+- 不做 helper 拆分、文件搬迁或类改名；本切片必须删除旧 owner 包装路径。
+
+真实 owner：
+
+- `SurfaceFrame` copy 持有 `FrameHandle`，`FrameHandle` 持有 `FrameStorage` 内的 descriptor、payload owner 与 tensor descriptors。
+- `TrackingModeStateMachine`、`SequentialSurfacePoseProvider`、`TrackingFusionSurfaceMap` 的跨帧保存均应直接保存 `SurfaceFrame`。
+
+删除的重复生产路径：
+
+- 删除 `RetainedSurfaceFrame{SurfaceFrame frame, FrameHandle storage}` 包装类型和 `retainSurfaceFrame()` helper。
+- 删除 mode/prior/provider/map 为了延长 frame lifetime 而构造 wrapper 的重复路径。
+
+触碰文件：
+
+- `src/TrackingV3/Surface/RetainedSurfaceFrame.*`
+- `src/TrackingV3/Workflow/TrackingModeStateMachine.*`
+- `src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.*`
+- `src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp`
+- `src/TrackingV3/Prior/*MotionPriorEstimator*`
+- `src/TrackingV3/Pose/*SurfacePoseProvider*`
+- `src/TrackingV3/Map/TrackingFusionSurfaceMap.*`
+- focused contracts / `CMakeLists.txt`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `rg -n "RetainedSurfaceFrame|retainSurfaceFrame" src\TrackingV3 tests CMakeLists.txt`
+  不再命中。
+- `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- 删除 `RetainedSurfaceFrame` 类型与 `retainSurfaceFrame()` helper；`CMakeLists.txt` 不再编译旧 wrapper 源文件。
+- `TrackingModeStateMachine` 的 accepted / pending recovery / reference anchor 跨帧状态直接保存 `SurfaceFrame`。
+- `MotionPriorEstimator`、`SurfacePoseProvider`、`SequentialSurfacePoseProvider`、`Diagnostic/SequentialMotionPriorEstimator` 只接受 `SurfaceFrame` accepted 通知，删除 retained-frame 重载。
+- `SequentialSurfacePoseProvider` 的 previous / tracking-only previous frame 直接保存 captured `SurfaceFrame`，用 captured handle/storage gate 替代 wrapper 生产。
+- `AcceptedFramePostCommitWorkflow` replay/advance 直接推进 `record.frame` 或 stored `SurfaceFrame`，不再临时构造 wrapper。
+- `TrackingFusionSurfaceMap` async/deferred fusion queue 直接保存 `SurfaceFrame`，不再保存 `RetainedSurfaceFrame`。
+- accepted-store/projection contracts 改为 make/copy captured `SurfaceFrame`，并断言 handle payload owner 与 storage 非空。
+
+验证：
+
+- `rg -n "RetainedSurfaceFrame|retainSurfaceFrame" src\TrackingV3 tests CMakeLists.txt` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- P0-2 immutable frame ownership 的核心重复 owner 已删除；后续可继续检查是否还有 frame payload lifetime 依赖裸输入 source 或 map/projection 旁路，但不能重新引入 wrapper。
+
+## 2026-07-21 队列项：P0-3A accepted ordinal comes from AcceptedFrameStore
+
+目标：
+
+- 删除 `TrackingModeStateMachine::acceptedFrameCount` 作为 accepted history/ordinal owner。
+- production pipeline 的 accepted ordinal、rejected summary context、primary-coarse accepted-count buckets 改为读取 `AcceptedFrameStore::summary().committedOrdinal`。
+- 保留 mode state 对 pose/recovery branch 的暂存职责，但不再让它维护 accepted history count。
+
+非目标：
+
+- 不迁移 pose/frame/reference-anchor 事实，不改 pending recovery 决策、ReLOC、fallback policy、threshold 或 CUDA contract。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+- 不用 build 通过冒充完成；必须删除一个真实平行 owner 字段。
+
+真实 owner：
+
+- `AcceptedFrameStore` 的 `committedOrdinal` 是 accepted-frame ordinal/history size 的唯一 production owner。
+- `TrackingModeStateMachine` 只保留 workflow branch state，不再统计 accepted history。
+
+删除的重复生产路径：
+
+- 删除 `TrackingWorkflowState::acceptedFrameCount` 和 `TrackingModeStateMachine::recordAcceptedFrame()` 计数路径。
+- 删除 `BasicTrackingPipeline` 从 `modeState_.state().acceptedFrameCount` 读取 rejected/accepted summary ordinal 的路径。
+
+触碰文件：
+
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.*`
+- `src/TrackingV3/Workflow/TrackingModeStateMachine.*`
+- `src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp`
+- `tests/TrackingV3WorkflowContract.cpp` and focused pipeline contracts if needed
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `rg -n "acceptedFrameCount|recordAcceptedFrame" src\TrackingV3 tests` 不再命中 mode-state owner；运行时 ordinal 读取来自 commit coordinator/store。
+- `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- 删除 `TrackingWorkflowState::acceptedFrameCount` 与 `TrackingModeStateMachine::recordAcceptedFrame()`；mode state 不再维护 accepted history count。
+- `BasicTrackingPipeline` 保存 `AcceptedFrameCommitCoordinator*`，通过 `coordinator.store().summary().committedOrdinal` 读取 accepted ordinal。
+- rejected summary context、accepted transaction bucket、final summary accepted ordinal 均改为 `acceptedFrameOrdinalBeforeFrame()`，不再读 mode state count。
+- `AcceptedFrameTransactionWorkflow` 入参命名从 `acceptedFrameCountBeforeCommit` 改为 `acceptedFrameOrdinalBeforeCommit`，语义对齐 committed ordinal。
+- post-commit workflow 不再调用 `modeState_.recordAcceptedFrame()`；accepted-frame 计数 truth 只来自 store。
+
+验证：
+
+- `rg -n "acceptedFrameCount|recordAcceptedFrame" src\TrackingV3\Workflow\TrackingModeStateMachine.h src\TrackingV3\Workflow\TrackingModeStateMachine.cpp src\TrackingV3\Pipeline\BasicTrackingPipeline.h src\TrackingV3\Pipeline\BasicTrackingPipeline.cpp src\TrackingV3\Workflow\AcceptedFrameTransactionWorkflow.h src\TrackingV3\Workflow\AcceptedFrameTransactionWorkflow.cpp tests\TrackingV3WorkflowContract.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- mode state 仍保存 accepted/pending pose/frame/reference-anchor；下一步应继续把这些 facts 改成 store snapshot/cursor 消费，而不是平行 history。
+
+## 2026-07-21 队列项：P0-3B post-commit mode facts come from AcceptedFrameRecord
+
+目标：
+
+- `AcceptedFramePostCommitWorkflow::advanceAcceptedState()` 推进 accepted / pending recovery state 时，优先使用已提交的 `AcceptedFrameRecord`。
+- 删除 post-commit 从 transient request/decision 重新拼 accepted frameId、pose、decision/frame 的平行事实路径。
+- 让 mode state 的当前 accepted snapshot 至少在 committed path 上成为 store record 的派生 view。
+
+非目标：
+
+- 不删除 mode state accepted/pending 字段本身，不改 AttemptPlanner/AttemptExecutor 的 pose 决策读取方式。
+- 不改 pending recovery policy、ReLOC、fallback、threshold、CUDA contract 或 lifecycle。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `AcceptedFrameRecord` 是 committed accepted frame/pose/decision/frameId 的 owner。
+- `TrackingModeStateMachine` 保存的 accepted/pending facts 是 post-commit view，不再由 request 另行生产。
+
+删除的重复生产路径：
+
+- 删除 `advanceAcceptedState()` 中用 `request.frame.frameId()` / `request.decision.pose` / `request.frame` 组装 committed accepted state 的路径。
+- transaction workflow 将 committed store record 显式交给 post-commit workflow。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.*`
+- `src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp`
+- focused workflow/pipeline contracts if needed
+- `docs/planning/progress.md`
+
+退出边界：
+
+- committed accepted/pending state 的 frameId/pose/frame source 来自 `AcceptedFrameRecord`。
+- `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `AcceptedFrameStateAdvanceRequest` 新增 `committedRecord`，transaction workflow 在 commit 成功后把 `AcceptedFrameRecord` 显式交给 post-commit workflow。
+- `advanceAcceptedState()` 现在用 committed record 派生 `stateFrame/statePose/stateDecision/stateFrameId`，accepted 与 pending recovery view 不再从 transient request/decision 重新拼 committed facts。
+- motion prior notify 在 committed path 上使用 committed record 的 frame/pose；只有无 committed record 的兼容路径才回退 request frame。
+- replay path 已经从 `AcceptedFrameRecord` 推进 mode state，本切片使普通 commit path 与 replay path 对齐。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- `TrackingModeStateMachine` 仍保存 accepted/reference-anchor/pending 的派生 view；下一步应继续让 reference/recovery/output 直接消费 committed store snapshot/cursor，缩小 mode state 的事实面。
+
+## 2026-07-21 队列项：P0-3C reference request uses committed AcceptedFrameRecord
+
+目标：
+
+- `TrackingReferenceRequestFactory` 生成 last-accepted reference context 时，优先消费 `AcceptedFrameStore::lastCommitted()` 派生的 `AcceptedFrameRecord`。
+- 让 TsdfRaycast 和非 anchor fallback 的 last accepted frame/pose/frameId 来自 committed store snapshot，而不是 mode-state accepted cache。
+- 保持 projective reference anchor 逻辑不变，因为 anchor promotion 仍是本轮未迁移的 workflow policy。
+
+非目标：
+
+- 不删除 `TrackingModeStateMachine::accepted/referenceAnchor` 字段，不改变 reference source 选择、rescue policy、pose 决策或 thresholds。
+- 不改 ReLOC internals、CUDA contract、lifecycle，不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `AcceptedFrameRecord` 是 last accepted pose/frame/frameId 的 store owner。
+- `TrackingReferenceRequestFactory` 的 accepted fallback 是 store snapshot view；`referenceAnchor` 暂时仍是 mode-state policy view。
+
+删除的重复生产路径：
+
+- 删除 reference request 在 TsdfRaycast/fallback path 只读 `workflow.accepted` 的平行 accepted-fact 路径。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/TrackingReferenceRequestFactory.*`
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+- `tests/TrackingV3WorkflowContract.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- reference request context 可携带 committed accepted record；factory 对 last accepted 优先使用 record。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `TrackingReferenceRequestContext` 新增 `lastCommittedAcceptedRecord`。
+- `BasicTrackingPipeline` 在构造 reference context 前读取 `AcceptedFrameStore::lastCommitted()`，把 committed record 交给 reference factory。
+- `TrackingReferenceRequestFactory` 对 TsdfRaycast 和非 anchor fallback 的 last accepted pose/frame/frameId 优先使用 committed `AcceptedFrameRecord`。
+- projective reference anchor path 保持原 mode-state anchor policy，不改变 reference source 选择。
+- workflow contract 增加断言：TsdfRaycast last accepted 来自 committed record，projective anchor 仍来自 anchor。
+
+验证：
+
+- `rg -n "lastCommittedAcceptedRecord|setLastAcceptedFromRecord|lastCommitted\(\)" src\TrackingV3\Workflow\TrackingReferenceRequestFactory.h src\TrackingV3\Workflow\TrackingReferenceRequestFactory.cpp src\TrackingV3\Pipeline\BasicTrackingPipeline.cpp tests\TrackingV3WorkflowContract.cpp` -> 命中预期 context/factory/pipeline/test。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- ReLOC/recovery attempt 仍直接读 `modeState.state().accepted`；下一步优先让 recovery trigger/request 消费 committed store record，继续缩小 mode-state accepted 事实面。
+
+## 2026-07-21 队列项：P0-3D ReLOC request uses committed AcceptedFrameRecord
+
+目标：
+
+- ReLOC trigger episode anchor 与 `ReLOCRequest.lastAcceptedPose` 优先消费 committed `AcceptedFrameRecord`。
+- 删除 ReLOC workflow 在 request 构造处直接读取 `modeState.state().accepted` 作为 accepted owner 的路径。
+- 保持 ReLOC adapter internals 冻结，只改 workflow request facts 来源。
+
+非目标：
+
+- 不改 ReLOC candidate selection、accept/reject policy、failure thresholds、fallback policy、pose 决策或 CUDA contract。
+- 不删除 mode-state feature failure counters；本切片只移动 accepted facts source。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `AcceptedFrameRecord` 是 last accepted pose/frameId 的 owner。
+- `ReLOCRecoveryWorkflow` 只用 mode state 维护 feature-reloc episode counters，不再用它作为 last accepted pose owner。
+
+删除的重复生产路径：
+
+- 删除 ReLOC request 的 last-accepted pose/frameId 只从 `modeState.state().accepted` 读取的路径。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.*`
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+- focused contracts if compile requires updates
+- `docs/planning/progress.md`
+
+退出边界：
+
+- ReLOC context 可携带 committed accepted record；workflow request 优先使用 record。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `ReLOCRecoveryWorkflowContext` 携带 `lastCommittedAcceptedRecord`；`BasicTrackingPipeline` 在触发 ReLOC 前从 `AcceptedFrameStore::lastCommitted()` 取 committed snapshot。
+- ReLOC request 的 feature-reloc episode anchor、`lastAcceptedPose` 和 `lastAcceptedPoseValid` 优先来自 committed `AcceptedFrameRecord`；mode state 只保留 episode counter / fallback view。
+- 删除 ReLOC request 构造处只从 `modeState.state().accepted` 读取 last-accepted pose/frameId 的 production 路径。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- `AttemptExecutor` / recovery transition 仍有 accepted facts 从 workflow/mode snapshot 进入 per-attempt 上下文；下一步迁移这些 accepted reads 到 committed store snapshot。
+
+## 2026-07-22 队列项：P0-3E attempt/recovery accepted facts consume committed snapshot
+
+目标：
+
+- `AttemptExecutor` 的 coarse/fine/validation last-accepted facts 改为消费 committed-store snapshot 派生的 `TrackingAcceptedState`。
+- `RecoveryAttemptWorkflow` 的 eligibility / selector continuity / retry reference source 使用同一 committed accepted view。
+- 删除 attempt/recovery workflow 直接把 `context.workflow.accepted` 当 accepted truth 的生产路径；mode state 仍只作为尚未迁移处的 fallback view。
+
+非目标：
+
+- 不改 candidate selection policy、pose validator threshold、fallback policy、ReLOC internals、CUDA contract 或 reference-anchor policy。
+- 不删除 mode-state pending recovery / reference anchor；不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `AcceptedFrameStore::lastCommitted()` / `AcceptedFrameRecord` 是 attempt/recovery last accepted frameId/pose/frame owner。
+- `AttemptExecutionContext` 和 `RecoveryAttemptWorkflowContext` 只接收 committed snapshot view，不再从 workflow mode cache 取 accepted facts。
+
+删除的重复生产路径：
+
+- 删除 `AttemptExecutor` coarse request、alignment request、validation input、prior-hypothesis selector 对 `context.workflow.accepted` 的直接 accepted-truth 读取。
+- 删除 `RecoveryAttemptWorkflow` eligibility/selector/retry source 对 `context.workflow.accepted` 的直接 accepted-truth 读取。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/AttemptExecutor.*`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.*`
+- `src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.*`
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+- focused contracts if compile requires updates
+- `docs/planning/progress.md`
+
+退出边界：
+
+- Attempt/recovery workflow 的 last-accepted pose/frame/frameId reads 统一来自 committed accepted view。
+- `rg -n "context\.workflow\.accepted|workflow\.accepted" src\TrackingV3\Workflow\AttemptExecutor.cpp src\TrackingV3\Workflow\RecoveryAttemptWorkflow.cpp` 不再命中 accepted truth path。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `BasicTrackingPipeline` 在每帧开始从 `AcceptedFrameStore::lastCommitted()` 生成 committed `TrackingAcceptedState` view；无 store record 时仅回退现有 mode snapshot 兼容测试/首帧。
+- `AttemptExecutionContext`、`TrackingAttemptOrchestrationInput`、`InitialAttemptWorkflowContext` 和 `RecoveryAttemptWorkflowContext` 显式携带 accepted view；coarse request、alignment request、validation input、selector continuity 和 recovery eligibility 不再直接消费 `workflow.accepted`。
+- pending-recovery confirmation 保留 provisional branch view 作为本次 attempt 的 recovery view，避免把 pending policy 错当 committed accepted truth；普通 attempt/recovery retry 使用 committed store view。
+- `RecoveryAttemptWorkflow` 的 particle/TSDF retry eligibility、selector prefers 和 retry reference source 都改为 context accepted view。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 首次通过；中途一次 contract exe 暴露 pending-recovery confirmation 误用 committed view，已改为显式 per-attempt accepted view 后通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `rg -n "context\.workflow\.accepted|workflow\.accepted" src\TrackingV3\Workflow\AttemptExecutor.cpp src\TrackingV3\Workflow\RecoveryAttemptWorkflow.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- `TrackingModeStateMachine` 仍保存 accepted/pending/reference-anchor view；下一步可继续把 publication/rejected context 和 recovery transition 的 accepted facts 向 store view 收口，但 pending-recovery policy 仍需保留 branch view。
+
+## 2026-07-22 队列项：P0-3F reference/ReLOC fallback accepted view
+
+目标：
+
+- `TrackingReferenceRequestFactory` 在没有 committed record 或 projective anchor 时，fallback 到显式 committed accepted view，而不是 `workflow.accepted`。
+- `ReLOCRecoveryWorkflow` 的 feature-reloc anchor 和 request last-accepted fallback 使用显式 accepted view，而不是 `modeState.state().accepted`。
+- 继续缩小 mode state accepted 作为 production truth 的读面。
+
+非目标：
+
+- 不改 projective reference anchor policy、pending-recovery branch view、ReLOC internals、reloc trigger threshold、pose/fallback policy 或 CUDA contract。
+- 不删除 mode-state accepted/pending/reference-anchor 字段；不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `AcceptedFrameStore::lastCommitted()` / committed accepted view 是 reference/ReLOC fallback last-accepted facts owner。
+- `TrackingModeStateMachine` 仍只保留 mode/pending/anchor policy view，不再作为 reference/ReLOC fallback accepted truth。
+
+删除的重复生产路径：
+
+- 删除 `TrackingReferenceRequestFactory` fallback path 对 `workflow.accepted` 的直接读取。
+- 删除 `ReLOCRecoveryWorkflow` fallback path 对 `modeState.state().accepted` 的直接读取。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/TrackingReferenceRequestFactory.*`
+- `src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.*`
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+- focused contracts if compile requires updates
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `rg -n "workflow\.accepted" src\TrackingV3\Workflow\TrackingReferenceRequestFactory.cpp` 无 fallback 命中；`rg -n "modeState\.state\(\)\.accepted" src\TrackingV3\Workflow\ReLOCRecoveryWorkflow.cpp` 无命中。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `TrackingReferenceRequestContext` 新增 explicit accepted view；`BasicTrackingPipeline` 用 committed store view 填充，pending confirmation reference 由 `InitialAttemptWorkflow::buildReference()` 显式传入 provisional branch view。
+- `TrackingReferenceRequestFactory` 的 TsdfRaycast / non-anchor fallback 不再读取 `workflow.accepted`；有 committed record 用 record，否则用 context accepted view；projective anchor policy 保持读取 `workflow.referenceAnchor`。
+- `ReLOCRecoveryWorkflowContext` 新增 accepted view；feature-reloc episode anchor 和 `ReLOCRequest.lastAcceptedPose` fallback 不再读取 `modeState.state().accepted`，优先 record，否则 context accepted view。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过；中途一次 contract 暴露 pending-confirmation reference 需要 provisional branch view，已改为 explicit accepted-view 参数后通过。
+- `rg -n "workflow\.accepted" src\TrackingV3\Workflow\TrackingReferenceRequestFactory.cpp; rg -n "modeState\.state\(\)\.accepted" src\TrackingV3\Workflow\ReLOCRecoveryWorkflow.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- `TrackingModeStateMachine` 仍是 accepted/pending/reference-anchor view owner；后续若继续 P0-3，需要审计 output publication 与 recovery transition 是否还能进一步只消费 store record/cursor。
+
+## 2026-07-22 队列项：P0-3G post-commit motion-prior notify uses committed/stored frame
+
+目标：
+
+- `AcceptedFramePostCommitWorkflow` 的 motion-prior accepted notification 不再回读 `modeState_.state().accepted.frame`。
+- notification frame 直接来自 committed record / stored current frame / current state frame，和 post-commit accepted view 同源。
+
+非目标：
+
+- 不改 pending-recovery policy、reference anchor promotion、motion-prior algorithm、pose decision、fallback policy、ReLOC internals 或 CUDA contract。
+- 不删除 mode-state accepted 字段；不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `AcceptedFrameRecord` / post-commit stored frame 是 notification frame owner。
+- `TrackingModeStateMachine` 不再作为 motion-prior notify 的 frame source。
+
+删除的重复生产路径：
+
+- 删除 `AcceptedFramePostCommitWorkflow` notification path 对 `modeState_.state().accepted.frame` 的回读。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp`
+- focused contracts if compile requires updates
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `rg -n "modeState_\.state\(\)\.accepted\.frame" src\TrackingV3\Workflow\AcceptedFramePostCommitWorkflow.cpp` 无命中。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `AcceptedFramePostCommitWorkflow` 在 commit state view 移入 mode state 前，复制出本次 motion-prior notify frame。
+- motion-prior accepted notification 使用 committed/stored current frame 或 current state frame，不再回读 `modeState_.state().accepted.frame`。
+- pending recovery / reference anchor promotion policy 未变。
+
+验证：
+
+- `rg -n "modeState_\.state\(\)\.accepted\.frame" src\TrackingV3\Workflow\AcceptedFramePostCommitWorkflow.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+未完成项：
+
+- P0-3 仍未完全完成：mode state 仍保存 accepted/pending/reference-anchor view，`TrackingModeStateMachine` 仍是 pending branch and anchor policy owner；下一轮应审计是否能以 store cursor/record 替代更多 publication/recovery-transition context，而不破坏 pending branch semantics。
+
+## 2026-07-22 队列项：P0-3H frame-start mode decision uses committed accepted snapshot
+
+目标：
+
+- production `BasicTrackingPipeline::process()` 在调用 `TrackingModeStateMachine::beginFrame()` 前先读取 `AcceptedFrameStore::lastCommitted()`。
+- `TrackingModeStateMachine::beginFrame(frameId, acceptedSnapshot)` 用传入的 committed accepted view 决定 Continuous / LostRecovery 与 lost-recovery anchor。
+- 保留 `beginFrame(frameId)` 作为无 store 测试/兼容 fallback，不把测试用 fallback 当 production truth。
+
+非目标：
+
+- 不删除 mode-state accepted/pending/reference-anchor 字段，不改 pending-recovery branch view、attempt ordering、pose decision、fallback policy、ReLOC internals 或 CUDA contract。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- production frame-start accepted pose/frameId 来自 `AcceptedFrameStore::lastCommitted()` / `AcceptedFrameRecord`。
+- `TrackingModeStateMachine` 只用传入 snapshot 决定 mode；无 store 的直接测试路径仍 fallback 到内部 view。
+
+删除的重复生产路径：
+
+- 删除 production `BasicTrackingPipeline::process()` 先调用 `modeState_.beginFrame(frameId)`、再从 store 修正 accepted facts 的路径。
+- 删除 production frame-start mode decision 对 `state_.accepted` 的隐式依赖。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/TrackingModeStateMachine.*`
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+- focused contracts if compile requires updates
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `BasicTrackingPipeline::process()` 的 store snapshot fetch 位于 `beginFrame()` 前，production beginFrame 使用 committed accepted view。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+## 2026-07-22 执行项：P0-3H 半应用修复与 frame-start owner 闭合
+
+目标：
+
+- 修复上一轮 P0-3H broad replace 留下的 `TrackingModeStateMachine::beginFrame()` 半应用状态。
+- 让 production `BasicTrackingPipeline::process()` 已取得的 committed accepted snapshot 成为 `beginFrame(frameId, acceptedSnapshot)` 的 mode-decision 输入。
+- 保留 `beginFrame(frameId)` 仅作为无 store contract/test fallback，直接委托内部 accepted view。
+
+非目标：
+
+- 不继续扩大 accepted-store 改造范围，不删除 pending/reference-anchor policy，不改 pose decision、tracking threshold、fallback policy、ReLOC internals 或 CUDA contract。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- production frame-start accepted pose/frameId owner 是 `AcceptedFrameStore::lastCommitted()` / `AcceptedFrameRecord`。
+- `TrackingModeStateMachine` 只负责用传入 accepted snapshot 和内部 pending policy 产生 frame mode。
+
+删除的重复生产路径：
+
+- 删除 production mode decision 对 `state_.accepted` 的隐式依赖；内部 accepted 只保留给无 store fallback 和 pending/reference-anchor policy。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/TrackingModeStateMachine.h`
+- `src/TrackingV3/Workflow/TrackingModeStateMachine.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `TrackingModeStateMachine::beginFrame(frameId, accepted)` 编译通过，并在 Continuous / LostRecovery 判断中只使用传入 snapshot。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- 修复 `TrackingModeStateMachine.h` 中上一轮 broad replace 留下的字面量 `` `r`n``。
+- `beginFrame(frameId)` 现在只作为 fallback 委托 `beginFrame(frameId, state_.accepted)`。
+- `beginFrame(frameId, accepted)` 在 snapshot、Continuous、LostRecovery 和 anchor frame 判断中使用传入 accepted snapshot。
+- production `BasicTrackingPipeline::process()` 已在 `beginFrame()` 前读取 `AcceptedFrameStore::lastCommitted()` 并传入 committed accepted view。
+
+验证：
+
+- `Select-String -Path src\TrackingV3\Workflow\TrackingModeStateMachine.h,src\TrackingV3\Workflow\TrackingModeStateMachine.cpp -SimpleMatch '`r`n'` -> 无命中。
+- `rg -n "state_\.accepted\.(poseValid|frameId).*frameId|state_\.accepted\.frameId \+ 1 < frameId" src\TrackingV3\Workflow\TrackingModeStateMachine.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+剩余边界：
+
+- P0-3 仍保留 `TrackingModeStateMachine` 内部 accepted/pending/reference-anchor policy state；当前生产 frame-start mode decision 已由 store snapshot 驱动。
+- 下一步只应处理能删除真实重复 owner 的路径，不能把 pending-recovery provisional view 误改成 committed view。
+
+## 2026-07-22 执行项：P0-3H contract locks frame-start committed snapshot
+
+目标：
+
+- 在 workflow contract 中锁住 `TrackingModeStateMachine::beginFrame(frameId, acceptedSnapshot)` 使用传入 snapshot，而不是内部 stale accepted state。
+- 防止 production `BasicTrackingPipeline` 已迁移到 store snapshot 的 owner 以后被回退。
+
+非目标：
+
+- 不改 production pose decision、pending-recovery policy、fallback policy、ReLOC internals、CUDA contract 或 lifecycle。
+- 不强行删除 test-only no-store fallback，不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- production frame-start accepted facts 由 `AcceptedFrameStore::lastCommitted()` 传入 `beginFrame(frameId, acceptedSnapshot)`。
+- `TrackingModeStateMachine::state().accepted` 只保留无 store fallback 和 pending/reference-anchor policy 兼容。
+
+删除的重复生产路径：
+
+- 用 contract 封住 `beginFrame(frameId, acceptedSnapshot)` 回读内部 accepted 的回退路径；不新增 wrapper。
+
+触碰文件：
+
+- `tests/TrackingV3WorkflowContract.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- contract 断言 overloaded beginFrame 的 Continuous/LostRecovery anchor 均来自传入 accepted snapshot。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `TrackingV3WorkflowContract` 增加 overloaded `beginFrame(frameId, acceptedSnapshot)` 断言。
+- contract 明确验证 internal `state().accepted.frameId=10` 时，传入 committed snapshot `frameId=12` 会驱动 Continuous 和 LostRecovery anchor。
+- 该 contract 锁住 P0-3H 的 owner 移动，防止后续把 production frame-start mode decision 改回内部 stale accepted。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+剩余边界：
+
+- 当前不继续强删 test-only no-store fallback；production constructor 仍由 `TrackingV3SessionFactory` 传入 facade 的 `AcceptedFrameCommitCoordinator`。
+- `TrackingModeStateMachine` 仍保留 pending/recovery/reference-anchor policy state，这是下一轮是否继续收口的真实设计边界。
+
+## 2026-07-22 执行项：P0-3I recovery transition consumes explicit pending episode fact
+
+目标：
+
+- 删除 `TrackingRecoveryTransitionWorkflow` 对整包 `TrackingWorkflowState` 的依赖。
+- recovery transition 只消费显式 `pendingRecoveryActive` episode fact，不能接触 accepted payload / reference-anchor view。
+- 继续把 committed accepted facts 保持在 `AcceptedFrameStore::lastCommitted()` 派生的 context 中。
+
+非目标：
+
+- 不改 pending-recovery confirmation policy、pose decision、fallback policy、ReLOC internals、tracking threshold、CUDA contract 或 lifecycle。
+- 不删除 `TrackingModeStateMachine` 内部 pending/reference-anchor policy state，不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `TrackingModeStateMachine` 仍是 pending episode owner。
+- `TrackingRecoveryTransitionWorkflow` 只接收是否有 active pending episode 的事实，不拥有或读取 accepted/recovery payload。
+
+删除的重复生产路径：
+
+- 删除 recovery transition request 携带 `TrackingWorkflowState`，从而删除该 workflow 读取 mode-state accepted payload 的可能路径。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.h`
+- `src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.cpp`
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+- focused workflow contract if compile requires updates
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `TrackingRecoveryTransitionRequest` 不再包含 `TrackingWorkflowState& workflow`。
+- recovery transition confirmation 只检查 `pendingRecoveryWasContiguous && pendingRecoveryActive`。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `TrackingRecoveryTransitionRequest` 删除整包 `TrackingWorkflowState` 字段，header 不再 include `TrackingModeStateMachine.h`。
+- `BasicTrackingPipeline` 只把 `modeState_.state().pendingRecovery.has_value()` 折叠成显式 `pendingRecoveryActive` 传入 recovery transition。
+- `TrackingRecoveryTransitionWorkflow` 的 confirmation 判断改为 `pendingRecoveryWasContiguous && pendingRecoveryActive`，不再能读取 accepted payload/reference-anchor view。
+- `TrackingV3WorkflowContract` 增加 active/inactive pending confirmation 断言，锁住新输入语义。
+
+验证：
+
+- `rg -n "TrackingWorkflowState& workflow|request\.workflow|WorkflowState& workflow|TrackingModeStateMachine.h" src\TrackingV3\Workflow\TrackingRecoveryTransitionWorkflow.h src\TrackingV3\Workflow\TrackingRecoveryTransitionWorkflow.cpp src\TrackingV3\Pipeline\BasicTrackingPipeline.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+剩余边界：
+
+- `TrackingRecoveryTransitionWorkflow` 已不再接触 accepted payload；剩余可审计面转向 attempt executor/recovery workflow 是否仍有非 provisional 的 `workflow.pendingRecovery` 或 `workflow.referenceAnchor` 读取。
+
+## 2026-07-22 执行项：P0-3J attempt executor consumes explicit episode/count facts
+
+目标：
+
+- 删除 `AttemptExecutionContext` 对整包 `TrackingWorkflowState` 的依赖。
+- attempt executor 只消费显式 `pendingRecoveryActive` 和 `primaryCoarseArbiterBypassAcceptCount`，不能读取 accepted payload / reference-anchor view。
+- 保留 pending/recovery policy 语义，不改变 candidate selection、pose decision 或 fallback。
+
+非目标：
+
+- 不改 pending-recovery branch construction、reference-anchor policy、ReLOC internals、tracking threshold、CUDA contract 或 lifecycle。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `TrackingModeStateMachine` 仍是 pending episode 与 coarse-arbiter bypass count owner。
+- `AttemptExecutor` 只消费这两个显式 facts；last accepted pose/frame 继续来自 committed accepted snapshot。
+
+删除的重复生产路径：
+
+- 删除 attempt executor 通过 `context.workflow` 读取 mode-state payload 的路径。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/AttemptExecutor.h`
+- `src/TrackingV3/Workflow/AttemptExecutor.cpp`
+- `src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp`
+- `src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp`
+- `tests/TrackingV3WorkflowContract.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `AttemptExecutionContext` 不再包含 `TrackingWorkflowState& workflow`。
+- `AttemptExecutor.cpp` 不再命中 `context.workflow`。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `AttemptExecutionContext` 删除整包 `TrackingWorkflowState` 字段，改为显式 `pendingRecoveryActive` 与 `primaryCoarseArbiterBypassAcceptCount`。
+- `AttemptExecutor` 的 primary coarse arbiter / native initializer arbiter 不再通过 `context.workflow` 读取 mode-state payload。
+- `TrackingAttemptOrchestrationWorkflow` 与 `RecoveryAttemptWorkflow` 在调用 executor 前把 mode-state episode/count 折叠成显式 facts。
+- `TrackingV3WorkflowContract` 的 executor contexts 同步为显式 facts，保留 workflow 参数仅用于 reference-anchor/provisional branch 调用面。
+
+验证：
+
+- `rg -n "context\.workflow|const TrackingWorkflowState& workflow;|AttemptExecutionContext" src\TrackingV3\Workflow\AttemptExecutor.h src\TrackingV3\Workflow\AttemptExecutor.cpp src\TrackingV3\Workflow\TrackingAttemptOrchestrationWorkflow.cpp src\TrackingV3\Workflow\RecoveryAttemptWorkflow.cpp tests\TrackingV3WorkflowContract.cpp` -> `AttemptExecutor` 无 `context.workflow`；剩余 workflow 读取在 recovery/reference 请求侧。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+剩余边界：
+
+- `InitialAttemptWorkflow` 仍需要 `modeState.state().pendingRecovery` 构造 provisional branch；这是 pending-recovery policy owner，不应硬删。
+- `TrackingReferenceRequestFactory` 仍需要 `workflow.referenceAnchor` 处理 projective reference anchor；这是 reference-anchor policy owner，不应在 P0-3J 中硬删。
+
+## 2026-07-22 执行项：P0-3K reference request consumes explicit reference anchor
+
+目标：
+
+- 删除 `TrackingReferenceRequestFactory::make()` 对整包 `TrackingWorkflowState` 的依赖。
+- reference request factory 只消费显式 `referenceAnchor`，不能读取 accepted/pending payload。
+- 保留 projective reference anchor policy；只收窄 handoff surface。
+
+非目标：
+
+- 不改 reference-anchor promotion policy、pending-recovery branch view、pose decision、fallback policy、ReLOC internals、CUDA contract 或 lifecycle。
+- 不跑 CUDA/mesh/异常矩阵，不看下游，不触碰 `manual_replace/`。
+
+真实 owner：
+
+- `TrackingModeStateMachine` 仍是 reference-anchor policy owner。
+- `TrackingReferenceRequestFactory` 只消费 explicit `TrackingAcceptedState referenceAnchor`，不拥有 workflow state。
+
+删除的重复生产路径：
+
+- 删除 reference request factory 通过 `workflow.referenceAnchor` 读取整包 workflow 的路径。
+
+触碰文件：
+
+- `src/TrackingV3/Workflow/TrackingReferenceRequestFactory.h`
+- `src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp`
+- `src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp`
+- `tests/TrackingV3WorkflowContract.cpp`
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `TrackingReferenceRequestFactory::make()` 不再接收 `TrackingWorkflowState& workflow`。
+- factory 不再命中 `workflow.referenceAnchor`。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `TrackingReferenceRequestFactory::make()` 删除整包 `TrackingWorkflowState` 参数，改由
+  `TrackingReferenceRequestContext` 携带 explicit accepted/reference-anchor/committed record facts。
+- TSDF raycast reference 优先使用 committed accepted record；projective/reference-anchor path
+  只消费显式 `referenceAnchor`。
+- 修复了 P0-3K 初版把 `referenceAnchor` 值拷贝到 request context 后导致
+  `ReferenceRequest.lastAcceptedFrame` 指向局部 copy 的 lifetime 问题；调用方改传
+  `TrackingAcceptedState*`。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+剩余边界：
+
+- `InitialAttemptWorkflow` 与 `RecoveryAttemptWorkflow` 仍通过整包
+  `TrackingWorkflowState` 取得 `referenceAnchor`、pending episode fact 与 coarse-bypass count。
+  这是 P0-3K 后暴露出的下一处 handoff surface，不应回退 factory，也不应硬删
+  `TrackingModeStateMachine` 内部 policy state。
+
+## 2026-07-22 执行项：P0-3L recovery/initial workflows consume explicit mode facts
+
+目标：
+
+- 删除 `RecoveryAttemptWorkflowContext` 对整包 `TrackingWorkflowState` 的依赖。
+- 将 workflow attempt execution 边界从整包 workflow 改为显式 `pendingRecoveryActive` 与
+  `primaryCoarseArbiterBypassAcceptCount`。
+- `InitialAttemptWorkflow::buildReference()` 只消费显式 accepted/reference-anchor facts；
+  pending confirmation 仍允许使用 provisional workflow snapshot 生成 explicit facts。
+
+非目标：
+
+- 不改 pending-recovery policy、reference-anchor promotion policy、candidate selection、
+  ReLOC internals、CUDA contract、lifecycle 或任何 tracking 阈值。
+- 不跑 real-data matrix，不碰 `manual_replace/`，不 stage/commit。
+
+真实 owner：
+
+- `TrackingModeStateMachine` 仍是 pending/recovery/reference-anchor policy owner。
+- Initial/recovery workflows 只消费由 orchestration 折叠出的 explicit facts。
+
+退出边界：
+
+- `RecoveryAttemptWorkflowContext` 不再包含 `TrackingWorkflowState& workflow`。
+- recovery workflow 不再命中 `context.workflow`。
+- `WorkflowAttemptExecution` 不再要求整包 `TrackingWorkflowState`。
+- focused `TrackingV3ContractTest` 与 Release `SlamSample` build 通过。
+
+结果：
+
+- `RecoveryAttemptWorkflowContext` 删除整包 `TrackingWorkflowState` 字段，改为显式
+  `referenceAnchor`、`pendingRecoveryActive`、`primaryCoarseArbiterBypassAcceptCount`。
+- `RecoveryAttemptWorkflow` 的 attempt execution 与 reference request 构造只消费 context 中的
+  explicit facts，不再读取 `context.workflow`。
+- `WorkflowAttemptExecution` 删除整包 workflow 参数；`TrackingAttemptOrchestrationWorkflow` 在调用
+  initial/recovery workflow 前统一从 `TrackingModeStateMachine` 折叠出 pending/count facts。
+- `InitialAttemptWorkflow::buildReference()` 删除整包 workflow 参数，改收 explicit accepted 与
+  reference-anchor pointer；pending confirmation 仍使用 provisional workflow snapshot 生成这两个 facts。
+- `TrackingV3WorkflowContract` 的 workflow execution fixture 同步为 explicit facts。
+
+验证：
+
+- `rg -n "context\.workflow|const TrackingWorkflowState& workflow|TrackingWorkflowState& workflow|workflow\.pendingRecovery|workflow\.referenceAnchor|workflow\.accepted" src\TrackingV3\Workflow src\TrackingV3\Pipeline tests` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+剩余边界：
+
+- `TrackingModeStateMachine` 仍保存 pending/reference-anchor policy state；这是当前 P0-3 的真实
+  policy owner，不应在本切片硬删。
+- P0-3 到此关闭。不要再新增 P0-3M/N/O 去追 `mode-state accepted payload`、
+  `motion-prior previous frame state`、map/reference/output histories、lifecycle drain、adapter
+  arbitration 或 CUDA typed owner；这些若要做，必须拆成独立任务并写独立退出边界。
+
+## 2026-07-22 Ponytail closure：P0-3 stop line and next-task boundary
+
+结论：
+
+- P0-3 的目标是让 committed accepted/recovery 真相不再由 workflow 内部状态分叉；不是清空所有
+  tracking 状态、cache、history 或 policy owner。
+- 当前关闭标准已满足：committed accepted 来自 `AcceptedFrameStore` / `AcceptedFrameRecord`；
+  reference、ReLOC、attempt handoff 消费 committed snapshot 或 explicit facts；critical projection
+  失败不会继续发布 accepted scheduler/metrics/publication；focused contract 与 `SlamSample` build 通过。
+- 后续禁止以“还有状态存在”为理由延长 P0-3。只有发现上述关闭标准回归，才允许重开 P0-3 修复。
+
+下一项选择规则：
+
+- 每次只选一个 owner 边界，例如 lifecycle drain、adapter arbitration、FrameStorage/CUDA typed owner、
+  map manager duplication 之一。
+- 任务开始前必须写 3 行：目标、非目标、退出边界。退出边界最多 3 条，且必须能用 grep/build/test
+  直接验证。
+- 一旦退出边界满足，任务关闭；发现的新问题进入 backlog，不自动扩大当前任务。
+
+## 2026-07-22 执行项：P0-1A lifecycle command effect
+
+目标：让 V3 `finish()` / `stop()` 具备可验证的 command effect：finish 停输入并 drain/flush，stop 停输入并 cancel。
+
+非目标：不统一全部 component factory，不改 pose 决策、ReLOC、threshold、CUDA residency、map/output 算法，不跑数据矩阵。
+
+退出边界：
+
+- lifecycle facade/runtime contract 证明 finish/stop 会触发 `TrackingSession` effect 计数。
+- runtime `finish()` / `stop()` 返回 summary 时携带同一 facade/session effect facts，不另造状态 owner。
+- `TrackingV3ContractTest`、Release `SlamSample` build、`git diff --check` 通过。
+
+结果：
+
+- `TrackingFacade::finish()` / `stop()` 已经是 lifecycle command effect owner：finish 停输入并推进
+  `drainCount/flushCount`，stop 停输入并推进 `cancelCount`。
+- `TrackingV3Runtime::FinishResult` 与 `StopResult` 新增 `facadeSummary`，由
+  `facade.snapshotSummary()` 填充；runtime 不再只返回自有 processed/accepted/rejected counters。
+- runtime Finish/Stop summary log 补充 `acceptingInput`、`drainCount`、`flushCount`、`cancelCount`
+  与 finish timeout，便于下游确认命令 effect。
+- `TrackingV3LifecycleConfigContract` 增加 stop snapshot 断言，锁住 `cancelCount` 与 input closed facts。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+关闭：
+
+- P0-1A 到此关闭。下一步若继续 P0-1，应另开 P0-1B，并只处理 shared factory / duplicate component graph
+  owner，不再扩大本 lifecycle effect 切片。
+
+## 2026-07-22 执行项：P0-5A session compute context matches selected backend
+
+目标：GPU session 选中时，runtime/replay `ComputeContext` 声明 CUDA + device-preferred；CPU session 仍声明 CPU + host-only。
+
+非目标：不改 CUDA RAII resource owner、output fusion projection、map manager duplication、算法阈值、ReLOC 或真实数据矩阵。
+
+退出边界：
+
+- `TrackingV3ComponentGraph` 成为 session compute context owner，runtime 与 SlamSample 不再各自硬编码 HostOnly/Cpu。
+- contract 锁住 GPU/CPU context mapping，GPU session 不启用 frame-level CPU fallback。
+- `TrackingV3ContractTest`、Release `SlamSample` build、`git diff --check` 通过。
+
+结果：
+
+- `TrackingV3ComponentGraph` 新增 `makeSessionComputeContext()` / `sessionComputeContext()`，由 graph 的
+  selected backend 统一决定 session context。
+- CPU session 保持默认 `HostOnly/Cpu/allowCpuFallback=true`；GPU session 改为
+  `DevicePreferred/Cuda/allowCpuFallback=false`，避免默认 GPU session 仍声明 CPU context。
+- `TrackingV3Runtime` 与 `SlamSample::RunTrackingV3Smoke` 均改为消费
+  `componentGraph.sessionComputeContext()`，删除各自硬编码 HostOnly/Cpu 的重复路径。
+- `TrackingV3LifecycleConfigContract` 锁住 CPU/GPU context mapping，不依赖本机 CUDA 是否可用。
+
+验证：
+
+- `rg -n "requestedResidency = FrameResidency::HostOnly|preferredBackend = ComputeBackendKind::Cpu|allowCpuFallback = true" src\TrackingV3\Runtime SlamSample\SlamSample.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+关闭：
+
+- P0-5A 到此关闭。下一步若继续 P0-5，应另开 typed CUDA resource owner 或 output projection
+  capability，不能把它们并入本 context identity 切片。
+
+## 2026-07-22 执行项：P0-5B output projection capability contract
+
+目标：让 final mesh/output fusion projection 的 backend capability 成为 `TrackingV3ComponentGraph` 可验证事实；当前 output fusion 仍是 CPU legacy TSDF。
+
+非目标：不实现 CUDA output fusion，不新增 CUDA RAII owner，不删除 map manager duplication，不改 tracking/reference/pose 算法，不跑真实数据矩阵。
+
+退出边界：
+
+- `TrackingV3ComponentGraph` 暴露 output fusion projection capability，明确 final mesh backend 是 `LegacyOctreeTsdf`，且不使用 resident CUDA output projection。
+- contract 锁住 output projection catch-up 到 committed ordinal，并验证 mesh/backend capability 不是 CUDA output fusion。
+- `TrackingV3ContractTest`、Release `SlamSample` build、`git diff --check` 通过。
+
+结果：
+
+- `TrackingV3ComponentGraph` 新增 `TrackingV3OutputFusionProjectionCapability`，
+  `makeOutputFusionProjectionCapability()` 与 `outputFusionProjectionCapability()`，把 final mesh backend
+  明确为 `LegacyOctreeTsdf`。
+- capability 明确 `residentOutputFusionProjection=false`；本切片没有接入
+  `CudaResidentTrackingMapBackend::projectOutputSurface()`，也没有实现 CUDA output fusion。
+- `TrackingV3ProjectionContract` 在 output projection catch-up 后断言 final mesh backend 为
+  `LegacyOctreeTsdf`，保留 committed ordinal catch-up 断言。
+
+验证：
+
+- `rg -n "makeOutputFusionProjectionCapability|outputFusionProjectionCapability|residentOutputFusionProjection|SurfaceMapBackendKind::CudaTsdf" src\TrackingV3\Runtime tests\TrackingV3LifecycleConfigContract.cpp tests\TrackingV3ProjectionContract.cpp tests\TrackingV3CoreContract.cpp`
+  -> runtime capability 只声明 legacy output；CUDA mesh 仅保留 core contract 中的 NotImplemented backend value。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 第二次通过；第一次失败在 post-build runtime DLL copy，编译已完成。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+关闭：
+
+- P0-5B 到此关闭。后续若要做 CUDA output fusion 或 typed CUDA resource owner，必须另开任务；不能把它们塞回本 capability contract 切片。
+
+## 2026-07-22 文档项：P0 bounded closure plan
+
+目标：把剩余 P0 规划落盘，防止执行中继续扩成无尽架构清理。
+
+边界：
+
+- 后续每次只开一个 owner 边界；新发现不自动扩大当前任务。
+- P0-3 已关闭，除非 committed accepted/recovery truth 回归，否则不重开。
+- 当前执行顺序是 P0-4A、P0-4B、P0-5C、P0-5D；P0-5C 可以判定为 P1/backlog 后关闭，不为未来 CUDA 愿望硬写 RAII。
+
+结果：
+
+- `docs/planning/task_plan.md` 新增 `2026-07-22 P0 Bounded Closure Plan`，记录 P0-4A/P0-4B/P0-5C/P0-5D 的目标、非目标与退出边界。
+
+## 2026-07-22 执行项：P0-4A attempt executor arbitration boundary
+
+目标：`AttemptExecutor` 只运行 adapter 并返回 candidate/evidence；winner arbitration 由 selector/orchestration owner 负责。
+
+非目标：不改 prior/fine/validator/ReLOC internals，不调阈值，不改 CUDA、map/output、lifecycle，不跑真实数据矩阵。
+
+退出边界：
+
+- `AttemptExecutor` 不再直接拥有或调用 winner selection。
+- focused contract 锁住 selector/orchestration 是 attempt winner owner。
+- `TrackingV3ContractTest`、Release `SlamSample` build、`git diff --check` 通过。
+
+结果：
+
+- `AttemptExecutor` 不再持有 `CandidateSelector`，也不再调用 `.prefers()` 做 attempt winner 比较。
+- prior-hypothesis materialization 保留在 `AttemptExecutor::executeAlternatePriorHypothesis()`；最终是否替换 primary attempt 由
+  `TrackingAttemptOrchestrationWorkflow` / `RecoveryAttemptWorkflow` 调用 `CandidateSelector::prefers()` 决定。
+- fine alignment candidate 选择改为 caller-supplied `AlignmentCandidateChooser`，executor 不再依赖 selector 对象；这不是另开 fine/validator 拆分。
+- `tests/TrackingV3WorkflowContract.cpp` 增加断言：executor 只生成 prior attempt，workflow 侧 selector 比较后才替换 selected attempt。
+
+验证：
+
+- `rg -n "candidateSelector_|candidateSelector|\.prefers\(|selectAlignmentCandidate\(" src\TrackingV3\Workflow\AttemptExecutor.h src\TrackingV3\Workflow\AttemptExecutor.cpp` -> 无命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+关闭：
+
+- P0-4A 到此关闭。不要继续沿此切片拆 fine/validator、prior policy 或 ReLOC；新发现必须进入 P0-4B 或 backlog 并另写退出边界。
+
+## 2026-07-23 执行项：P0-4B ReLOC adapter final-accept boundary
+
+目标：冻结 ReLOC internals；adapter 只发布 feature pose/status facts，最终 accept/reject 由 workflow/selector owner 决定。
+
+非目标：不拆 ReLOC 算法，不改 mesh/coarse/fine internals，不调参数，不跑真实数据矩阵。
+
+退出边界：
+
+- ReLOC adapter 不发布 accepted store、scheduler 或 publication side effects。
+- workflow 消费 adapter facts 并拥有最终 accept/reject handoff。
+- focused grep/contract/build/check 通过；若 adapter 已无 final side effects，则以证据关闭，不补代码。
+
+结果：
+
+- `LegacyFeatureReLOCAdapter` / `ReLOCAdapter` 只返回 `ReLOCResult` 与 `ReLOCCandidate` facts；focused grep 未发现 accepted store、scheduler、publisher、commit side effects。
+- `ReLOCRecoveryWorkflow::normalizeRelocResultForWorkflow()` 负责从 selectable fine candidates 选择 accepted ReLOC result；adapter 返回 `accepted=true` 但没有 candidates 时 workflow 会降级为 rejected。
+- 现有 `TrackingV3RelocPipelineContract` 覆盖：candidate facts 可被 workflow 接受并提交；无 candidate 的 adapter accepted 声明不会发布 accepted frame。
+- 本切片是证据关闭，无代码 patch；不拆 ReLOC internals。
+
+验证：
+
+- `rg -n "AcceptedFrame|acceptedFrames|scheduler|publish|publisher|commit\(|prepare\(|markProjection|recordAccepted|OptimizationScheduler|TrackingResultPublisher|AcceptedFrameStore" src\TrackingV3\Recovery\LegacyFeatureReLOCAdapter.cpp src\TrackingV3\Recovery\LegacyFeatureReLOCAdapter.h src\TrackingV3\Recovery\ReLOCAdapter.h src\TrackingV3\Recovery\ReLOCTypes.h src\TrackingV3\Workflow\ReLOCRecoveryWorkflow.cpp src\TrackingV3\Workflow\ReLOCRecoveryWorkflow.h` -> 仅 workflow 读取 `AcceptedFrameRecord` 作为 last committed input；adapter 侧无 side effect 命中。
+- `rg -n "normalizeRelocResultForWorkflow|selectAcceptedRelocCandidate|applyAcceptedRelocCandidate|outcome.summary.accepted|pipelineResult.decision.type|relocAccepted|AcceptedWithoutCandidatesReLOCAdapter|CandidateSurfaceReLOCAdapter" src\TrackingV3\Workflow\ReLOCRecoveryWorkflow.cpp tests\TrackingV3RelocPipelineContract.cpp` -> workflow/contract 命中。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+关闭：
+
+- P0-4B 到此关闭。不要把 ReLOC internals、参数调优或 mesh/coarse/fine 拆分塞回本切片。
+
+## 2026-07-23 执行项：P0-5C typed CUDA resource owner decision
+
+目标：判断具体 `CudaTsdfSurfaceState` ownership 是否造成当前 production semantic split；若只是未来 CUDA architecture debt，则记录 P1/backlog 并关闭。
+
+非目标：不实现 CUDA output fusion，不新增 broad buffer/stream framework，不改 map/output 算法，不跑真实数据矩阵。
+
+退出边界：
+
+- 若当前 semantic split 存在，只做最小 owner patch。
+- 若不存在，记录 P1/backlog stop-line 并关闭 P0-5C。
+- focused grep/build/check evidence 记录到本文档。
+
+结果：
+
+- 当前 production concrete `CudaTsdfSurfaceState` 只有 `TrackingV3ComponentGraph::cudaTsdfState_` 一个 owner；`CudaResidentTrackingMapBackend` 只持有引用。
+- `TrackingV3ComponentGraph::makeOutputFusionProjectionCapability()` 已把 final mesh/backend 明确为 `LegacyOctreeTsdf`，`residentOutputFusionProjection=false`；`CudaResidentTrackingMapBackend::projectOutputSurface()` 仍是 `NotImplemented`，不会成为当前 output owner。
+- tests 中的额外 `CudaTsdfSurfaceState` 只在 `TrackingV3CoreContract` 本地构造验证 backend support，不是 production owner。
+- 因此 P0-5C 无当前 semantic split 需要 patch；typed CUDA RAII/resource 拆分属于 P1/backlog，不能在 P0 为未来 CUDA 愿望硬写 framework。
+
+验证：
+
+- `rg -n "CudaTsdfSurfaceState\s+[A-Za-z_]|std::unique_ptr<\s*CudaTsdfSurfaceState|new\s+CudaTsdfSurfaceState|make_unique<\s*CudaTsdfSurfaceState|CudaTsdfSurfaceState\(" src\TrackingV3 tests -g"*.h" -g"*.cpp"` -> production 仅 `TrackingV3ComponentGraph.h:137`；tests 为本地 contract state。
+- `rg -n "TrackingV3OutputFusionProjectionCapability|residentOutputFusionProjection|projectOutputSurface|SurfaceMapBackendKind::CudaTsdf" src\TrackingV3\Runtime src\TrackingV3\Reference tests\TrackingV3LifecycleConfigContract.cpp tests\TrackingV3CoreContract.cpp` -> output capability 明确 legacy；CUDA output projection NotImplemented。
+
+关闭：
+
+- P0-5C 到此关闭，无代码 patch。若后续要做 typed CUDA RAII/resource owner，只能作为 P1/backlog 独立任务。
+
+补充验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+## 2026-07-23 执行项：P0-5D active map-manager duplication boundary
+
+目标：只澄清或移除 `TrackingFusionSurfaceMap` 与 `TrackingReferenceSurfaceMapService` 的 active-path owner 重复。
+
+非目标：不重写 TSDF 算法，不改 output fusion，不改 CUDA resident reference，不跑真实数据矩阵。
+
+退出边界：
+
+- active update/reference/output owner 唯一，或明确记录为 projection role 的有意拆分。
+- legacy/support-only duplication 不盲删；只写 stop-line。
+- focused grep/contract/build/check 通过。
+
+结果：
+
+- 当前 production accepted-frame map update owner 是唯一的：`AcceptedFrameTransactionWorkflow` 在 `trackingMapService_ != nullptr` 时调用 `trackingMapService_->updateAcceptedFrame()`，不会同时调用 `surfaceMap_->integrate()`；`TrackingV3ComponentGraph` 给 production pipeline 同时传 `&surfaceMap_` 与 `&trackingReferenceService_`，因此 active update 走 service。
+- `TrackingReferenceSurfaceMapService` 的角色是 tracking-reference update/acquire；它消费 committed accepted update request，并可通过 resident CUDA/reference map 获取 tracking reference。
+- `TrackingFusionSurfaceMap` 的角色保留为 composite/fallback surface map、final mesh extraction、resident backend support、legacy/support-only integration path；在 active production update 中不是第二个 owner。
+- `RecoveryMapProjection` 与 `OutputFusionProjection` 已经把 recovery/output map consumption 绑定到 `AcceptedFrameStore` projection ordinal；这是 projection role 拆分，不是 active duplicate owner。
+- 因此 P0-5D 不做删除 patch；legacy/support-only duplication 保留 stop-line，后续如要删 fallback wrapper 必须另开任务并证明 production 不再需要。
+
+验证：
+
+- `rg -n "trackingMapService_|surfaceMap_|AcceptedFrameTransactionWorkflow\(|TrackingV3SessionFactory::createAndInstall|trackingReferenceService" src\TrackingV3\Runtime src\TrackingV3\Pipeline src\TrackingV3\Workflow src\TrackingV3 -g"*.h" -g"*.cpp"` -> transaction 采用 service 优先、surface map fallback；ComponentGraph production 装配 service。
+- `rg -n "class TrackingFusionSurfaceMap|class TrackingReferenceSurfaceMapService|setResidentMapBackend|updateAcceptedFrame|buildReference|extractMesh|projectOutputSurface|OutputFusionProjection|RecoveryMapProjection" src\TrackingV3 tests -g"*.h" -g"*.cpp"` -> active reference/output/recovery roles可追踪。
+
+关闭：
+
+- P0-5D 到此关闭，无代码 patch。不要在本切片删除 `TrackingFusionSurfaceMap` legacy/support path 或重写 TSDF/output fusion。
+
+## 2026-07-23 最终验证：P0 bounded closure plan
+
+结果：
+
+- P0-4A、P0-4B、P0-5C、P0-5D 均已按各自退出边界关闭。
+- 未开启 P0-3 回退，未跑真实数据矩阵，未做 threshold tuning，未新增 CUDA/output/ReLOC internals 扩展。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` -> 通过，仅 CRLF 提示。
+
+## 2026-07-23 文档项：P1 bounded execution plan
+
+目标：为新对话落盘 P1 分阶段执行计划，明确 P0 不重开、旧 P1 不继续拆、架构 P1 从有界入口开始。
+
+非目标：不改 C++ 代码，不跑 build/contract/real-data，不 stage/commit/push，不清理 dirty worktree。
+
+触碰文件：
+
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-20-tracking-v3-follow-up-todo.md`
+
+退出边界：
+
+- 新 P1 plan 文档写清 source of truth、全局规则、P1-0/P1-1/P1-2/P1-3/P1-4 分阶段边界和 backlog stop-line。
+- `task_plan.md` 和旧 follow-up todo 不再引导新对话回到旧 P1/P0。
+- docs-only 校验 `git diff --check` 通过。
+
+验证：
+
+- `git diff --check` -> 通过，仅 CRLF 提示。

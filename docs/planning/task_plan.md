@@ -690,3 +690,104 @@ Downstream startup reload also succeeds through the V3 mesh-cache compatibility
 path (`LoadTsdfVolume success=true`, `fusionData ... F=5280`). Stage 151 remains
 open for the separate efficiency/parity problem and for replacing the mesh-cache
 shim with true V3 map persistence if resume-quality work requires it.
+
+## 2026-07-22 P0 Bounded Closure Plan
+
+Rule of execution:
+- Open exactly one owner boundary at a time.
+- Before code changes, write target / non-target / exit boundary in
+  `docs/planning/progress.md`.
+- Exit boundary has at most three grep/build/test-verifiable checks.
+- Once the exit boundary passes, close the slice. New findings go to backlog;
+  they do not expand the current slice.
+- Do not reopen P0-3 unless committed accepted/recovery truth regresses.
+
+### P0-4A: Attempt executor arbitration boundary
+
+Status: complete.
+
+Target: `AttemptExecutor` runs adapter work and returns candidates/evidence;
+winner arbitration is owned outside executor by selector/orchestration.
+
+Non-target: no prior/fine/validator/ReLOC internals rewrite, no threshold
+tuning, no CUDA changes, no real-data matrix.
+
+Exit:
+1. `AttemptExecutor` no longer directly owns or calls winner selection.
+2. Contract proves selector/orchestration is the sole winner owner for attempts.
+3. `TrackingV3ContractTest`, Release `SlamSample` build, and `git diff --check`
+   pass.
+
+### P0-4B: ReLOC adapter final-accept boundary
+
+Status: complete.
+
+Target: freeze ReLOC internals; adapter publishes feature pose/status facts,
+while workflow/selector owns final accept/reject.
+
+Non-target: no ReLOC algorithm split, no mesh/coarse/fine internal rewrite, no
+parameter tuning.
+
+Exit:
+1. ReLOC adapter does not publish accepted store/scheduler/publication side
+   effects.
+2. Workflow consumes adapter facts and owns final accept/reject handoff.
+3. Focused contract/build/check pass. If adapter already has no final side
+   effects, close with evidence only.
+
+### P0-5C: Typed CUDA resource owner decision
+
+Status: complete.
+
+Target: decide whether concrete `CudaTsdfSurfaceState` ownership is a current
+production semantic split or only future CUDA architecture debt.
+
+Non-target: no CUDA output fusion implementation, no broad buffer/stream
+framework.
+
+Exit:
+1. If current semantic split exists, make the smallest owner patch.
+2. If not, record P1/backlog stop-line and close P0-5C.
+3. Focused grep/build/check evidence recorded.
+
+### P0-5D: Active map-manager duplication boundary
+
+Status: complete.
+
+Target: clarify or remove only active-path duplication between
+`TrackingFusionSurfaceMap` and `TrackingReferenceSurfaceMapService`.
+
+Non-target: no TSDF algorithm rewrite, no output fusion change, no CUDA resident
+reference change.
+
+Exit:
+1. Active update/reference/output owner is unique, or documented as intentionally
+   split by projection role.
+2. Legacy/support-only duplication is stop-lined instead of deleted blindly.
+3. Focused contract/build/check pass.
+
+## 2026-07-23 P1 Bounded Execution Plan
+
+Status: pending.
+
+Plan document:
+`docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`.
+
+Purpose: give the next conversation a bounded P1 queue and stop the previous
+pattern of reopening P0 or adding endless "closeout" slices.
+
+Rules:
+- P0 bounded closure is complete; do not reopen P0 unless committed
+  accepted/recovery truth regresses.
+- Old P1 `sourceIndex=460` accepted false-positive is closed; architecture P1
+  starts from the new bounded plan.
+- Start with P1-0 dirty scope baseline, then P1-1 public API/output owner.
+- Open one owner boundary at a time; evidence-close if current code already
+  satisfies the boundary.
+- Before code changes, update `docs/planning/progress.md` with target,
+  non-target, touched files, and at most three exit criteria.
+- New findings go to backlog, not into the current slice.
+
+Default next entry: P1-0 dirty scope baseline. If safe, proceed to P1-1A public
+API semantic table. Do not jump directly to `TrackingResult<T>`, metrics, CMake,
+CUDA RAII, or output fusion.

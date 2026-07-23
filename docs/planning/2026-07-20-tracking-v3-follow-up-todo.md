@@ -206,7 +206,9 @@
 ## 推荐后续顺序
 
 1. 先完成 dirty scope review 和 commit hygiene。
-2. 若继续代码，优先处理 P1 `sourceIndex=460` accepted false-positive。
+2. 旧 P1 `sourceIndex=460` accepted false-positive 已关闭；继续代码时改读
+   `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`，从
+   P1-0 dirty scope baseline 和 P1-1 public API/output owner 开始。
 3. CUDA active 验证已完成；若继续 CUDA，只做 P2 语义/parity 缺口，不再重复 active/fallback 证明。
 4. 风险代表验证只在用户要求更多证据时运行。
 5. 若要正式交付，先更新 `progress.md`、确认 `git diff --check`，再按用户指令 commit。
