@@ -66,7 +66,6 @@ TrackingResult<DeviceFrameCacheResult> CudaDeviceFrameCache::ensureDeviceFrame(
         TrackingStatusCode::DeviceUnavailable,
         "CudaDeviceFrameCache",
         "Tracking V3 was built without CUDA support");
-    failure.value = result;
     return failure;
 #else
     if (request.frame == nullptr) {
@@ -75,7 +74,6 @@ TrackingResult<DeviceFrameCacheResult> CudaDeviceFrameCache::ensureDeviceFrame(
             TrackingStatusCode::InvalidInput,
             "CudaDeviceFrameCache",
             "missing frame");
-        failure.value = result;
         return failure;
     }
 
@@ -87,7 +85,6 @@ TrackingResult<DeviceFrameCacheResult> CudaDeviceFrameCache::ensureDeviceFrame(
             TrackingStatusCode::InvalidInput,
             "CudaDeviceFrameCache",
             "request did not ask for CUDA/device residency");
-        failure.value = result;
         return failure;
     }
 
@@ -107,7 +104,6 @@ TrackingResult<DeviceFrameCacheResult> CudaDeviceFrameCache::ensureDeviceFrame(
             TrackingStatusCode::InvalidInput,
             "CudaDeviceFrameCache",
             "frame has no host positions tensor");
-        failure.value = result;
         return failure;
     }
 
@@ -144,7 +140,6 @@ TrackingResult<DeviceFrameCacheResult> CudaDeviceFrameCache::ensureDeviceFrame(
             status,
             "CudaDeviceFrameCache",
             "failed to upload frame tensors");
-        failure.value = result;
         return failure;
     }
 

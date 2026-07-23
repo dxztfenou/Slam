@@ -4280,3 +4280,281 @@ P1-4A 最终文档核验补记：
 关闭：
 
 - P1-2B LegacyParticlePoseAdapter empty failed pose payload cleanup 已关闭。
+
+
+## 2026-07-23 执行项：P1-2B LegacyIcpReferenceAligner failure-value reader dependency audit
+
+目标：
+
+- 只审计 src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp 的 5 个 failure.value 写入，判断 failed LegacyIcpReferenceAlignmentResult 是否是空壳可删，或是否存在 direct reader 依赖。
+
+非目标：
+
+- 不改 legacy ICP 算法、选择策略、fallback/arbitration、阈值、ReLOC、CUDA、dataset gate，也不迁移 PriorPoseFineAligner 的 broader failure-value owner。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 未被读取时：src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp 与 focused contract。
+
+退出边界：
+
+- 5 个 failed LegacyIcpReferenceAlignmentResult payload 写入按 caller reader 语义分类。
+- 若存在 active direct reader 依赖，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- LegacyIcpReferenceAligner::align() 前 4 个失败分支在 pre-ICP 阶段返回 initialPose/default counters；最后一个 legacy quality failure 在 ICP 后填充 pose/residual/correspondence/valid counts/retVal/stable/timing。
+- refinePoseWithLegacyIcpReference() 对 !aligned 分支逐字段读取 aligned.value，并拷贝到 failed IcpRefinement（pose、residual、candidate counters、valid counts、retVal、stable、timings）。
+- PoseAlign contract 已断言 legacy ICP failed refinement 的 value flags/summary；该 owner 需要 caller-side cleanup 才能移除早期空壳，不应在 adapter 内单独删除。
+
+结果：
+
+- 5 个 failure.value 写入暂时保留；本 owner evidence-close，不改 C++。
+- 新发现：若后续要删除 pre-ICP 空壳 payload，应单独打开 PriorPoseFineAligner legacy-ICP failure wrapper cleanup，不在当前 slice 扩展。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B LegacyIcpReferenceAligner failure-value reader dependency audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B CudaDeviceFrameCache empty failed payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Backend/CudaDeviceFrameCache.cpp 的 5 个 failure.value 写入，确认 failed DeviceFrameCacheResult 是否只携带默认 DeviceUnavailable/status 与可选 frameId；若无生产 reader，则删除空 payload 赋值。
+
+非目标：
+
+- 不改 CUDA runtime probing、CUDA TSDF/resident reference/output fusion、GPU allocation/upload policy、fallback policy、threshold、dataset gate 或 CudaTsdfSurfaceState internals。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
+- tests/TrackingV3BackendResourceContract.cpp
+
+退出边界：
+
+- 5 个 failed DeviceFrameCacheResult payload 写入确认为 typed-error-only 或有 active diagnostic reader。
+- 若为空 payload，仅删除 failure.value 赋值，并用 backend resource contract 锁住 failed CUDA cache 不依赖 business value。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- ensureDeviceFrame() 的 5 个失败分支只返回 typed error；DeviceFrameCacheResult 默认 status 已是 DeviceUnavailable，failed value 额外只可能携带 frameId/frame nullptr/cacheHit=false。
+- 生产代码中没有 ensureDeviceFrame() failed value reader；现有 backend resource contract 对真实 CudaDeviceFrameCache 失败只断言 code/module。
+- no-CUDA contract 已补充断言 failed CudaDeviceFrameCache 不携带 request frameId/frame business payload。
+
+结果：
+
+- 已删除 CudaDeviceFrameCache.cpp 中 5 个空 failed DeviceFrameCacheResult payload 写入。
+- src/** direct failure.value count 从 146 降到 141；CudaDeviceFrameCache.cpp 内不再有 failure.value 写入。
+- 未改 CUDA probing/upload/fallback policy，也未触碰 CudaTsdfSurfaceState 或 CUDA output fusion。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B CudaDeviceFrameCache empty failed payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B LkMotionPriorEstimator empty missing-frame payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Prior/LkMotionPriorEstimator.cpp 的 1 个 missing-frame failure.value 写入，确认 failed MotionPriorCandidateSet 是否为空 payload；若无 reader 依赖则删除。
+
+非目标：
+
+- 不改 LK provider、motion-prior candidate selection、fallback 顺序、accepted-frame notification、threshold、ReLOC、CUDA 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
+- tests/TrackingV3PoseAlignContract.cpp
+
+退出边界：
+
+- missing-frame failed MotionPriorCandidateSet 确认为 typed-error-only。
+- 删除空 failure.value 赋值，不改 success diagnostic candidate behavior。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- missing-frame 分支只返回 InvalidInput typed error，原 failure.value = {} 是空 MotionPriorCandidateSet。
+- BasicTrackingPipeline 正常传入非空 frame；该 missing-frame 分支没有 active production failed-value reader。
+- 新增 PoseAlign contract 锁住 LkMotionPriorEstimator missing-frame failure 仍是 typed error 且 value 为空。
+
+结果：
+
+- 已删除 LkMotionPriorEstimator.cpp 中 1 个空 failed MotionPriorCandidateSet payload 写入。
+- src/** direct failure.value count 从 141 降到 140；LkMotionPriorEstimator.cpp 内不再有 failure.value 写入。
+- 未改 LK success diagnostic candidate、fallback 顺序或 accepted-frame notification。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B LkMotionPriorEstimator empty missing-frame payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B InMemoryFrameHistory empty-lastFrame payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/History/InMemoryFrameHistory.cpp 的 1 个 empty-history failure.value 写入，确认 OptionalTrackingFrameRecord failure 是否只是 std::nullopt 空 payload；若无 reader 依赖则删除。
+
+非目标：
+
+- 不改 FrameHistory interface、commit stage、accepted-frame storage semantics、projection/recovery state、ReLOC、CUDA、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/History/InMemoryFrameHistory.cpp
+- tests/TrackingV3HistoryCommitContract.cpp
+
+退出边界：
+
+- empty-history lastFrame failure 确认为 typed-error-only。
+- 删除 std::nullopt failure.value 赋值，不改 non-empty lastFrame success behavior。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- lastFrame() empty-history 分支只返回 InvalidInput typed error；OptionalTrackingFrameRecord 默认即 std::nullopt。
+- 调用方通过 result code 判断 empty history；non-empty success path 仍返回 records_.back()。
+- HistoryCommit contract 已补充 InMemoryFrameHistory 空历史 failure 仍为 typed error 且 value 无记录。
+
+结果：
+
+- 已删除 InMemoryFrameHistory.cpp 中 1 个 std::nullopt failed payload 写入。
+- src/** direct failure.value count 从 140 降到 139；InMemoryFrameHistory.cpp 内不再有 failure.value 写入。
+- 未改 FrameHistory interface 或 commit stage behavior。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B InMemoryFrameHistory empty-lastFrame payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B PassThroughPreprocessStage empty missing-frame payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp 的 1 个 missing-frame failure.value 写入，确认 failed PreprocessResult 是否只是 status 空 payload；若无 active reader 则删除。
+
+非目标：
+
+- 不改 BasicTrackingPipeline preprocess sequencing、FrameIngress、quality request construction、rejecting test helpers、threshold、ReLOC、CUDA 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
+- tests/TrackingV3RejectingComponentContract.cpp
+
+退出边界：
+
+- PassThroughPreprocessStage missing-frame failure 确认为 typed-error-only。
+- 删除 failure.value 赋值，不改 non-null frame success quality request behavior。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- PassThroughPreprocessStage missing-frame 分支只返回 InvalidInput typed error；BasicTrackingPipeline 已在 pipeline input null guard 提前返回，不会通过该 stage 读取 missing-frame failed value。
+- PreprocessResult 默认 frameId=-1/status=NotImplemented；failure.value=result 只制造一个空 status shell。
+- RejectingComponent contract 已补充 PassThroughPreprocessStage missing-frame failure 断言，锁住 typed-error-only/default-value 行为。
+
+结果：
+
+- 已删除 PassThroughPreprocessStage.cpp 中 1 个空 failed PreprocessResult payload 写入。
+- src/** direct failure.value count 从 139 降到 138；PassThroughPreprocessStage.cpp 内不再有 failure.value 写入。
+- 未改 non-null frame success quality request behavior，也未改 rejecting test helper 的 intentional payload。
+
+验证：
+
+- 首次 contract 重跑发现测试断言误以为默认 PreprocessResult.status=Ok；按类型默认 NotImplemented 修正后重跑通过。
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B PassThroughPreprocessStage empty missing-frame payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B SurfacePoseProvider default estimateCandidates empty payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Pose/SurfacePoseProvider.h 默认 estimateCandidates() 的 1 个 failure.value 写入，确认 failed vector<SurfacePoseResult> 是否只是空 payload；若无 reader 依赖则删除。
+
+非目标：
+
+- 不改 SequentialSurfacePoseProvider production logic、pose fallback order、legacy particle adapter、motion prior conversion、threshold、ReLOC、CUDA 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Pose/SurfacePoseProvider.h
+- tests/TrackingV3RejectingComponentContract.cpp
+
+退出边界：
+
+- default estimateCandidates failure 确认为 typed-error-only empty vector。
+- 删除 failure.value 赋值，不改 success wrapping of estimate().
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- SurfacePoseProvider 默认 estimateCandidates() 只是在 estimate() 失败时把 typed error 转为候选列表失败；失败 value 为默认空 vector，没有 production reader 依赖。
+- 生产 SequentialSurfacePoseProvider 不走该默认实现，本轮不触碰 production fallback order 或 candidate 语义。
+- RejectingComponent contract 已补充默认 estimateCandidates() 失败断言，锁住 typed-error-only/empty-vector 行为。
+
+结果：
+
+- 已删除 SurfacePoseProvider.h 默认 estimateCandidates() 中 1 个空 failed vector payload 写入。
+- src/** direct failure.value count 从 138 降到 137；SurfacePoseProvider.h 内不再有 failure.value 写入。
+- 未改 success wrapping of estimate()，也未改 SequentialSurfacePoseProvider production logic。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B SurfacePoseProvider default estimateCandidates empty payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。

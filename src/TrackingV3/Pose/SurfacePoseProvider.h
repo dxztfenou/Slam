@@ -47,7 +47,6 @@ public:
                                                                         result.error.module,
                                                                         result.error.reason,
                                                                         result.error.legacyCode);
-            failure.value = {};
             return failure;
         }
         return TrackingResult<std::vector<SurfacePoseResult>>::success({result.value});

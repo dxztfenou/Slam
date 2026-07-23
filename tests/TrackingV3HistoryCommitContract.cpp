@@ -56,6 +56,11 @@ void runTrackingV3HistoryCommitContract()
 
     InMemoryFrameHistory inMemoryFrameHistory;
     assert(inMemoryFrameHistory.size() == 0);
+    auto emptyInMemoryLastFrame = inMemoryFrameHistory.lastFrame();
+    assert(!emptyInMemoryLastFrame);
+    assert(emptyInMemoryLastFrame.code == TrackingStatusCode::InvalidInput);
+    assert(emptyInMemoryLastFrame.error.module == "InMemoryFrameHistory");
+    assert(!emptyInMemoryLastFrame.value.has_value());
     assert(inMemoryFrameHistory.append(historyRecord) == TrackingStatusCode::Ok);
     assert(inMemoryFrameHistory.size() == 1);
     assert(inMemoryFrameHistory.records().size() == 1);

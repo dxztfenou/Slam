@@ -10,7 +10,6 @@ TrackingResult<PreprocessResult> PassThroughPreprocessStage::run(const Preproces
         auto failure = TrackingResult<PreprocessResult>::failure(TrackingStatusCode::InvalidInput,
                                                                  "PassThroughPreprocessStage",
                                                                  "preprocess input frame is missing");
-        failure.value = result;
         return failure;
     }
 

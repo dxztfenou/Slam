@@ -14,7 +14,6 @@ TrackingResult<OptionalTrackingFrameRecord> InMemoryFrameHistory::lastFrame() co
         auto failure = TrackingResult<OptionalTrackingFrameRecord>::failure(TrackingStatusCode::InvalidInput,
                                                                             "InMemoryFrameHistory",
                                                                             "frame history is empty");
-        failure.value = std::nullopt;
         return failure;
     }
 

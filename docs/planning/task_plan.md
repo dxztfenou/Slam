@@ -883,6 +883,52 @@ legacy particle algorithm behavior are unchanged. Production direct writer
 count is now 146. The next step must select exactly one new P1-2 backlog owner
 before code changes.
 
+
+Latest closed P1-2B owner: `LegacyIcpReferenceAligner` failure-value reader
+dependency audit. Its five failed `LegacyIcpReferenceAlignmentResult` payloads
+are actively read by `PriorPoseFineAligner::refinePoseWithLegacyIcpReference()`
+when constructing failed `IcpRefinement` diagnostics; the post-ICP quality
+failure carries real residual/correspondence/valid-count/retVal/timing facts.
+No C++ change was made and production direct writer count remains 146. Any
+future cleanup of the pre-ICP shell payloads must open the caller wrapper as
+its own owner boundary.
+
+
+Latest closed P1-2B owner: `CudaDeviceFrameCache` empty failed payload
+cleanup. Five failed `DeviceFrameCacheResult` payload writes were removed
+because production does not read failed cache values and the result type
+already defaults to `DeviceUnavailable` without a frame business payload. The
+backend resource contract now locks the no-CUDA CudaDeviceFrameCache failure
+as typed-error-only. Production direct writer count is now 141.
+
+Latest closed P1-2B owner: `LkMotionPriorEstimator` empty missing-frame
+payload cleanup. One empty failed `MotionPriorCandidateSet` payload write was
+removed from the missing-frame guard; PoseAlign contract now locks that failure
+as typed-error-only with an empty value. LK diagnostic success behavior,
+fallback order, and accepted-frame notification are unchanged. Production
+direct writer count is now 140.
+
+Latest closed P1-2B owner: `InMemoryFrameHistory` empty lastFrame payload
+cleanup. One failed `OptionalTrackingFrameRecord` payload write was removed
+from the empty-history guard; HistoryCommit contract now locks empty history as
+typed-error-only with no record value. FrameHistory interface, non-empty
+success path, and commit stage behavior are unchanged. Production direct
+writer count is now 139.
+
+Latest closed P1-2B owner: `PassThroughPreprocessStage` empty missing-frame
+payload cleanup. One failed `PreprocessResult` payload write was removed from
+the missing-frame guard; RejectingComponent contract now locks that failure as
+typed-error-only/default-value. Non-null frame success quality-request behavior
+and rejecting test-helper payloads are unchanged. Production direct writer
+count is now 138.
+
+Latest closed P1-2B owner: `SurfacePoseProvider` default estimateCandidates
+empty payload cleanup. One failed `std::vector<SurfacePoseResult>` payload
+write was removed from the default wrapper because failed candidates are
+typed-error-only and the default value is already empty. Success wrapping of
+`estimate()` and `SequentialSurfacePoseProvider` production logic are
+unchanged. Production direct writer count is now 137.
+
 Latest smoke result: fixed `bareEquip02_lower 201_500` V3/legacy smoke passed
 on 2026-07-23. V3 generated `TrackingV3OctreeTsdfFusionMesh.ply` with
 72,834 vertices / 139,647 faces / PCA bbox 66.730 x 29.841 x 28.415 mm.

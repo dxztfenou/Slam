@@ -187,6 +187,9 @@ void runTrackingV3BackendResourceContract()
     assert(!cudaCacheResult);
     assert(cudaCacheResult.code == TrackingStatusCode::DeviceUnavailable);
     assert(cudaCacheResult.error.module == "CudaDeviceFrameCache");
+    assert(cudaCacheResult.value.frameId == -1);
+    assert(cudaCacheResult.value.status == TrackingStatusCode::DeviceUnavailable);
+    assert(cudaCacheResult.value.frame == nullptr);
 #endif
 
     std::vector<float> cudaQualitySource = {

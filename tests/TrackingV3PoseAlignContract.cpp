@@ -866,6 +866,11 @@ void runTrackingV3PoseAlignContract()
     diagnosticLkOptions.poseProviderOptions = poseOptions;
     diagnosticLkOptions.diagnosticOnly = true;
     LkMotionPriorEstimator diagnosticLkPrior(diagnosticLkOptions);
+    auto missingFrameLkPrior = diagnosticLkPrior.estimate({});
+    assert(!missingFrameLkPrior);
+    assert(missingFrameLkPrior.code == TrackingStatusCode::InvalidInput);
+    assert(missingFrameLkPrior.error.module == "LkMotionPriorEstimator");
+    assert(missingFrameLkPrior.value.empty());
     DiagnosticMotionPriorEstimator diagnosticPrior(primaryPrior,
                                                    diagnosticLkPrior);
     MotionPriorRequest diagnosticPriorRequest;

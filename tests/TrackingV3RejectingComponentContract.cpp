@@ -6,6 +6,8 @@
 #include "TrackingV3/Metrics/CollectingTrackingMetricsSink.h"
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
+#include "TrackingV3/Preprocess/PassThroughPreprocessStage.h"
+#include "TrackingV3/Pose/SurfacePoseProvider.h"
 #include "TrackingV3/Source/FrameSourceDiagnostics.h"
 #include "TrackingV3/TrackingFacade.h"
 #include "TrackingV3/Publish/CollectingResultPublisher.h"
@@ -41,6 +43,22 @@ bool hasStageStatus(const std::vector<TrackingPipelineStageStatus>& statuses,
     }
     return false;
 }
+
+class ContractRejectingSurfacePoseProvider final : public SurfacePoseProvider {
+public:
+    TrackingResult<SurfacePoseResult> estimate(const SurfacePoseRequest&) override
+    {
+        return TrackingResult<SurfacePoseResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "ContractRejectingSurfacePoseProvider",
+            "surface pose provider intentionally rejects estimate");
+    }
+
+    const char* modeName() const noexcept override
+    {
+        return "contractRejectingSurfacePoseProvider";
+    }
+};
 
 StateCommitResult makeContractRejectingCommitResult(
     const StateCommitInput& input,
@@ -226,6 +244,23 @@ void runTrackingV3RejectingComponentContract()
     auto missingFramePreprocessResult = rejectingPreprocessStage.run(missingFramePreprocessInput);
     assert(!missingFramePreprocessResult);
     assert(missingFramePreprocessResult.code == TrackingStatusCode::InvalidInput);
+
+    PassThroughPreprocessStage passThroughPreprocessStage;
+    auto passThroughMissingFrame = passThroughPreprocessStage.run(missingFramePreprocessInput);
+    assert(!passThroughMissingFrame);
+    assert(passThroughMissingFrame.code == TrackingStatusCode::InvalidInput);
+    assert(passThroughMissingFrame.error.module == "PassThroughPreprocessStage");
+    assert(passThroughMissingFrame.value.status == TrackingStatusCode::NotImplemented);
+    assert(passThroughMissingFrame.value.frameId == -1);
+
+    ContractRejectingSurfacePoseProvider rejectingSurfacePoseProvider;
+    auto rejectingSurfacePoseCandidates =
+        rejectingSurfacePoseProvider.estimateCandidates({});
+    assert(!rejectingSurfacePoseCandidates);
+    assert(rejectingSurfacePoseCandidates.code == TrackingStatusCode::InvalidInput);
+    assert(rejectingSurfacePoseCandidates.error.module ==
+           "ContractRejectingSurfacePoseProvider");
+    assert(rejectingSurfacePoseCandidates.value.empty());
 
     ReferenceRequest referenceRequest;
     referenceRequest.frameId = 31;

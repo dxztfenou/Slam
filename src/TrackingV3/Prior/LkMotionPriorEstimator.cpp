@@ -53,7 +53,6 @@ TrackingResult<MotionPriorCandidateSet> LkMotionPriorEstimator::estimate(
             TrackingStatusCode::InvalidInput,
             kModule,
             "motion prior request frame is missing");
-        failure.value = {};
         return failure;
     }
 
