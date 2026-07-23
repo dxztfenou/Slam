@@ -929,6 +929,84 @@ typed-error-only and the default value is already empty. Success wrapping of
 `estimate()` and `SequentialSurfacePoseProvider` production logic are
 unchanged. Production direct writer count is now 137.
 
+Latest closed P1-2B owner: `SurfaceFrameIslandFilter` invalid-input empty
+payload cleanup. One failed `SurfaceFrameIslandFilterResult` payload write was
+removed from the invalid-input helper because runtime callers only consume the
+typed error and the contract now locks failed output as default-value. Successful
+island filtering counters, validity-mask mutation, and config options are
+unchanged. Production direct writer count is now 136.
+
+Latest closed P1-2B owner: `CudaBackend` unavailable empty payload cleanup.
+One failed `BackendPrepareResult` payload write was removed from the
+device-unavailable branch because CPU fallback only consumes the typed status
+and fallback success synthesizes its own backend log. Successful CUDA prepare,
+CPU fallback synthesis, ComputeBackend interface, and CUDA output fusion are
+unchanged. Production direct writer count is now 135.
+
+Latest closed P1-2B owner: `HighestConfidencePoseInitializer` failure-value
+reader dependency audit. Its failed `PoseInitializerResult` payload is retained
+because `AttemptExecutor::executeWithInitializer()` reads initializer value fields
+to build the downstream alignment request even when the initializer stage fails.
+No C++ change was made and production direct writer count remains 135.
+
+Latest closed P1-2B owner: `SurfacePoseValidator` rejected-decision payload
+audit. Its failed `TrackingDecision` payload is retained because rejected
+recoverable decisions carry domain reason/type/pose facts consumed by attempt
+selection, publication, and ReLOC recovery trigger paths. No C++ change was
+made and production direct writer count remains 135.
+
+Latest closed P1-2B owner: `StaticFrameQualityEvaluator` failure-value
+semantics audit. Its five failed `FrameQuality` payloads are retained because
+pipeline, validator, publication, and metrics paths consume quality reason/count
+facts even when the quality stage fails. No C++ change was made and production
+direct writer count remains 135.
+
+Latest closed P1-2B owner: `FineAligner` default alignCandidates failed-vector
+audit. Its failed `std::vector<AlignmentResult>` payload is retained because the
+default wrapper turns a failed single alignment into an explicit candidate
+carrier that AttemptExecutor/candidate selection can inspect. No C++ change was
+made and production direct writer count remains 135.
+
+Latest closed P1-2B owner: `CpuSurfaceMapTrackingReferenceMapService` failed
+reference payload cleanup. One failed `ReferenceResult` payload write was
+removed from the non-InvalidInput map-reference rewrap because upper workflows
+only consume the typed reference failure; successful forwarding and InvalidInput
+bootstrap fallback are unchanged. Production direct writer count is now 134.
+
+Latest closed P1-2B owner: `LegacyRaycastParticleCoarseAligner` failure-value
+semantics audit. Its failed `CoarseAlignmentResult` payload is retained because
+coarse attempt/publication/initializer paths consume coarse source/reference and
+attempt fields as diagnostic handoff facts. No C++ change was made and
+production direct writer count remains 134.
+
+Latest closed P1-2B owner: `ScannerSurfaceFrameSource` failure-value reader
+dependency audit. Its failed `SurfaceFrameSourceOutput` payload is retained
+because `SourceDrivenTrackingRuntime` reads failed source frameId into the run
+summary before returning the typed source failure. No C++ change was made and
+production direct writer count remains 134.
+
+Latest closed P1-2B owner: `SyntheticSurfaceFrameSource` failure-value reader
+dependency audit. Its failed `SurfaceFrameSourceOutput` payload is retained
+for the same source-runtime frameId summary dependency as the scanner source.
+No C++ change was made and production direct writer count remains 134.
+
+Latest closed P1-2B owner: `LegacyFeatureReLOCAdapter` failure-value semantics
+audit. Its failed `ReLOCResult` payload is retained because adapter contracts
+and recovery diagnostics consume frame/log/stage/candidate facts. ReLOC
+internals were not changed and production direct writer count remains 134.
+
+Latest closed P1-2B owner: `PointCloudSurfaceMap` empty-reference payload
+audit. Its failed `SurfaceMapReferenceResult` payload is retained because the
+empty point-map reference still carries backend/source/quality/surface-map facts
+used by reference fallback and diagnostics. No C++ change was made and
+production direct writer count remains 134.
+
+Latest closed P1-2B owner: `SurfaceMapReferenceProvider` missing-service
+payload audit. Its defensive failed `ReferenceResult.frameId` payload is
+retained because public constructors always bind a service and there is no safe
+public null-service contract path for deleting the guard payload in this slice.
+No C++ change was made and production direct writer count remains 134.
+
 Latest smoke result: fixed `bareEquip02_lower 201_500` V3/legacy smoke passed
 on 2026-07-23. V3 generated `TrackingV3OctreeTsdfFusionMesh.ply` with
 72,834 vertices / 139,647 faces / PCA bbox 66.730 x 29.841 x 28.415 mm.

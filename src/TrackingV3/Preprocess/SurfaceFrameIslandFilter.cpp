@@ -91,7 +91,6 @@ TrackingResult<SurfaceFrameIslandFilterResult> invalidInput(SurfaceFrameIslandFi
         TrackingStatusCode::InvalidInput,
         "SurfaceFrameIslandFilter",
         reason);
-    failure.value = result;
     return failure;
 }
 

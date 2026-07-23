@@ -103,7 +103,6 @@ CpuSurfaceMapTrackingReferenceMapService::acquireReference(
         name(),
         mapReference.error.reason,
         mapReference.error.legacyCode);
-    failure.value = std::move(mapReference.value.reference);
     return failure;
 }
 

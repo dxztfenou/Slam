@@ -25,7 +25,6 @@ TrackingResult<BackendPrepareResult> CudaBackend::prepareFrame(BackendFrameView&
         auto failure = TrackingResult<BackendPrepareResult>::failure(TrackingStatusCode::DeviceUnavailable,
                                                                      name(),
                                                                      "CUDA backend is not available");
-        failure.value = result;
         return failure;
     }
 

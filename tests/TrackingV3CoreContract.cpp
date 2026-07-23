@@ -5,6 +5,7 @@
 #include "TrackingV3/Backend/CudaBackend.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
+#include "TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h"
 #include "TrackingV3/Map/SurfaceMap.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
 #include "TrackingV3/RetValAdapter.h"
@@ -61,6 +62,45 @@ public:
     }
 
     SurfaceMapReferenceRequest lastReferenceRequest;
+};
+
+class FailingReferenceSurfaceMap final : public SurfaceMap {
+public:
+    SurfaceMapBackendKind backendKind() const noexcept override
+    {
+        return SurfaceMapBackendKind::PointCloud;
+    }
+
+    const char* name() const noexcept override
+    {
+        return "FailingReferenceSurfaceMap";
+    }
+
+    TrackingResult<SurfaceMapUpdateResult> integrate(
+        const SurfaceMapIntegrationRequest&) override
+    {
+        return TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::NotImplemented,
+            name(),
+            "failing reference map does not integrate frames");
+    }
+
+    TrackingResult<SurfaceMapReferenceResult> buildReference(
+        const SurfaceMapReferenceRequest& request) override
+    {
+        SurfaceMapReferenceResult result;
+        result.backendKind = backendKind();
+        result.status = TrackingStatusCode::ComputeFailed;
+        result.reference.frameId = request.frameId;
+        result.reference.source = ReferenceSource::TsdfRaycast;
+        result.reference.quality.validCount = 77;
+        auto failure = TrackingResult<SurfaceMapReferenceResult>::failure(
+            TrackingStatusCode::ComputeFailed,
+            name(),
+            "failing reference map cannot build reference");
+        failure.value = result;
+        return failure;
+    }
 };
 
 FrameSourceDiagnostics makeCoreContractFrameSourceDiagnostics()
@@ -228,6 +268,21 @@ void runTrackingV3CoreContract()
     assert(capturingReferenceMap.lastReferenceRequest.referenceSource ==
            ReferenceSource::MeshPatch);
 
+    FailingReferenceSurfaceMap failingReferenceMap;
+    CpuSurfaceMapTrackingReferenceMapService failingReferenceService(
+        failingReferenceMap);
+    SurfaceMapReferenceRequest failingReferenceRequest;
+    failingReferenceRequest.frameId = 11;
+    auto failedCpuReference =
+        failingReferenceService.acquireReference(failingReferenceRequest);
+    assert(!failedCpuReference);
+    assert(failedCpuReference.code == TrackingStatusCode::ComputeFailed);
+    assert(failedCpuReference.error.module ==
+           "CpuSurfaceMapTrackingReferenceMapService");
+    assert(failedCpuReference.value.frameId == -1);
+    assert(failedCpuReference.value.source == ReferenceSource::None);
+    assert(failedCpuReference.value.quality.validCount == 0);
+
     BackendFrameView frame;
     frame.frameId = 9;
     frame.hasCpuView = true;
@@ -250,6 +305,10 @@ void runTrackingV3CoreContract()
         frame, {FrameResidency::DevicePreferred, ComputeBackendKind::Cuda, true});
     assert(!cudaPrepare);
     assert(cudaPrepare.code == TrackingStatusCode::DeviceUnavailable);
+    assert(cudaPrepare.value.attemptedBackend == ComputeBackendKind::Cpu);
+    assert(cudaPrepare.value.activeBackend == ComputeBackendKind::Cpu);
+    assert(cudaPrepare.value.log.event == BackendLogEvent::None);
+    assert(cudaPrepare.value.log.status == TrackingStatusCode::Ok);
 
     auto fallbackPrepare = prepareFrameWithCpuFallback(
         cudaBackend,

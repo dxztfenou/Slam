@@ -4558,3 +4558,564 @@ P1-4A 最终文档核验补记：
 关闭：
 
 - P1-2B SurfacePoseProvider default estimateCandidates empty payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B SurfaceFrameIslandFilter invalid-input empty payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp invalidInput() 的 1 个 failure.value 写入，确认 failed SurfaceFrameIslandFilterResult 是否只是输入校验空壳；若无 reader 依赖则删除。
+
+非目标：
+
+- 不改 island filtering 算法、runtime frame build flow、validity mask mutation、TrackingV3Config island options、threshold、ReLOC、CUDA、dataset gate 或 smoke/full matrix。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
+- tests/TrackingV3SurfaceAdapterContract.cpp
+
+退出边界：
+
+- invalid-input failed SurfaceFrameIslandFilterResult 确认为 typed-error-only/default-value。
+- 删除 failure.value 赋值，不改 successful island filtering counters 或 validity output。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- filterSurfaceFrameIslands() 的 invalidInput() helper 只用于输入校验失败；failed value 原先仅携带 status/width/height 的 Result 空壳。
+- production runtime 在 island filter 失败时只读取 typed code/error.reason 进行 reject log，不读取 failed SurfaceFrameIslandFilterResult。
+- SurfaceAdapter contract 已补充 missing positions 失败断言，锁住 typed-error-only/default-value 行为；成功 island filtering counters 仍由既有断言覆盖。
+
+结果：
+
+- 已删除 SurfaceFrameIslandFilter.cpp invalidInput() 中 1 个 failed SurfaceFrameIslandFilterResult payload 写入。
+- src/** direct failure.value count 从 137 降到 136；SurfaceFrameIslandFilter.cpp 内不再有 failure.value 写入。
+- 未改 island filtering 算法、runtime frame build flow、validity mask mutation 或 config options。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B SurfaceFrameIslandFilter invalid-input empty payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B CudaBackend unavailable empty payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Backend/CudaBackend.cpp device-unavailable 分支的 1 个 failure.value 写入，确认 failed BackendPrepareResult 是否只是 fallback 不读取的 log shell；若无 reader 依赖则删除。
+
+非目标：
+
+- 不改 CUDA availability probing、CPU fallback policy、ComputeBackend interface、CudaTsdfSurfaceState、resident reference backend、CUDA output fusion、threshold、ReLOC 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Backend/CudaBackend.cpp
+- tests/TrackingV3CoreContract.cpp
+
+退出边界：
+
+- unavailable failed BackendPrepareResult 确认为 typed-error-only/default-value。
+- 删除 failure.value 赋值，不改 successful CUDA prepare 或 CPU fallback result synthesis。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- CudaBackend::prepareFrame() 的 device-unavailable 分支只返回 DeviceUnavailable typed error；prepareFrameWithCpuFallback() 只读取 preferredResult.code 来决定是否 CPU fallback，不读取 failed BackendPrepareResult。
+- 成功 fallback 的 BackendPrepareResult 由 cpuResult 重新合成 attemptedBackend/activeBackend/log/fallbackStatus；no-fallback 路径只需要 typed error。
+- CoreContract 已补充 CudaBackend direct failure 默认值断言，锁住 typed-error-only/default-value 行为。
+
+结果：
+
+- 已删除 CudaBackend.cpp device-unavailable 分支中 1 个 failed BackendPrepareResult payload 写入。
+- src/** direct failure.value count 从 136 降到 135；CudaBackend.cpp 内不再有 failure.value 写入。
+- 未改 successful CUDA prepare、CPU fallback synthesis、ComputeBackend interface 或任何 CUDA output fusion。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B CudaBackend unavailable empty payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B HighestConfidencePoseInitializer failure-value reader dependency audit
+
+目标：
+
+- 只审计 src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp 的 1 个 failure.value 写入，判断 failed PoseInitializerResult 是否只是空壳可删，或是否被 attempt/alignment flow 读取。
+
+非目标：
+
+- 不改 pose initializer selection、coarse-vs-prior arbitration、AttemptExecutor sequencing、fine aligner、validator、ReLOC、CUDA、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp 与 focused contract。
+
+退出边界：
+
+- failed PoseInitializerResult payload 按 downstream reader 语义分类。
+- 若存在 active reader 依赖，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- HighestConfidencePoseInitializer::select() 在 no usable motion prior/coarse candidate 时写入 failed PoseInitializerResult，至少携带 frameId、referenceSource、status=ComputeFailed。
+- AttemptExecutor::executeWithInitializer() 在 append stage status 后无条件读取 attempt.initializerResult.value.pose/poseValid/selectedPriorSource/referenceSource/confidence/residual/overlap/correspondence/coarse fields 来构造 alignmentRequest。
+- BasicTrackingPipeline/publication workflow 也会在 selected attempt/final result 中读取 initializerResult.value 作为 decision pose 或 summary input；因此该 failed payload 不是未使用默认值。
+
+结果：
+
+- 1 个 failure.value 写入保留为 initializer/alignment handoff fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 135。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B HighestConfidencePoseInitializer failure-value reader dependency audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B SurfacePoseValidator rejected-decision payload audit
+
+目标：
+
+- 只审计 src/TrackingV3/Validate/SurfacePoseValidator.cpp 的 1 个 makeRejectedResult() failure.value 写入，判断 failed TrackingDecision 是否是 domain rejection fact 或可删除空 payload。
+
+非目标：
+
+- 不改 validator 阈值/判定策略、CandidateSelector、InitialAttemptWorkflow、ReLOC recovery trigger、metrics/public summary、CUDA 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Validate/SurfacePoseValidator.cpp 与 focused contract。
+
+退出边界：
+
+- rejected TrackingDecision payload 按 downstream reader 语义分类。
+- 若是 domain rejection fact，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- makeRejectedResult() 把 failed TrackingDecision 设置为 RejectedRecoverable 并填充具体 TrackingRiskReason；这是 validator 的 domain rejection 输出，不是默认空值。
+- CandidateSelector、InitialAttemptWorkflow、AttemptExecutor、ReLOCRecoveryWorkflow 等路径读取 validationResult.value.type/pose/reason 来选择 attempt、发布 decision 或触发 recovery。
+- 删除该 value 会把 rejected decision 退化为默认 Dropped/None，破坏 pipeline domain semantics。
+
+结果：
+
+- 1 个 failure.value 写入保留为 rejected-decision domain fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 135。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B SurfacePoseValidator rejected-decision payload audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B StaticFrameQualityEvaluator failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp 的 5 个 failure.value 写入，判断 failed FrameQuality 是否是 frame-quality diagnostic/domain fact 或可删除空 payload。
+
+非目标：
+
+- 不改 frame-quality 阈值/计算方法、SurfaceTensor layout rules、BasicTrackingPipeline sequencing、validator gating、metrics/public summary、CUDA、ReLOC 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp 与 focused contract。
+
+退出边界：
+
+- 5 个 failed FrameQuality payload 写入按 downstream reader 语义分类。
+- 若是 quality/domain diagnostic fact，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- StaticFrameQualityEvaluator 的 5 个失败分支都填充 frameId/status/reason，部分还保留 validPointCount/totalPointCount/validRatio 等已计算质量事实。
+- BasicTrackingPipeline 在 qualityResult 后即使失败也会读取 qualityResult.value：用于 rejected input、attempt context、validator input、publication workflow 和 final pipeline result。
+- Validator/publication/metrics 路径依赖 FrameQuality.reason、valid counts、ratio 等字段区分 EmptyFrame/low quality，而不是只看 typed error。
+
+结果：
+
+- 5 个 failure.value 写入保留为 frame-quality domain/diagnostic facts；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 135。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B StaticFrameQualityEvaluator failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B FineAligner default alignCandidates failed-vector audit
+
+目标：
+
+- 只审计 src/TrackingV3/Align/FineAligner.h 默认 alignCandidates() 的 1 个 failure.value 写入，判断 failed vector<AlignmentResult> 是否是 candidate diagnostic carrier 或可删除空 payload。
+
+非目标：
+
+- 不改 PriorPoseFineAligner production implementation、candidate selection、AttemptExecutor arbitration、validator、ReLOC、CUDA、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Align/FineAligner.h 与 focused contract。
+
+退出边界：
+
+- default failed alignment candidate vector 按 downstream reader 语义分类。
+- 若是 candidate diagnostic carrier，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- FineAligner::alignCandidates() 默认实现把 align() 的失败 AlignmentResult 包装成单元素 vector，并显式清 selectedCandidate；这不是空 vector。
+- AttemptExecutor 在 alignCandidates() 后读取 alignmentCandidatesResult.value 并按候选列表选择 selected candidate，即使返回 failure 也保留候选诊断上下文。
+- ContractRejectingFineAligner 等测试 helper 依赖默认 wrapper 表达 failed aligner 的候选 carrier 语义；删除 value 会把失败候选列表变空，改变 arbitration/diagnostic shape。
+
+结果：
+
+- 1 个 failure.value 写入保留为 failed alignment candidate-vector carrier；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 135。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B FineAligner default alignCandidates failed-vector audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B CpuSurfaceMapTrackingReferenceMapService failed reference payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp 的 1 个 failure.value 写入，确认 non-InvalidInput mapReference failure 是否只被上层作为 typed reference failure 处理；若无 reader 依赖则删除。
+
+非目标：
+
+- 不改 SurfaceMap::buildReference concrete semantics、InvalidInput bootstrap reference fallback、TrackingReferenceSurfaceMapService、resident/CUDA reference backend、pipeline reference arbitration、ReLOC、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
+- tests/TrackingV3CoreContract.cpp
+
+退出边界：
+
+- non-InvalidInput failed ReferenceResult payload 确认为 typed-error-only/default-value。
+- 删除 failure.value 赋值，不改 successful map reference forwarding 或 InvalidInput bootstrap fallback。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- CpuSurfaceMapTrackingReferenceMapService::acquireReference() 对 InvalidInput mapReference 已转换为 bootstrap success；本 owner 只处理 non-InvalidInput failure rewrap。
+- Initial/Recovery attempt workflows 在 reference failure 时跳过 attempt 或返回 failure stage status；上层只消费 typed code/error，不读取 failed ReferenceResult value。
+- CoreContract 已补充 failing SurfaceMap reference fixture，锁住 CPU reference service non-InvalidInput failure 为 typed-error-only/default-value。
+
+结果：
+
+- 已删除 CpuSurfaceMapTrackingReferenceMapService.cpp 中 1 个 failed ReferenceResult payload 写入。
+- src/** direct failure.value count 从 135 降到 134；CpuSurfaceMapTrackingReferenceMapService.cpp 内不再有 failure.value 写入。
+- 未改 successful map reference forwarding、InvalidInput bootstrap fallback、TrackingReferenceSurfaceMapService 或 CUDA/resident reference backend。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B CpuSurfaceMapTrackingReferenceMapService failed reference payload cleanup 已关闭。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B LegacyRaycastParticleCoarseAligner failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp 的 failWithValue() failure.value 写入，判断 failed CoarseAlignmentResult 是否是 coarse diagnostic/handoff fact 或可删除空 payload。
+
+非目标：
+
+- 不改 legacy particle/raycast coarse algorithm、particle fallback policy、coarse-vs-prior arbitration、pose initializer、validator、ReLOC、CUDA、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp 与 focused contract。
+
+退出边界：
+
+- failed CoarseAlignmentResult payload 按 downstream reader 语义分类。
+- 若是 coarse diagnostic/handoff fact，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- failWithValue() 保留 frameId/status/source/referenceSource/referenceFrameId/attempted 等 coarse alignment handoff fields；部分失败发生在 already attempted 或 point-image build 阶段。
+- AttemptExecutor 用 coarseResult.value 判断 coarseCandidateAvailable/poseValid 并向 initializer 传递 coarse candidate；TrackingFramePublicationWorkflow 也读取 coarseResult.value 生成 summary。
+- 删除 failed value 会把 coarse failure 退化为默认 NotImplemented/None，破坏 publication summary 与 downstream handoff shape。
+
+结果：
+
+- 1 个 failure.value 写入保留为 coarse alignment diagnostic/handoff fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B LegacyRaycastParticleCoarseAligner failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B ScannerSurfaceFrameSource failure-value reader dependency audit
+
+目标：
+
+- 只审计 src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp 的 1 个 failure.value 写入，判断 failed SurfaceFrameSourceOutput 是否只是空壳可删，或是否被 source-driven runtime 读取。
+
+非目标：
+
+- 不改 scanner surface adapters、source stepping、SourceDrivenTrackingRuntime loop semantics、facade/pipeline processing、ReLOC、CUDA、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp 与 focused contract。
+
+退出边界：
+
+- failed SurfaceFrameSourceOutput payload 按 source runtime reader 语义分类。
+- 若存在 active reader 依赖，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- ScannerSurfaceFrameSource::nextFrame() 在 adapter failure 时先填 output.frameId=request.frameId，再把 output 写入 failure.value。
+- SourceDrivenTrackingRuntime::runInternal() 在 !sourceFrame 分支直接读取 sourceFrame.value.frameId 写入 summary.frameId，然后返回 typed source failure。
+- 该 payload 是 source failure summary 的 frame identity，不是未使用默认值；删除会把 runtime failure summary frameId 退化为 -1。
+
+结果：
+
+- 1 个 failure.value 写入保留为 source failure frame-id fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B ScannerSurfaceFrameSource failure-value reader dependency audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B SyntheticSurfaceFrameSource failure-value reader dependency audit
+
+目标：
+
+- 只审计 src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp 的 1 个 failure.value 写入，判断 failed SurfaceFrameSourceOutput 是否只是空壳可删，或是否被 source-driven runtime 读取。
+
+非目标：
+
+- 不改 synthetic frame generation、FrameIngressInput construction、SourceDrivenTrackingRuntime loop semantics、facade/pipeline processing、ReLOC、CUDA、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp 与 focused contract。
+
+退出边界：
+
+- failed SurfaceFrameSourceOutput payload 按 source runtime reader 语义分类。
+- 若存在 active reader 依赖，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- SyntheticSurfaceFrameSource::nextFrame() 在 ingress build failure 时先填 output.frameId=spec.frameId，再把 output 写入 failure.value。
+- SourceDrivenTrackingRuntime::runInternal() 在 !sourceFrame 分支直接读取 sourceFrame.value.frameId 写入 summary.frameId，然后返回 typed source failure。
+- RuntimeRunnerContract 已有 invalid synthetic runtime failure 场景依赖 source failure summary frame identity；该 payload 不是未使用默认值。
+
+结果：
+
+- 1 个 failure.value 写入保留为 source failure frame-id fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B SyntheticSurfaceFrameSource failure-value reader dependency audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B LegacyFeatureReLOCAdapter failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp adapter 层的 1 个 failWithValue() failure.value 写入，判断 failed ReLOCResult 是否是 recovery/log/candidate diagnostic fact 或可删除空 payload。
+
+非目标：
+
+- 不改 ReLOC internals、feature matching、mesh building、coarse/fine recovery strategy、ReLOC trigger integration、threshold、CUDA 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp 与 focused contract。
+
+退出边界：
+
+- failed ReLOCResult payload 按 downstream contract/reader 语义分类。
+- 若是 recovery diagnostic fact，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- LegacyFeatureReLOCAdapter::failWithValue() 保留 frameId/status/failureStage/log/candidates、mesh counts、reference/coarse/fine diagnostics 等 recovery facts。
+- TrackingV3RejectingComponentContract 已断言 rejecting ReLOC failure 的 relocResult.value.frameId/status/log.frameId/log.event/log.triggerReason/candidateCount。
+- ReLOC pipeline contracts 也将 failed/rejected recovery result 作为 pipeline recovery diagnostics，而不是纯 typed system error。
+
+结果：
+
+- 1 个 failure.value 写入保留为 ReLOC adapter diagnostic fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B LegacyFeatureReLOCAdapter failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B PointCloudSurfaceMap empty-reference payload audit
+
+目标：
+
+- 只审计 src/TrackingV3/Map/PointCloudSurfaceMap.cpp buildReference() empty-map 分支的 1 个 failure.value 写入，判断 failed SurfaceMapReferenceResult 是否是 reference/fallback diagnostic fact 或可删除空 payload。
+
+非目标：
+
+- 不改 point-cloud integration、spatial index、reference quality sampling、TrackingFusionSurfaceMap reference arbitration、TSDF/CUDA output fusion、ReLOC、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明 failed value 无 reader 时：src/TrackingV3/Map/PointCloudSurfaceMap.cpp 与 focused contract。
+
+退出边界：
+
+- empty-map failed SurfaceMapReferenceResult payload 按 reference/fallback reader 语义分类。
+- 若是 reference diagnostic fact，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- PointCloudSurfaceMap::buildReference() 在 empty map 时仍构造 backendKind、frameId、requested reference source、referenceView/surfaceMap、quality validCount=0/overlap=0，并以 InvalidInput 返回。
+- TrackingFusionSurfaceMap 和 reference strategy paths 直接使用 point-map reference result 参与 fallback/rescue/reference quality diagnostics；该 payload 表达 empty point-map reference state。
+- 早前 PointCloudSurfaceMap integrate input-guard owner 已明确此 empty-map buildReference failure 不属于 integrate guard 的 typed-error cleanup，本轮保持该分类。
+
+结果：
+
+- 1 个 failure.value 写入保留为 point-map empty reference diagnostic fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B PointCloudSurfaceMap empty-reference payload audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B SurfaceMapReferenceProvider missing-service payload audit
+
+目标：
+
+- 只审计 src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp missing service 分支的 1 个 failure.value 写入，判断 failed ReferenceResult.frameId 是否是可删空 payload 或 defensive owner fact。
+
+非目标：
+
+- 不改 SurfaceMapReferenceProvider constructors/ownership model、CpuSurfaceMapTrackingReferenceMapService forwarding、TrackingReferenceSurfaceMapService、resident/CUDA reference backend、pipeline reference arbitration、ReLOC、threshold 或 dataset gate。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当证明有安全 public construction/test path 且无 reader 时：src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp 与 focused contract。
+
+退出边界：
+
+- missing-service failed ReferenceResult.frameId payload 按 reachability/reader 语义分类。
+- 若无 safe public construction path 或存在 defensive ownership semantics，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- SurfaceMapReferenceProvider 两个 public constructors 都设置 service_：一个 owns CpuSurfaceMapTrackingReferenceMapService，另一个绑定外部 TrackingReferenceMapService。
+- missing-service branch 目前是 defensive guard；没有 public null-service construction path 可形成 focused contract，强行为计数删除会降低 defensive error 的 request frame identity。
+- 本轮已清理 CpuSurfaceMapTrackingReferenceMapService active failed-reference rewrap；SurfaceMapReferenceProvider constructor/ownership model 不在 P1-2B 本 owner 扩展。
+
+结果：
+
+- 1 个 failure.value 写入保留为 defensive missing-service frame-id fact；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B SurfaceMapReferenceProvider missing-service payload audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。

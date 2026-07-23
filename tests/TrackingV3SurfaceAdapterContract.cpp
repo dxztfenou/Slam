@@ -185,6 +185,17 @@ void runTrackingV3SurfaceAdapterContract()
     assert(islandFilter.value.keptComponentCount == 1);
     assert(islandFilter.value.removedComponentCount == 1);
 
+    SurfaceFrameIslandFilterInput missingIslandPositionsInput = islandFilterInput;
+    missingIslandPositionsInput.positions = nullptr;
+    auto missingIslandPositions =
+        filterSurfaceFrameIslands(missingIslandPositionsInput);
+    assert(!missingIslandPositions);
+    assert(missingIslandPositions.code == TrackingStatusCode::InvalidInput);
+    assert(missingIslandPositions.error.module == "SurfaceFrameIslandFilter");
+    assert(missingIslandPositions.value.status == TrackingStatusCode::NotImplemented);
+    assert(missingIslandPositions.value.width == 0);
+    assert(missingIslandPositions.value.height == 0);
+
     int legacyPointImageToken = 0;
     LegacySurfaceFrameRequest legacyPointRequest;
     legacyPointRequest.frameId = 90;
