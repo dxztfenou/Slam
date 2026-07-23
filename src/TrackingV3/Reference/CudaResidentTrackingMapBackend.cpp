@@ -7,8 +7,15 @@
 namespace aidite::slam::tracking_v3 {
 
 CudaResidentTrackingMapBackend::CudaResidentTrackingMapBackend(
+    CudaTsdfSurfaceStateOptions options)
+    : ownedState_(std::move(options))
+    , state_(&ownedState_)
+{
+}
+
+CudaResidentTrackingMapBackend::CudaResidentTrackingMapBackend(
     CudaTsdfSurfaceState& state)
-    : state_(state)
+    : state_(&state)
 {
 }
 
@@ -25,7 +32,7 @@ const char* CudaResidentTrackingMapBackend::name() const noexcept
 
 bool CudaResidentTrackingMapBackend::available() const noexcept
 {
-    return state_.options().useCudaTsdfSurfaceState && state_.stats().available;
+    return state_->options().useCudaTsdfSurfaceState && state_->stats().available;
 }
 
 TrackingResidentMapBackendSupport
@@ -37,13 +44,24 @@ CudaResidentTrackingMapBackend::support() const noexcept
     result.preferredResidency = FrameResidency::DevicePreferred;
     result.cpuFallbackAvailable = false;
     result.acceptedFrameIntegration =
-        state_.options().useCudaTsdfSurfaceState;
+        state_->options().useCudaTsdfSurfaceState;
     result.trackingReferenceQuery =
-        state_.supportsRaycastReferenceOutput() &&
-        state_.supportsOrderedReferenceOutput();
+        state_->supportsRaycastReferenceOutput() &&
+        state_->supportsOrderedReferenceOutput();
     result.guideReferenceProjection = result.trackingReferenceQuery;
     result.outputFusionProjection = false;
     return result;
+}
+
+CudaTsdfSurfaceState& CudaResidentTrackingMapBackend::cudaState() noexcept
+{
+    return *state_;
+}
+
+const CudaTsdfSurfaceState&
+CudaResidentTrackingMapBackend::cudaState() const noexcept
+{
+    return *state_;
 }
 
 TrackingResult<SurfaceMapUpdateResult>
@@ -66,10 +84,10 @@ CudaResidentTrackingMapBackend::integrateAcceptedFrame(
     input.frame = request.frame;
     input.frameToMapPose = request.frameToMapPose;
     input.poseValid = request.poseValid;
-    const TrackingStatusCode status = state_.integrateAcceptedFrame(input);
+    const TrackingStatusCode status = state_->integrateAcceptedFrame(input);
     update.status = status;
     update.integrated = isOk(status);
-    update.integratedPointCount = state_.stats().integratedPointCount;
+    update.integratedPointCount = state_->stats().integratedPointCount;
     if (!isOk(status)) {
         auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
             status,
@@ -98,7 +116,7 @@ CudaResidentTrackingMapBackend::acquireReference(
     cudaRequest.forceUnguidedRaycast = request.forceUnguidedRaycast;
 
     auto residentReference =
-        state_.buildGuidedRaycastReference(cudaRequest);
+        state_->buildGuidedRaycastReference(cudaRequest);
     if (!residentReference ||
         residentReference.value.orderedReferenceFrame == nullptr ||
         !residentReference.value.orderedReferencePoseValid) {

@@ -28,10 +28,9 @@ TrackingV3ComponentGraph::TrackingV3ComponentGraph(
     , legacyOctreeMap_(options_.legacyOctreeOptions)
     , trackingReferenceOctreeMap_(makeTrackingReferenceOctreeOptions(options_))
     , nativeReferenceRecoveryOctreeMap_(makeTrackingReferenceOctreeOptions(options_))
-    , cudaTsdfState_(options_.cudaTsdfSurfaceStateOptions)
-    , cudaStartupStatus_(cudaTsdfState_.ensureAllocated())
+    , cudaResidentMapBackend_(options_.cudaTsdfSurfaceStateOptions)
+    , cudaStartupStatus_(cudaResidentMapBackend_.cudaState().ensureAllocated())
     , gpuSessionSelected_(isOk(cudaStartupStatus_))
-    , cudaResidentMapBackend_(cudaTsdfState_)
     , surfaceMap_(pointMap_,
                   legacyOctreeMap_,
                   trackingReferenceOctreeMap_,
@@ -244,13 +243,13 @@ TrackingV3ComponentGraph::trackingReferenceOctreeMap() const noexcept
 
 CudaTsdfSurfaceState& TrackingV3ComponentGraph::cudaTsdfState() noexcept
 {
-    return cudaTsdfState_;
+    return cudaResidentMapBackend_.cudaState();
 }
 
 const CudaTsdfSurfaceState&
 TrackingV3ComponentGraph::cudaTsdfState() const noexcept
 {
-    return cudaTsdfState_;
+    return cudaResidentMapBackend_.cudaState();
 }
 
 TrackingFusionSurfaceMap& TrackingV3ComponentGraph::surfaceMap() noexcept

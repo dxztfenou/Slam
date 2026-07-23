@@ -136,8 +136,8 @@ Tracking V3 已经完成了大量主干替换，但还不能评价为“架构�
 | Validator 算法无关 | **未完成** | options 仍含 `maxPclGicp...`、`acceptStableLegacyIcp...` | 只消费 grounding/support/residual/poseDelta 等语义 evidence |
 | ReLOC thin adapter | **未完成** | adapter 仍约 654 行并包含 mesh/coarse/fine/accept 逻辑 | 冻结 internals，adapter 只输出 feature pose facts |
 | typed CUDA tracking backend | **部分完成** | resident backend 已服务 integration/reference | pipeline context/residency 与实际 GPU identity 一致 |
-| typed device frame/resource owner | **未完成** | runtime 持有 concrete `CudaTsdfSurfaceState`；FrameStorage 无 device buffers | RAII execution context、stream/buffer/volume、typed device view |
-| GPU output fusion projection | **未完成** | CUDA backend `outputFusionProjection=false`，final mesh 走 CPU legacy map | output capability 通过 typed backend 或明确保持 CPU contract |
+| typed device frame/resource owner | **部分完成** | P2-3 已把 production `CudaTsdfSurfaceState` ownership 收敛到 `CudaResidentTrackingMapBackend`；FrameStorage 仍无 device buffers | 后续再处理 RAII execution context、stream/buffer/volume、typed device view |
+| GPU output fusion projection | **P2-1 已明确边界** | CUDA backend `outputFusionProjection=false`；final mesh 继续走 CPU legacy output contract | CUDA output fusion 仍非目标/未实现；后续如要 GPU final output 必须另开 owner |
 | 删除两代 map manager | **未完成** | `TrackingFusionSurfaceMap` 与 `TrackingReferenceSurfaceMapService` 都仍构造 | active path 只保留 projection/backend owners |
 | public API semantic table | **部分完成** | GlobalOptimization 明确 unsupported；输出已有 runtime route | Pause/Finish/drain/output/load-save 语义逐项闭合 |
 | error/result 模型 | **未完成** | `TrackingResult<T>` 仍默认可读 `value`，大量 `failure.value=...` | 系统 error 不携带业务 value；rejection 使用领域结果 |
@@ -240,6 +240,18 @@ GPU session 运行期 failure 不落 CPU。
   event、device frame buffer owner。
 - `TrackingFusionSurfaceMap` 仍保留 raw `TrackingResidentMapBackend*` 路由和另一套 CUDA/map logic。
 - CUDA backend `outputFusionProjection=false`；final output projection 仍是 legacy CPU TSDF。
+
+2026-07-23 P2 status overlay：第一条 runtime/SlamSample context mismatch 已过期；
+当前 `TrackingV3ComponentGraph::sessionComputeContext()` 按 `gpuSessionSelected_`
+生成 GPU session 的 `DevicePreferred` / `Cuda` / no frame-level CPU fallback context，
+`TrackingV3Runtime` 与 `SlamSample` 都使用该 session context。P2-3 已将 production
+`CudaTsdfSurfaceState` ownership 收敛到 `CudaResidentTrackingMapBackend`；更完整的
+typed CUDA RAII execution context、`TrackingFusionSurfaceMap` raw resident backend route，
+以及 CUDA output fusion unsupported 仍是独立后续 owner。
+2026-07-23 P2-4 residual overlay：当前 P2 只收口 CUDA resident backend/capability
+边界；更完整的 typed device RAII context/stream/buffer/view 与 raw resident backend
+route / two-map-manager cleanup 均不再作为 P2 必须项推进。后续若继续，必须进入
+P3/backlog 并重新打开单 owner boundary；不要用这些 residual 继续延长 P2。
 
 退出边界：
 

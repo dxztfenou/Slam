@@ -12,7 +12,7 @@
 
 ## 当前状态
 
-- HEAD：`3a5e7b4e813871ea91f3ccbd70f4ddd8244db2e5`。
+- HEAD：`7428b48592de39550b224a0dd000bddd485d2d79`。
 - 分支：`refactor`。
 - Dirty worktree 保留；`manual_replace/` 明确排除，不回退。
 - 默认 Release build 口径仍为 `SLAM_ENABLE_CUDA=OFF`；P2 使用独立
@@ -44,15 +44,15 @@
 - P1C focused `bareEquip03_upper 301_600`：common `245`，direct max
   `1.136335mm / 0.755190deg`，adjacent relative max
   `0.985373mm / 0.668626deg`，无 threshold hit。
-- P2 CUDA focused `bareEquip03_upper 301_600`：CUDA active，
-  `usedForTrackingReference=true`；但 V3 process `29.563s` vs legacy
-  `25.875s`，adjacent hit `159->160/sourceIndex=460`
-  `3.702688mm / 2.412953deg`。结论：active 但非 speed win，不能默认打开。
+- P2 CUDA focused `bareEquip03_upper 301_600`：CUDA active 且
+  `usedForTrackingReference=true`；reference-quality contract 修复后的 r2 smoke
+  无 direct/relative/adjacent threshold hit。结论：resident reference quality / RT
+  parity smoke 已满足，但默认替换 readiness / speed win 仍未满足，不能默认打开。
 
 ## 当前队列
 
-1. **P0/formal split**：已完成本地正式拆分提交；当前分支领先
-   `origin/refactor` 4 个提交，未 push；`manual_replace/` 继续排除。
+1. **提交卫生**：P1 closure 已提交；当前分支领先 `origin/refactor` 8 个提交，
+   未 push；`manual_replace/` 继续排除。
 2. **P2 后续仅限语义/parity 缺口**：如果继续 CUDA，只处理 resident reference
    语义、TSDF zero-crossing parity 或 typed backend/projection 缺口；不要再重复
    active/fallback 证明。
@@ -5322,3 +5322,170 @@ P2-0 entry boundary：
 - non-target：不重复 CUDA active/fallback 证明，不跑速度/full matrix，不默认开启 CUDA，不处理 `sourceIndex=460` workflow-policy，除非另开 P2 owner。
 - touched files：docs/planning/progress.md、docs/planning/task_plan.md、docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md。
 - exit：P1 closure 写清，P2 当前已满足/未满足项写清，下一步只允许从 typed backend/projection/workflow-policy 的单 owner 中选择。
+
+
+## 2026-07-23 执行项：P2-1 output projection capability boundary
+
+target：
+
+- 闭合 CUDA resident tracking reference 与 final output mesh/projection 的 capability 语义边界。
+- 确认 CUDA resident backend 可用于 tracking reference，但 final mesh output 仍由 output-fusion projection 的 CPU/legacy contract 提供。
+
+non-target：
+
+- 不实现 CUDA output fusion，不改 ReLOC internals、tracking 阈值、dataset gate、default CUDA readiness 或 `sourceIndex=460` workflow-policy。
+- 不重复 CUDA active/fallback、速度 proof 或 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md（仅在 P2-1 状态需要同步时）
+- docs/planning/2026-07-21-tracking-v3-remaining-work-assessment.md（仅在当前评估状态需要同步时）
+
+exit criteria：
+
+1. 现有源码/contract 能证明 tracking reference capability 与 output mesh capability 没有混用。
+2. 若已满足，P2-1 evidence-close；若不满足，只做最小 contract/log/doc 修正。
+3. 最小验证通过；不引入 CUDA output fusion 或新 dataset gate。
+
+审计证据：
+
+- `TrackingV3ComponentGraph` 构造 `outputFusionProjection_(facade.acceptedFrames(), legacyOctreeMap_)`，final output projection 绑定独立 legacy octree map；同一 graph 只有 tracking/reference surface map 在 GPU session 时注入 `cudaResidentMapBackend_`。
+- `makeOutputFusionProjectionCapability()` 明确 `backendKind=LegacyOctreeTsdf` 且 `residentOutputFusionProjection=false`；runtime `getFusionData()` / `snapshotMeshCacheForSave()` 均通过 `componentGraph.outputFusionProjection().extractFinalMesh()` 取最终 mesh。
+- `CudaResidentTrackingMapBackend::projectOutputSurface()` 仍返回 `NotImplemented` / `SurfaceMapBackendKind::CudaTsdf` diagnostic payload；`TrackingResidentMapBackend` 默认 capability 也为 output projection unsupported。本轮未接入或实现 CUDA output fusion。
+
+验证：
+
+- `dist/bin/Release/TrackingV3ContractTest.exe --group commit-projection`：通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group backend`：通过（仅既有 leaf pool stdout）。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group lifecycle`：通过。
+- `git diff --check`：通过（仅既有 CRLF warning）。
+
+关闭：
+
+- P2-1 output projection capability boundary 已 evidence-close；未修改 C++、未重跑 CUDA active/fallback 或速度/full matrix。当前 active owner 回到 none。
+
+
+## 2026-07-23 执行项：P2-2 compute context / residency identity boundary
+
+target：
+
+- 闭合 GPU session compute context 与 resident backend identity 是否一致的边界。
+- 核对 runtime / SlamSample composition root 是否仍把 active CUDA resident session 表示为 HostOnly/Cpu/fallback-allowed。
+
+non-target：
+
+- 不重复 CUDA active/fallback、速度 proof 或 full matrix；不默认开启 CUDA resident backend。
+- 不改 ReLOC internals、tracking 阈值、dataset gate、output fusion 或 `sourceIndex=460` workflow-policy。
+
+touched files：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md（仅在 P2-2 状态需要同步时）
+- docs/planning/2026-07-21-tracking-v3-remaining-work-assessment.md（仅在旧 assessment 状态需要同步时）
+- src/TrackingV3/Runtime/TrackingV3ComponentGraph.*、src/TrackingV3/Runtime/TrackingV3Runtime.*、SlamSample/SlamSample.cpp（仅当代码证据显示仍不一致时）
+
+exit criteria：
+
+1. 源码/contract 能证明 GPU session context、resident backend support 与 CPU fallback 语义一致，或完成最小修正。
+2. 旧 assessment 中 HostOnly/Cpu/fallback-allowed 的 stale/active 状态写清。
+3. 最小 contract/build/check 通过；不引入 CUDA output fusion 或新数据集验证。
+
+审计证据：
+
+- `TrackingV3ComponentGraph::sessionComputeContext()` 现在返回 `makeSessionComputeContext(gpuSessionSelected_)`；GPU session 对应 `DevicePreferred` / `Cuda` / `allowCpuFallback=false`，CPU session 保持 `HostOnly` / `Cpu` / fallback allowed。
+- `TrackingV3Runtime` 构造期将 `context = componentGraph.sessionComputeContext()`，`SlamSample` smoke runtime 也用同一个 `componentGraph.sessionComputeContext()` 传给 `SourceDrivenTrackingRuntime`。
+- `CudaResidentTrackingMapBackend::support()` 报告 `preferredResidency=DevicePreferred`、`cpuFallbackAvailable=false`；旧 assessment 中“runtime/SlamSample 仍 HostOnly/Cpu/fallback allowed”对 active GPU session 已是 stale。
+
+验证：
+
+- `dist/bin/Release/TrackingV3ContractTest.exe --group lifecycle`：通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group backend`：通过（同 P2-1，本次未重跑 CUDA active/fallback 或数据集）。
+
+关闭：
+
+- P2-2 compute context / residency identity boundary 已 evidence-close；未修改 C++、未默认打开 CUDA。当前 active owner 回到 none。
+
+
+## 2026-07-23 执行项：P2-3 CUDA resident state ownership boundary
+
+target：
+
+- 将 production `CudaTsdfSurfaceState` ownership 收敛到 typed `CudaResidentTrackingMapBackend`，避免 `TrackingV3ComponentGraph` 并列持有 state/backend 后再把 state reference 注入 backend。
+- 保留现有 CUDA resident update/reference/output capability 语义与 stats logging。
+
+non-target：
+
+- 不实现 CUDA output fusion，不改 CUDA kernel/state internals、ReLOC internals、tracking 阈值、dataset gate、default CUDA readiness 或 `sourceIndex=460` workflow-policy。
+- 不重写 TSDF 算法，不新增 execution-context/stream/event 抽象层；只移动 owner 边界。
+
+touched files：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- docs/planning/2026-07-21-tracking-v3-remaining-work-assessment.md
+- src/TrackingV3/Reference/CudaResidentTrackingMapBackend.h
+- src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
+- src/TrackingV3/Runtime/TrackingV3ComponentGraph.h
+- src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
+- tests/TrackingV3CoreContract.cpp
+
+exit criteria：
+
+1. Production graph 不再直接持有 `CudaTsdfSurfaceState`；backend owns state and still exposes stats/options for composition logging。
+2. Existing external-state test seam remains available for focused contract tests。
+3. Focused contract/build/check pass；不引入 CUDA output fusion 或新 dataset run。
+
+实现：
+
+- `CudaResidentTrackingMapBackend` 新增 owned-state constructor，并保留 external `CudaTsdfSurfaceState&` constructor 作为 focused contract seam。
+- `TrackingV3ComponentGraph` 不再直接持有 `CudaTsdfSurfaceState`；production state ownership 移到 `CudaResidentTrackingMapBackend`，graph 通过 `cudaResidentMapBackend_.cudaState()` 暴露既有 logging/config accessor。
+- `TrackingV3CoreContract` 覆盖 external seam identity 与 owned backend options/support，不改变 CUDA output projection capability。
+
+验证：
+
+- `git diff --check`：通过（仅既有 CRLF warning）。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest`：通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group backend`：通过（仅既有 leaf pool stdout）。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group lifecycle`：通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group commit-projection`：通过。
+
+关闭：
+
+- P2-3 CUDA resident state ownership boundary 已完成；未实现 CUDA output fusion，未改 CUDA kernel/state internals、ReLOC、threshold、dataset gate 或 workflow-policy。当前 active owner 回到 none。
+
+
+## 2026-07-23 执行项：P2-4 typed device/resource residual boundary
+
+target：
+
+- 审计 P2-1/P2-2/P2-3 后剩余的 typed device frame/resource owner 与 `TrackingFusionSurfaceMap` raw resident backend route / 两代 map manager duplication。
+- 判断这些 residual 是否仍是当前 P2 必须项，或应明确转入 P3/backlog stop-line。
+
+non-target：
+
+- 不改 C++，不新增 CUDA RAII execution context、stream/buffer/device view，不删除 map manager，不做 CUDA output fusion。
+- 不进入 P3，不改 ReLOC internals、tracking 阈值、dataset gate、default readiness、`sourceIndex=460` workflow-policy 或 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- docs/planning/2026-07-21-tracking-v3-remaining-work-assessment.md
+
+exit criteria：
+
+1. 明确 P2-1/P2-2/P2-3 已覆盖的 CUDA resident backend/capability 范围。
+2. 明确 typed device/resource residual 与 raw resident backend route / map-manager duplication 不是当前 P2 必须项。
+3. P2 可 closed，active owner 为 none；后续若继续必须另开 P3/backlog owner。
+
+审计结论：
+
+- P2-1 已覆盖 output projection capability：final mesh output 保持 CPU legacy output-fusion contract，CUDA output fusion 非目标。
+- P2-2 已覆盖 GPU session compute context / residency identity：runtime 与 SlamSample 不再各自表达 HostOnly/Cpu/fallback-allowed。
+- P2-3 已覆盖 production CUDA resident state ownership：`CudaTsdfSurfaceState` 已收敛到 `CudaResidentTrackingMapBackend`，并保留 focused external-state test seam。
+- typed device frame/resource 的剩余 RAII execution context、stream/buffer/device view，以及 `TrackingFusionSurfaceMap` raw resident backend route / 两代 map manager duplication，是下一阶段架构债务；不属于当前 P2 CUDA resident backend/capability closure 的必须项。
+
+关闭：
+
+- P2 到此 closed；current active owner 为 none。后续如继续，应先开启 P3/backlog 单 owner，而不是继续扩展 P2。

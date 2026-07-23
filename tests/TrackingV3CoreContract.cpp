@@ -343,6 +343,8 @@ void runTrackingV3CoreContract()
     CudaTsdfSurfaceState inactiveCudaTsdfSurfaceState;
     CudaResidentTrackingMapBackend inactiveCudaResidentBackend(
         inactiveCudaTsdfSurfaceState);
+    assert(&inactiveCudaResidentBackend.cudaState() ==
+           &inactiveCudaTsdfSurfaceState);
     assert(!inactiveCudaResidentBackend.support().acceptedFrameIntegration);
     assert(!inactiveCudaResidentBackend.support().trackingReferenceQuery);
     auto inactiveCudaReference =
@@ -356,6 +358,12 @@ void runTrackingV3CoreContract()
     CudaTsdfSurfaceStateOptions activeCudaTsdfOptions;
     activeCudaTsdfOptions.useCudaTsdfSurfaceState = true;
     activeCudaTsdfOptions.useResidentReferenceOutput = true;
+    CudaResidentTrackingMapBackend ownedCudaResidentBackend(
+        activeCudaTsdfOptions);
+    assert(ownedCudaResidentBackend.cudaState()
+               .options()
+               .useCudaTsdfSurfaceState);
+    assert(ownedCudaResidentBackend.support().acceptedFrameIntegration);
     CudaTsdfSurfaceState activeCudaTsdfSurfaceState(activeCudaTsdfOptions);
     CudaResidentTrackingMapBackend activeCudaResidentBackend(
         activeCudaTsdfSurfaceState);

@@ -814,6 +814,35 @@ P2 is opened only at entry-audit level: do not repeat CUDA active/fallback or
 speed proof; choose a single typed backend/projection/workflow-policy owner
 before any code change.
 
+Latest closed P2-1 owner: output projection capability boundary. Current source
+and contract evidence show CUDA resident backend is a tracking-reference
+capability only: final mesh output is owned by `OutputFusionProjection` bound to
+`legacyOctreeMap_`, `TrackingV3OutputFusionProjectionCapability` reports
+`LegacyOctreeTsdf` with `residentOutputFusionProjection=false`, and CUDA resident
+`projectOutputSurface()` remains `NotImplemented`. No C++ change was made; next
+P2 work must choose exactly one typed backend/projection/workflow-policy owner.
+
+Latest closed P2-2 owner: compute context / residency identity boundary. Current
+runtime and SlamSample composition roots both derive frame-processing context
+from `TrackingV3ComponentGraph::sessionComputeContext()`, so GPU sessions are
+`DevicePreferred` / `Cuda` / no frame-level CPU fallback while CPU sessions keep
+the default host context. The older assessment bullet claiming runtime/SlamSample
+still force HostOnly/Cpu/fallback-allowed is stale; no C++ change was needed.
+
+Latest closed P2-3 owner: CUDA resident state ownership boundary. Production
+`CudaTsdfSurfaceState` ownership now lives behind `CudaResidentTrackingMapBackend`;
+`TrackingV3ComponentGraph` exposes the state through the backend for existing
+runtime/SlamSample logging, while focused tests can still inject an external state
+seam. CUDA output fusion, kernel/state internals, ReLOC, thresholds, dataset gates,
+and workflow-policy were not changed.
+
+Latest closed P2-4 owner: typed device/resource residual boundary. P2-1/P2-2/P2-3
+closed the current CUDA resident backend/capability scope. Remaining typed device
+RAII context/stream/buffer/view work and `TrackingFusionSurfaceMap` raw resident
+backend route / two-map-manager cleanup are not current P2 required items; they
+must move to P3/backlog under a new single-owner boundary. P2 is closed and the
+current active owner is none.
+
 Latest closed P1-4B owner: CMake source ownership split. The duplicated
 `SOURCE_FILES` / `TRACKING_V3_CONTRACT_SOURCES` cpp ownership was replaced by
 shared source variables for TrackingV3 production cpp and contract legacy

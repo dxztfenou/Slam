@@ -134,10 +134,9 @@ private:
     LegacyOctreeTsdfBackend legacyOctreeMap_;
     LegacyOctreeTsdfBackend trackingReferenceOctreeMap_;
     LegacyOctreeTsdfBackend nativeReferenceRecoveryOctreeMap_;
-    CudaTsdfSurfaceState cudaTsdfState_;
+    CudaResidentTrackingMapBackend cudaResidentMapBackend_;
     TrackingStatusCode cudaStartupStatus_ = TrackingStatusCode::DeviceUnavailable;
     bool gpuSessionSelected_ = false;
-    CudaResidentTrackingMapBackend cudaResidentMapBackend_;
     TrackingFusionSurfaceMap surfaceMap_;
     TrackingReferenceSurfaceMapServiceOptions trackingReferenceServiceOptions_{};
     RecoveryMapProjection recoveryMapProjection_;
