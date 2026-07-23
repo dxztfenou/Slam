@@ -5258,3 +5258,51 @@ P1-4A 最终文档核验补记：
 - P1-2B backlog owners 已逐一清理或 evidence-close；剩余 120 个 production direct failure.value 写入均已有 owner 级 reader/diagnostic 语义记录，本阶段不再为计数继续拆分。
 - 本轮未重开 P0、旧 P1 sourceIndex=460、threshold、dataset gate、ReLOC internals、CUDA output fusion 或 full matrix。
 - 下一阶段可进入 P1-3/P1 follow-up backlog，但必须另开 owner boundary。
+
+
+## 2026-07-23 执行项：P1-4B CMake source ownership split
+
+目标：
+
+- 只处理 CMakeLists.txt 中 TrackingV3 production source list 在 Slam 主库、TrackingV3ContractTest 和 SlamSample 之间重复维护的问题。
+
+非目标：
+
+- 不改 C++/CUDA/测试语义，不重构第三方依赖、install/export、runtime DLL copy、contract 分组、public API target 或 dataset/smoke runner。
+
+触碰文件：
+
+- CMakeLists.txt
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+
+退出边界：
+
+- TrackingV3 production cpp source ownership 只维护一份，主库/contract/SlamSample 复用同一边界。
+- 不引入无必要的新库层；若共享变量足以消除重复 source ownership，则不造 object/static target。
+- TrackingV3ContractTest、SlamSample 和 git diff --check 通过。
+
+审计证据：
+
+- CMakeLists.txt 原 `SOURCE_FILES` 与 `TRACKING_V3_CONTRACT_SOURCES` 重复维护 101 个 cpp：82 个 `src/TrackingV3/*` production sources 与 19 个 legacy/data/reloc dependency sources。
+- `TRACKING_V3_CONTRACT_SOURCES` 同时喂给 TrackingV3ContractTest、TrackingV3ContractRunner 和 SlamSample；SlamSample 还链接 `${PROJECT_NAME}`，因此这是实际维护成本，不是单纯风格问题。
+- P1-4B 不需要新 object/static target：共享 source 变量已消除 duplicated source ownership；新增库层会触碰依赖/导出/链接行为，超出本 slice。
+
+结果：
+
+- 新增 `TRACKING_V3_SHARED_SOURCES` 作为 TrackingV3 production cpp 单一 source owner。
+- 新增 `TRACKING_V3_LEGACY_DEPENDENCY_SOURCES` 作为 contract 所需 legacy/data/reloc cpp 单一 source owner。
+- `SOURCE_FILES`、`TRACKING_V3_CONTRACT_SOURCES`、TrackingV3ContractTest、TrackingV3ContractRunner 和 SlamSample 复用同一 source boundary；literal duplicate cpp count 从 101 降到 0。
+
+验证：
+
+- cmake -B dist/build/x64 -S . -DCMAKE_BUILD_TYPE=Release：通过（仅既有 PCL policy warning）。
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractRunner --parallel 1 -- /p:CL_MPCount=1：通过（仅既有 ReLOC sprintf / CloudWithWeight warning）。
+- cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1：通过。
+- git diff --check：通过（仅 CRLF warning）。
+
+关闭：
+
+- P1-4B CMake source ownership split 已关闭。当前 active owner 回到 none。

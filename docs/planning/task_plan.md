@@ -793,8 +793,11 @@ Completed P1 results:
 - P1-1A through P1-1D: public lifecycle/output/mesh-cache semantics are
   documented and their focused public contracts are closed.
 - P1-3A/P1-3B: metrics/schema boundary evidence-closed.
-- P1-4A: aggregate contract groups are independently filterable; P1-4B stays
-  conditional on a demonstrated duplicate-source-list maintenance cost.
+- P1-4A: aggregate contract groups are independently filterable. P1-4B is
+  closed: `TRACKING_V3_SHARED_SOURCES` and
+  `TRACKING_V3_LEGACY_DEPENDENCY_SOURCES` remove duplicated CMake source
+  ownership across the main library, aggregate contracts, contract runner, and
+  SlamSample without adding an unnecessary library target.
 - P1-2A classified `failure.value` users. P1-2B has now closed the selected
   backlog owners through targeted cleanup or evidence-close, including
   `TrackingFusionSurfaceMap`, `PriorPoseFineAligner`,
@@ -804,6 +807,13 @@ Completed P1 results:
 
 Current active owner: none. P1-2 smoke-readiness check on fixed smoke40 segment
 passed; P1-2 selected backlog owner closure is complete.
+
+Latest closed P1-4B owner: CMake source ownership split. The duplicated
+`SOURCE_FILES` / `TRACKING_V3_CONTRACT_SOURCES` cpp ownership was replaced by
+shared source variables for TrackingV3 production cpp and contract legacy
+dependencies. Literal duplicate cpp ownership between the main source list and
+contract source list is now 0; `TrackingV3ContractTest`, contract runner,
+Release `SlamSample`, configure, and `git diff --check` passed.
 
 Previously closed P1-2B owner: `TrackingV3Runtime::getFusionData()` generic
 failed-mesh diagnostic. The failed output path now logs typed

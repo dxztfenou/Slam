@@ -158,6 +158,113 @@ foreach(_slam_pcl_definition IN LISTS PCL_DEFINITIONS)
 endforeach()
 
 # --- Source File Listing (All sources now under src/) ---
+set(TRACKING_V3_LEGACY_DEPENDENCY_SOURCES
+    src/DataStructures/BaseData.cpp
+    src/DataStructures/Cloud.cpp
+    src/DataStructures/CloudForParallel.cpp
+    src/DataStructures/PointImage.cpp
+    src/DataStructures/RigidMatrix.cpp
+    src/IO/RawDataQueue.cpp
+    src/Octree/LeafTSDFTeeth.cpp
+    src/Octree/MiddelTree.cpp
+    src/Octree/TopTree.cpp
+    src/Parameters/Camera/CameraInParam.cpp
+    src/Tracking/Count_one_particle_tbb.cpp
+    src/Tracking/getIcpMat.cpp
+    src/Tracking/IcpBaseOnCam.cpp
+    src/Tracking/ParticalTrack.cpp
+    src/ReLoc/ReLOC.cpp
+    src/ReLoc/ReLOC_Hough.cpp
+    src/ReLoc/ReLOC_LRF.cpp
+    src/ReLoc/ReLOC_RANSAC.cpp
+    src/ReLoc/ReLOC_utils.cpp
+)
+
+set(TRACKING_V3_SHARED_SOURCES
+    src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
+    src/TrackingV3/Align/PriorPoseFineAligner.cpp
+    src/TrackingV3/Backend/ComputeBackend.cpp
+    src/TrackingV3/Backend/CpuBackend.cpp
+    src/TrackingV3/Backend/CudaBackend.cpp
+    src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
+    src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
+    src/TrackingV3/Backend/CudaRuntimeAvailability.cpp
+    src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
+    src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
+    src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
+    src/TrackingV3/Commit/HistoryStateCommitStage.cpp
+    src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp
+    src/TrackingV3/Commit/AcceptedFrameStore.cpp
+    src/TrackingV3/Commit/AcceptedFrameCommitCoordinator.cpp
+    src/TrackingV3/Commit/AcceptedFrameProjections.cpp
+    src/TrackingV3/FrameIngressStage.cpp
+    src/TrackingV3/History/InMemoryFrameHistory.cpp
+    src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp
+    src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.cpp
+    src/TrackingV3/Map/FusionEligibilityPolicy.cpp
+    src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp
+    src/TrackingV3/Map/PointCloudSurfaceMap.cpp
+    src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
+    src/TrackingV3/Metrics/CollectingTrackingMetricsSink.cpp
+    src/TrackingV3/Metrics/StreamingTrackingMetricsSink.cpp
+    src/TrackingV3/Optimization/OptimizationScheduler.cpp
+    src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
+    src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
+    src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
+    src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
+    src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
+    src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
+    src/TrackingV3/Publish/CollectingResultPublisher.cpp
+    src/TrackingV3/Publish/StreamingResultPublisher.cpp
+    src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
+    src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
+    src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
+    src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
+    src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
+    src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
+    src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp
+    src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
+    src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
+    src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
+    src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
+    src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
+    src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
+    src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
+    src/TrackingV3/Runtime/TrackingV3Config.cpp
+    src/TrackingV3/Runtime/TrackingV3SessionFactory.cpp
+    src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
+    src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
+    src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
+    src/TrackingV3/Surface/LegacyOrderedSurfaceAccess.cpp
+    src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
+    src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
+    src/TrackingV3/Surface/FrameStorage.cpp
+    src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
+    src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
+    src/TrackingV3/Surface/SurfaceFrame.cpp
+    src/TrackingV3/Surface/SurfaceStorage.cpp
+    src/TrackingV3/Surface/SurfaceTensor.cpp
+    src/TrackingV3/TrackingFacade.cpp
+    src/TrackingV3/TrackingSession.cpp
+    src/TrackingV3/Validate/SurfacePoseValidator.cpp
+    src/TrackingV3/Workflow/TrackingModeStateMachine.cpp
+    src/TrackingV3/Workflow/AttemptPlanner.cpp
+    src/TrackingV3/Workflow/AttemptExecutor.cpp
+    src/TrackingV3/Workflow/CandidateSelector.cpp
+    src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp
+    src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.cpp
+    src/TrackingV3/Workflow/RejectedFrameWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.cpp
+    src/TrackingV3/Workflow/RecoveryAttemptEligibility.cpp
+    src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp
+    src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp
+    src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp
+    src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp
+    src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp
+)
+
 set(SOURCE_FILES
     # Core
     src/Core/FusionAlgoManagerTeeth.cpp
@@ -177,20 +284,16 @@ set(SOURCE_FILES
 
     # DataStructures
     src/DataStructures/AddFrameData.h
-    src/DataStructures/BaseData.cpp
     src/DataStructures/BaseData.h
     # src/DataStructures/BoundingBox.hpp
     src/DataStructures/BoundingBox.h
     src/DataStructures/BoundingBox.cpp
-    src/DataStructures/Cloud.cpp
     src/DataStructures/Cloud.h
-    src/DataStructures/CloudForParallel.cpp
     src/DataStructures/CloudForParallel.h
     src/DataStructures/CloudWithWeight.h
     src/DataStructures/FusionData.h
     src/DataStructures/FusionDataTeeth.cpp
     src/DataStructures/FusionDataTeeth.h
-    src/DataStructures/PointImage.cpp
     src/DataStructures/PointImage.h
     src/DataStructures/Image.cpp
     src/DataStructures/Image.h
@@ -204,7 +307,6 @@ set(SOURCE_FILES
     src/DataStructures/ReturnDataRebuild.h
     src/DataStructures/ReturnDataRebuildTeeth.cpp
     src/DataStructures/ReturnDataRebuildTeeth.h
-    src/DataStructures/RigidMatrix.cpp
     src/DataStructures/RigidMatrix.h
     src/DataStructures/ScanData.h
     src/DataStructures/ScanResultData.h
@@ -226,7 +328,6 @@ set(SOURCE_FILES
     src/IO/LoadDataTeeth.cpp
     src/IO/LoadDataTeeth.h
     src/IO/MtBuffer.h
-    src/IO/RawDataQueue.cpp
     src/IO/RawDataQueue.h
     src/IO/Semaphore.h
     src/IO/SlamBuffer.hpp
@@ -236,10 +337,8 @@ set(SOURCE_FILES
     src/Octree/BottomTreeCoordShiftAndLeafShift.h
     src/Octree/BottomTreeCoordShiftAndLeafShift8leaf.h
     src/Octree/Leaf.hpp
-    src/Octree/LeafTSDFTeeth.cpp
     src/Octree/LeafTSDFTeeth.h
     src/Octree/MCDataDefines.h
-    src/Octree/MiddelTree.cpp
     src/Octree/MiddleNodeNeighbors.h
     src/Octree/MiddleTree.h
     src/Octree/Octree.hpp
@@ -247,12 +346,10 @@ set(SOURCE_FILES
     src/Octree/RayCastNormal.h
     src/Octree/RayCastPoint.h
     src/Octree/RayDelete.h
-    src/Octree/TopTree.cpp
     src/Octree/TopTree.h
     src/Octree/leafPool.hpp
 
     # Parameters
-    src/Parameters/Camera/CameraInParam.cpp
     src/Parameters/Camera/CameraInParam.h
     src/Parameters/CommonParameter.cpp
     src/Parameters/CommonParameter.h
@@ -365,238 +462,149 @@ set(SOURCE_FILES
     src/Registration/common/CubicContainer.inl
 
     # ReLoc
-    src/ReLoc/ReLOC.cpp
     src/ReLoc/ReLOC.h
-    src/ReLoc/ReLOC_Hough.cpp
     src/ReLoc/ReLOC_Hough.h
-    src/ReLoc/ReLOC_LRF.cpp
     src/ReLoc/ReLOC_LRF.h
-    src/ReLoc/ReLOC_RANSAC.cpp
     src/ReLoc/ReLOC_RANSAC.h
-    src/ReLoc/ReLOC_utils.cpp
     src/ReLoc/ReLOC_utils.h
 
     # Tracking
-    src/Tracking/Count_one_particle_tbb.cpp
     src/Tracking/Count_one_particle_tbb.h
-    src/Tracking/IcpBaseOnCam.cpp
     src/Tracking/IcpBaseOnCam.h
-    src/Tracking/ParticalTrack.cpp
     src/Tracking/ParticleTrack.h
-    src/Tracking/getIcpMat.cpp
+    ${TRACKING_V3_LEGACY_DEPENDENCY_SOURCES}
     src/Tracking/getIcpMat.h
     src/TrackingV3/Align/AlignmentTypes.h
     src/TrackingV3/Align/FineAligner.h
-    src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
     src/TrackingV3/Align/LegacyIcpReferenceAligner.h
-    src/TrackingV3/Align/PriorPoseFineAligner.cpp
     src/TrackingV3/Align/PriorPoseFineAligner.h
-    src/TrackingV3/Backend/ComputeBackend.cpp
     src/TrackingV3/Backend/ComputeBackend.h
-    src/TrackingV3/Backend/CpuBackend.cpp
     src/TrackingV3/Backend/CpuBackend.h
-    src/TrackingV3/Backend/CudaBackend.cpp
     src/TrackingV3/Backend/CudaBackend.h
-    src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
     src/TrackingV3/Backend/CudaDeviceFrameCache.h
-    src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
     src/TrackingV3/Backend/CudaOrderedReferenceQuality.h
-    src/TrackingV3/Backend/CudaRuntimeAvailability.cpp
     src/TrackingV3/Backend/CudaRuntimeAvailability.h
-    src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
     src/TrackingV3/Backend/CudaTsdfSurfaceState.h
-    src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
     src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.h
     src/TrackingV3/Backend/DeviceFrameCache.h
     src/TrackingV3/Backend/GpuResourceManager.h
     src/TrackingV3/Backend/GpuResourceTypes.h
     src/TrackingV3/Coarse/CoarseAligner.h
     src/TrackingV3/Coarse/CoarseAlignmentTypes.h
-    src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
     src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h
-    src/TrackingV3/Commit/HistoryStateCommitStage.cpp
     src/TrackingV3/Commit/HistoryStateCommitStage.h
-    src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp
     src/TrackingV3/Commit/AcceptedFrameMapProjections.h
-    src/TrackingV3/Commit/AcceptedFrameStore.cpp
     src/TrackingV3/Commit/AcceptedFrameStore.h
-    src/TrackingV3/Commit/AcceptedFrameCommitCoordinator.cpp
     src/TrackingV3/Commit/AcceptedFrameCommitCoordinator.h
-    src/TrackingV3/Commit/AcceptedFrameProjections.cpp
     src/TrackingV3/Commit/AcceptedFrameProjections.h
     src/TrackingV3/Commit/StateCommitStage.h
     src/TrackingV3/Commit/StateCommitTypes.h
-    src/TrackingV3/FrameIngressStage.cpp
     src/TrackingV3/FrameIngressStage.h
     src/TrackingV3/History/FrameHistory.h
     src/TrackingV3/History/FrameHistoryTypes.h
-    src/TrackingV3/History/InMemoryFrameHistory.cpp
     src/TrackingV3/History/InMemoryFrameHistory.h
-    src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp
     src/TrackingV3/Init/HighestConfidencePoseInitializer.h
     src/TrackingV3/Init/PoseInitializer.h
     src/TrackingV3/Init/PoseInitializerTypes.h
-    src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.cpp
     src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.h
-    src/TrackingV3/Map/FusionEligibilityPolicy.cpp
     src/TrackingV3/Map/FusionEligibilityPolicy.h
-    src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp
     src/TrackingV3/Map/LegacyOctreeTsdfBackend.h
-    src/TrackingV3/Map/PointCloudSurfaceMap.cpp
     src/TrackingV3/Map/PointCloudSurfaceMap.h
     src/TrackingV3/Map/SurfaceCorrespondenceMap.h
     src/TrackingV3/Map/SurfaceMap.h
     src/TrackingV3/Map/SurfaceMapTypes.h
     src/TrackingV3/Map/SurfacePointSetMap.h
-    src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
     src/TrackingV3/Map/TrackingFusionSurfaceMap.h
-    src/TrackingV3/Metrics/CollectingTrackingMetricsSink.cpp
     src/TrackingV3/Metrics/CollectingTrackingMetricsSink.h
-    src/TrackingV3/Metrics/StreamingTrackingMetricsSink.cpp
     src/TrackingV3/Metrics/StreamingTrackingMetricsSink.h
     src/TrackingV3/Metrics/TrackingMetricsSink.h
     src/TrackingV3/Metrics/TrackingMetricsTypes.h
-    src/TrackingV3/Optimization/OptimizationScheduler.cpp
     src/TrackingV3/Optimization/OptimizationScheduler.h
     src/TrackingV3/Optimization/OptimizationTypes.h
-    src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
     src/TrackingV3/Pipeline/BasicTrackingPipeline.h
-    src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
     src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.h
     src/TrackingV3/Pipeline/TrackingPipeline.h
     src/TrackingV3/Pipeline/TrackingPipelineTypes.h
-    src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
     src/TrackingV3/Pose/LegacyParticlePoseAdapter.h
-    src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
     src/TrackingV3/Pose/SequentialSurfacePoseProvider.h
     src/TrackingV3/Pose/SurfacePoseProvider.h
-    src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
     src/TrackingV3/Preprocess/PassThroughPreprocessStage.h
     src/TrackingV3/Preprocess/PreprocessStage.h
     src/TrackingV3/Preprocess/PreprocessTypes.h
-    src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
     src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.h
-    src/TrackingV3/Publish/CollectingResultPublisher.cpp
     src/TrackingV3/Publish/CollectingResultPublisher.h
     src/TrackingV3/Publish/ResultPublisher.h
     src/TrackingV3/Publish/ResultPublisherTypes.h
-    src/TrackingV3/Publish/StreamingResultPublisher.cpp
     src/TrackingV3/Publish/StreamingResultPublisher.h
     src/TrackingV3/Prior/MotionPriorEstimator.h
     src/TrackingV3/Prior/MotionPriorTypes.h
-    src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
     src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.h
-    src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
     src/TrackingV3/Prior/LkMotionPriorEstimator.h
-    src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
     src/TrackingV3/Prior/SequentialMotionPriorEstimator.h
     src/TrackingV3/Quality/FrameQualityEvaluator.h
     src/TrackingV3/Quality/FrameQualityTypes.h
-    src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
     src/TrackingV3/Quality/StaticFrameQualityEvaluator.h
-    src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
     src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h
     src/TrackingV3/Recovery/ReLOCAdapter.h
     src/TrackingV3/Recovery/ReLOCTypes.h
-    src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
     src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.h
-    src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp
     src/TrackingV3/Reference/CudaResidentReferenceQuality.h
-    src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
     src/TrackingV3/Reference/CudaResidentTrackingMapBackend.h
     src/TrackingV3/Reference/ReferenceProvider.h
     src/TrackingV3/Reference/ReferenceTypes.h
-    src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.h
     src/TrackingV3/Reference/TrackingReferenceDiagnostics.h
     src/TrackingV3/Reference/TrackingReferenceMapService.h
-    src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h
-    src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
     src/TrackingV3/Runner/TrackingV3ContractRunner.h
-    src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
     src/TrackingV3/Runner/TrackingV3ContractRunnerCli.h
-    src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.h
-    src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
     src/TrackingV3/Runtime/TrackingV3ComponentGraph.h
-    src/TrackingV3/Runtime/TrackingV3Config.cpp
     src/TrackingV3/Runtime/TrackingV3Config.h
     src/TrackingV3/Runtime/TrackingV3Runtime.cpp
     src/TrackingV3/Runtime/TrackingV3Runtime.h
-    src/TrackingV3/Runtime/TrackingV3SessionFactory.cpp
     src/TrackingV3/Runtime/TrackingV3SessionFactory.h
     src/TrackingV3/Source/FrameSourceDiagnostics.h
-    src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
     src/TrackingV3/Source/ScannerSurfaceFrameSource.h
     src/TrackingV3/Source/SurfaceFrameSource.h
-    src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
     src/TrackingV3/Source/SyntheticSurfaceFrameSource.h
-    src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.h
-    src/TrackingV3/Surface/LegacyOrderedSurfaceAccess.cpp
     src/TrackingV3/Surface/LegacyOrderedSurfaceAccess.h
-    src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
     src/TrackingV3/Surface/LegacyPointImageTensorBuilder.h
-    src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.h
-    src/TrackingV3/Surface/FrameStorage.cpp
     src/TrackingV3/Surface/FrameStorage.h
-    src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
     src/TrackingV3/Surface/OrderedSurfaceAccess.h
-    src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.h
-    src/TrackingV3/Surface/SurfaceFrame.cpp
     src/TrackingV3/Surface/SurfaceFrame.h
-    src/TrackingV3/Surface/SurfaceStorage.cpp
     src/TrackingV3/Surface/SurfaceStorage.h
-    src/TrackingV3/Surface/SurfaceTensor.cpp
     src/TrackingV3/Surface/SurfaceTensor.h
     src/TrackingV3/Surface/SurfaceTypes.h
     src/TrackingV3/Surface/SurfaceView.h
     src/TrackingV3/RetValAdapter.h
-    src/TrackingV3/TrackingFacade.cpp
     src/TrackingV3/TrackingFacade.h
     src/TrackingV3/TrackingResult.h
-    src/TrackingV3/TrackingSession.cpp
     src/TrackingV3/TrackingSession.h
     src/TrackingV3/TrackingStatusCode.h
     src/TrackingV3/TrackingTypes.h
     src/TrackingV3/Validate/PoseValidator.h
-    src/TrackingV3/Validate/SurfacePoseValidator.cpp
     src/TrackingV3/Validate/SurfacePoseValidator.h
-    src/TrackingV3/Workflow/TrackingModeStateMachine.cpp
     src/TrackingV3/Workflow/TrackingModeStateMachine.h
-    src/TrackingV3/Workflow/AttemptPlanner.cpp
     src/TrackingV3/Workflow/AttemptPlanner.h
-    src/TrackingV3/Workflow/AttemptExecutor.cpp
     src/TrackingV3/Workflow/AttemptExecutor.h
     src/TrackingV3/Workflow/AttemptTypes.h
-    src/TrackingV3/Workflow/CandidateSelector.cpp
     src/TrackingV3/Workflow/CandidateSelector.h
-    src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp
     src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.h
-    src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp
     src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.h
-    src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp
     src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.h
-    src/TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.cpp
     src/TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.h
-    src/TrackingV3/Workflow/RejectedFrameWorkflow.cpp
     src/TrackingV3/Workflow/RejectedFrameWorkflow.h
-    src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.cpp
     src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.h
-    src/TrackingV3/Workflow/RecoveryAttemptEligibility.cpp
     src/TrackingV3/Workflow/RecoveryAttemptEligibility.h
-    src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp
     src/TrackingV3/Workflow/TrackingReferenceRequestFactory.h
-    src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp
     src/TrackingV3/Workflow/RecoveryAttemptWorkflow.h
-    src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp
     src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.h
-    src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp
     src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.h
-    src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp
+    ${TRACKING_V3_SHARED_SOURCES}
     src/TrackingV3/Workflow/InitialAttemptWorkflow.h
     src/TrackingV3/Validate/ValidationTypes.h
 
@@ -824,107 +832,8 @@ option(SLAM_BUILD_CONTRACT_TESTS "Build lightweight Slam contract tests" ON)
 
 if(SLAM_BUILD_CONTRACT_TESTS)
     set(TRACKING_V3_CONTRACT_SOURCES
-        src/DataStructures/BaseData.cpp
-        src/DataStructures/Cloud.cpp
-        src/DataStructures/CloudForParallel.cpp
-        src/DataStructures/PointImage.cpp
-        src/DataStructures/RigidMatrix.cpp
-        src/IO/RawDataQueue.cpp
-        src/Octree/LeafTSDFTeeth.cpp
-        src/Octree/MiddelTree.cpp
-        src/Octree/TopTree.cpp
-        src/Parameters/Camera/CameraInParam.cpp
-        src/Tracking/Count_one_particle_tbb.cpp
-        src/Tracking/getIcpMat.cpp
-        src/Tracking/IcpBaseOnCam.cpp
-        src/Tracking/ParticalTrack.cpp
-        src/ReLoc/ReLOC.cpp
-        src/ReLoc/ReLOC_Hough.cpp
-        src/ReLoc/ReLOC_LRF.cpp
-        src/ReLoc/ReLOC_RANSAC.cpp
-        src/ReLoc/ReLOC_utils.cpp
-        src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp
-        src/TrackingV3/Align/PriorPoseFineAligner.cpp
-        src/TrackingV3/Backend/ComputeBackend.cpp
-        src/TrackingV3/Backend/CpuBackend.cpp
-        src/TrackingV3/Backend/CudaBackend.cpp
-        src/TrackingV3/Backend/CudaDeviceFrameCache.cpp
-        src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
-        src/TrackingV3/Backend/CudaRuntimeAvailability.cpp
-        src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
-        src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
-        src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
-        src/TrackingV3/Commit/HistoryStateCommitStage.cpp
-        src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp
-        src/TrackingV3/Commit/AcceptedFrameStore.cpp
-        src/TrackingV3/Commit/AcceptedFrameCommitCoordinator.cpp
-        src/TrackingV3/Commit/AcceptedFrameProjections.cpp
-        src/TrackingV3/FrameIngressStage.cpp
-        src/TrackingV3/History/InMemoryFrameHistory.cpp
-        src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp
-        src/TrackingV3/Lifecycle/ScanLifecycleStateMachine.cpp
-        src/TrackingV3/Map/FusionEligibilityPolicy.cpp
-        src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp
-        src/TrackingV3/Map/PointCloudSurfaceMap.cpp
-        src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
-        src/TrackingV3/Metrics/CollectingTrackingMetricsSink.cpp
-        src/TrackingV3/Metrics/StreamingTrackingMetricsSink.cpp
-        src/TrackingV3/Optimization/OptimizationScheduler.cpp
-        src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
-        src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
-        src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
-        src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp
-        src/TrackingV3/Preprocess/PassThroughPreprocessStage.cpp
-        src/TrackingV3/Preprocess/SurfaceFrameIslandFilter.cpp
-        src/TrackingV3/Publish/CollectingResultPublisher.cpp
-        src/TrackingV3/Publish/StreamingResultPublisher.cpp
-        src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
-        src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
-        src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
-        src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
-        src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
-        src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
-        src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp
-        src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
-        src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
-        src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
-        src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
-        src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
-        src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
-        src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
-        src/TrackingV3/Runtime/TrackingV3Config.cpp
-        src/TrackingV3/Runtime/TrackingV3SessionFactory.cpp
-        src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
-        src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
-        src/TrackingV3/Surface/LegacyPointImageSurfaceAdapter.cpp
-        src/TrackingV3/Surface/LegacyOrderedSurfaceAccess.cpp
-        src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
-        src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
-        src/TrackingV3/Surface/FrameStorage.cpp
-        src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
-        src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
-        src/TrackingV3/Surface/SurfaceFrame.cpp
-        src/TrackingV3/Surface/SurfaceStorage.cpp
-        src/TrackingV3/Surface/SurfaceTensor.cpp
-        src/TrackingV3/TrackingFacade.cpp
-        src/TrackingV3/TrackingSession.cpp
-        src/TrackingV3/Validate/SurfacePoseValidator.cpp
-        src/TrackingV3/Workflow/TrackingModeStateMachine.cpp
-        src/TrackingV3/Workflow/AttemptPlanner.cpp
-        src/TrackingV3/Workflow/AttemptExecutor.cpp
-        src/TrackingV3/Workflow/CandidateSelector.cpp
-        src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.cpp
-        src/TrackingV3/Workflow/AcceptedFrameTransactionWorkflow.cpp
-        src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp
-        src/TrackingV3/Workflow/TrackingFrameSchedulerWorkflow.cpp
-        src/TrackingV3/Workflow/RejectedFrameWorkflow.cpp
-        src/TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.cpp
-        src/TrackingV3/Workflow/RecoveryAttemptEligibility.cpp
-        src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp
-        src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp
-        src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp
-        src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp
-        src/TrackingV3/Workflow/InitialAttemptWorkflow.cpp
+        ${TRACKING_V3_LEGACY_DEPENDENCY_SOURCES}
+        ${TRACKING_V3_SHARED_SOURCES}
     )
 
     add_executable(TrackingV3ContractTest
