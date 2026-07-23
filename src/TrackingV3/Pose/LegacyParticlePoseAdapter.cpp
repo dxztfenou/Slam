@@ -129,7 +129,6 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
             TrackingStatusCode::InvalidInput,
             kModule,
             "legacy particle fallback requires current and previous frames");
-        failure.value = result;
         ++summary_.failedCount;
         return failure;
     }
@@ -138,7 +137,6 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
             TrackingStatusCode::ComputeFailed,
             kModule,
             "legacy particle fallback has no previous accepted frame");
-        failure.value = result;
         ++summary_.failedCount;
         return failure;
     }
@@ -157,7 +155,6 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
                 kModule,
                 builtFixedPointImage.error.reason,
                 builtFixedPointImage.error.legacyCode);
-            failure.value = result;
             ++summary_.failedCount;
             return failure;
         }
@@ -175,7 +172,6 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
                 kModule,
                 builtMovingPointImage.error.reason,
                 builtMovingPointImage.error.legacyCode);
-            failure.value = result;
             ++summary_.failedCount;
             return failure;
         }
@@ -209,7 +205,6 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
             TrackingStatusCode::ComputeFailed,
             kModule,
             "legacy particle fallback did not produce a valid pose");
-        failure.value = result;
         ++summary_.failedCount;
         return failure;
     }
@@ -233,7 +228,6 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
                                       currentToPrevious,
                                       maxTranslationMm,
                                       maxRotationRad));
-        failure.value = result;
         ++summary_.failedCount;
         return failure;
     }

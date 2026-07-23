@@ -802,7 +802,7 @@ Completed P1 results:
   two pure `TrackingFusionSurfaceMap::extractMesh()` preflight errors, the
   `TrackingFusionSurfaceMap` partial-update facts audit, and the
   `PriorPoseFineAligner` candidate/degraded diagnostic facts audit. The
-  current production direct-use count is 160.
+  current production direct-use count is 146.
 
 Current active owner: none. P1-2 smoke-readiness check on fixed smoke40 segment
 passed; P1-2 remains open only for selected backlog owners.
@@ -850,6 +850,38 @@ writes were removed; missing-frame and pose-provider failure branches now return
 typed errors without manufacturing empty candidate sets. Production direct
 writer count is now 152. The next step must select exactly one new P1-2 backlog
 owner before code changes.
+
+Latest closed P1-2B owner: `TrackingV3ContractRunner` failure-value semantics
+audit. Its two `ContractRejectingPipeline` failed `TrackingPipelineResult`
+payloads are contract-runner in-band pipeline summary facts consumed by
+`SourceDrivenTrackingRuntime` and runtime-runner contracts to distinguish
+payload-backed frame rejection from payload-free runtime failure. No C++ change
+was made and production direct writer count remains 152. The next step must
+select exactly one new P1-2 backlog owner before code changes.
+
+Latest closed P1-2B owner: `HistoryStateCommitStage` failure-value semantics
+audit. Its two failed `StateCommitResult` payloads carry rejected commit,
+history-event, frame-record, and log facts consumed by accepted-frame
+transaction/projection diagnostics. No C++ change was made and production
+direct writer count remains 152. The next step must select exactly one new
+P1-2 backlog owner before code changes.
+
+Latest closed P1-2B owner: `BasicTrackingPipeline` failure-value semantics
+audit. Its two failed `TrackingPipelineResult` payloads carry in-band
+pending-critical-projection replay or final rejected/degraded frame facts that
+`SourceDrivenTrackingRuntime` consumes for runtime summary and publication
+diagnostics. The prior null-input guard remains payload-free. No C++ change
+was made and production direct writer count remains 152. The next step must
+select exactly one new P1-2 backlog owner before code changes.
+
+Latest closed P1-2B owner: `LegacyParticlePoseAdapter` empty failed pose
+payload cleanup. Six failed `SurfacePoseResult` payload writes were removed
+because they only carried the initialized frame/source shell and downstream
+fallback/candidate conversion uses the typed error, not the failed value.
+Fallback order, summary counters, success pose/residual fields, thresholds, and
+legacy particle algorithm behavior are unchanged. Production direct writer
+count is now 146. The next step must select exactly one new P1-2 backlog owner
+before code changes.
 
 Latest smoke result: fixed `bareEquip02_lower 201_500` V3/legacy smoke passed
 on 2026-07-23. V3 generated `TrackingV3OctreeTsdfFusionMesh.ply` with

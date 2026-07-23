@@ -4110,3 +4110,173 @@ P1-4A 最终文档核验补记：
 - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest` -> 通过。
 - `dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过。
 - `cmake --build dist/build/x64 --config Release --target SlamSample` -> 通过。
+
+## 2026-07-23 执行项：P1-2B TrackingV3ContractRunner failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Runner/TrackingV3ContractRunner.cpp 中 ContractRejectingPipeline 的 2 个 failure.value 写入，判断它们是否是 contract runner 的 in-band pipeline summary payload，或是否可作为纯 system error 删除。
+
+非目标：
+
+- 不改 production tracking pipeline、runtime loop、public API、ReLOC、CUDA、threshold、dataset gate，不迁移其他 failure.value owner。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当审计证明 payload 未被读取时：src/TrackingV3/Runner/TrackingV3ContractRunner.cpp 与 focused contract。
+
+退出边界：
+
+- 两个 failed TrackingPipelineResult payload 写入按 reader/contract 语义分类。
+- 若 payload 是 contract-runner in-band summary fact，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- ContractRejectingPipeline::process() 在 missing frame 和 explicit rejecting pipeline 两条失败路径中写入 failure.value = makeContractPipelineResult(...)，payload 带 frameId/decision.frameId/stageStatuses/status。
+- SourceDrivenTrackingRuntime::run() 对带 in-band payload 的 frame failure 读取 frameResult.value.status、frameResult.value.completed 并保存 summary.lastPipelineResult；对没有 payload 的失败则返回 runtime-level failure。
+- TrackingV3RuntimeRunnerContract 已区分 payload-free invalid pipeline 与 TrackingV3ContractRunner：payload-free case 期望 runtime failure；contract runner sequence 期望 run 成功并从 summary 读取 frameStatus == NotImplemented、frameId、processedFrameCount 等字段。
+
+结果：
+
+- 2 个 failure.value 写入保留为 contract runner 的 in-band pipeline summary facts，不属于 production system error，也不是未使用默认值。
+- 本 owner evidence-close，不改 C++、不新增测试；production direct failure.value count 保持 152。
+
+验证：
+
+- docs-only closure；未改 src/TrackingV3/Runner/TrackingV3ContractRunner.cpp。
+- rg --glob 'src/**' 'failure\\.value' -> 152；TrackingV3ContractRunner.cpp direct count -> 2。
+- git diff --check -> 0。
+
+关闭：
+
+- P1-2B TrackingV3ContractRunner failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+## 2026-07-23 执行项：P1-2B HistoryStateCommitStage failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Commit/HistoryStateCommitStage.cpp 的 2 个 failure.value 写入，判断 failed StateCommitResult 是否承载 commit/history/log facts，或是否可作为纯 system error 删除。
+
+非目标：
+
+- 不改 accepted-frame transaction、projection、scheduler、public output、tracking pose、ReLOC、CUDA、threshold、dataset gate，不迁移其他 failure.value owner。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当审计证明 payload 未被读取时：src/TrackingV3/Commit/HistoryStateCommitStage.cpp 与 focused contract。
+
+退出边界：
+
+- 两个 failed StateCommitResult payload 写入按 reader/contract 语义分类。
+- 若 payload 是 transaction/commit diagnostic fact，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- HistoryStateCommitStage::commit() 在非 Accepted decision 和 FrameHistory::append failure 两条失败路径中写入 failure.value = makeResult(...)，payload 包含 frameId、status、committed=false、frameRecord、historyEvent 与 log。
+- AcceptedFrameTransactionWorkflow::execute() 对 stateCommit_->commit(...) 的结果无论成功失败都会读取 commit.value，并写入 result.commitResult；随后 result.committed = commit && commit.value.committed。
+- MotionHistoryAcceptedFrameProjection::apply() 也在 commit.value.frameId 匹配时保存 commitResult_ 与 historySize，用于 projection-side status/history diagnostics。
+
+结果：
+
+- 2 个 failure.value 写入保留为 state-commit transaction diagnostic facts，不属于未使用默认值。
+- 本 owner evidence-close，不改 C++、不新增测试；production direct failure.value count 保持 152。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B HistoryStateCommitStage failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+## 2026-07-23 执行项：P1-2B BasicTrackingPipeline failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp 的 2 个 failure.value 写入，判断 pending critical-projection replay 与 non-complete pipeline 是否承载 in-band frame result facts，或是否可作为纯 system error 删除。
+
+非目标：
+
+- 不改 pipeline sequencing、candidate/recovery/publication ownership、threshold、ReLOC、CUDA、dataset gate 或其他 failure.value owner。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 仅当审计证明 payload 未被读取时：src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp 与 focused contract。
+
+退出边界：
+
+- 两个 failed TrackingPipelineResult payload 写入按 runtime/publication reader 语义分类。
+- 若 payload 是 in-band rejected/degraded result，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- pending critical-projection replay 路径返回 failure.value = result，其中 result 已包含 decision、stage statuses、transaction status、pendingReplayRequired 与 completed=false。
+- normal final failure 路径也返回 failure.value = result，保留同一帧的 rejection/degraded publication facts。
+- SourceDrivenTrackingRuntime 对携带 in-band pipeline result 的 failure 读取 frameResult.value.status、completed 和 lastPipelineResult；没有 in-band payload 的失败才升级为 runtime-level failure。
+
+结果：
+
+- 2 个 failure.value 写入保留为 pipeline result/summary facts；它们不是 BasicTrackingPipeline null-input guard（该 guard 已经是 payload-free typed error）。
+- 本 owner evidence-close，不改 C++、不新增测试；production direct failure.value count 保持 152。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B BasicTrackingPipeline failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+## 2026-07-23 执行项：P1-2B LegacyParticlePoseAdapter empty failed pose payload cleanup
+
+目标：
+
+- 只处理 src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp 的 6 个 failure.value 写入，确认 failed SurfacePoseResult 是否仅携带默认 frame/source shell；若调用方只转发 typed error，则删除空 payload 赋值。
+
+非目标：
+
+- 不改 legacy particle 算法、fallback 顺序、LK/particle 阈值、ReLOC、CUDA、dataset gate，也不迁移 SequentialSurfacePoseProvider/PriorPoseFineAligner 等其他 owner。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
+
+退出边界：
+
+- 6 个 failed SurfacePoseResult branches 确认为 typed-error-only 或有实际 pose diagnostic payload。
+- 若为空 payload，仅删除 failure.value 赋值，不改控制流、summary counters 或 success result。
+- focused contract/build 与 git diff --check 通过。
+
+审计证据：
+
+- 6 个 failed branches 只返回已初始化的 SurfacePoseResult shell（frameId、ParticleFallback、Cached），失败前没有填充 pose/residual/correspondence 等诊断事实。
+- SequentialSurfacePoseProvider 的 fallback/candidate 失败路径只转发 typed error code/module/reason/legacyCode；失败的 SurfacePoseResult value 没有 downstream reader 依赖。
+- 成功路径仍填充 particle pose/residual/summary；本次不改 fallback 顺序、summary counters 或 legacy particle 算法。
+
+结果：
+
+- 已删除 LegacyParticlePoseAdapter.cpp 中 6 个空 failed SurfacePoseResult payload 写入。
+- src/** direct failure.value count 从 152 降到 146；LegacyParticlePoseAdapter.cpp 内不再有 failure.value 写入。
+- 当前 active owner 回到 none；P1-2B 仍只按 backlog 单 owner 继续，不扩展当前 slice。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅保留既有 CRLF 提示）。
+
+关闭：
+
+- P1-2B LegacyParticlePoseAdapter empty failed pose payload cleanup 已关闭。
