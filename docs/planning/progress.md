@@ -5306,3 +5306,19 @@ P1-4A 最终文档核验补记：
 关闭：
 
 - P1-4B CMake source ownership split 已关闭。当前 active owner 回到 none。
+
+
+## 2026-07-23 执行项：P1 closure / P2 entry audit
+
+结论：
+
+- P1-0/P1-1/P1-2/P1-3/P1-4 均已关闭；当前 active owner 为 none。
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md` 中 P1-2/P1-4 的旧 in-progress 状态已同步为 complete。
+- P1 不再为 count reduction、phase label 或重复 closeout 重开；新工作必须从 P2 单 owner boundary 开始。
+
+P2-0 entry boundary：
+
+- target：只核对 P2 既有 CUDA resident/backend 事实、停止线和可选下一个 owner，不改代码。
+- non-target：不重复 CUDA active/fallback 证明，不跑速度/full matrix，不默认开启 CUDA，不处理 `sourceIndex=460` workflow-policy，除非另开 P2 owner。
+- touched files：docs/planning/progress.md、docs/planning/task_plan.md、docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md。
+- exit：P1 closure 写清，P2 当前已满足/未满足项写清，下一步只允许从 typed backend/projection/workflow-policy 的单 owner 中选择。

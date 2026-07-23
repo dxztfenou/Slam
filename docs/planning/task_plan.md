@@ -768,7 +768,7 @@ Exit:
 
 ## 2026-07-23 P1 Bounded Execution Plan
 
-Status: in progress.
+Status: complete.
 
 Plan document:
 `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`.
@@ -807,6 +807,12 @@ Completed P1 results:
 
 Current active owner: none. P1-2 smoke-readiness check on fixed smoke40 segment
 passed; P1-2 selected backlog owner closure is complete.
+
+P1 closure: complete. P1-0 through P1-4 are closed, current active owner is
+none, and P1 should not be reopened for count reduction or stale phase labels.
+P2 is opened only at entry-audit level: do not repeat CUDA active/fallback or
+speed proof; choose a single typed backend/projection/workflow-policy owner
+before any code change.
 
 Latest closed P1-4B owner: CMake source ownership split. The duplicated
 `SOURCE_FILES` / `TRACKING_V3_CONTRACT_SOURCES` cpp ownership was replaced by

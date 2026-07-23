@@ -236,12 +236,10 @@ evidence-closed. P1-1 is closed; do not add P1-1E.
 
 ## 4. P1-2: TrackingResult Error Model
 
-Status: in progress (P1-2A audit plus P1-2B source-driven, TrackingFacade,
-TrackingSession ingress-failure, `SurfaceMap` default mesh-unsupported, and
-the `SourceDrivenTrackingRuntime` `InvalidInput` failed-pipeline reader and
-`BasicTrackingPipeline` null-input guard, and `TrackingResidentMapBackend`
-default output-projection unsupported, and `PointCloudSurfaceMap` integrate
-input-guard boundaries are closed; no next owner is open).
+Status: complete. P1-2A classified the failure-value surface; P1-2B selected
+owners were either cleaned or evidence-closed one owner at a time. The
+remaining 120 production direct `failure.value` writes have recorded
+reader/diagnostic ownership and no P1-2 owner remains open.
 
 Do not start by changing `TrackingResult<T>` itself. First classify current
 callers; changing the template before migrating readers only creates fake
@@ -293,7 +291,7 @@ auto-chain the next migration.
 ## 5. P1-3: Metrics and Trace Boundary
 
 Status: complete (`P1-3A` schema catch-up and `P1-3B` stable-summary consumer
-audit are evidence-closed. P1-2 remains open with no selected code owner).
+audit are evidence-closed).
 
 ### P1-3A: Schema Catch-up
 
@@ -335,9 +333,9 @@ Exit:
 
 ## 6. P1-4: Contract and CMake Boundary
 
-Status: in progress (`P1-4A` is closed; `P1-4B` remains conditional on real
-duplicated-source-list maintenance cost. P1-3 is closed and P1-2 has no
-selected code owner).
+Status: complete. `P1-4A` contract groups are independently filterable and
+`P1-4B` closed the real duplicated CMake source-list ownership without adding
+an unnecessary library target.
 
 ### P1-4A: Targeted Contract Entry Points
 
@@ -380,6 +378,12 @@ Exit:
 2. Main target and contract targets link the shared boundary instead of copying
    the same source list.
 3. Release `SlamSample`, aggregate contracts, and `git diff --check` pass.
+
+## 6.1. P1 Closure
+
+Status: complete. P1-0 through P1-4 are closed; current active owner is none.
+Do not reopen P1 only to reduce counts or relabel completed boundaries. New
+work must start from a P2 owner boundary.
 
 ## 7. Backlog Stop-lines
 
