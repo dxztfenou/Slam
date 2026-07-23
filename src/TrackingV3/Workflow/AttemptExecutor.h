@@ -8,21 +8,31 @@
 #include "TrackingV3/Reference/ReferenceProvider.h"
 #include "TrackingV3/Validate/PoseValidator.h"
 #include "TrackingV3/Workflow/AttemptTypes.h"
-#include "TrackingV3/Workflow/CandidateSelector.h"
 #include "TrackingV3/Workflow/TrackingModeStateMachine.h"
+
+#include <cstddef>
+#include <optional>
+#include <vector>
 
 namespace aidite::slam::tracking_v3 {
 
 struct BasicTrackingPipelineOptions;
 struct BasicTrackingPipelineRuntimeSummary;
 
+using AlignmentCandidateChooser =
+    std::optional<std::size_t> (*)(
+        const std::vector<AlignmentResult>&) noexcept;
+
 // Per-attempt inputs owned by the workflow. The executor does not retain scan
-// state: accepted/recovery state remains owned by TrackingModeStateMachine.
+// state; last accepted facts are passed in as a committed-store snapshot view.
 struct AttemptExecutionContext {
     int frameId = -1;
     const SurfaceFrame* frame = nullptr;
     const MotionPriorCandidateSet& priorCandidates;
-    const TrackingWorkflowState& workflow;
+    AlignmentCandidateChooser chooseAlignmentCandidate = nullptr;
+    TrackingAcceptedState accepted{};
+    bool pendingRecoveryActive = false;
+    int primaryCoarseArbiterBypassAcceptCount = 0;
     const FrameQuality& frameQuality;
     int parentAttemptKind = 0;
     bool blocking = false;
@@ -46,8 +56,7 @@ public:
                     CoarseAligner& coarseAligner,
                     PoseInitializer& poseInitializer,
                     FineAligner& fineAligner,
-                    PoseValidator& poseValidator,
-                    CandidateSelector& candidateSelector);
+                    PoseValidator& poseValidator);
 
     TrackingResult<ReferenceResult> buildReference(
         ReferenceRequest request,
@@ -58,6 +67,14 @@ public:
 
     TrackingPoseAttempt execute(TrackingPoseAttempt attempt,
                                  const AttemptExecutionContext& context);
+
+    std::optional<TrackingPoseAttempt> executeAlternatePriorHypothesis(
+        const TrackingPoseAttempt& selectedAttempt,
+        const AttemptExecutionContext& context);
+
+    void recordSelectedAttemptTelemetry(
+        const TrackingPoseAttempt& selectedAttempt,
+        const AttemptExecutionContext& context) const;
 
     TrackingPoseAttempt executeWithInitializer(
         TrackingPoseAttempt attempt,
@@ -71,7 +88,6 @@ private:
     PoseInitializer& poseInitializer_;
     FineAligner& fineAligner_;
     PoseValidator& poseValidator_;
-    CandidateSelector& candidateSelector_;
 };
 
 } // namespace aidite::slam::tracking_v3

@@ -146,7 +146,9 @@ TrackingAttemptOrchestrationWorkflow::execute(
             bool allowLegacyIcpReferenceRescue,
             bool diagnoseLegacyIcpReferenceAlignment,
             bool allowAlternatePriorHypothesis,
-            const TrackingWorkflowState& workflow) -> TrackingPoseAttempt {
+            const TrackingAcceptedState& accepted,
+            bool pendingRecoveryActive,
+            int primaryCoarseArbiterBypassAcceptCount) -> TrackingPoseAttempt {
         TrackingPoseAttempt attempt;
         attempt.attemptKind = attemptKind;
         attempt.referenceResult = std::move(reference);
@@ -158,7 +160,10 @@ TrackingAttemptOrchestrationWorkflow::execute(
             input.frameId,
             input.frame,
             priorCandidates,
-            workflow,
+            CandidateSelector::selectAlignmentCandidate,
+            accepted,
+            pendingRecoveryActive,
+            primaryCoarseArbiterBypassAcceptCount,
             input.frameQuality,
             attemptKind,
             blocking,
@@ -171,7 +176,18 @@ TrackingAttemptOrchestrationWorkflow::execute(
             input.runtimeSummary,
             input.pipelineResult,
             input.firstFailure};
-        return attemptExecutor_.execute(std::move(attempt), executionContext);
+        TrackingPoseAttempt selectedAttempt =
+            attemptExecutor_.execute(std::move(attempt), executionContext);
+        std::optional<TrackingPoseAttempt> priorAttempt =
+            attemptExecutor_.executeAlternatePriorHypothesis(selectedAttempt,
+                                                             executionContext);
+        if (priorAttempt.has_value() &&
+            selector_.prefers(*priorAttempt, selectedAttempt, accepted)) {
+            selectedAttempt = std::move(*priorAttempt);
+        }
+        attemptExecutor_.recordSelectedAttemptTelemetry(selectedAttempt,
+                                                        executionContext);
+        return selectedAttempt;
     };
 
     InitialAttemptWorkflowContext initialWorkflowContext{
@@ -180,6 +196,7 @@ TrackingAttemptOrchestrationWorkflow::execute(
         input.priorCandidates,
         input.mode,
         modeState_,
+        input.accepted,
         input.frameQuality,
         input.referenceRequestContext,
         input.preflight.lostRecoveryLightweightReacquisitionActive,
@@ -204,7 +221,10 @@ TrackingAttemptOrchestrationWorkflow::execute(
             input.frameId,
             input.frame,
             input.priorCandidates,
-            modeState_.state(),
+            input.accepted,
+            &modeState_.state().referenceAnchor,
+            modeState_.state().pendingRecovery.has_value(),
+            modeState_.state().consecutivePrimaryCoarseArbiterBypassAcceptCount,
             input.frameQuality,
             input.referenceRequestContext,
             input.preflight.lostRecoveryLightweightReacquisitionActive,
@@ -254,7 +274,7 @@ TrackingAttemptOrchestrationWorkflow::execute(
                 TrackingDecisionType::Accepted &&
             selector_.prefers(*confirmationAttempt,
                               finalAttempt,
-                              modeState_.state().accepted)) {
+                              input.accepted)) {
             finalAttempt = std::move(confirmationAttempt.value());
         }
     }

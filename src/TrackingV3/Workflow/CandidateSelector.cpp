@@ -120,7 +120,7 @@ bool raycastCoarseCanBreakFitTie(const TrackingPoseAttempt& coarseAttempt,
 } // namespace
 
 std::optional<std::size_t> CandidateSelector::selectAlignmentCandidate(
-    const std::vector<AlignmentResult>& candidates) const noexcept
+    const std::vector<AlignmentResult>& candidates) noexcept
 {
     std::optional<std::size_t> bestCandidate;
     for (std::size_t index = 0; index < candidates.size(); ++index) {

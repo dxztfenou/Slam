@@ -585,6 +585,11 @@ bool BuildTrackingV3SmokeSurfaceFrame(
         SurfaceAttributeKey::Labels, SurfaceScalarType::UInt8, image1,
         payload.mask.ptr<void>(0), FrameResidency::HostOnly));
   }
+  if (surfaceFrame.captureStorage(frame.payload) != TrackingStatusCode::Ok) {
+    LogError("TrackingV3 smoke frame {} failed to capture immutable FrameHandle.",
+             frame.sourceIndex);
+    return false;
+  }
 
   frame.surfaceFrame = surfaceFrame;
   return true;
@@ -2710,10 +2715,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   }
   BasicTrackingPipeline *surfaceMapPipeline = componentGraph.pipeline();
   SourceDrivenTrackingRuntime runtime;
-  ComputeContext context;
-  context.requestedResidency = FrameResidency::HostOnly;
-  context.preferredBackend = ComputeBackendKind::Cpu;
-  context.allowCpuFallback = true;
+  const ComputeContext context = componentGraph.sessionComputeContext();
 
   const auto runtimeStartTime = std::chrono::steady_clock::now();
   const auto runtimeResult = runtime.run(facade, *source, context);
@@ -2722,24 +2724,10 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     prefetchSource->join();
     frameInfos = prefetchSource->frameInfos();
   }
-  const auto &runtimeSummary = runtimeResult.value;
   if (!runtimeResult) {
     LogError("TrackingV3 smoke runtime failed: code={} module={} reason={}",
              static_cast<int>(runtimeResult.code), runtimeResult.error.module,
              runtimeResult.error.reason);
-    const auto &failedPipeline = runtimeResult.value.lastPipelineResult;
-    LogError("TRACKING_V3_RUNTIME_FAILURE_DIAG frameId={} status={} completed={} decisionType={} decisionReason={} stageCount={}",
-             failedPipeline.frameId,
-             static_cast<int>(failedPipeline.status),
-             failedPipeline.completed,
-             static_cast<int>(failedPipeline.decision.type),
-             static_cast<int>(failedPipeline.decision.reason),
-             failedPipeline.stageStatuses.size());
-    for (const auto &stageStatus : failedPipeline.stageStatuses) {
-      LogError("TRACKING_V3_RUNTIME_FAILURE_STAGE frameId={} stage={} status={}",
-               failedPipeline.frameId, static_cast<int>(stageStatus.stage),
-               static_cast<int>(stageStatus.status));
-    }
     const auto &failureFrameSummaries = diagnosticMetricsSink.frameSummaries();
     if (!failureFrameSummaries.empty()) {
       const auto &lastSummary = failureFrameSummaries.back();
@@ -2782,6 +2770,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     return static_cast<int>(runtimeResult.code);
   }
 
+  const auto &runtimeSummary = runtimeResult.value;
   const auto &poseSummary = poseProvider.summary();
   const auto &coarseSummary = coarseAligner.summary();
   const auto &pipelineRuntimeSummary = surfaceMapPipeline->runtimeSummary();

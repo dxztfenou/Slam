@@ -32,14 +32,14 @@ TrackingStatusCode TrackingMapAcceptedFrameProjection::apply(const AcceptedFrame
                               std::chrono::steady_clock::now() - start)
                               .count();
     };
-    request_.mapRequest.frame = &record.frame.frame;
+    request_.mapRequest.frame = &record.frame;
     request_.mapRequest.frameToMapPose = record.pose;
     request_.mapRequest.poseValid = record.decision.poseValid;
     request_.poseAccepted = record.decision.type == TrackingDecisionType::Accepted;
     lastAppliedFrameId_ = record.frameId;
     lastAppliedFrameUsesAcceptedHandle_ =
         request_.mapRequest.frame != nullptr &&
-        request_.mapRequest.frame->handle() == record.frameHandle;
+        request_.mapRequest.frame->handle() == record.frame.handle();
 
     if (trackingMapService_ != nullptr) {
         const auto update = trackingMapService_->updateAcceptedFrame(request_);

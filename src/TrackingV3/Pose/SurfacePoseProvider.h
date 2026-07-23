@@ -1,6 +1,5 @@
 #pragma once
 
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/TrackingResult.h"
 #include "TrackingV3/TrackingTypes.h"
@@ -59,11 +58,6 @@ public:
         (void)frame;
         (void)frameToMapPose;
         return TrackingStatusCode::Ok;
-    }
-    virtual TrackingStatusCode notifyFrameAccepted(const RetainedSurfaceFrame& frame,
-                                                   const Eigen::Matrix4f& frameToMapPose)
-    {
-        return notifyFrameAccepted(frame.frame, frameToMapPose);
     }
     virtual const char* modeName() const noexcept = 0;
 };

@@ -283,6 +283,9 @@ public:
 
     TrackingResult<SurfaceMapMeshResult> projectOutputSurface() override
     {
+        if (useDefaultOutputProjection) {
+            return TrackingResidentMapBackend::projectOutputSurface();
+        }
         ++outputProjectionCount;
         if (!supportOutputFusionProjection || failOutputProjection) {
             SurfaceMapMeshResult mesh;
@@ -306,6 +309,7 @@ public:
     bool supportAcceptedFrameIntegration = true;
     bool supportTrackingReferenceQuery = false;
     bool supportOutputFusionProjection = false;
+    bool useDefaultOutputProjection = false;
     bool failIntegration = false;
     bool failReference = false;
     bool failOutputProjection = false;
@@ -346,6 +350,15 @@ void runTrackingV3ResidentMapContract()
         residentReferenceMap,
         residentFusionMap,
         residentFusionEligibilityOptions);
+    CapturingResidentMapBackend defaultOutputProjectionBackend;
+    defaultOutputProjectionBackend.useDefaultOutputProjection = true;
+    const auto defaultOutputProjection = defaultOutputProjectionBackend.projectOutputSurface();
+    assert(!defaultOutputProjection);
+    assert(defaultOutputProjection.code == TrackingStatusCode::NotImplemented);
+    assert(defaultOutputProjection.error.module == "CapturingResidentMapBackend");
+    assert(defaultOutputProjection.error.reason ==
+           "resident map backend does not expose output projection");
+    assert(defaultOutputProjectionBackend.outputProjectionCount == 0);
     CapturingResidentMapBackend residentBackend;
     residentSurfaceMap.setResidentMapBackend(&residentBackend);
     SurfaceMapIntegrationRequest residentIntegrationRequest =

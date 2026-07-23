@@ -96,19 +96,10 @@ TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const FrameI
                                                                     const ComputeContext& context)
 {
     if (!canAcceptFrameInput()) {
-        TrackingPipelineResult result;
-        result.frameId = input.frameId;
-        result.status = TrackingStatusCode::InvalidInput;
-        result.completed = false;
-        result.decision.frameId = input.frameId;
-        result.decision.type = TrackingDecisionType::Dropped;
-        result.decision.reason = TrackingRiskReason::LegacyFailure;
-
-        auto failure = TrackingResult<TrackingPipelineResult>::failure(TrackingStatusCode::InvalidInput,
-                                                                       "TrackingFacade",
-                                                                       "frame processing requires Running state");
-        failure.value = result;
-        return failure;
+        return TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "TrackingFacade",
+            "frame processing requires Running state");
     }
     auto result = session_.processFrame(input, context);
     if (!result && session_.acceptedFrames().summary().degradedCount != 0U) {
@@ -121,19 +112,10 @@ TrackingResult<TrackingPipelineResult> TrackingFacade::processFrame(const Surfac
                                                                     const ComputeContext& context)
 {
     if (!canAcceptFrameInput()) {
-        TrackingPipelineResult result;
-        result.frameId = frame.frameId();
-        result.status = TrackingStatusCode::InvalidInput;
-        result.completed = false;
-        result.decision.frameId = frame.frameId();
-        result.decision.type = TrackingDecisionType::Dropped;
-        result.decision.reason = TrackingRiskReason::LegacyFailure;
-
-        auto failure = TrackingResult<TrackingPipelineResult>::failure(TrackingStatusCode::InvalidInput,
-                                                                       "TrackingFacade",
-                                                                       "frame processing requires Running state");
-        failure.value = result;
-        return failure;
+        return TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "TrackingFacade",
+            "frame processing requires Running state");
     }
     auto result = session_.processFrame(frame, context);
     if (!result && session_.acceptedFrames().summary().degradedCount != 0U) {

@@ -12,8 +12,6 @@ public:
     TrackingResult<MotionPriorCandidateSet> estimate(const MotionPriorRequest& request) override;
     TrackingStatusCode notifyFrameAccepted(const SurfaceFrame& frame,
                                            const Eigen::Matrix4f& frameToMapPose) override;
-    TrackingStatusCode notifyFrameAccepted(const RetainedSurfaceFrame& frame,
-                                           const Eigen::Matrix4f& frameToMapPose) override;
 
 private:
     MotionPriorEstimator& primary_;

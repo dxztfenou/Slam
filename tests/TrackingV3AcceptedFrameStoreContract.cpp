@@ -2,7 +2,6 @@
 
 #include "TrackingV3/Commit/AcceptedFrameCommitCoordinator.h"
 #include "TrackingV3/Commit/AcceptedFrameStore.h"
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 #include "TrackingV3/TrackingFacade.h"
 
@@ -18,7 +17,7 @@ namespace aidite::slam::tracking_v3::tests {
 
 namespace {
 
-RetainedSurfaceFrame makeRetainedSinglePointFrame(int frameId,
+SurfaceFrame makeCapturedSinglePointFrame(int frameId,
                                                   float x,
                                                   float y,
                                                   float z)
@@ -40,17 +39,23 @@ RetainedSurfaceFrame makeRetainedSinglePointFrame(int frameId,
                SurfaceTensorShape::image(1, 1, 3),
                payload->data(),
                FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    assert(frame.captureStorage(payload) == TrackingStatusCode::Ok);
+    SurfaceFrame restored(frame.handle());
+    const auto restoredPositions =
+        restored.storage().tensor(SurfaceAttributeKey::Positions);
+    assert(restoredPositions);
+    assert(static_cast<const float*>(restoredPositions.value->data())[0] == x);
 
-    const auto retained = retainSurfaceFrame(frame);
-    assert(retained.has_value());
-    assert(retained->storage == frame.handle());
+    assert(frame.handle());
+    assert(frame.handle()->payloadOwner());
+    assert(!frame.handle()->storage().empty());
 
     payload.reset();
-    const auto retainedPositions =
-        retained->frame.storage().tensor(SurfaceAttributeKey::Positions);
-    assert(retainedPositions);
-    assert(static_cast<const float*>(retainedPositions.value->data())[0] == x);
-    return *retained;
+    const auto capturedPositions =
+        frame.storage().tensor(SurfaceAttributeKey::Positions);
+    assert(capturedPositions);
+    assert(static_cast<const float*>(capturedPositions.value->data())[0] == x);
+    return frame;
 }
 
 class TestAcceptedProjection final : public AcceptedFrameProjectionStage {
@@ -85,10 +90,10 @@ void runTrackingV3AcceptedFrameStoreContract()
     SurfaceFrameDescriptor transientDescriptor;
     transientDescriptor.frameId = 880;
     SurfaceFrame transientFrame(transientDescriptor);
-    assert(!retainSurfaceFrame(transientFrame).has_value());
+    assert(!transientFrame.handle());
 
-    const RetainedSurfaceFrame retainedLifetimeFrame =
-        makeRetainedSinglePointFrame(881, 7.0F, 8.0F, 9.0F);
+    const SurfaceFrame lifetimeFrame =
+        makeCapturedSinglePointFrame(881, 7.0F, 8.0F, 9.0F);
 
     AcceptedFrameStore acceptedFrameStore;
     TrackingDecision acceptedDecision;
@@ -97,7 +102,7 @@ void runTrackingV3AcceptedFrameStoreContract()
     acceptedDecision.poseValid = true;
     AcceptedFrameDraft firstAcceptedDraft;
     firstAcceptedDraft.frameId = 881;
-    firstAcceptedDraft.frame = retainedLifetimeFrame;
+    firstAcceptedDraft.frame = lifetimeFrame;
     firstAcceptedDraft.decision = acceptedDecision;
     const auto firstPrepared = acceptedFrameStore.prepare(std::move(firstAcceptedDraft));
     assert(firstPrepared);
@@ -119,13 +124,13 @@ void runTrackingV3AcceptedFrameStoreContract()
     assert(firstCommitted.value.state == AcceptedFrameRecordState::Committed);
     assert(acceptedFrameStore.summary().committedOrdinal == 1U);
 
-    const RetainedSurfaceFrame retainedSecondFrame =
-        makeRetainedSinglePointFrame(882, 10.0F, 11.0F, 12.0F);
+    const SurfaceFrame secondFrame =
+        makeCapturedSinglePointFrame(882, 10.0F, 11.0F, 12.0F);
     TrackingDecision secondAcceptedDecision = acceptedDecision;
     secondAcceptedDecision.frameId = 882;
     AcceptedFrameDraft secondAcceptedDraft;
     secondAcceptedDraft.frameId = 882;
-    secondAcceptedDraft.frame = retainedSecondFrame;
+    secondAcceptedDraft.frame = secondFrame;
     secondAcceptedDraft.decision = secondAcceptedDecision;
     const auto secondPrepared = acceptedFrameStore.prepare(std::move(secondAcceptedDraft));
     assert(secondPrepared && secondPrepared.value.commitOrdinal == 2U);
@@ -155,7 +160,7 @@ void runTrackingV3AcceptedFrameStoreContract()
     summaryDecision.frameId = 882;
     AcceptedFrameDraft summaryDraft;
     summaryDraft.frameId = 882;
-    summaryDraft.frame = retainedSecondFrame;
+    summaryDraft.frame = secondFrame;
     summaryDraft.decision = summaryDecision;
     const auto summaryPrepared =
         storeSummaryFacade.acceptedFrames().prepare(std::move(summaryDraft));
@@ -174,7 +179,7 @@ void runTrackingV3AcceptedFrameStoreContract()
     coordinatorMotionHistory.result = TrackingStatusCode::ComputeFailed;
     AcceptedFrameDraft coordinatorDraft;
     coordinatorDraft.frameId = 881;
-    coordinatorDraft.frame = retainedLifetimeFrame;
+    coordinatorDraft.frame = lifetimeFrame;
     coordinatorDraft.decision = acceptedDecision;
     const auto failedCoordinatedCommit = coordinator.commit(
         std::move(coordinatorDraft),

@@ -132,7 +132,9 @@ public:
     bool GetIncrementalFusionData(mastercontrol::MeshData& outData, bool isMesh);
     bool GetResumePose(Eigen::Matrix4f& pose);
 
-    // 八叉树场独立序列化与内存管控
+    // 八叉树场独立序列化与内存管控。
+    // Tracking V3 保留此 API 名称以兼容旧调用方，但保存/加载的是 mesh cache
+    // 和 resume pose；它不恢复 V3 point-map、TSDF volume 或可继续扫描的状态。
     bool SaveTsdfVolume(const std::string& path);
     bool LoadTsdfVolume(const std::string& path);
     bool LoadTsdfVolume(const std::string& path, Eigen::Matrix4f& resumePose, bool& hasResumePose);

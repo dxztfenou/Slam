@@ -198,6 +198,12 @@ void runTrackingV3CoreContract()
     richReferenceRequest.forceUnguidedRaycast = true;
     richReferenceRequest.source = ReferenceSource::MeshPatch;
     CapturingReferenceSurfaceMap capturingReferenceMap;
+    auto unsupportedMesh = capturingReferenceMap.extractMesh();
+    assert(!unsupportedMesh);
+    assert(unsupportedMesh.code == TrackingStatusCode::NotImplemented);
+    assert(unsupportedMesh.error.module == "CapturingReferenceSurfaceMap");
+    assert(unsupportedMesh.error.reason == "surface map backend does not expose mesh extraction");
+
     SurfaceMapReferenceProvider forwardingReferenceProvider(
         capturingReferenceMap);
     auto richReference =

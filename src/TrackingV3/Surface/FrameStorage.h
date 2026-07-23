@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TrackingV3/Surface/SurfaceTypes.h"
+#include "TrackingV3/Surface/SurfaceStorage.h"
 
 #include <memory>
 
@@ -11,14 +11,17 @@ namespace aidite::slam::tracking_v3 {
 class FrameStorage {
 public:
     explicit FrameStorage(SurfaceFrameDescriptor descriptor = {},
-                          std::shared_ptr<const void> payloadOwner = nullptr);
+                          std::shared_ptr<const void> payloadOwner = nullptr,
+                          SurfaceStorage storage = {});
 
     const SurfaceFrameDescriptor& descriptor() const noexcept;
     const std::shared_ptr<const void>& payloadOwner() const noexcept;
+    const SurfaceStorage& storage() const noexcept;
 
 private:
     SurfaceFrameDescriptor descriptor_{};
     std::shared_ptr<const void> payloadOwner_{};
+    SurfaceStorage storage_{};
 };
 
 using FrameHandle = std::shared_ptr<const FrameStorage>;

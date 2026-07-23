@@ -201,27 +201,22 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
     update.totalPointCount = vertices_.size();
 
     if (request.frame == nullptr) {
-        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(TrackingStatusCode::InvalidInput,
-                                                                       name(),
-                                                                       "surface map integration requires a frame");
-        failure.value = update;
-        return failure;
+        return TrackingResult<SurfaceMapUpdateResult>::failure(TrackingStatusCode::InvalidInput,
+                                                               name(),
+                                                               "surface map integration requires a frame");
     }
     if (!request.poseValid) {
-        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(TrackingStatusCode::InvalidInput,
-                                                                       name(),
-                                                                       "surface map integration requires a valid frame-to-map pose");
-        failure.value = update;
-        return failure;
+        return TrackingResult<SurfaceMapUpdateResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            name(),
+            "surface map integration requires a valid frame-to-map pose");
     }
 
     const auto positionTensor = request.frame->storage().tensor(SurfaceAttributeKey::Positions);
     if (!positionTensor) {
-        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(positionTensor.code,
-                                                                       name(),
-                                                                       "surface positions tensor is required");
-        failure.value = update;
-        return failure;
+        return TrackingResult<SurfaceMapUpdateResult>::failure(positionTensor.code,
+                                                               name(),
+                                                               "surface positions tensor is required");
     }
 
     const auto positionLayout = describePointTensor(*positionTensor.value,
@@ -229,11 +224,9 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
                                                     3,
                                                     name());
     if (!positionLayout) {
-        auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(positionLayout.code,
-                                                                       name(),
-                                                                       positionLayout.error.reason);
-        failure.value = update;
-        return failure;
+        return TrackingResult<SurfaceMapUpdateResult>::failure(positionLayout.code,
+                                                               name(),
+                                                               positionLayout.error.reason);
     }
 
     const SurfaceTensor* validityTensor = nullptr;

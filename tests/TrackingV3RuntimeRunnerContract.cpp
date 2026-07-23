@@ -61,6 +61,17 @@ public:
     }
 };
 
+class ContractTestPayloadFreeInvalidInputPipeline final : public TrackingPipeline {
+public:
+    TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput&) override
+    {
+        return TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "ContractTestPayloadFreeInvalidInputPipeline",
+            "test pipeline rejects without an in-band result payload");
+    }
+};
+
 bool hasStageStatus(const std::vector<TrackingPipelineStageStatus>& statuses,
                     TrackingPipelineStage stage,
                     TrackingStatusCode status)
@@ -106,6 +117,15 @@ void runTrackingV3RuntimeRunnerContract()
     assert(pipelineSession.processedFrameCount() == 1);
     assert(pipelineSession.lastFrameId() == 31);
 
+    auto invalidIngressInput = ingressInput;
+    invalidIngressInput.width = 0;
+    auto invalidIngressResult = pipelineSession.processFrame(invalidIngressInput, context);
+    assert(!invalidIngressResult);
+    assert(invalidIngressResult.code == TrackingStatusCode::InvalidInput);
+    assert(invalidIngressResult.error.module == "TrackingSession");
+    assert(pipelineSession.processedFrameCount() == 1);
+    assert(pipelineSession.lastFrameId() == 31);
+
     TrackingFacade frameFacade;
     StreamingTrackingMetricsSink frameMetrics;
     StreamingResultPublisher framePublisher;
@@ -120,6 +140,9 @@ void runTrackingV3RuntimeRunnerContract()
     auto idleFacadeFrameResult = frameFacade.processFrame(ingressInput, context);
     assert(!idleFacadeFrameResult);
     assert(idleFacadeFrameResult.code == TrackingStatusCode::InvalidInput);
+    assert(idleFacadeFrameResult.error.module == "TrackingFacade");
+    assert(!frameFacade.canAcceptFrameInput());
+    assert(frameFacade.session().processedFrameCount() == 0);
 
     assert(frameFacade.init() == TrackingStatusCode::Ok);
     assert(frameFacade.setOptimizationMode(OptimizationMode::Mode11) == TrackingStatusCode::Ok);
@@ -158,6 +181,15 @@ void runTrackingV3RuntimeRunnerContract()
     assert(facadeSourceFrame);
     assert(facadeSourceFrame.value.frame.has_value());
     assert(facadeSourceFrame.value.frameId == 301);
+
+    TrackingFacade idleSurfaceFacade;
+    auto idleSurfaceFacadeFrameResult =
+        idleSurfaceFacade.processFrame(*facadeSourceFrame.value.frame, context);
+    assert(!idleSurfaceFacadeFrameResult);
+    assert(idleSurfaceFacadeFrameResult.code == TrackingStatusCode::InvalidInput);
+    assert(idleSurfaceFacadeFrameResult.error.module == "TrackingFacade");
+    assert(!idleSurfaceFacade.canAcceptFrameInput());
+    assert(idleSurfaceFacade.session().processedFrameCount() == 0);
 
     TrackingFacade surfaceFacade;
     StreamingTrackingMetricsSink surfaceMetrics;
@@ -224,6 +256,32 @@ void runTrackingV3RuntimeRunnerContract()
     assert(runtimeRunResult.value.facadeSummary.publishCount == 0);
     assert(runtimeFacade.lifecycleState() == ScanLifecycleState::Idle);
 
+    TrackingFacade payloadFreeInvalidRuntimeFacade;
+    StreamingTrackingMetricsSink payloadFreeInvalidRuntimeMetrics;
+    StreamingResultPublisher payloadFreeInvalidRuntimePublisher;
+    OptimizationScheduler payloadFreeInvalidRuntimeScheduler;
+    assert(payloadFreeInvalidRuntimeFacade.installSessionServices(payloadFreeInvalidRuntimeMetrics,
+                                                                  payloadFreeInvalidRuntimePublisher,
+                                                                  payloadFreeInvalidRuntimeScheduler,
+                                                                  &payloadFreeInvalidRuntimeMetrics,
+                                                                  &payloadFreeInvalidRuntimePublisher) ==
+           TrackingStatusCode::Ok);
+    assert(payloadFreeInvalidRuntimeFacade.installPipeline(
+               std::make_unique<ContractTestPayloadFreeInvalidInputPipeline>()) ==
+           TrackingStatusCode::Ok);
+    SyntheticSurfaceFrameSource payloadFreeInvalidRuntimeSource({{451, 451000000, 8, 6}});
+    auto payloadFreeInvalidRuntimeResult =
+        runtime.run(payloadFreeInvalidRuntimeFacade, payloadFreeInvalidRuntimeSource, context);
+    assert(!payloadFreeInvalidRuntimeResult);
+    assert(payloadFreeInvalidRuntimeResult.code == TrackingStatusCode::InvalidInput);
+    assert(payloadFreeInvalidRuntimeResult.error.module == "SourceDrivenTrackingRuntime");
+    assert(payloadFreeInvalidRuntimeResult.error.reason ==
+           "test pipeline rejects without an in-band result payload");
+    assert(payloadFreeInvalidRuntimeFacade.lifecycleState() == ScanLifecycleState::Idle);
+    assert(payloadFreeInvalidRuntimeFacade.session().processedFrameCount() == 1);
+    assert(payloadFreeInvalidRuntimeFacade.session().lastFrameId() == 451);
+    assert(payloadFreeInvalidRuntimeMetrics.frameSourceSummaryCount() == 1);
+
     TrackingV3ContractRunner sequenceRunner(OptimizationMode::Mode01);
     std::vector<TrackingV3ContractFrameSpec> contractSequence;
     contractSequence.push_back({101, 101000000, 8, 6});
@@ -263,16 +321,8 @@ void runTrackingV3RuntimeRunnerContract()
     auto emptyContractSequenceResult = emptySequenceRunner.runSequence(emptyContractSequence, context);
     assert(!emptyContractSequenceResult);
     assert(emptyContractSequenceResult.code == TrackingStatusCode::InvalidInput);
-    assert(emptyContractSequenceResult.value.initStatus == TrackingStatusCode::Ok);
-    assert(emptyContractSequenceResult.value.startStatus == TrackingStatusCode::Ok);
-    assert(emptyContractSequenceResult.value.frameStatus == TrackingStatusCode::InvalidInput);
-    assert(emptyContractSequenceResult.value.stopStatus == TrackingStatusCode::Ok);
-    assert(emptyContractSequenceResult.value.sourceDiagnostics.frameCount == 0);
-    assert(emptyContractSequenceResult.value.sourceDiagnostics.exhaustedCount == 1);
-    assert(emptyContractSequenceResult.value.sourceDiagnostics.failureCount == 0);
-    assert(emptyContractSequenceResult.value.schedulerEventCount == 1);
-    assert(emptyContractSequenceResult.value.stopEventCount == 1);
-    assert(emptyContractSequenceResult.value.frameSourceSummaryCount == 1);
+    assert(emptyContractSequenceResult.error.module == "SourceDrivenTrackingRuntime");
+    assert(!emptyContractSequenceResult.error.reason.empty());
     assert(emptySequenceRunner.facade().lifecycleState() == ScanLifecycleState::Idle);
 
     TrackingV3ContractRunner invalidSequenceRunner;
@@ -282,16 +332,8 @@ void runTrackingV3RuntimeRunnerContract()
     auto invalidContractSequenceResult = invalidSequenceRunner.runSequence(invalidContractSequence, context);
     assert(!invalidContractSequenceResult);
     assert(invalidContractSequenceResult.code == TrackingStatusCode::InvalidInput);
-    assert(invalidContractSequenceResult.value.frameId == 202);
-    assert(invalidContractSequenceResult.value.processedFrameCount == 1);
-    assert(invalidContractSequenceResult.value.sourceDiagnostics.frameCount == 1);
-    assert(invalidContractSequenceResult.value.sourceDiagnostics.exhaustedCount == 0);
-    assert(invalidContractSequenceResult.value.sourceDiagnostics.failureCount == 1);
-    assert(invalidContractSequenceResult.value.sourceDiagnostics.syntheticCount == 1);
-    assert(invalidContractSequenceResult.value.schedulerEventCount == 1);
-    assert(invalidContractSequenceResult.value.trackingRiskEventCount == 0);
-    assert(invalidContractSequenceResult.value.stopEventCount == 1);
-    assert(invalidContractSequenceResult.value.frameSourceSummaryCount == 1);
+    assert(invalidContractSequenceResult.error.module == "SourceDrivenTrackingRuntime");
+    assert(!invalidContractSequenceResult.error.reason.empty());
     assert(invalidSequenceRunner.facade().lifecycleState() == ScanLifecycleState::Idle);
 
     SyntheticSurfaceFrameSource contractSource({{301, 301000000, 8, 6},
@@ -400,10 +442,9 @@ void runTrackingV3RuntimeRunnerContract()
     auto invalidScannerRun = invalidScannerRunner.run(invalidScannerRunSource, context);
     assert(!invalidScannerRun);
     assert(invalidScannerRun.code == TrackingStatusCode::InvalidInput);
-    assert(invalidScannerRun.value.sourceDiagnostics.frameCount == 0);
-    assert(invalidScannerRun.value.sourceDiagnostics.exhaustedCount == 0);
-    assert(invalidScannerRun.value.sourceDiagnostics.failureCount == 1);
-    assert(invalidScannerRun.value.frameSourceSummaryCount == 1);
+    assert(invalidScannerRun.error.module == "SourceDrivenTrackingRuntime");
+    assert(!invalidScannerRun.error.reason.empty());
+    assert(invalidScannerRunner.facade().lifecycleState() == ScanLifecycleState::Idle);
 
     const char* contractCliArgs[] = {
         "TrackingV3ContractRunner",

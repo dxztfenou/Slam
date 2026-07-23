@@ -205,6 +205,9 @@ void buildShiftedLkSurfaceFrame(TestOrderedSurfaceFrame& target,
         SurfaceTensorShape::image(height, width, 1),
         target.validity.data(),
         FrameResidency::HostOnly));
+    assert(target.frame.captureStorage(
+               std::shared_ptr<const void>(&target, [](const void*) noexcept {})) ==
+           TrackingStatusCode::Ok);
 }
 
 
@@ -533,14 +536,68 @@ void runTrackingV3FusionCadenceContract()
     assert(cleanMeshFinalFusionMap.extractMeshCount == 2);
     assert(cleanMeshSurfaceMap.referenceSummary()
                .deferredFinalFusionVolumePendingCount == 1);
+    cleanMeshFinalFusionMap.failIntegration = true;
     auto cleanMeshFinalExtract = cleanMeshSurfaceMap.extractMesh();
-    assert(cleanMeshFinalExtract);
+    assert(!cleanMeshFinalExtract);
+    assert(cleanMeshFinalExtract.code == TrackingStatusCode::ComputeFailed);
+    assert(cleanMeshFinalExtract.error.module == "TrackingFusionSurfaceMap");
+    assert(cleanMeshFinalExtract.error.reason ==
+           "deferred final-fusion volume integration failed");
     assert(cleanMeshFinalFusionMap.integrateCount == 5);
-    assert(cleanMeshFinalFusionMap.extractMeshCount == 3);
+    assert(cleanMeshFinalFusionMap.extractMeshCount == 2);
     assert(cleanMeshSurfaceMap.referenceSummary()
-               .deferredFinalFusionVolumeFlushedCount == 2);
+               .deferredFinalFusionVolumeFailedCount == 1);
+    assert(cleanMeshSurfaceMap.referenceSummary()
+               .deferredFinalFusionVolumeFlushedCount == 1);
     assert(cleanMeshSurfaceMap.referenceSummary()
                 .deferredFinalFusionVolumePendingCount == 0);
+
+    CountingSurfaceMap asyncReferenceMap;
+    CountingSurfaceMap asyncFinalFusionMap;
+    CountingSurfaceMap asyncTrackingReferenceMap;
+    asyncFinalFusionMap.backendKindValue =
+        SurfaceMapBackendKind::LegacyOctreeTsdf;
+    asyncTrackingReferenceMap.backendKindValue =
+        SurfaceMapBackendKind::LegacyOctreeTsdf;
+    TrackingFusionReferenceOptions asyncOptions = trackingTsdfOptions;
+    asyncOptions.asyncFusionMapIntegration = true;
+    TrackingFusionSurfaceMap asyncSurfaceMap(asyncReferenceMap,
+                                             asyncFinalFusionMap,
+                                             asyncTrackingReferenceMap,
+                                             cadenceOptions,
+                                             asyncOptions);
+    SurfaceMapIntegrationRequest asyncRequest = deferredFinalRequest;
+    asyncRequest.frame = &cadenceFrame0.frame;
+    asyncRequest.frameToMapPose = Eigen::Matrix4f::Identity();
+    asyncRequest.bootstrapFrame = true;
+    asyncRequest.alignmentOverlap = 0.80;
+    auto asyncBootstrap = asyncSurfaceMap.integrate(asyncRequest);
+    assert(asyncBootstrap);
+    asyncRequest.frame = &cadenceFrame1.frame;
+    for (int bootstrapFrame = asyncTrackingReferenceMap.integrateCount;
+         bootstrapFrame < 16;
+         ++bootstrapFrame) {
+        asyncRequest.bootstrapFrame = false;
+        asyncRequest.frameToMapPose(0, 3) += 0.1F;
+        auto asyncBootstrapFill = asyncSurfaceMap.integrate(asyncRequest);
+        assert(asyncBootstrapFill);
+    }
+    assert(asyncFinalFusionMap.integrateCount == 1);
+    assert(asyncTrackingReferenceMap.integrateCount == 16);
+    asyncRequest.frame = &cadenceFrame2.frame;
+    asyncRequest.frameToMapPose(0, 3) += 0.1F;
+    asyncRequest.alignmentOverlap = 0.80;
+    asyncFinalFusionMap.failIntegration = true;
+    auto asyncQueued = asyncSurfaceMap.integrate(asyncRequest);
+    assert(asyncQueued);
+    assert(asyncSurfaceMap.referenceSummary().asyncFusionMapQueuedCount == 1);
+    auto asyncFailedMesh = asyncSurfaceMap.extractMesh();
+    assert(!asyncFailedMesh);
+    assert(asyncFailedMesh.code == TrackingStatusCode::ComputeFailed);
+    assert(asyncFailedMesh.error.module == "TrackingFusionSurfaceMap");
+    assert(asyncFailedMesh.error.reason == "injected projection integration failure");
+    assert(asyncSurfaceMap.referenceSummary().asyncFusionMapFailedCount == 1);
+    assert(asyncFinalFusionMap.extractMeshCount == 0);
 
     CountingSurfaceMap deferredTrackingMeshReferenceMap;
     CountingSurfaceMap deferredTrackingMeshFinalFusionMap;

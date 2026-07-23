@@ -78,9 +78,9 @@ MotionPriorSource firstPriorSource(const MotionPriorCandidateSet& candidates)
 
 bool acceptedLowObservableLegacyIcpNeedsParticlePrior(
     const TrackingPoseAttempt& attempt,
-    const TrackingWorkflowState& workflow) noexcept
+    const TrackingAcceptedState& acceptedState) noexcept
 {
-    if (!accepted(attempt) || !workflow.accepted.poseValid ||
+    if (!accepted(attempt) || !acceptedState.poseValid ||
         !attempt.referenceResult || !attempt.initializerResult ||
         !attempt.alignmentResult ||
         attempt.referenceResult.value.source != ReferenceSource::TsdfRaycast ||
@@ -117,16 +117,16 @@ bool RecoveryAttemptWorkflow::hasRecoveryWork(
 {
     const RecoveryAttemptEligibility eligibility = eligibilityEvaluator_.evaluate({
         attempt,
-        context.workflow.accepted,
+        context.accepted,
         context.options.arbitrateAcceptedUngroundedReference,
         context.options.retryRecoverableWithLegacyIcpReference,
         context.options.retryRecoverableWithTsdfRaycastReference});
     const bool particleRetryAllowed =
         context.options.retryRecoverableWithParticlePrior &&
         (eligibility.needsAlternativeHypothesis ||
-         (context.options.validateAcceptedLowObservableLegacyIcpWithParticlePrior &&
-          acceptedLowObservableLegacyIcpNeedsParticlePrior(attempt,
-                                                            context.workflow))) &&
+          (context.options.validateAcceptedLowObservableLegacyIcpWithParticlePrior &&
+           acceptedLowObservableLegacyIcpNeedsParticlePrior(attempt,
+                                                             context.accepted))) &&
         !selectedDirectParticlePrior(attempt);
     return eligibility.legacyIcpReferenceRescueAllowed ||
            eligibility.tsdfRetryAllowed || eligibility.nativeTsdfRetryRequired ||
@@ -139,7 +139,7 @@ bool RecoveryAttemptWorkflow::needsLostRecoveryEscalation(
 {
     return eligibilityEvaluator_.evaluate({
         attempt,
-        context.workflow.accepted,
+        context.accepted,
         context.options.arbitrateAcceptedUngroundedReference,
         context.options.retryRecoverableWithLegacyIcpReference,
         context.options.retryRecoverableWithTsdfRaycastReference})
@@ -159,7 +159,7 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
     const auto eligibilityFor = [&](const TrackingPoseAttempt& attempt) {
         return eligibilityEvaluator_.evaluate({
             attempt,
-            context.workflow.accepted,
+            context.accepted,
             context.options.arbitrateAcceptedUngroundedReference,
             context.options.retryRecoverableWithLegacyIcpReference,
             context.options.retryRecoverableWithTsdfRaycastReference});
@@ -180,7 +180,10 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
                 context.frameId,
                 context.frame,
                 priors,
-                context.workflow,
+                CandidateSelector::selectAlignmentCandidate,
+                context.accepted,
+                context.pendingRecoveryActive,
+                context.primaryCoarseArbiterBypassAcceptCount,
                 context.frameQuality,
                 attemptKind,
                 false,
@@ -193,15 +196,31 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
                 context.runtimeSummary,
                 context.pipelineResult,
                 context.firstFailure};
-            return executor_.execute(std::move(attempt), executionContext);
+            TrackingPoseAttempt selectedAttempt =
+                executor_.execute(std::move(attempt), executionContext);
+            std::optional<TrackingPoseAttempt> priorAttempt =
+                executor_.executeAlternatePriorHypothesis(selectedAttempt,
+                                                          executionContext);
+            if (priorAttempt.has_value() &&
+                selector_.prefers(*priorAttempt,
+                                  selectedAttempt,
+                                  context.accepted)) {
+                selectedAttempt = std::move(*priorAttempt);
+            }
+            executor_.recordSelectedAttemptTelemetry(selectedAttempt,
+                                                     executionContext);
+            return selectedAttempt;
         };
     const auto buildReference =
         [&](ReferenceSource source,
             const MotionPriorCandidateSet& priors,
             bool requireNativeLegacyReference) {
+            TrackingReferenceRequestContext requestContext =
+                context.referenceRequestContext;
+            requestContext.accepted = context.accepted;
+            requestContext.referenceAnchor = context.referenceAnchor;
             ReferenceRequest request = referenceRequests_.make(
-                context.referenceRequestContext,
-                context.workflow,
+                requestContext,
                 source,
                 priors,
                 false,
@@ -216,7 +235,7 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
         if (accepted(candidate) &&
             selector_.prefers(candidate,
                               outcome.selectedAttempt,
-                              context.workflow.accepted)) {
+                              context.accepted)) {
             outcome.selectedAttempt = std::move(candidate);
         }
     };
@@ -227,8 +246,8 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
             context.options.retryRecoverableWithParticlePrior &&
             (eligibility.needsAlternativeHypothesis ||
              (context.options.validateAcceptedLowObservableLegacyIcpWithParticlePrior &&
-              acceptedLowObservableLegacyIcpNeedsParticlePrior(
-                  outcome.selectedAttempt, context.workflow))) &&
+               acceptedLowObservableLegacyIcpNeedsParticlePrior(
+                   outcome.selectedAttempt, context.accepted))) &&
             !selectedDirectParticlePrior(outcome.selectedAttempt);
         if (!particleRetryAllowed) {
             return;
@@ -267,7 +286,7 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
             firstPriorSource(particlePrior.value);
         const ReferenceSource source =
             context.options.preferTsdfRaycastReference &&
-                    context.workflow.accepted.poseValid
+                    context.accepted.poseValid
                 ? ReferenceSource::TsdfRaycast
                 : ReferenceSource::ProjectiveMapAssociation;
         auto reference = buildReference(source, particlePrior.value, false);
@@ -293,7 +312,7 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
         if (accepted(candidate) &&
             selector_.prefers(candidate,
                               outcome.selectedAttempt,
-                              context.workflow.accepted)) {
+                              context.accepted)) {
             outcome.telemetry.particlePriorRetryAccepted = true;
             outcome.selectedAttempt = std::move(candidate);
         }
@@ -325,7 +344,7 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
                 if (accepted(candidate) &&
                     selector_.prefers(candidate,
                                       outcome.selectedAttempt,
-                                      context.workflow.accepted)) {
+                                      context.accepted)) {
                     outcome.telemetry.tsdfRetryAccepted = true;
                     outcome.selectedAttempt = std::move(candidate);
                 }
@@ -365,7 +384,7 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
                 if (accepted(candidate) &&
                     selector_.prefers(candidate,
                                       outcome.selectedAttempt,
-                                      context.workflow.accepted)) {
+                                      context.accepted)) {
                     outcome.telemetry.tsdfRetryAccepted = true;
                     outcome.selectedAttempt = std::move(candidate);
                 }

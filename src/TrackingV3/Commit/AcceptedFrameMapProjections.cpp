@@ -19,8 +19,8 @@ TrackingResult<SurfaceMapIntegrationRequest> makeReplayRequest(
     const AcceptedFrameRecord& record,
     SurfaceMapIntegrationAttribution attribution)
 {
-    if (!record.frame.storage || !record.frame.frame.handle() ||
-        record.frame.frame.handle() != record.frameHandle ||
+    if (!record.frame.handle() || !record.frame.handle()->payloadOwner() ||
+        record.frame.handle()->storage().empty() ||
         !record.decision.poseValid) {
         return TrackingResult<SurfaceMapIntegrationRequest>::failure(
             TrackingStatusCode::InvalidInput,
@@ -29,7 +29,7 @@ TrackingResult<SurfaceMapIntegrationRequest> makeReplayRequest(
     }
 
     SurfaceMapIntegrationRequest request = record.mapRequest;
-    request.frame = &record.frame.frame;
+    request.frame = &record.frame;
     request.frameToMapPose = record.pose;
     request.poseValid = true;
     request.integrationMode = SurfaceMapIntegrationMode::Full;

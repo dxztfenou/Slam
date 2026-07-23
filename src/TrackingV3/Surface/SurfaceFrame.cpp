@@ -12,17 +12,14 @@ SurfaceFrame::SurfaceFrame(FrameHandle storage)
 {
     if (handle_) {
         descriptor_ = handle_->descriptor();
+        storage_ = handle_->storage();
     }
 }
 
 SurfaceFrame::SurfaceFrame(SurfaceFrameDescriptor descriptor,
-                           std::shared_ptr<const void> payloadOwner)
+                           std::shared_ptr<const void>)
     : descriptor_(std::move(descriptor))
 {
-    if (payloadOwner) {
-        handle_ = std::make_shared<FrameStorage>(descriptor_,
-                                                 std::move(payloadOwner));
-    }
 }
 
 int SurfaceFrame::frameId() const noexcept
@@ -76,6 +73,18 @@ const SurfaceStorage& SurfaceFrame::storage() const noexcept
 const FrameHandle& SurfaceFrame::handle() const noexcept
 {
     return handle_;
+}
+
+TrackingStatusCode SurfaceFrame::captureStorage(
+    std::shared_ptr<const void> payloadOwner)
+{
+    if (!payloadOwner || storage_.empty()) {
+        return TrackingStatusCode::InvalidInput;
+    }
+    handle_ = std::make_shared<FrameStorage>(descriptor_,
+                                             std::move(payloadOwner),
+                                             storage_);
+    return TrackingStatusCode::Ok;
 }
 
 SurfaceView SurfaceFrame::view(FrameResidency requestedResidency) const noexcept

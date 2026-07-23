@@ -24,33 +24,115 @@
 #include "TrackingV3SurfaceMapContract.h"
 #include "TrackingV3WorkflowContract.h"
 
-int main()
+#include <cstring>
+
+namespace {
+
+namespace contracts = aidite::slam::tracking_v3::tests;
+
+void runLifecycleGroup()
 {
-    aidite::slam::tracking_v3::tests::runTrackingV3CoreContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3LifecycleConfigContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3WorkflowStateContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3WorkflowExecutionContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3FrameIngressContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3CoarseValidationContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3MetricsSinkContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3RejectingComponentContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3PipelineBehaviorContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3PipelineRetryContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3RecoveryPipelineContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3RelocPipelineContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3RuntimeRunnerContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3BackendResourceContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3HistoryCommitContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3PublishContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3AcceptedFrameStoreContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3SurfaceAdapterContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3SurfaceMapContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3ResidentMapContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3FusionCadenceContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3ReferenceStrategyContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3PoseAlignContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3ConcretePipelineContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3ProjectionContract();
-    aidite::slam::tracking_v3::tests::runTrackingV3LegacyTsdfContract();
-    return 0;
+    contracts::runTrackingV3LifecycleConfigContract();
+    contracts::runTrackingV3WorkflowStateContract();
+    contracts::runTrackingV3WorkflowExecutionContract();
+    contracts::runTrackingV3RuntimeRunnerContract();
+}
+
+void runFrameStorageGroup()
+{
+    contracts::runTrackingV3FrameIngressContract();
+    contracts::runTrackingV3HistoryCommitContract();
+    contracts::runTrackingV3AcceptedFrameStoreContract();
+    contracts::runTrackingV3SurfaceAdapterContract();
+}
+
+void runCommitProjectionGroup()
+{
+    contracts::runTrackingV3HistoryCommitContract();
+    contracts::runTrackingV3AcceptedFrameStoreContract();
+    contracts::runTrackingV3FusionCadenceContract();
+    contracts::runTrackingV3ConcretePipelineContract();
+    contracts::runTrackingV3ProjectionContract();
+}
+
+void runBackendGroup()
+{
+    contracts::runTrackingV3BackendResourceContract();
+    contracts::runTrackingV3SurfaceMapContract();
+    contracts::runTrackingV3ResidentMapContract();
+    contracts::runTrackingV3FusionCadenceContract();
+    contracts::runTrackingV3ReferenceStrategyContract();
+    contracts::runTrackingV3LegacyTsdfContract();
+}
+
+void runAllContracts()
+{
+    contracts::runTrackingV3CoreContract();
+    contracts::runTrackingV3LifecycleConfigContract();
+    contracts::runTrackingV3WorkflowStateContract();
+    contracts::runTrackingV3WorkflowExecutionContract();
+    contracts::runTrackingV3FrameIngressContract();
+    contracts::runTrackingV3CoarseValidationContract();
+    contracts::runTrackingV3MetricsSinkContract();
+    contracts::runTrackingV3RejectingComponentContract();
+    contracts::runTrackingV3PipelineBehaviorContract();
+    contracts::runTrackingV3PipelineRetryContract();
+    contracts::runTrackingV3RecoveryPipelineContract();
+    contracts::runTrackingV3RelocPipelineContract();
+    contracts::runTrackingV3RuntimeRunnerContract();
+    contracts::runTrackingV3BackendResourceContract();
+    contracts::runTrackingV3HistoryCommitContract();
+    contracts::runTrackingV3PublishContract();
+    contracts::runTrackingV3AcceptedFrameStoreContract();
+    contracts::runTrackingV3SurfaceAdapterContract();
+    contracts::runTrackingV3SurfaceMapContract();
+    contracts::runTrackingV3ResidentMapContract();
+    contracts::runTrackingV3FusionCadenceContract();
+    contracts::runTrackingV3ReferenceStrategyContract();
+    contracts::runTrackingV3PoseAlignContract();
+    contracts::runTrackingV3ConcretePipelineContract();
+    contracts::runTrackingV3ProjectionContract();
+    contracts::runTrackingV3LegacyTsdfContract();
+}
+
+bool runContractGroup(const char* group)
+{
+    if (std::strcmp(group, "lifecycle") == 0) {
+        runLifecycleGroup();
+        return true;
+    }
+    if (std::strcmp(group, "frame-storage") == 0) {
+        runFrameStorageGroup();
+        return true;
+    }
+    if (std::strcmp(group, "commit-projection") == 0) {
+        runCommitProjectionGroup();
+        return true;
+    }
+    if (std::strcmp(group, "backend") == 0) {
+        runBackendGroup();
+        return true;
+    }
+    if (std::strcmp(group, "all") == 0) {
+        runAllContracts();
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+int main(int argc, char* argv[])
+{
+    if (argc == 1) {
+        runAllContracts();
+        return 0;
+    }
+
+    if (argc == 3 && std::strcmp(argv[1], "--group") == 0 &&
+        runContractGroup(argv[2])) {
+        return 0;
+    }
+
+    return 2;
 }

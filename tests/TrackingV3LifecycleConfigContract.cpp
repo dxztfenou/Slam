@@ -7,6 +7,7 @@
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Pipeline/DefaultTrackingPipelineComponents.h"
 #include "TrackingV3/Publish/CollectingResultPublisher.h"
+#include "TrackingV3/Runtime/TrackingV3ComponentGraph.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
 #include "TrackingV3/Runtime/TrackingV3SessionFactory.h"
 #include "TrackingV3/TrackingFacade.h"
@@ -124,6 +125,22 @@ void runTrackingV3LifecycleConfigContract()
     DefaultTrackingPipelineComponents modeComponents(OptimizationMode::Mode11);
     assert(modeComponents.scheduler().mode() == OptimizationMode::Mode11);
     assert(modeComponents.scheduler().eventCount() == 0);
+
+    const auto cpuSessionContext =
+        TrackingV3ComponentGraph::makeSessionComputeContext(false);
+    assert(cpuSessionContext.requestedResidency == FrameResidency::HostOnly);
+    assert(cpuSessionContext.preferredBackend == ComputeBackendKind::Cpu);
+    assert(cpuSessionContext.allowCpuFallback);
+    const auto gpuSessionContext =
+        TrackingV3ComponentGraph::makeSessionComputeContext(true);
+    assert(gpuSessionContext.requestedResidency == FrameResidency::DevicePreferred);
+    assert(gpuSessionContext.preferredBackend == ComputeBackendKind::Cuda);
+    assert(!gpuSessionContext.allowCpuFallback);
+    const auto outputProjectionCapability =
+        TrackingV3ComponentGraph::makeOutputFusionProjectionCapability();
+    assert(outputProjectionCapability.backendKind ==
+           SurfaceMapBackendKind::LegacyOctreeTsdf);
+    assert(!outputProjectionCapability.residentOutputFusionProjection);
 
     TrackingFacade factoryFacade;
     int cpuToken = 0;
@@ -282,9 +299,12 @@ void runTrackingV3LifecycleConfigContract()
     assert(facade.canAcceptFrameInput());
 
     assert(facade.setOptimizationMode(OptimizationMode::Mode01) == TrackingStatusCode::Ok);
+    assert(facade.pause() == TrackingStatusCode::Ok);
+    assert(facade.lifecycleState() == ScanLifecycleState::Paused);
+    assert(!facade.canAcceptFrameInput());
     assert(facade.optimizationMode() == OptimizationMode::Mode01);
     assert(facade.finish(3000) == TrackingStatusCode::Ok);
-    assert(facade.lifecycleState() == ScanLifecycleState::Running);
+    assert(facade.lifecycleState() == ScanLifecycleState::Paused);
     assert(!facade.canAcceptFrameInput());
     assert(!facade.session().acceptsInput());
     assert(facade.session().lastFinishTimeoutMs() == 3000);
@@ -324,9 +344,6 @@ void runTrackingV3LifecycleConfigContract()
     assert(requestAfterManualEvents.code == TrackingStatusCode::NotImplemented);
     assert(requestAfterManualEvents.error.module == "OptimizationScheduler");
 
-    assert(facade.pause() == TrackingStatusCode::Ok);
-    assert(facade.lifecycleState() == ScanLifecycleState::Paused);
-    assert(!facade.canAcceptFrameInput());
     assert(facade.start() == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Running);
     assert(facade.canAcceptFrameInput());
@@ -334,6 +351,10 @@ void runTrackingV3LifecycleConfigContract()
     assert(facade.lifecycleState() == ScanLifecycleState::Idle);
     assert(!facade.canAcceptFrameInput());
     assert(facade.session().cancelCount() == 1);
+    const auto stopSnapshot = facade.snapshotSummary();
+    assert(stopSnapshot.lifecycleState == ScanLifecycleState::Idle);
+    assert(!stopSnapshot.acceptingInput);
+    assert(stopSnapshot.cancelCount == 1);
     assert(facadeScheduler.events().back().type == OptimizationEventType::StopRequested);
 }
 

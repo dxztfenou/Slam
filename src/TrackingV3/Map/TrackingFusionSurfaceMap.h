@@ -4,7 +4,7 @@
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/SurfaceMap.h"
 #include "TrackingV3/Reference/TrackingReferenceDiagnostics.h"
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
 
 #include <condition_variable>
 #include <deque>
@@ -255,7 +255,7 @@ private:
         bool provisionalReference = false;
     };
     struct PendingFusionMapIntegration {
-        RetainedSurfaceFrame retainedFrame{};
+        SurfaceFrame storedFrame{};
         SurfaceMapIntegrationRequest request{};
         bool flushPreparedLegacyFusion = false;
     };

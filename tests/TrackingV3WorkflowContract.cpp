@@ -20,6 +20,7 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -36,6 +37,17 @@ void runTrackingV3WorkflowStateContract()
     const auto continuousMode = modeState.beginFrame(11);
     assert(continuousMode.mode == TrackingMode::Continuous);
     assert(continuousMode.accepted.frameId == 10);
+    TrackingAcceptedState committedAccepted;
+    committedAccepted.poseValid = true;
+    committedAccepted.frameId = 12;
+    const auto committedContinuousMode =
+        modeState.beginFrame(13, committedAccepted);
+    assert(committedContinuousMode.mode == TrackingMode::Continuous);
+    assert(committedContinuousMode.accepted.frameId == 12);
+    const auto committedLostRecoveryMode =
+        modeState.beginFrame(15, committedAccepted);
+    assert(committedLostRecoveryMode.mode == TrackingMode::LostRecovery);
+    assert(committedLostRecoveryMode.lostRecoveryAnchorFrameId == 12);
     TrackingPendingRecoveryState pendingRecovery;
     pendingRecovery.poseValid = true;
     pendingRecovery.frameId = 11;
@@ -76,11 +88,9 @@ void runTrackingV3WorkflowStateContract()
     assert(pendingTransitionState.state().referenceAnchor.frameId == 34);
     assert(pendingTransitionState.state().featureRelocFailureCount == 0);
     pendingTransitionState.recordAttemptResult(true);
-    pendingTransitionState.recordAcceptedFrame();
     assert(pendingTransitionState
                .state()
                .consecutivePrimaryCoarseArbiterBypassAcceptCount == 1);
-    assert(pendingTransitionState.state().acceptedFrameCount == 1);
     pendingTransitionState.recordRejectedFrame();
     assert(pendingTransitionState
                .state()
@@ -140,11 +150,12 @@ void runTrackingV3WorkflowStateContract()
     MotionPriorCandidateSet referenceRequestPriors{referenceRequestPrior};
     TrackingReferenceRequestContext referenceRequestContext;
     referenceRequestContext.frameId = 52;
+    referenceRequestContext.accepted = referenceRequestWorkflow.accepted;
+    referenceRequestContext.referenceAnchor = &referenceRequestWorkflow.referenceAnchor;
     referenceRequestContext.sustainedLostRecoveryNeedsDenseLegacyIcp = true;
     TrackingReferenceRequestFactory referenceRequestFactory;
     const ReferenceRequest raycastRequest = referenceRequestFactory.make(
         referenceRequestContext,
-        referenceRequestWorkflow,
         ReferenceSource::TsdfRaycast,
         referenceRequestPriors,
         false,
@@ -157,7 +168,6 @@ void runTrackingV3WorkflowStateContract()
     referenceRequestContext.projectiveReferenceUsesAnchor = true;
     const ReferenceRequest projectiveRequest = referenceRequestFactory.make(
         referenceRequestContext,
-        referenceRequestWorkflow,
         ReferenceSource::ProjectiveMapAssociation,
         referenceRequestPriors,
         false,
@@ -208,9 +218,6 @@ void runTrackingV3WorkflowStateContract()
     assert(particleFirstRecoveryPlan[3] == RecoveryAttemptKind::TsdfRetry);
 
     TrackingRecoveryTransitionWorkflow recoveryTransitionWorkflow;
-    TrackingWorkflowState transitionWorkflow;
-    transitionWorkflow.accepted.poseValid = true;
-    transitionWorkflow.accepted.frameId = 159;
     BasicTrackingPipelineRuntimeSummary transitionSummary;
     TrackingDecision transitionDecision;
     transitionDecision.frameId = 160;
@@ -236,13 +243,13 @@ void runTrackingV3WorkflowStateContract()
             transitionInitializer,
             transitionAlignment,
             transitionMetrics,
-            transitionWorkflow,
             transitionSummary,
             attempt_kind::kPrimaryReference,
             true,
             false,
             true,
             159,
+            false,
             false,
             false,
             false,
@@ -258,7 +265,6 @@ void runTrackingV3WorkflowStateContract()
             transitionInitializer,
             transitionAlignment,
             transitionMetrics,
-            transitionWorkflow,
             transitionSummary,
             attempt_kind::kPrimaryReference,
             true,
@@ -269,8 +275,48 @@ void runTrackingV3WorkflowStateContract()
             false,
             false,
             false,
+            false,
             false});
     assert(!ordinaryPrimaryParticle.currentFrameStartsPendingRecovery);
+
+    const TrackingRecoveryTransitionResult inactivePendingConfirmation =
+        recoveryTransitionWorkflow.classify({
+            transitionDecision,
+            transitionInitializer,
+            transitionAlignment,
+            transitionMetrics,
+            transitionSummary,
+            attempt_kind::kProvisionalRecoveryConfirmation,
+            true,
+            false,
+            true,
+            159,
+            true,
+            false,
+            false,
+            false,
+            false,
+            false});
+    assert(!inactivePendingConfirmation.currentFrameConfirmsPendingRecovery);
+    const TrackingRecoveryTransitionResult activePendingConfirmation =
+        recoveryTransitionWorkflow.classify({
+            transitionDecision,
+            transitionInitializer,
+            transitionAlignment,
+            transitionMetrics,
+            transitionSummary,
+            attempt_kind::kProvisionalRecoveryConfirmation,
+            true,
+            false,
+            true,
+            159,
+            true,
+            true,
+            false,
+            false,
+            false,
+            false});
+    assert(activePendingConfirmation.currentFrameConfirmsPendingRecovery);
 }
 
 namespace {
@@ -483,8 +529,7 @@ void runTrackingV3WorkflowExecutionContract()
                                             initialWorkflowCoarse,
                                             initialWorkflowInitializer,
                                             initialWorkflowAligner,
-                                            initialWorkflowValidator,
-                                            initialWorkflowSelector);
+                                            initialWorkflowValidator);
     TrackingReferenceRequestFactory initialWorkflowReferenceFactory;
     InitialAttemptWorkflow initialWorkflow(attemptPlanner,
                                            initialWorkflowExecutor,
@@ -522,6 +567,7 @@ void runTrackingV3WorkflowExecutionContract()
         initialWorkflowPriors,
         initialWorkflowMode,
         initialWorkflowState,
+        initialWorkflowState.state().accepted,
         initialWorkflowQuality,
         initialWorkflowReferenceContext,
         false,
@@ -536,13 +582,11 @@ void runTrackingV3WorkflowExecutionContract()
     AcceptingPoseInitializer candidateSurfaceInitializer;
     CandidateSurfaceFineAligner candidateSurfaceAligner;
     AcceptingPoseValidator candidateSurfaceValidator;
-    CandidateSelector candidateSurfaceSelector;
     AttemptExecutor candidateSurfaceExecutor(candidateSurfaceReference,
                                              candidateSurfaceCoarse,
                                              candidateSurfaceInitializer,
                                              candidateSurfaceAligner,
-                                             candidateSurfaceValidator,
-                                             candidateSurfaceSelector);
+                                             candidateSurfaceValidator);
     BasicTrackingPipelineRuntimeSummary candidateSurfaceSummary;
     TrackingPipelineResult candidateSurfacePipelineResult;
     TrackingStatusCode candidateSurfaceFirstFailure = TrackingStatusCode::Ok;
@@ -566,7 +610,10 @@ void runTrackingV3WorkflowExecutionContract()
         31,
         nullptr,
         candidateSurfacePriors,
-        candidateSurfaceState.state(),
+        CandidateSelector::selectAlignmentCandidate,
+        candidateSurfaceState.state().accepted,
+        candidateSurfaceState.state().pendingRecovery.has_value(),
+        candidateSurfaceState.state().consecutivePrimaryCoarseArbiterBypassAcceptCount,
         candidateSurfaceQuality,
         attempt_kind::kPrimaryReference,
         true,
@@ -607,6 +654,79 @@ void runTrackingV3WorkflowExecutionContract()
            AlignmentCandidateSource::OrderedReferenceIcp);
     assert(recoverableCandidateSurfaceAttempt.alignmentCandidates[0].selectedCandidate);
 
+    TrackingAcceptedState arbitrationAccepted;
+    arbitrationAccepted.poseValid = true;
+    arbitrationAccepted.frameId = 30;
+    arbitrationAccepted.pose = Eigen::Matrix4f::Identity();
+    MotionPriorCandidate closePrior;
+    closePrior.source = MotionPriorSource::ConstantVelocity;
+    closePrior.pose = Eigen::Matrix4f::Identity();
+    closePrior.poseValid = true;
+    closePrior.confidence = 0.95;
+    MotionPriorCandidateSet arbitrationPriors{closePrior};
+    TrackingPoseAttempt farPrimaryAttempt;
+    farPrimaryAttempt.attemptKind = attempt_kind::kPrimaryReference;
+    farPrimaryAttempt.referenceResult =
+        TrackingResult<ReferenceResult>::success(candidateSurfaceReferenceResult);
+    PoseInitializerResult farInitializer;
+    farInitializer.pose = Eigen::Matrix4f::Identity();
+    farInitializer.pose(0, 3) = 5.0F;
+    farInitializer.poseValid = true;
+    farInitializer.selectedPriorSource = MotionPriorSource::Lk;
+    farPrimaryAttempt.initializerResult =
+        TrackingResult<PoseInitializerResult>::success(farInitializer);
+    AlignmentResult farAlignment;
+    farAlignment.pose = farInitializer.pose;
+    farAlignment.poseValid = true;
+    farAlignment.status = TrackingStatusCode::Ok;
+    farAlignment.residual = 0.50;
+    farAlignment.overlap = 0.80;
+    farAlignment.correspondenceCount = 128;
+    farPrimaryAttempt.alignmentResult =
+        TrackingResult<AlignmentResult>::success(farAlignment);
+    TrackingDecision farDecision;
+    farDecision.type = TrackingDecisionType::Accepted;
+    farDecision.pose = farAlignment.pose;
+    farDecision.poseValid = true;
+    farPrimaryAttempt.validationResult =
+        TrackingResult<TrackingDecision>::success(farDecision);
+    const AttemptExecutionContext arbitrationContext{
+        31,
+        nullptr,
+        arbitrationPriors,
+        CandidateSelector::selectAlignmentCandidate,
+        arbitrationAccepted,
+        false,
+        0,
+        candidateSurfaceQuality,
+        attempt_kind::kPrimaryReference,
+        false,
+        false,
+        false,
+        true,
+        false,
+        false,
+        initialWorkflowOptions,
+        candidateSurfaceSummary,
+        candidateSurfacePipelineResult,
+        candidateSurfaceFirstFailure};
+    std::optional<TrackingPoseAttempt> priorHypothesisAttempt =
+        candidateSurfaceExecutor.executeAlternatePriorHypothesis(
+            farPrimaryAttempt,
+            arbitrationContext);
+    assert(priorHypothesisAttempt.has_value());
+    assert(farPrimaryAttempt.attemptKind == attempt_kind::kPrimaryReference);
+    assert(priorHypothesisAttempt->attemptKind ==
+           attempt_kind::kPrimaryReference + attempt_kind::kPriorHypothesisOffset);
+    TrackingPoseAttempt workflowSelectedAttempt = farPrimaryAttempt;
+    if (initialWorkflowSelector.prefers(*priorHypothesisAttempt,
+                                        workflowSelectedAttempt,
+                                        arbitrationAccepted)) {
+        workflowSelectedAttempt = std::move(*priorHypothesisAttempt);
+    }
+    assert(workflowSelectedAttempt.attemptKind ==
+           attempt_kind::kPrimaryReference + attempt_kind::kPriorHypothesisOffset);
+
     const WorkflowAttemptExecution executeInitialWorkflowAttempt =
         [&](TrackingResult<ReferenceResult> reference,
             const MotionPriorCandidateSet& priors,
@@ -615,7 +735,9 @@ void runTrackingV3WorkflowExecutionContract()
             bool allowLegacyIcpReferenceRescue,
             bool diagnoseLegacyIcpReferenceAlignment,
             bool allowAlternatePriorHypothesis,
-            const TrackingWorkflowState& workflow) {
+            const TrackingAcceptedState& accepted,
+            bool pendingRecoveryActive,
+            int primaryCoarseArbiterBypassAcceptCount) {
             TrackingPoseAttempt attempt;
             attempt.attemptKind = attemptKind;
             attempt.referenceResult = std::move(reference);
@@ -623,7 +745,10 @@ void runTrackingV3WorkflowExecutionContract()
                 9,
                 nullptr,
                 priors,
-                workflow,
+                CandidateSelector::selectAlignmentCandidate,
+                accepted,
+                pendingRecoveryActive,
+                primaryCoarseArbiterBypassAcceptCount,
                 initialWorkflowQuality,
                 attemptKind,
                 blocking,
@@ -636,7 +761,22 @@ void runTrackingV3WorkflowExecutionContract()
                 initialWorkflowSummary,
                 initialWorkflowResult,
                 initialWorkflowFirstFailure};
-            return initialWorkflowExecutor.execute(std::move(attempt), context);
+            TrackingPoseAttempt selectedAttempt =
+                initialWorkflowExecutor.execute(std::move(attempt), context);
+            std::optional<TrackingPoseAttempt> priorAttempt =
+                initialWorkflowExecutor.executeAlternatePriorHypothesis(
+                    selectedAttempt,
+                    context);
+            if (priorAttempt.has_value() &&
+                initialWorkflowSelector.prefers(*priorAttempt,
+                                                selectedAttempt,
+                                                accepted)) {
+                selectedAttempt = std::move(*priorAttempt);
+            }
+            initialWorkflowExecutor.recordSelectedAttemptTelemetry(
+                selectedAttempt,
+                context);
+            return selectedAttempt;
         };
     const InitialAttemptWorkflowOutcome pendingFirstOutcome =
         initialWorkflow.execute(initialWorkflowContext,
@@ -653,7 +793,9 @@ void runTrackingV3WorkflowExecutionContract()
             bool allowLegacyIcpReferenceRescue,
             bool diagnoseLegacyIcpReferenceAlignment,
             bool allowAlternatePriorHypothesis,
-            const TrackingWorkflowState& workflow) {
+            const TrackingAcceptedState& accepted,
+            bool pendingRecoveryActive,
+            int primaryCoarseArbiterBypassAcceptCount) {
             TrackingPoseAttempt attempt = executeInitialWorkflowAttempt(
                 std::move(reference),
                 priors,
@@ -662,7 +804,9 @@ void runTrackingV3WorkflowExecutionContract()
                 allowLegacyIcpReferenceRescue,
                 diagnoseLegacyIcpReferenceAlignment,
                 allowAlternatePriorHypothesis,
-                workflow);
+                accepted,
+                pendingRecoveryActive,
+                primaryCoarseArbiterBypassAcceptCount);
             attempt.validationResult.value.poseValid = false;
             return attempt;
         };
@@ -680,8 +824,7 @@ void runTrackingV3WorkflowExecutionContract()
                                              initialWorkflowCoarse,
                                              initialWorkflowInitializer,
                                              initialWorkflowAligner,
-                                             initialWorkflowValidator,
-                                             initialWorkflowSelector);
+                                             initialWorkflowValidator);
     InitialAttemptWorkflow fallbackWorkflow(attemptPlanner,
                                             fallbackWorkflowExecutor,
                                             initialWorkflowSelector,
@@ -705,6 +848,7 @@ void runTrackingV3WorkflowExecutionContract()
         initialWorkflowPriors,
         fallbackWorkflowMode,
         fallbackWorkflowState,
+        fallbackWorkflowState.state().accepted,
         fallbackWorkflowQuality,
         fallbackReferenceContext,
         false,
@@ -721,7 +865,9 @@ void runTrackingV3WorkflowExecutionContract()
             bool allowLegacyIcpReferenceRescue,
             bool diagnoseLegacyIcpReferenceAlignment,
             bool allowAlternatePriorHypothesis,
-            const TrackingWorkflowState& workflow) {
+            const TrackingAcceptedState& accepted,
+            bool pendingRecoveryActive,
+            int primaryCoarseArbiterBypassAcceptCount) {
             TrackingPoseAttempt attempt;
             attempt.attemptKind = attemptKind;
             attempt.referenceResult = std::move(reference);
@@ -729,7 +875,10 @@ void runTrackingV3WorkflowExecutionContract()
                 8,
                 nullptr,
                 priors,
-                workflow,
+                CandidateSelector::selectAlignmentCandidate,
+                accepted,
+                pendingRecoveryActive,
+                primaryCoarseArbiterBypassAcceptCount,
                 fallbackWorkflowQuality,
                 attemptKind,
                 blocking,
@@ -742,7 +891,22 @@ void runTrackingV3WorkflowExecutionContract()
                 fallbackWorkflowSummary,
                 fallbackWorkflowResult,
                 fallbackWorkflowFirstFailure};
-            return fallbackWorkflowExecutor.execute(std::move(attempt), context);
+            TrackingPoseAttempt selectedAttempt =
+                fallbackWorkflowExecutor.execute(std::move(attempt), context);
+            std::optional<TrackingPoseAttempt> priorAttempt =
+                fallbackWorkflowExecutor.executeAlternatePriorHypothesis(
+                    selectedAttempt,
+                    context);
+            if (priorAttempt.has_value() &&
+                initialWorkflowSelector.prefers(*priorAttempt,
+                                                selectedAttempt,
+                                                accepted)) {
+                selectedAttempt = std::move(*priorAttempt);
+            }
+            fallbackWorkflowExecutor.recordSelectedAttemptTelemetry(
+                selectedAttempt,
+                context);
+            return selectedAttempt;
         };
     const InitialAttemptWorkflowOutcome fallbackOutcome =
         fallbackWorkflow.execute(fallbackWorkflowContext,

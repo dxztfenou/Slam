@@ -1,7 +1,7 @@
 #pragma once
 
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 #include "TrackingV3/Map/SurfaceMapTypes.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/TrackingResult.h"
 #include "TrackingV3/TrackingTypes.h"
 
@@ -33,7 +33,7 @@ struct AcceptedFrameProjectionCursor {
 
 struct AcceptedFrameDraft {
     int frameId = -1;
-    RetainedSurfaceFrame frame{};
+    SurfaceFrame frame{};
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     TrackingDecision decision{};
     TrackingMetrics metrics{};
@@ -46,8 +46,7 @@ struct AcceptedFrameDraft {
 struct AcceptedFrameRecord {
     uint64_t commitOrdinal = 0;
     int frameId = -1;
-    RetainedSurfaceFrame frame{};
-    FrameHandle frameHandle{};
+    SurfaceFrame frame{};
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     TrackingDecision decision{};
     TrackingMetrics metrics{};

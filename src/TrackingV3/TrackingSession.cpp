@@ -34,20 +34,10 @@ TrackingResult<TrackingPipelineResult> TrackingSession::processFrame(const Frame
     }
     auto frame = processIngress(input);
     if (!frame) {
-        TrackingPipelineResult result;
-        result.frameId = input.frameId;
-        result.status = frame.code;
-        result.completed = false;
-        result.decision.frameId = input.frameId;
-        result.decision.type = TrackingDecisionType::Dropped;
-        result.decision.reason = TrackingRiskReason::LegacyFailure;
-
-        auto failure = TrackingResult<TrackingPipelineResult>::failure(frame.code,
-                                                                       "TrackingSession",
-                                                                       frame.error.reason,
-                                                                       frame.error.legacyCode);
-        failure.value = result;
-        return failure;
+        return TrackingResult<TrackingPipelineResult>::failure(frame.code,
+                                                               "TrackingSession",
+                                                               frame.error.reason,
+                                                               frame.error.legacyCode);
     }
 
     TrackingPipelineInput pipelineInput;

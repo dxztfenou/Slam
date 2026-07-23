@@ -768,7 +768,7 @@ Exit:
 
 ## 2026-07-23 P1 Bounded Execution Plan
 
-Status: pending.
+Status: in progress.
 
 Plan document:
 `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`.
@@ -781,13 +781,79 @@ Rules:
   accepted/recovery truth regresses.
 - Old P1 `sourceIndex=460` accepted false-positive is closed; architecture P1
   starts from the new bounded plan.
-- Start with P1-0 dirty scope baseline, then P1-1 public API/output owner.
+- P1-0 dirty scope baseline and P1-1 public API/output owner are complete.
 - Open one owner boundary at a time; evidence-close if current code already
   satisfies the boundary.
 - Before code changes, update `docs/planning/progress.md` with target,
   non-target, touched files, and at most three exit criteria.
 - New findings go to backlog, not into the current slice.
 
-Default next entry: P1-0 dirty scope baseline. If safe, proceed to P1-1A public
-API semantic table. Do not jump directly to `TrackingResult<T>`, metrics, CMake,
-CUDA RAII, or output fusion.
+Completed P1 results:
+
+- P1-1A through P1-1D: public lifecycle/output/mesh-cache semantics are
+  documented and their focused public contracts are closed.
+- P1-3A/P1-3B: metrics/schema boundary evidence-closed.
+- P1-4A: aggregate contract groups are independently filterable; P1-4B stays
+  conditional on a demonstrated duplicate-source-list maintenance cost.
+- P1-2A classified `failure.value` users. P1-2B has closed the source-driven
+  result/reader, `TrackingFacade`, `TrackingSession` ingress, default
+  `SurfaceMap` mesh unsupported, `BasicTrackingPipeline` null input, default
+  resident output-projection unsupported, point-map integrate input guards, the
+  two pure `TrackingFusionSurfaceMap::extractMesh()` preflight errors, the
+  `TrackingFusionSurfaceMap` partial-update facts audit, and the
+  `PriorPoseFineAligner` candidate/degraded diagnostic facts audit. The
+  current production direct-use count is 160.
+
+Current active owner: none. P1-2 smoke-readiness check on fixed smoke40 segment
+passed; P1-2 remains open only for selected backlog owners.
+
+Previously closed P1-2B owner: `TrackingV3Runtime::getFusionData()` generic
+failed-mesh diagnostic. The failed output path now logs typed
+code/module/reason without reading `SurfaceMapMeshResult::value`; successful
+empty mesh logging, loaded mesh-cache fallback, and return policy are
+unchanged. Production direct writer count remains 160 because this owner closed
+a runtime reader, not a producer writer.
+
+Previously closed P1-2B owner: `TrackingFusionSurfaceMap` partial-update facts
+semantic audit. The five retained writes at `389`, `498`, `1434`, `1509`, and
+`1536` carry reference/fallback partial-update workflow facts; no C++ change
+was made and production direct writer count remains 160.
+
+Previously closed P1-2B owner: `PriorPoseFineAligner` failure-value semantics
+audit. Its failed `IcpRefinement`, `AlignmentResult`, and candidate-vector
+payloads are candidate/degraded diagnostic facts consumed by
+`alignCandidates()`, `AttemptExecutor`, candidate selection, summaries, and
+pose-align contracts. No C++ change was made and production direct writer count
+remains 160. The next step must select exactly one new P1-2 backlog owner before
+code changes.
+
+Previously closed P1-2B owner: `LegacyOctreeTsdfBackend` failure-value semantics
+audit. Its 23 failed update/reference/mesh payloads carry legacy backend,
+frame, integration, TSDF raycast quality, deferred-fusion, or output mesh
+diagnostic facts. The high-gate raycast failure is an active reader dependency
+through `TrackingFusionSurfaceMap::recordTsdfRaycastReferenceQuality()`, and
+the legacy TSDF contract already asserts failed integrate backend/frame facts.
+No C++ change was made and production direct writer count remains 160. The next
+step must select exactly one new P1-2 backlog owner before code changes.
+
+Previously closed P1-2B owner: `SequentialSurfacePoseProvider` failure-value
+semantics audit. Six empty vector failure payload writes were removed from the
+`estimateCandidates()` / `poseVectorFailure()` path because they carried no
+candidate facts and downstream motion-prior conversion ignores failed vector
+values. The remaining 15 direct writes carry LK/ordered rigid estimate facts or
+failed pose frame identity. Production direct writer count is now 154. The next
+step must select exactly one new P1-2 backlog owner before code changes.
+
+Latest closed P1-2B owner: `SequentialMotionPriorEstimator` empty candidate
+failure payload cleanup. Two empty failed `MotionPriorCandidateSet` payload
+writes were removed; missing-frame and pose-provider failure branches now return
+typed errors without manufacturing empty candidate sets. Production direct
+writer count is now 152. The next step must select exactly one new P1-2 backlog
+owner before code changes.
+
+Latest smoke result: fixed `bareEquip02_lower 201_500` V3/legacy smoke passed
+on 2026-07-23. V3 generated `TrackingV3OctreeTsdfFusionMesh.ply` with
+72,834 vertices / 139,647 faces / PCA bbox 66.730 x 29.841 x 28.415 mm.
+Legacy generated `FinalFusionFront.ply` with 70,903 vertices / 136,473 faces /
+PCA bbox 65.017 x 29.916 x 25.761 mm. This is smoke evidence only, not a full
+matrix or visual acceptance.

@@ -149,6 +149,8 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
     const ReLOCRecoveryWorkflowContext& context)
 {
     ReLOCRecoveryWorkflowOutcome outcome;
+    const AcceptedFrameRecord* const committedAccepted =
+        context.lastCommittedAcceptedRecord;
 
     const bool legacyIcpRelocEligible =
         context.options.triggerRelocOnSustainedLegacyIcpFailure &&
@@ -176,8 +178,9 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
         shouldTryReloc(context.pipelineResult.decision);
     const bool featureRelocRequestedByDecision =
         relocRequestedByDecision && !outcome.sustainedLegacyIcpFailureReloc;
-    const int featureRelocEpisodeAnchorFrameId =
-        context.modeState.state().accepted.frameId;
+    const int featureRelocEpisodeAnchorFrameId = committedAccepted != nullptr
+        ? committedAccepted->frameId
+        : context.accepted.frameId;
     if (context.options.boundFeatureRelocToLostRecoveryEpisode &&
         featureRelocRequestedByDecision &&
         featureRelocEpisodeAnchorFrameId >= 0) {
@@ -244,9 +247,14 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
     relocRequest.priorSource = context.alignmentRequest.priorSource;
     relocRequest.frame = context.frame;
     relocRequest.surfaceMap = context.recoverySurfaceMap;
-    relocRequest.lastAcceptedPose = context.modeState.state().accepted.pose;
-    relocRequest.lastAcceptedPoseValid =
-        context.modeState.state().accepted.poseValid;
+    if (committedAccepted != nullptr) {
+        relocRequest.lastAcceptedPose = committedAccepted->pose;
+        relocRequest.lastAcceptedPoseValid =
+            committedAccepted->decision.poseValid;
+    } else {
+        relocRequest.lastAcceptedPose = context.accepted.pose;
+        relocRequest.lastAcceptedPoseValid = context.accepted.poseValid;
+    }
     relocRequest.rejectedPose = context.pipelineResult.decision.poseValid
         ? context.pipelineResult.decision.pose
         : context.alignmentResult.pose;

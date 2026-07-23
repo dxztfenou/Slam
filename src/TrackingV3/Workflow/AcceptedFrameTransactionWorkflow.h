@@ -31,7 +31,7 @@ struct AcceptedFrameTransactionRequest {
     const ReferenceResult& reference;
     const std::optional<ReferenceResult>& raycastReferenceForGuideUpdate;
     BasicTrackingPipelineRuntimeSummary& runtimeSummary;
-    int acceptedFrameCountBeforeCommit = 0;
+    int acceptedFrameOrdinalBeforeCommit = 0;
     bool hadAcceptedPoseBeforeCommit = false;
     bool currentFrameStartsPendingRecovery = false;
     bool currentFrameConfirmsPendingRecovery = false;

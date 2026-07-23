@@ -6,7 +6,6 @@
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/SurfaceMap.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
@@ -212,6 +211,9 @@ void buildShiftedLkSurfaceFrame(TestOrderedSurfaceFrame& target,
         SurfaceTensorShape::image(height, width, 1),
         target.validity.data(),
         FrameResidency::HostOnly));
+    assert(target.frame.captureStorage(
+               std::shared_ptr<const void>(&target, [](const void*) noexcept {})) ==
+           TrackingStatusCode::Ok);
 }
 
 
@@ -329,8 +331,9 @@ void runTrackingV3ProjectionContract()
                                                  AcceptedFrameStore& store,
                                                  const SurfaceMapIntegrationRequest& request) {
         assert(request.frame != nullptr);
-        const auto retained = retainSurfaceFrame(*request.frame);
-        assert(retained.has_value());
+        assert(request.frame->handle());
+        assert(request.frame->handle()->payloadOwner());
+        assert(!request.frame->handle()->storage().empty());
         TrackingDecision decision;
         decision.type = TrackingDecisionType::Accepted;
         decision.frameId = request.frame->frameId();
@@ -338,7 +341,7 @@ void runTrackingV3ProjectionContract()
         decision.poseValid = true;
         AcceptedFrameDraft draft;
         draft.frameId = decision.frameId;
-        draft.frame = retained.value();
+        draft.frame = *request.frame;
         draft.pose = decision.pose;
         draft.decision = decision;
         draft.mapRequest = request;
@@ -426,6 +429,8 @@ void runTrackingV3ProjectionContract()
 
     auto nativeCacheFinalMesh = nativeOutputProjection.extractFinalMesh();
     assert(nativeCacheFinalMesh);
+    assert(nativeCacheFinalMesh.value.backendKind ==
+           SurfaceMapBackendKind::LegacyOctreeTsdf);
     assert(nativeProjectionOutputMap.integrateCount == 6);
     assert(nativeProjectionOutputMap.extractMeshCount == 1);
     assert(nativeProjectionStore.summary().applied.outputFusionOrdinal == 6U);

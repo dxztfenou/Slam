@@ -89,6 +89,7 @@ void bindOwnedSurfaceFrame(TestOrderedSurfaceFrame& target,
         SurfaceTensorShape::image(height, width, 1),
         target.payload->validity.data(),
         FrameResidency::HostOnly));
+    assert(target.frame.captureStorage(target.payload) == TrackingStatusCode::Ok);
 }
 
 class ScriptedIntegrationSurfaceMap final : public SurfaceMap {

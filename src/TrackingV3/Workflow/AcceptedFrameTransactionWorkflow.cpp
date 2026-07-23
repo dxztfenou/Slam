@@ -2,7 +2,6 @@
 
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 #include "TrackingV3/Commit/AcceptedFrameProjections.h"
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 
 #include <chrono>
 #include <memory>
@@ -138,9 +137,9 @@ void recordPrimaryCoarseArbiterAcceptedBucket(
         !request.primaryCoarseArbiterBypassed) {
         return;
     }
-    if (request.acceptedFrameCountBeforeCommit < 16) {
+    if (request.acceptedFrameOrdinalBeforeCommit < 16) {
         ++request.runtimeSummary.primaryCoarseArbiterBypassBefore16AcceptedCount;
-    } else if (request.acceptedFrameCountBeforeCommit < 32) {
+    } else if (request.acceptedFrameOrdinalBeforeCommit < 32) {
         ++request.runtimeSummary.primaryCoarseArbiterBypassBefore32AcceptedCount;
     } else {
         ++request.runtimeSummary.primaryCoarseArbiterBypassAfter32AcceptedCount;
@@ -180,17 +179,6 @@ AcceptedFrameTransactionWorkflow::commitWithCoordinator(
     AcceptedFrameTransactionResult result;
     result.promoteReferenceAnchor =
         surfaceMap_ == nullptr && trackingMapService_ == nullptr;
-    result.retainedSnapshotAttempted = true;
-    const auto retainStart = std::chrono::steady_clock::now();
-    std::optional<RetainedSurfaceFrame> retainedFrame =
-        retainSurfaceFrame(request.frame);
-    result.retainedSnapshotSeconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() -
-                                      retainStart)
-            .count();
-    RetainedSurfaceFrame retainedCurrentFrame = retainedFrame.has_value()
-        ? std::move(*retainedFrame)
-        : RetainedSurfaceFrame{};
 
     TrackingReferenceUpdateRequest updateRequest = makeUpdateRequest(request);
     auto trackingMapProjection =
@@ -204,7 +192,7 @@ AcceptedFrameTransactionWorkflow::commitWithCoordinator(
 
     AcceptedFrameDraft draft;
     draft.frameId = request.frame.frameId();
-    draft.frame = std::move(retainedCurrentFrame);
+    draft.frame = request.frame;
     draft.pose = request.decision.pose;
     draft.decision = request.decision;
     draft.metrics = request.metrics;
@@ -271,7 +259,7 @@ AcceptedFrameTransactionWorkflow::commitWithCoordinator(
     result.acceptedRecordCommitted = result.committed;
     result.acceptedInputHandleMatchesRecord =
         result.committed &&
-        result.commit.value.frameHandle == request.frame.handle();
+        result.commit.value.frame.handle() == request.frame.handle();
     if (result.committed) {
         result.commitResult = makeStoreCommitResult(result.commit.value);
     }
@@ -281,7 +269,6 @@ AcceptedFrameTransactionWorkflow::commitWithCoordinator(
          report.trackingMapIntegrated);
 
     if (result.committed && request.decision.poseValid) {
-        const RetainedSurfaceFrame& committedFrame = result.commit.value.frame;
         result.stateAdvance = postCommitWorkflow_.advanceAcceptedState({
             request.frame,
             request.decision,
@@ -292,7 +279,8 @@ AcceptedFrameTransactionWorkflow::commitWithCoordinator(
             result.promoteReferenceAnchor,
             request.reuseRetainedFrameForMotionPriorNotify,
             request.primaryCoarseArbiterBypassed,
-            &committedFrame});
+            &result.commit.value.frame,
+            &result.commit.value});
     }
 
     appendAcceptedStateAdvanceStages(result);

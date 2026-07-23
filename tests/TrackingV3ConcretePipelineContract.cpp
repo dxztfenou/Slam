@@ -257,6 +257,9 @@ void buildShiftedLkSurfaceFrame(TestOrderedSurfaceFrame& target,
         SurfaceTensorShape::image(height, width, 1),
         target.validity.data(),
         FrameResidency::HostOnly));
+    assert(target.frame.captureStorage(
+               std::shared_ptr<const void>(&target, [](const void*) noexcept {})) ==
+           TrackingStatusCode::Ok);
 }
 
 
@@ -503,6 +506,18 @@ void runTrackingV3ConcretePipelineContract()
                                            concretePublisher,
                                            concreteScheduler,
                                            &concreteMap);
+    TrackingPipelineInput missingConcreteInput;
+    missingConcreteInput.context = context;
+    const auto missingConcreteFrame = concretePipeline.process(missingConcreteInput);
+    assert(!missingConcreteFrame);
+    assert(missingConcreteFrame.code == TrackingStatusCode::InvalidInput);
+    assert(missingConcreteFrame.error.module == "BasicTrackingPipeline");
+    assert(missingConcreteFrame.error.reason == "pipeline input frame is missing");
+    assert(concreteHistory.size() == 0U);
+    assert(concreteMap.integratedFrameCount() == 0U);
+    assert(concreteScheduler.eventCount() == 0U);
+    assert(concreteMetrics.frameSummaryCount() == 0U);
+    assert(concretePublisher.publishCount() == 0U);
     TrackingPipelineInput concreteInput;
     concreteInput.frame = &pipelineFrame0.frame;
     concreteInput.context = context;

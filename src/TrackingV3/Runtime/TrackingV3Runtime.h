@@ -45,6 +45,7 @@ class TrackingV3Runtime {
 public:
     struct FinishResult {
         TrackingStatusCode status = TrackingStatusCode::InvalidInput;
+        TrackingFacadeSummary facadeSummary{};
         PointCloudSurfaceMapSnapshot snapshot{};
         std::size_t processed = 0;
         std::size_t accepted = 0;
@@ -55,6 +56,7 @@ public:
 
     struct StopResult {
         TrackingStatusCode status = TrackingStatusCode::InvalidInput;
+        TrackingFacadeSummary facadeSummary{};
         std::size_t processed = 0;
         std::size_t accepted = 0;
         std::size_t rejected = 0;

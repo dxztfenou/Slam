@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrackingV3/Align/AlignmentTypes.h"
+#include "TrackingV3/Commit/AcceptedFrameStore.h"
 #include "TrackingV3/Pipeline/TrackingPipelineTypes.h"
 #include "TrackingV3/Quality/FrameQualityTypes.h"
 #include "TrackingV3/Recovery/ReLOCAdapter.h"
@@ -26,10 +27,12 @@ struct ReLOCRecoveryWorkflowContext {
     SurfaceMap* recoverySurfaceMap = nullptr;
     const FrameQuality& frameQuality;
     ReLOCRecoveryWorkflowOptions options{};
+    TrackingAcceptedState accepted{};
     TrackingModeStateMachine& modeState;
     TrackingPipelineResult& pipelineResult;
     TrackingStatusCode& firstFailure;
     BasicTrackingPipelineRuntimeSummary& runtimeSummary;
+    const AcceptedFrameRecord* lastCommittedAcceptedRecord = nullptr;
     AlignmentRequest& alignmentRequest;
     AlignmentResult& alignmentResult;
 };

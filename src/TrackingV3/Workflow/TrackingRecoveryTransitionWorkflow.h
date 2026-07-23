@@ -3,7 +3,6 @@
 #include "TrackingV3/Align/AlignmentTypes.h"
 #include "TrackingV3/TrackingTypes.h"
 #include "TrackingV3/Workflow/AttemptTypes.h"
-#include "TrackingV3/Workflow/TrackingModeStateMachine.h"
 
 namespace aidite::slam::tracking_v3 {
 
@@ -14,7 +13,6 @@ struct TrackingRecoveryTransitionRequest {
     const PoseInitializerResult& initializer;
     const AlignmentResult& alignment;
     const TrackingMetrics& metrics;
-    const TrackingWorkflowState& workflow;
     BasicTrackingPipelineRuntimeSummary& runtimeSummary;
     int selectedAttemptKind = 0;
     bool selectedAttemptWasAccepted = false;
@@ -22,6 +20,7 @@ struct TrackingRecoveryTransitionRequest {
     bool contextLastAcceptedPoseValid = false;
     int contextLastAcceptedFrameId = -1;
     bool pendingRecoveryWasContiguous = false;
+    bool pendingRecoveryActive = false;
     bool stageLowObservableParticleAfterArbiterBypassAsPendingRecovery = false;
     bool usePrimaryCoarseArbiter = false;
     bool selectedAttemptFollowsPrimaryCoarseArbiterBypass = false;

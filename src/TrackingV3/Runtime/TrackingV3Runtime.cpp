@@ -201,6 +201,10 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
             SurfaceAttributeKey::Labels, SurfaceScalarType::UInt8, image1,
             frame.mask.ptr<void>(0), FrameResidency::HostOnly));
     }
+    if (ownedSurfaceFrame.captureStorage(payload) != TrackingStatusCode::Ok) {
+        LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=frame_handle_capture_failed", id);
+        return false;
+    }
 
     surfaceFrame = std::move(ownedSurfaceFrame);
     LogDebug("TRACKING_V3_INTERFACE_FRAME_BUILT frameId={} rawValid={} filteredValid={} removed={}",
@@ -304,9 +308,7 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
             "TrackingV3Runtime failed to install tracking pipeline");
     }
     pipeline = factoryResult.value.pipeline;
-    context.requestedResidency = FrameResidency::HostOnly;
-    context.preferredBackend = ComputeBackendKind::Cpu;
-    context.allowCpuFallback = true;
+    context = componentGraph.sessionComputeContext();
     const auto& referenceOptions = componentGraph.surfaceMap().referenceOptions();
     LogInfo("TRACKING_V3_INTERFACE_REFERENCE_OPTIONS useTsdfRaycastReferenceCandidate={} allowTsdfRaycastReferenceRescue={} useGuideFrameReferenceCandidate={} allowGuideFramePointMapRescue={} allowGuideFrameStaleRestartRecovery={} useMapProjectiveReferenceCandidate={} allowMapProjectiveReferenceRescue={}",
         referenceOptions.useTsdfRaycastReferenceCandidate,
@@ -435,19 +437,25 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     FinishResult result;
     std::lock_guard<std::mutex> lock(mutex);
     result.status = facade.finish(timeoutMs);
+    result.facadeSummary = facade.snapshotSummary();
     result.snapshot = componentGraph.pointMap().snapshot();
     result.processed = processedFrameCount;
     result.accepted = acceptedFrameCount;
     result.rejected = rejectedFrameCount;
     result.mapFrames = componentGraph.pointMap().integratedFrameCount();
     result.mapVertices = componentGraph.pointMap().vertexCount();
-    LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Finish status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={}",
+    LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Finish status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={} acceptingInput={} drainCount={} flushCount={} cancelCount={} lastFinishTimeoutMs={}",
         static_cast<int>(result.status),
         result.processed,
         result.accepted,
         result.rejected,
         result.mapFrames,
-        result.mapVertices);
+        result.mapVertices,
+        result.facadeSummary.acceptingInput,
+        result.facadeSummary.drainCount,
+        result.facadeSummary.flushCount,
+        result.facadeSummary.cancelCount,
+        result.facadeSummary.lastFinishTimeoutMs);
     return result;
 }
 
@@ -456,18 +464,23 @@ TrackingV3Runtime::StopResult TrackingV3Runtime::stop()
     StopResult result;
     std::lock_guard<std::mutex> lock(mutex);
     result.status = facade.stop();
+    result.facadeSummary = facade.snapshotSummary();
     result.processed = processedFrameCount;
     result.accepted = acceptedFrameCount;
     result.rejected = rejectedFrameCount;
     result.mapFrames = componentGraph.pointMap().integratedFrameCount();
     result.mapVertices = componentGraph.pointMap().vertexCount();
-    LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Stop status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={}",
+    LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Stop status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={} acceptingInput={} drainCount={} flushCount={} cancelCount={}",
         static_cast<int>(result.status),
         result.processed,
         result.accepted,
         result.rejected,
         result.mapFrames,
-        result.mapVertices);
+        result.mapVertices,
+        result.facadeSummary.acceptingInput,
+        result.facadeSummary.drainCount,
+        result.facadeSummary.flushCount,
+        result.facadeSummary.cancelCount);
     return result;
 }
 
@@ -726,14 +739,21 @@ bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
                 integratedFrames);
             return true;
         }
-        const int extractStatus = static_cast<int>(mesh.code);
-        const std::size_t vertexCount = mesh.value.vertices.size();
-        const std::size_t faceCount = mesh.value.faces.size();
-        LogWarn("TRACKING_V3_INTERFACE_OUTPUT kind=mesh status=fallback_point_map extractStatus={} vertices={} faces={} integratedFrames={}",
-            extractStatus,
-            vertexCount,
-            faceCount,
-            mesh.value.integratedFrameCount);
+        if (!mesh) {
+            LogWarn("TRACKING_V3_INTERFACE_OUTPUT kind=mesh status=unavailable extractStatus={} module={} reason={}",
+                static_cast<int>(mesh.code),
+                mesh.error.module,
+                mesh.error.reason);
+        } else {
+            const int extractStatus = static_cast<int>(mesh.code);
+            const std::size_t vertexCount = mesh.value.vertices.size();
+            const std::size_t faceCount = mesh.value.faces.size();
+            LogWarn("TRACKING_V3_INTERFACE_OUTPUT kind=mesh status=empty extractStatus={} vertices={} faces={} integratedFrames={}",
+                extractStatus,
+                vertexCount,
+                faceCount,
+                mesh.value.integratedFrameCount);
+        }
         if (hasLoadedMeshCache && HasRuntimeMeshFaces(loadedMeshCache)) {
             outData = loadedMeshCache;
             LogInfo("TRACKING_V3_INTERFACE_OUTPUT kind=loadedMeshCache vertices={} normals={} colors={} faces={}",
@@ -743,6 +763,7 @@ bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
                 std::get<3>(outData).size());
             return true;
         }
+        return false;
     }
 
     const auto snapshot = componentGraph.pointMap().snapshot();

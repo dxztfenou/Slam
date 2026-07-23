@@ -23,7 +23,8 @@ struct AcceptedFrameStateAdvanceRequest {
     bool promoteReferenceAnchor = false;
     bool reuseRetainedFrameForMotionPriorNotify = false;
     bool primaryCoarseArbiterBypassed = false;
-    const RetainedSurfaceFrame* retainedFrame = nullptr;
+    const SurfaceFrame* storedFrame = nullptr;
+    const AcceptedFrameRecord* committedRecord = nullptr;
 };
 
 struct AcceptedFrameStateAdvanceResult {

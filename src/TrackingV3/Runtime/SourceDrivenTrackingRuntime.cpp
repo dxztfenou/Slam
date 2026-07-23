@@ -27,23 +27,19 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
     summary.initStatus = facade.init();
     if (summary.initStatus != TrackingStatusCode::Ok) {
         (void)publishSourceSummary(facade, summary.sourceDiagnostics);
-        auto failure = TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
+        return TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
             summary.initStatus,
             kRuntimeModule,
             "failed to initialize TrackingFacade");
-        failure.value = snapshotSummary(facade, summary);
-        return failure;
     }
 
     summary.startStatus = facade.start();
     if (summary.startStatus != TrackingStatusCode::Ok) {
         (void)publishSourceSummary(facade, summary.sourceDiagnostics);
-        auto failure = TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
+        return TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
             summary.startStatus,
             kRuntimeModule,
             "failed to start TrackingFacade");
-        failure.value = snapshotSummary(facade, summary);
-        return failure;
     }
 
     TrackingResult<TrackingPipelineResult> frameResult =
@@ -63,13 +59,11 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
             (void)publishSourceSummary(facade, summary.sourceDiagnostics);
             summary = snapshotSummary(facade, summary);
 
-            auto failure = TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
+            return TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
                 sourceFrame.code,
                 kRuntimeModule,
                 sourceFrame.error.reason,
                 sourceFrame.error.legacyCode);
-            failure.value = summary;
-            return failure;
         }
 
         if (!sourceFrame.value.frame.has_value()) {
@@ -82,24 +76,24 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
         summary.frameId = sourceFrame.value.frameId;
 
         frameResult = facade.processFrame(*sourceFrame.value.frame, context);
-        summary.frameStatus = frameResult.value.status;
-        summary.frameCompleted = frameResult.value.completed;
-        summary.lastPipelineResult = frameResult.value;
-
         if (frameResult.code == TrackingStatusCode::InvalidInput) {
+            summary.frameStatus = frameResult.code;
+            summary.frameCompleted = false;
             summary.sourceDiagnostics.recordFailure();
             summary.stopStatus = facade.stop();
             (void)publishSourceSummary(facade, summary.sourceDiagnostics);
             summary = snapshotSummary(facade, summary);
 
-            auto failure = TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
+            return TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
                 frameResult.code,
                 kRuntimeModule,
                 frameResult.error.reason,
                 frameResult.error.legacyCode);
-            failure.value = summary;
-            return failure;
         }
+
+        summary.frameStatus = frameResult.value.status;
+        summary.frameCompleted = frameResult.value.completed;
+        summary.lastPipelineResult = frameResult.value;
     }
 
     if (!processedAnyFrame) {
@@ -109,12 +103,10 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
         (void)publishSourceSummary(facade, summary.sourceDiagnostics);
         summary = snapshotSummary(facade, summary);
 
-        auto failure = TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
+        return TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
             TrackingStatusCode::InvalidInput,
             kRuntimeModule,
             "source-driven runtime requires at least one frame");
-        failure.value = summary;
-        return failure;
     }
 
     summary.stopStatus = facade.stop();
@@ -122,12 +114,10 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
     summary = snapshotSummary(facade, summary);
 
     if (summary.stopStatus != TrackingStatusCode::Ok) {
-        auto failure = TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
+        return TrackingResult<SourceDrivenTrackingRuntimeSummary>::failure(
             summary.stopStatus,
             kRuntimeModule,
             "failed to stop TrackingFacade after source-driven run");
-        failure.value = summary;
-        return failure;
     }
 
     return TrackingResult<SourceDrivenTrackingRuntimeSummary>::success(summary);

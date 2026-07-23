@@ -127,9 +127,9 @@ void buildShiftedLkSurfaceFrame(TestOrderedSurfaceFrame& target,
     descriptor.extent.packedCount = width * height;
     descriptor.residency = FrameResidency::HostOnly;
     descriptor.source.kind = SurfaceSourceKind::Synthetic;
-    target.frame = SurfaceFrame(
-        descriptor,
-        std::shared_ptr<const void>(&target, [](const void*) noexcept {}));
+    auto payloadOwner =
+        std::shared_ptr<const void>(&target, [](const void*) noexcept {});
+    target.frame = SurfaceFrame(descriptor, payloadOwner);
     (void)target.frame.storage().setTensor(SurfaceTensor::external(
         SurfaceAttributeKey::Positions,
         SurfaceScalarType::Float32,
@@ -154,6 +154,8 @@ void buildShiftedLkSurfaceFrame(TestOrderedSurfaceFrame& target,
         SurfaceTensorShape::image(height, width, 1),
         target.validity.data(),
         FrameResidency::HostOnly));
+    assert(target.frame.captureStorage(std::move(payloadOwner)) ==
+           TrackingStatusCode::Ok);
 }
 
 class AcceptingPreprocessStage final : public PreprocessStage {

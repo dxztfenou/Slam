@@ -27,14 +27,17 @@ InitialAttemptWorkflow::InitialAttemptWorkflow(
 
 TrackingResult<ReferenceResult> InitialAttemptWorkflow::buildReference(
     const InitialAttemptWorkflowContext& context,
-    const TrackingWorkflowState& workflow,
+    const TrackingAcceptedState& accepted,
+    const TrackingAcceptedState* referenceAnchor,
     ReferenceSource source,
     const MotionPriorCandidateSet& priorCandidates,
     bool blocking) const
 {
+    TrackingReferenceRequestContext requestContext = context.referenceRequestContext;
+    requestContext.accepted = accepted;
+    requestContext.referenceAnchor = referenceAnchor;
     ReferenceRequest request = referenceRequests_.make(
-        context.referenceRequestContext,
-        workflow,
+        requestContext,
         source,
         priorCandidates,
         false,
@@ -85,7 +88,8 @@ InitialAttemptWorkflow::executePendingRecoveryConfirmation(
     MotionPriorCandidateSet branchPriors = context.priorCandidates;
     branchPriors.insert(branchPriors.begin(), branchCandidate);
     auto reference = buildReference(context,
-                                    *provisionalWorkflow,
+                                    provisionalWorkflow->accepted,
+                                    &provisionalWorkflow->referenceAnchor,
                                     source,
                                     branchPriors,
                                     false);
@@ -99,7 +103,10 @@ InitialAttemptWorkflow::executePendingRecoveryConfirmation(
                           false,
                           context.options.diagnoseLegacyIcpReferenceForRelocTrigger,
                           true,
-                          *provisionalWorkflow);
+                          provisionalWorkflow->accepted,
+                          provisionalWorkflow->pendingRecovery.has_value(),
+                          provisionalWorkflow
+                              ->consecutivePrimaryCoarseArbiterBypassAcceptCount);
 }
 
 void InitialAttemptWorkflow::maybeRunAcceptedCoarseValidation(
@@ -184,12 +191,14 @@ void InitialAttemptWorkflow::maybeRunAcceptedCoarseValidation(
         false,
         context.options.diagnoseLegacyIcpReferenceForRelocTrigger,
         true,
-        context.modeState.state());
+        context.accepted,
+        context.modeState.state().pendingRecovery.has_value(),
+        context.modeState.state().consecutivePrimaryCoarseArbiterBypassAcceptCount);
     if (coarseValidationAttempt.validationResult.value.type ==
             TrackingDecisionType::Accepted &&
         selector_.prefers(coarseValidationAttempt,
                           selectedAttempt,
-                          context.modeState.state().accepted)) {
+                          context.accepted)) {
         selectedAttempt = std::move(coarseValidationAttempt);
     }
 }
@@ -233,13 +242,15 @@ InitialAttemptWorkflowOutcome InitialAttemptWorkflow::execute(
             ++context.runtimeSummary.pendingRecoveryConfirmationFallbackToPrimaryCount;
         }
         auto reference = buildReference(context,
-                                        context.modeState.state(),
+                                        context.accepted,
+                                        &context.modeState.state().referenceAnchor,
                                         spec.referenceSource,
                                         context.priorCandidates,
                                         false);
         if (!reference && spec.referenceSource == ReferenceSource::TsdfRaycast) {
             reference = buildReference(context,
-                                       context.modeState.state(),
+                                       context.accepted,
+                                       &context.modeState.state().referenceAnchor,
                                        ReferenceSource::ProjectiveMapAssociation,
                                        context.priorCandidates,
                                        true);
@@ -252,7 +263,9 @@ InitialAttemptWorkflowOutcome InitialAttemptWorkflow::execute(
             false,
             context.options.diagnoseLegacyIcpReferenceForRelocTrigger,
             true,
-            context.modeState.state());
+            context.accepted,
+            context.modeState.state().pendingRecovery.has_value(),
+            context.modeState.state().consecutivePrimaryCoarseArbiterBypassAcceptCount);
     }
     outcome.primaryAttemptDecision = outcome.selectedAttempt.validationResult.value;
     return outcome;

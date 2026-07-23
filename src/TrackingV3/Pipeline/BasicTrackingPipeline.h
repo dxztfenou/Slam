@@ -16,7 +16,6 @@
 #include "TrackingV3/Recovery/ReLOCAdapter.h"
 #include "TrackingV3/Reference/ReferenceProvider.h"
 #include "TrackingV3/Reference/TrackingReferenceMapService.h"
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Validate/PoseValidator.h"
 #include "TrackingV3/Workflow/AttemptExecutor.h"
@@ -272,6 +271,8 @@ public:
     const BasicTrackingPipelineRuntimeSummary& runtimeSummary() const noexcept;
 
 private:
+    int acceptedFrameOrdinalBeforeFrame() const noexcept;
+
     PreprocessStage& preprocess_;
     FrameQualityEvaluator& qualityEvaluator_;
     ReferenceProvider& referenceProvider_;
@@ -288,6 +289,7 @@ private:
     TrackingReferenceMapService* trackingMapService_ = nullptr;
     SurfaceMap* recoverySurfaceMap_ = nullptr;
     BasicTrackingPipelineOptions options_{};
+    AcceptedFrameCommitCoordinator* acceptedFrameCommitCoordinator_ = nullptr;
     TrackingModeStateMachine modeState_{};
     BasicTrackingPipelineRuntimeSummary runtimeSummary_{};
     AttemptPlanner attemptPlanner_{};

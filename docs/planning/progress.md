@@ -1746,6 +1746,7 @@ Focused 双轮结果：
 验证：
 
 - `git diff --check` -> 通过，仅 CRLF 提示。
+
 - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
 - `dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过。
 - `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
@@ -2938,3 +2939,1174 @@ Focused 双轮结果：
 验证：
 
 - `git diff --check` -> 通过，仅 CRLF 提示。
+
+## 2026-07-23 执行项：P1-0 Handoff and Dirty Scope Baseline
+
+目标：
+
+- 记录当前分支、HEAD、dirty scope 与明确排除项，并判断能否从该工作树继续 P1-1。
+
+非目标：
+
+- 不重开 P0-2/P0-3/P0-4/P0-5；不改 C++、不跑行为验证、不 stage/commit/push/清理任何 dirty 内容。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+
+退出边界：
+
+- `git status --short --branch`、HEAD 与 staged 状态已记录。
+- 当前 dirty files 已按 owner 范围与排除项分类。
+- 明确给出 P1-1 是否可开始的结论；若不可开始，停在 commit hygiene 边界。
+
+证据：
+
+- 分支为 `refactor...origin/refactor [ahead 1]`，HEAD 为 `3a110cd490e5`（`docs(tracking-v3): 记录 P1 有界执行计划`）；暂存区为空。
+- 未暂存 tracked diff 为 64 个文件、`818` additions / `464` deletions：`CMakeLists.txt`、`SlamSample`、`Surface`（含删除 `RetainedSurfaceFrame.*`）、`Commit`、`Map`、`Pipeline`、`Pose`、`Prior`、`Runtime`、`Workflow` 与 14 个 Tracking V3 contract sources。它们混合了 FrameStorage/accepted-store/workflow/runtime owner 改动，而非一个独立的 P1 public-API slice。
+- 抽查 diff 证明其中包含 P0 owner 范围：FrameStorage/`RetainedSurfaceFrame` 删除、`BasicTrackingPipeline` 从 `AcceptedFrameStore` 读取 committed accepted state、runtime/component graph lifecycle/backend facts，以及相应 contracts。`manual_replace/Slam.dll` 是唯一未跟踪文件，属于手工替换产物，明确排除。`git diff --check` 通过，仅有 CRLF 规范化提示。
+
+结论：
+
+- 当前 tree **不适合**继续 P1-1A。先完成一次明确的 commit hygiene：将现有 C++/CMake/contract diff 按其真实 P0/owner 边界审查、验证并由用户决定提交或保留；不得把 P1-1A 文档或后续 public API 工作混入这 64 文件的未提交 scope。
+- P1-0 baseline 已完成；P1-1A 未开始。未修改 C++，未 stage、commit 或 push。
+
+## 2026-07-23 更正：P1-0 committed P0-1 与当前 dirty scope 的关系
+
+证据：
+
+- 用户提示后复核确认：`2272d00`（`refactor(tracking-v3): 统一 P0-1 装配与生命周期 owner`）已在 `origin/refactor`，包含 20 个文件；`3a110cd490e5` 是其后的 P1 plan 文档提交。
+- 当前工作树相对 `3a110cd490e5` 的 64 个 source/CMake/contract dirty files 不是该 P0-1 commit 的未提交副本：仅 7 个路径与 `2272d00` 重叠，另 57 个路径是提交后的独立 worktree diff。它们仍触及 FrameStorage、accepted-store 与 workflow owner，必须原样保留，不得因本更正清理或回退。
+
+更正结论：
+
+- 前一条把“当前 diff 触及 P0 类 owner”简称为“P0 未提交”不准确；已提交的是 P0-1，当前 dirty 是其后的跨 owner worktree scope。
+- 该状态不阻塞 **P1-1A 的 docs/evidence-only semantic table**：表格以当前工作树为事实来源，不改 C++、不 stage/commit。任何 P1 代码切片或提交准备仍须先重新做 commit hygiene，不能与这 64 文件混合。
+
+## 2026-07-23 执行项：P1-1A public API semantic table
+
+目标：
+
+- 以当前源码为证据，记录 `Start()`、`Pause()`、`Finish()`、`Stop()`、`OutputPointClouds()`、`GetFusionData(isMesh=true)`、`SaveTsdfVolume()` / `LoadTsdfVolume()` 与 `GlobalOptimization()` 的当前与目标语义。
+
+非目标：
+
+- 不改 C++、tracking/pose/map/ReLOC/CUDA/threshold；不跑 build 或 real-data matrix；不 stage/commit/push。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-public-api-semantic-table.md`
+
+退出边界：
+
+- 每个列出的 public API 都有 current 与 target 行。
+- 所有 gap 分类到 P1-1B、P1-1C、P1-1D 或 backlog，不留下未分类的 later。
+- `git diff --check` 通过。
+
+结果：
+
+- 新建 `2026-07-23-tracking-v3-p1-public-api-semantic-table.md`，覆盖 9 个指定 API。`Start`、`Stop` 与 `GlobalOptimization` 分别记录为已有 lifecycle 语义、已有 cancel/teardown 语义、显式 unsupported；没有为“收尾”写 C++。
+- `Pause` 的 input-only boundary 与 `Finish` 的 success/output-catch-up 缺口归入 P1-1B；point-map 与 output-fusion projection 的不同 owner、`isMesh=true` 的成功点图 fallback 归入 P1-1C；save/load 的 mesh-cache compatibility 与非 true-resume 边界归入 P1-1D。
+- 工具记录：首次 `rg` 在 PowerShell 中传入带 `*` 的显式文件路径失败、一次 lifecycle 文件路径缺少 `Lifecycle/` 目录；均改用目录过滤/准确路径重新读取，未改变源码或结论。
+
+验证：
+
+- `git diff --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-1A 已完成。P1-1B/P1-1C/P1-1D 均未打开；下一次只允许选择其中一个 owner boundary，且任何 C++ 修改前必须另写 target/non-target/touched files/最多 3 条 exit criteria。
+
+## 2026-07-23 执行项：P1-1B Pause/Finish lifecycle effect contract
+
+目标：
+
+- 闭合 Tracking V3 public `Pause()` 后 `Finish()` 的可观察 command effect：暂停停止输入；finish 必须以实际 session effect 完成或以非成功状态返回，不能只改 lifecycle state 后成功。
+
+非目标：
+
+- 不改 tracking/pose/map/ReLOC/CUDA/threshold，不重写 worker 或 queue，不做 output fusion 算法改造、真实数据矩阵或下游验证。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `tests/SlamInterfacePublicApiContract.cpp`
+- 仅当 public shell 或 lifecycle effect 实际不满足时：`src/Interface/SlamInterface.cpp`、`src/TrackingV3/Runtime/TrackingV3Runtime.cpp`、`src/TrackingV3/TrackingFacade.cpp`、`src/TrackingV3/TrackingSession.cpp`
+
+退出边界：
+
+- Contract 覆盖 `Start() -> Pause() -> Finish()`，并验证 finish 后输入关闭与 drain/flush effect facts。
+- 不支持的 effect 不得以 public success 隐藏；当前同步 session 若已满足则只补 contract evidence。
+- `SlamInterfacePublicApiContract`、相关 `TrackingV3ContractTest` 与 `git diff --check` 通过。
+
+结果：
+
+- 确认生产代码当前已有真实 effect：`TrackingFacade::pause()` 调用 `TrackingSession::pauseInput()`，`TrackingFacade::finish()` 在 `Paused` 状态下仍调用 `TrackingSession::finishInput(timeoutMs)`，因此本切片不硬改生产 C++。
+- `SlamInterfacePublicApiContract` 新增 public `Start() -> Pause() -> IsPaused() -> Finish(3000) -> IsPaused()` contract，锁住 public shell 不再把 paused-finish 解释成失败或隐式 resume。
+- `TrackingV3LifecycleConfigContract` 改为先 pause 再 finish，断言 lifecycle 保持 `Paused`、input 关闭、`lastFinishTimeoutMs=3000`、`drainCount=1`、`flushCount=1`，并保留 stop cancel summary 断言。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamInterfacePublicApiContract --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\SlamInterfacePublicApiContract.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 首次 exit 1 且无诊断输出；随后 `cmake --build dist/build/x64 --config Release --target SlamSample --verbose` -> 通过，0 warnings / 0 errors。
+- `git diff --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-1B 到此关闭：本次实际交付是 public/lifecycle contract，不是业务算法改动。P1-1C output freshness owner 尚未打开。
+
+## 2026-07-23 执行项：P1-1C output freshness and owner contract
+
+目标：
+
+- 闭合 public output owner：`OutputPointClouds()` 只服务 point-map snapshot；`GetFusionData(isMesh=true)` 只服务 committed-ordinal catch-up 后的 output-fusion mesh，不能成功返回 point-map fallback。
+
+非目标：
+
+- 不实现 CUDA output fusion，不重写 mesh/TSDF 算法，不改 save/load、tracking/pose/ReLOC/threshold，也不跑 real-data matrix。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-public-api-semantic-table.md`
+- `src/TrackingV3/Runtime/TrackingV3Runtime.cpp`
+- `tests/SlamInterfacePublicApiContract.cpp`
+
+退出边界：
+
+- `isMesh=true` 的 output-fusion extraction 不可用时返回失败且输出为空，不能成功回退 point map；loaded mesh-cache 兼容路径保留。
+- public contract 覆盖空 output-fusion mesh 与 point-map output owner 的区别。
+- `SlamInterfacePublicApiContract`、`TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+结果：
+
+- 根因位于唯一 public runtime 收口 `TrackingV3Runtime::getFusionData()`：`isMesh=true` 的 output-fusion extraction 失败后会记录 `fallback_point_map`，再以 `true` 返回 point-map snapshot。所有 `SlamSample` mesh 调用均忽略返回值，因此在该收口点改正即可覆盖调用方。
+- output-fusion mesh 不可用且没有可用 loaded mesh-cache 时，现在记录 `status=unavailable`、保留已清空的 `outData` 并返回 `false`；loaded mesh-cache compatibility 分支保持不变。`isMesh=false` 继续返回 point-map snapshot。
+- `SlamInterfacePublicApiContract` 断言空 V3 session 的 mesh request 返回 `false` 且 vertices/colors/normals/faces 全为空；同一 session 的 non-mesh request 仍返回 `true`，锁住两个 output owner 的差异。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamInterfacePublicApiContract --parallel 1 -- /p:CL_MPCount=1` -> 编译/链接完成，但依赖 DLL post-build copy (`MSB3073`) 失败；`cmake --build dist/build/x64 --config Release --target SlamInterfacePublicApiContract --verbose` -> 通过，0 warnings / 0 errors。
+- `dist\bin\Release\SlamInterfacePublicApiContract.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --verbose` -> 通过，0 warnings / 0 errors。
+- `git diff --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-1C 到此关闭：mesh request 不再成功返回 point-map fallback，output-fusion remains CPU legacy projection；没有实现 CUDA output fusion。P1-1D save/load mesh-cache and resume boundary 尚未打开。
+
+## 2026-07-23 执行项：P1-1D Save/Load mesh-cache and resume boundary
+
+目标：
+
+- 明确 V3 `SaveTsdfVolume()` / `LoadTsdfVolume()` 的 mesh-cache compatibility 语义、resume-pose 语义和非 true-resume 边界；只有 public success 会虚报 resume quality 时才修正生产路径。
+
+非目标：
+
+- 不实现 true TSDF serializer、volume restore、CUDA persistence、output fusion 重写、下游验证或 tracking/pose/ReLOC/threshold 改动。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-public-api-semantic-table.md`
+- `src/Interface/SlamInterface.h`
+- `tests/SlamInterfacePublicApiContract.cpp`
+- 仅当 public resume quality 被虚报时：`src/Interface/SlamInterface.cpp`、`src/TrackingV3/Runtime/TrackingV3Runtime.cpp`
+
+退出边界：
+
+- public contract 区分 mesh-cache compatibility、resume pose 与 true resumable volume state；不再把 cache load 误表述为 true resume。
+- 若没有 true V3 map restore，public success 不得宣称续扫质量；loaded mesh cache 的显示兼容路径仍可用。
+- focused public/TrackingV3 contracts、Release `SlamSample` 与 `git diff --check` 通过。
+
+结果：
+
+- 源码事实：Tracking V3 的 `SaveTsdfVolume()` 调用 `WriteTrackingV3MeshCache()`，文件头为 `AIDITE_TRACKING_V3_MESH_CACHE 1`，持久化内容只有 mesh 与 pose。`LoadTsdfVolume()` 仅读回该 cache、调用 `restoreLoadedMeshCache()`，并保留 resume pose；`Start()` 不恢复 point-map/volume。故这不是 true resumable TSDF volume，也不承诺续扫质量。
+- `SlamInterface.h` 现在把该 V3 compatibility-only 语义写在公开 API 旁。未改 `SlamInterface.cpp` 或 `TrackingV3Runtime.cpp` 的生产行为，也没有实现伪续扫。
+- `SlamInterfacePublicApiContract` 以最小手写 mesh-cache fixture 断言：load overload 返回 resume pose；`GetFusionData(isMesh=true)` 可显示 loaded mesh；`OutputPointClouds()` 仍为空，证明没有把 cache 误当作 point-map 恢复。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamInterfacePublicApiContract --verbose` -> 通过；`dist\bin\Release\SlamInterfacePublicApiContract.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --verbose` -> 通过；`dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --verbose` -> 通过。三次构建均只有既有 `src/ReLoc/ReLOC_LRF.cpp(304)` `sprintf`/`size_t` C4477 warning；ReLOC 未触碰。
+- `git diff --check` 及 untracked semantic table 的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-1D evidence-close：公开 success 现已被明确限定为 mesh-cache display compatibility 与 resume pose，不是 V3 true resume；没有为“收尾”扩展成 TSDF serializer。
+- P1-1A/P1-1B/P1-1C/P1-1D 均已关闭；P1-2 未打开，后续必须另写其 owner boundary。
+
+## 2026-07-23 执行项：P1-2A TrackingResult failure-value audit
+
+目标：
+
+- 审计 Tracking V3 中 `failure.value` 的 writer 与 reader，将每个使用点分类为 domain rejection、degraded retry/projection result 或 system error，并选择一个最小迁移 owner。
+
+非目标：
+
+- 不改 `TrackingResult<T>` 模板、不改 C++ 生产/测试代码、不做 mass migration、不改 tracking/pose/ReLOC/threshold，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+
+退出边界：
+
+- 每个 Tracking V3 `failure.value` writer/reader 都有 owner 与三类语义分类。
+- 选定一个最小 P1-2B migration owner，未选 owner 进入 backlog 而不扩展当前 slice。
+- 文档检查 `git diff --check` 通过。
+
+工具记录：
+
+- 首次读取 status-code vocabulary 时误用了不存在的 `src/TrackingV3/TrackingStatus.h`；实际定义文件为 `TrackingStatusCode.h`。该失败未修改源码，后续改读正确文件，不重复该路径。
+- 直接以 look-ahead 区分 `failure.value` read/write 的 `rg` 正则在默认 Rust regex 下不支持；后续改用 PowerShell 行级分类，不重复该正则。
+
+结果：
+
+- `TrackingResult<T>` 总是包含默认构造的 `value`；因此本次审计只统计 explicit `failure.value` 使用，而不伪称 failure 没有默认 `T`。生产 `src/TrackingV3` 中共 180 个直接使用：179 个写入/变更、1 个 `PriorPoseFineAligner` 诊断读取；`tests/` 另有 37 个 fixture writer。
+- 完整的 production owner 分类、测试 fixture 清单与 backlog 已记录在 `2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`。最大 owner 为 fine-aligner（45 writes + 1 diagnostic read）和 legacy TSDF（23）；两者均未在本 slice 打开。
+- 选定的首个 P1-2B owner 是 `SourceDrivenTrackingRuntime`：6 个 system-error branch 都将 run summary 写入 failure。它的直接消费者 `SlamSample`、`TrackingV3ContractRunner` 和 runtime-runner contract 由现有 typed error、facade/metrics diagnostics 替代，不需要新 diagnostics 框架或模板重写。
+
+验证：
+
+- 文档-only；`git diff --check` 与 untracked audit 的 `git diff --no-index --check` 待本次计划/进度收口后复跑。
+
+关闭：
+
+- P1-2A 已关闭：分类完成，首个 migration owner 已选定；没有改任何 C++、没有启动 P1-2B。
+
+## 2026-07-23 执行项：P1-2B Source-driven run-result system-error boundary
+
+目标：
+
+- 只迁移 `SourceDrivenTrackingRuntime` 的 system-error result：失败不再写入 run summary；`SlamSample`、`TrackingV3ContractRunner` 与其 contract 只在成功时读取 summary，失败只使用 typed error 与既有 facade/metrics diagnostics。
+
+非目标：
+
+- 不改 `TrackingResult<T>` 模板，不迁移其他 174 个 production direct use，不改 alignment/map/CUDA/ReLOC/tracking policy，不新增 diagnostics 框架或数据集运行。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp`
+- `SlamSample/SlamSample.cpp`
+- `src/TrackingV3/Runner/TrackingV3ContractRunner.cpp`
+- `tests/TrackingV3RuntimeRunnerContract.cpp`
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+
+退出边界：
+
+- `SourceDrivenTrackingRuntime` 的 6 个 system-error branch 与 `TrackingV3ContractRunner` 的 rewrap branch 不再写 `failure.value`。
+- 三个直接 consumer 不再在 failure path 解引用 run summary；contract 改断言 typed error 与现有 lifecycle facts。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+## 2026-07-23 执行项：P1-2B SourceDrivenTrackingRuntime failed-pipeline reader boundary
+
+目标：
+
+- 只闭合 `SourceDrivenTrackingRuntime` 对 `InvalidInput` failed pipeline result 的 reader：先判定 typed error，再更新 failure-only summary facts，绝不读取默认构造的 `TrackingPipelineResult`；保留非 `InvalidInput` domain/degraded pipeline outcome 的现有 in-band payload contract。
+
+非目标：
+
+- 不改 `BasicTrackingPipeline::process(nullptr)`、不改 `TrackingResult<T>` 模板，不迁移其他 failure-value owner，也不改 tracking/map/pose/CUDA/ReLOC/阈值或运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp`
+- `tests/TrackingV3RuntimeRunnerContract.cpp`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+
+退出边界：
+
+- runtime 的 `InvalidInput` branch 在任何 `frameResult.value` 读取之前处理，failure summary 只由 typed error 形成。
+- contract 用无 payload 的 `InvalidInput` pipeline 证明 runtime 正确停止、发布 source failure 且不依赖 default result value。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+结果：
+
+- `SourceDrivenTrackingRuntime` 现在在 `facade.processFrame()` 后优先处理 `InvalidInput`：只从 typed error 写入 `frameStatus`、固定 `frameCompleted=false`，然后 stop/publish 并返回；没有读取 `frameResult.value`。
+- 非 `InvalidInput` failure 仍沿用既有 payload reader，保留 domain rejection/degraded pipeline outcome 的 `status`、`completed` 与 `lastPipelineResult`。本次没有修改 `BasicTrackingPipeline`，也没有减少或重分组其两处 `failure.value`。
+- `TrackingV3RuntimeRunnerContract` 新增一个只返回 typed `InvalidInput`、不写 payload 的 pipeline。source-driven runtime 正确回传原 reason、停止 facade、处理一帧并发布一条 frame-source summary，证明不依赖 default-constructed pipeline result。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe --group lifecycle` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` 及三份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B SourceDrivenTrackingRuntime failed-pipeline reader boundary 已关闭。`BasicTrackingPipeline` input guard 现在具有一个已证明的 typed-error reader contract，但其 writer 仍是下一个独立 owner；本轮不自动打开它。
+
+## 2026-07-23 执行项：P1-2B BasicTrackingPipeline null-input guard
+
+目标：
+
+- 只迁移 `BasicTrackingPipeline::process()` 的 null-frame system-error guard：直接返回 typed `InvalidInput`，不再构造 dropped `TrackingPipelineResult` 或写入 stage-status payload。
+
+非目标：
+
+- 不改正常 pipeline rejection/degraded projection payload、`TrackingResult<T>` 模板、source-driven runtime、tracking/map/pose/CUDA/ReLOC/阈值，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`
+- `tests/TrackingV3ConcretePipelineContract.cpp`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+
+退出边界：
+
+- null-frame guard 的两处 `failure.value` 使用消失，typed `InvalidInput` code/module/reason 保持。
+- contract 覆盖 null input：无 frame history/map/metrics/publisher/scheduler side effect，且不读取 failure payload。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+工具记录：
+
+- 首次普通 `TrackingV3ContractTest` 构建在 `link.exe` 返回 1 时没有输出 linker diagnostics；随后用 `--verbose` 单次增量构建成功（0 warnings / 0 errors）。未重跑相同命令、未修改链接配置；视为瞬时构建环境现象。
+
+结果：
+
+- `BasicTrackingPipeline::process()` 的 null-frame guard 现在直接返回 `InvalidInput` / `BasicTrackingPipeline` / 原 reason。两处仅为制造 dropped result 与 pipeline stage status 的 `failure.value` 使用已移除。
+- `TrackingV3ConcretePipelineContract` 先调用这个 guard，再断言 typed error 与 history、map、metrics、publisher、scheduler 均无 side effect；测试不读取 failure payload，随后既有正常帧 contract 仍继续执行。
+- production direct `failure.value` 使用从 169 降至 167。正常 pipeline rejection 和 degraded critical-projection replay payload 未改。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --verbose --parallel 1 -- /p:CL_MPCount=1` -> 通过，0 warnings / 0 errors。
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe --group commit-projection` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` 及三份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B BasicTrackingPipeline null-input guard 已关闭。P1-2 仍在进行中但没有 active owner；下一项必须回到 audit backlog，不能把正常 pipeline failure payload 作为这项的尾随清理。
+
+## 2026-07-23 执行项：P1-2B TrackingResidentMapBackend default output-projection unsupported
+
+目标：
+
+- 只闭合 `TrackingResidentMapBackend::projectOutputSurface()` 默认 capability error：backend 未提供 output projection 时直接返回 typed `NotImplemented`，不再构造空 mesh payload。
+
+非目标：
+
+- 不实现 CUDA output fusion、不改 concrete CUDA resident backend、output projection routing、map/pose/tracking/ReLOC/阈值，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Reference/TrackingResidentMapBackend.h`
+- `tests/TrackingV3ResidentMapContract.cpp`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+
+退出边界：
+
+- default `projectOutputSurface()` 不再写 `failure.value`，保留 backend `name()` 与 typed `NotImplemented` reason。
+- resident-map contract 覆盖未 override 的 default output projection，失败路径不读取 mesh payload。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+结果：
+
+- `TrackingResidentMapBackend::projectOutputSurface()` 默认实现现在直接返回 `NotImplemented` / `name()` typed error，并删除只用于 failure payload 的空 mesh 与 `<utility>` include。
+- `TrackingV3ResidentMapContract` 让既有 capturing backend 显式调用 base default，断言 error code/module/reason 与无 concrete output-projection invocation；失败路径不读取 mesh value。
+- production direct `failure.value` 使用从 167 降至 166。没有改 CUDA concrete backend、没有开启 resident output projection，更没有实现 CUDA output fusion。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe --group backend` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` 及三份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B TrackingResidentMapBackend default output-projection unsupported boundary 已关闭。P1-2 仍没有 active owner；CUDA concrete map/cache/state 继续按禁区保留，下一项必须另选非 CUDA、非 ReLOC 的独立 owner。
+
+## 2026-07-23 执行项：P1-2B PointCloudSurfaceMap integrate input guards
+
+目标：
+
+- 只迁移 `PointCloudSurfaceMap::integrate()` 的 null-frame、invalid-pose、missing-positions 与 invalid-position-layout input/system-error guards：直接返回 typed error，不再把未发生 update 的空 `SurfaceMapUpdateResult` 写入 failure。
+
+非目标：
+
+- 不改 `buildReference()` 的 empty-map domain result、不改正常 point-map integration、`TrackingFusionSurfaceMap`、legacy TSDF/CUDA backend、tracking/pose/ReLOC/阈值，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Map/PointCloudSurfaceMap.cpp`
+- `tests/TrackingV3SurfaceMapContract.cpp`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+
+退出边界：
+
+- 四个 integrate input guard 不再写 `failure.value`，typed code/module/reason 保持。
+- contract 覆盖 null frame、invalid pose 与 missing positions 的错误且 point-map state 未改变，失败路径不读取 update payload。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+结果：
+
+- `PointCloudSurfaceMap::integrate()` 的 null frame、invalid pose、missing positions 与 invalid positions layout 四个错误 return 现在直接返回 typed error，不再附带尚未发生 update 的空 result。
+- `TrackingV3SurfaceMapContract` 覆盖前三类输入错误，断言 `PointCloudSurfaceMap` typed module/reason、未改变 vertices 与 integrated-frame count，随后原有正常 integration 继续通过。
+- `buildReference()` 的 empty-map failure 未改：它是可供 fallback/arbitration 观察的 domain reference result，不属于本次 integrate input guard owner。production direct `failure.value` 使用从 166 降至 162。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe --group backend` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` -> 通过。
+- `git diff --check` 及三份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B PointCloudSurfaceMap integrate input guards 已关闭。P1-2 没有 active owner；下一项应先审计 `TrackingFusionSurfaceMap` 的 seven failure summaries 是否含 partial-update workflow fact，不能把它们当作本 owner 的尾随删除。
+
+## 2026-07-23 执行项：P1-2B TrackingFusionSurfaceMap partial-update failure audit
+
+目标：
+
+- 只审计 `TrackingFusionSurfaceMap` 的七处 `failure.value`：逐条区分空 system-error payload 与携带 reference/fusion partial-update workflow fact 的 degraded result，并据此 evidence-close 或仅迁移一个确证为空的 branch。
+
+非目标：
+
+- 不改 fusion eligibility/cadence、TSDF/mesh/output-fusion 算法、legacy TSDF/CUDA backend、tracking/pose/ReLOC/阈值，不运行数据集，也不做跨 owner 批量迁移。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- 仅在 audit 证明某个 branch 为空时：`src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp` 与对应 focused contract。
+
+退出边界：
+
+- 七处 writer 与其 reader/consumer 都有明确的 system-error、domain 或 degraded partial-update 分类。
+- 若没有空 payload branch，evidence-close；若有，只修改这个 branch 并保留其余 workflow facts。
+- 文档或 focused contract/build 检查与 `git diff --check` 通过。
+
+审计初步证据：
+
+- 七处 writer 分为两组：`389/498/1444/1519/1546` 携带已成功 reference integration 的 `SurfaceMapUpdateResult` 或其 fallback；`1347/1361` 是 extract-mesh 前的 deferred/async flush error，只构造 status/backend metadata。
+- 下一步只验证这两组的完整调用链与既有 contract；尚未修改 C++，不把初步判断当作关闭结论。
+
+审计进展：
+
+- 已确认 `389`、`498` 分别发生在 reference-map 已成功后的 dedicated tracking-reference 或 final-fusion failure；`1444`、`1519`、`1546` 则显式转发 caller 传入的 fallback reference update。这五处是 partial-update workflow facts，不能按空 system error 删除。
+- `1347`、`1361` 是 extract-mesh preflight failure，当前 payload 只有 backend kind/status；下一步只审计其 public/projection consumer 是否读取这些字段。
+
+工具记录：
+
+- 首次把 `TrackingV3ContractTest`、其运行和 `SlamSample` 放在同一条 60 秒命令内，外层执行在 64 秒时超时，但 MSBuild 子进程仍在完成。随后检查到它已退出，再分段运行 contract 与增量 `SlamSample` build；两者成功。因此这不是编译/测试失败，后续不再把完整 build chain 合并到同一条受限命令。
+
+结果：
+
+- `SurfaceMap::extractMesh()` default branch 现在直接返回 `NotImplemented` / `name()` typed error；已删除仅用于写入 `failure.value` 的空 `SurfaceMapMeshResult`，并移除了只服务该 move 的 `<utility>` include。
+- `TrackingV3CoreContract` 以未 override `extractMesh()` 的 `CapturingReferenceSurfaceMap` 覆盖该 default branch，只断言 `NotImplemented`、module 和 reason，不读取 mesh payload。
+- production direct `failure.value` 使用从 170 降到 169；没有改 concrete map、projection 或 CUDA output fusion。
+
+验证：
+
+- 分段 `dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过；增量 `cmake --build dist/build/x64 --config Release --target SlamSample` -> 通过。
+- `git diff --check` 与两份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B SurfaceMap default mesh-unsupported boundary 已关闭；没有自动打开下一 owner。下一次必须另选一个 audit owner 并先写新的边界。
+
+## 2026-07-23 P1-2 backlog：BasicTrackingPipeline input payload 的 reader 依赖
+
+- 候选筛选发现 `BasicTrackingPipeline::process(nullptr)` 的两处 `failure.value` 写入仅是 input guard，但不宜在没有 reader boundary 的情况下删除：`SourceDrivenTrackingRuntime` 目前在检查 `frameResult.code` 前读取 `frameResult.value.status/completed` 并复制到 `lastPipelineResult`。
+- 对运行时而言，非 `InvalidInput` 的 pipeline failure 可代表可观察的 domain rejection/degraded outcome；其 payload 与 source-driven system-error result 的已关闭边界不同。不能为了减少两个 direct use 破坏这一 in-band result。
+- 该 reader/writer 关系已加入 P1-2 backlog：须先单独审计 `SourceDrivenTrackingRuntime` 的 failed-pipeline outcome contract，再决定 Basic input guard 是否能变为纯 typed error。本轮不重开 source-driven run-result writer boundary，也不改 Basic pipeline。
+
+## 2026-07-23 执行项：P1-3A metrics/trace schema catch-up
+
+目标：
+
+- 仅更新 `TrackingLogSchema.md`，将当前 session backend、resident reference summary、attempt diagnostics 与 committed pose history 的边界映射到现有 typed metrics/trace contract。
+
+非目标：
+
+- 不删除字段、不改 CSV 格式、不改 logging/runtime 行为，不改 tracking/map/pose/CUDA/ReLOC 或阈值，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/TrackingLogSchema.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+
+退出边界：
+
+- schema 明确 stable decision summary 与 typed diagnostic trace 的消费边界。
+- 当前 `TRACKING_V3_SESSION_BACKEND`、resident reference / output capability summary、attempt 与 committed-pose history 已有文档归位。
+- `git diff --check` 通过；不产生代码或 CSV compatibility 改动。
+
+结果：
+
+- `TrackingLogSchema.md` 现在以 `TrackingFrameDecisionSummary`、`TrackingFrameDiagnosticTrace`、run summary 和 `AcceptedFrameStore` 划分稳定决策、帧级诊断、attempt 聚合与 committed pose/projection 事实，明确 CSV 不得反向恢复 session state。
+- schema 补入实际已发射但此前遗漏的 `TRACKING_V3_SESSION_BACKEND`，并记录它和 `TRACKING_V3_TRACKING_MAP_SERVICE_SUMMARY` 的字段口径：CUDA/CPU session 选择、resident update/query 和 fallback 只说明启动/参考能力，不等同于 CUDA output fusion。
+- `TRACKING_V3_STORE_PROJECTION_SUMMARY` 被明确为 committed-store projection cursor 摘要；发现 `TrackingFrameDiagnosticTrace` 尚未投影 per-attempt retry 与 committed projection 字段，已作为 P1-3B consumer audit 前提记录，不在 P1-3A 改字段、CSV 或 runtime。
+
+验证：
+
+- `git diff --check` -> 通过，仅既有 CRLF 规范化提示。文档-only，按边界未运行 build 或数据集。
+
+关闭：
+
+- P1-3A schema catch-up 已关闭。P1-3B 仅可在审计 summary/CSV/sink/contract consumers 后选择一个 stable-summary shrink owner；P1-2 仍保持无已选 code owner 的 backlog 状态。
+
+## 2026-07-23 执行项：P1-3B stable-summary consumer audit
+
+目标：
+
+- 只审计 `TrackingFrameSummary` 的真实 sink、publisher、CSV 与 contract consumers，确认默认产品 summary 是否已经只消费 `TrackingFrameDecisionSummary`，并为可能的字段 demotion 选择一个 owner 或 evidence-close。
+
+非目标：
+
+- 不删除/重命名字段、不改 CSV 格式、不改 metrics/runtime 行为，不改 tracking/map/pose/CUDA/ReLOC 或阈值，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-metrics-summary-consumer-audit.md`
+- 必要时 `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+
+退出边界：
+
+- 每个直接 consumer 标为 stable summary、typed trace、offline CSV/diagnostic、test-only 或未知。
+- 明确是否存在能单独 demote 的 stable-summary owner；未知 consumer 进入 backlog，不删字段。
+- 文档检查 `git diff --check` 通过；不产生 C++ 或 CSV 更改。
+
+结果：
+
+- 新建 `2026-07-23-tracking-v3-p1-metrics-summary-consumer-audit.md`，将 direct consumers 分类为 stable projection、typed trace、replay forwarding、offline CSV/diagnostic、producer/forwarder 或 test-only。
+- `StreamingTrackingMetricsSink` 已立即把 raw carrier 投影为 `TrackingFrameDecisionSummary` 与 `TrackingFrameDiagnosticTrace`，不保留 raw `TrackingFrameSummary`；`SlamSample` 的 collecting sink 只作为明确的 diagnostic tee 给 pose CSV 使用。
+- committed projection、attempt/retry 和 ReLOC 字段均有 CSV 或 contract consumer，不能在没有 replacement trace/CSV mapping 的情况下删除。未发现额外 production raw consumer，因此 stable public summary 已满足 shrink 目标；未来 raw-carrier split 进入 backlog，一次只审计一个字段族。
+
+验证：
+
+- `git diff --check` -> 通过，仅既有 CRLF 规范化提示。文档-only，按边界未运行 build 或数据集。
+
+关闭：
+
+- P1-3B stable-summary shrink evidence-close：稳定 public summary 已是明确的窄投影，现有 raw fields 仍有 diagnostics/CSV/contract owner，不能硬删。P1-3A/P1-3B 均关闭；后续若要拆 raw carrier，必须新开单一字段族 owner boundary。
+
+## 2026-07-23 执行项：P1-4A targeted contract entry points
+
+目标：
+
+- 只为现有 `TrackingV3ContractTest` aggregate executable 增加轻量 group filter，使 lifecycle、frame-storage、commit/projection 与 backend contract 可独立运行；保留已有独立 `SlamInterfacePublicApiContract` 作为 public API entry point。
+
+非目标：
+
+- 不移动 source tree、不拆 library/CMake source ownership、不改 contract 语义、不改 CUDA/default policy、tracking/map/pose/ReLOC/threshold，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `tests/TrackingV3ContractTest.cpp`
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+
+退出边界：
+
+- aggregate executable 支持文档化的 lifecycle、frame-storage、commit-projection、backend group；无参数全量行为不变。
+- `SlamInterfacePublicApiContract` 继续独立运行，不把 public API contract 复制进 aggregate target。
+- focused group、aggregate contract、public API contract、Release `SlamSample` 与 `git diff --check` 通过。
+
+工具记录：
+
+- 初次读取 P1-4 aggregate declarations 时误猜存在 `tests/TrackingV3ContractTest.h`；实际各 contract 有独立 header，aggregate main 直接 include。该只读失败未修改源码，后续改读 `TrackingV3ContractTest.cpp` 和 CMake target。
+
+结果：
+
+- `TrackingV3ContractTest` 保持无参数时原有全量调用顺序，并新增 `--group lifecycle|frame-storage|commit-projection|backend|all`；group 只过滤运行集合，不改变任何 contract 的断言或 CMake source list。
+- `lifecycle` 覆盖 lifecycle config/workflow/runtime runner；`frame-storage` 覆盖 ingress/history/accepted store/surface adapter；`commit-projection` 覆盖 history/accepted store/fusion cadence/concrete pipeline/projection；`backend` 覆盖 backend resource/surface map/resident map/fusion cadence/reference strategy/legacy TSDF。
+- public API 不复制进入 aggregate：继续使用既有独立入口 `dist\\bin\\Release\\SlamInterfacePublicApiContract.exe`。这满足 P1-4A 的 independently runnable/filterable contract 需求，未触碰 CMake ownership。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --verbose` -> 通过，0 warnings / 0 errors。
+- `TrackingV3ContractTest.exe --group lifecycle`、`--group frame-storage`、`--group commit-projection`、`--group backend` 与无参数 aggregate -> 全部通过。
+- `cmake --build dist/build/x64 --config Release --target SlamInterfacePublicApiContract` 及其 executable -> 通过；`cmake --build dist/build/x64 --config Release --target SlamSample` -> 通过。
+- `git diff --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-4A targeted contract entry points 已关闭。P1-4B 只有在后续有明确的 duplicated source-list maintenance cost 证据时才允许打开；当前不以“结构更漂亮”为理由做 CMake source ownership split。
+
+P1-4A 最终文档核验补记：
+
+- 已再次运行 `git diff --check`，并对三份 untracked P1 文档分别执行 `git diff --no-index --check -- /dev/null <file>`；均无 whitespace error，仅保留既有 CRLF 规范化提示。
+- `git diff --no-index` 在两端内容不同但格式正确时按 Git 约定返回 1；核验脚本已按 `>1` 才视为检查失败，不将预期 diff 误记为文档错误。
+- 因此 P1-4A 的文档与验证记录完整；P1-4B 仍未打开。P1-2 保持无 active owner，除非先为 `SourceDrivenTrackingRuntime` 的 failed-pipeline reader 写新的单一边界。
+
+结果：
+
+- `SourceDrivenTrackingRuntime` 的 init/start/source/frame/empty-input/stop 六个 system-error branch 不再写 run summary 到 failure；失败只返回 typed `TrackingError`。这没有改 `TrackingResult<T>` 模板，也没有迁移任何其他 production owner。
+- `SlamSample` 的 failure path 不再解引用 `runtimeResult.value.lastPipelineResult`，保留已有 typed error 和 `diagnosticMetricsSink` 输出；成功路径才绑定 `runtimeSummary`。`TrackingV3ContractRunner` 同样先判定 failure，再仅在成功时转换 summary。
+- `TrackingV3RuntimeRunnerContract` 的三个失败场景改断言 `InvalidInput`、`SourceDrivenTrackingRuntime` typed module 与 facade `Idle` lifecycle。生产 direct `failure.value` 使用从 180 降到 173；runner 中余下两项是 rejecting-pipeline fixture，不属于本 owner。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --verbose` -> 通过；`dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --verbose` -> 通过，0 warnings / 0 errors。
+- `git diff --check` 与两份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B source-driven run-result boundary 已关闭；没有自动打开下一 owner。P1-2 整体仍在进行中，下一次只能从审计 backlog 选择一个新 owner 并先另写边界。
+
+## 2026-07-23 执行项：P1-2B TrackingFacade non-running input boundary
+
+目标：
+
+- 只闭合 `TrackingFacade::processFrame` 两个 overload 的 domain rejection：非 `Running` 时只返回 typed `InvalidInput`，不再以失败结果携带伪 `TrackingPipelineResult`。
+
+非目标：
+
+- 不迁移 `TrackingSession` ingress failure、不改 `TrackingResult<T>` 模板、不改 pipeline/map/pose/CUDA/ReLOC 或 lifecycle policy，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/TrackingFacade.cpp`
+- `tests/TrackingV3RuntimeRunnerContract.cpp`
+- `docs/planning/2026-07-23-tracking-v3-p1-bounded-execution-plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+
+退出边界：
+
+- 两个 non-running gate 不再写 `failure.value`，并保持 typed `InvalidInput`/`TrackingFacade` error。
+- contract 覆盖两个 overload 的 reject、未接收输入及未处理 frame；不在 failure path 读取 payload。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+工具记录：
+
+- 候选筛选时对 `rg` 传入了错误转义的 `processFrame` group regex，Rust regex 报 unclosed group；后续改为精确文本搜索，不重复该正则。
+
+结果：
+
+- `TrackingFacade::processFrame(FrameIngressInput, ...)` 与 `processFrame(SurfaceFrame, ...)` 的 non-running gate 不再构造 dropped `TrackingPipelineResult` 或写 `failure.value`；两者直接返回既有 `InvalidInput` / `TrackingFacade` typed error。
+- `TrackingV3RuntimeRunnerContract` 现在覆盖两个 overload 的 idle reject，并断言输入未打开、`TrackingSession` 未处理 frame；不读取 failure payload。`TrackingSession` 自身的 ingress failure 保持为下一个独立 owner，未在本 slice 修改。
+- production direct `failure.value` 使用从 173 降到 171；`TrackingFacade.cpp` 为 0。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --verbose` -> 通过；`dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --verbose` -> 通过，0 warnings / 0 errors。
+- `git diff --check` 与两份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B TrackingFacade non-running input boundary 已关闭；没有自动打开 `TrackingSession` 或任何下一 owner。
+
+## 2026-07-23 执行项：P1-2B TrackingSession ingress-failure boundary
+
+目标：
+
+- 只闭合 `TrackingSession::processFrame(FrameIngressInput, ...)` 的 ingress-failure wrapper：当 ingress 已失败时，直接转发 typed error，不再构造 dropped `TrackingPipelineResult` 写入 failure。
+
+非目标：
+
+- 不改正常 pipeline rejection、`TrackingFacade`、source/provider/quality/map/pose/CUDA/ReLOC owner，不改 `TrackingResult<T>` 模板，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/TrackingSession.cpp`
+- `tests/TrackingV3RuntimeRunnerContract.cpp`
+
+退出边界：
+
+- ingress-failure wrapper 不再写 `failure.value`，保留 `TrackingSession` module 与 ingress typed error code/reason。
+- contract 覆盖已安装 pipeline 后的 invalid ingress：输入不进入 pipeline、processed-frame count 不增加，且不读取 failure payload。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+工具记录：
+
+- owner 筛选中两次 `rg` group regex 使用错误转义，导致 Rust regex 的 unclosed group；后续已改为纯文本搜索，未影响源码。
+
+结果：
+
+- `TrackingSession::processFrame(FrameIngressInput, ...)` 的 ingress-failure branch 现在直接保留 ingress 的 typed code/reason/legacyCode，并以 `TrackingSession` module 返回；已删除仅用于写入 `failure.value` 的 dropped `TrackingPipelineResult`。
+- `TrackingV3RuntimeRunnerContract` 在已安装 rejecting pipeline 后传入 `width=0` 的 ingress，断言返回 `InvalidInput` / `TrackingSession`，且 `processedFrameCount` 和 `lastFrameId` 不变。测试不读取 failure payload；同时保留既有 valid-ingress rejecting-pipeline 的 `NotImplemented` payload fixture，未将它误迁移到本 owner。
+- production direct `failure.value` 使用从 171 降到 170；本次只移除了 `TrackingSession.cpp` 的一项。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --verbose` -> 通过，0 warnings / 0 errors；`dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --verbose` -> 通过，0 warnings / 0 errors。
+- `git diff --check` 与两份 untracked P1 文档的 `git diff --no-index --check` -> 通过，仅既有 CRLF 规范化提示。
+
+关闭：
+
+- P1-2B TrackingSession ingress-failure boundary 已关闭。没有自动打开下一 owner；下一次必须先从 audit backlog 选择并记录一个新的独立 owner boundary。
+
+## 2026-07-23 执行项：P1-2B SurfaceMap default mesh-unsupported boundary
+
+目标：
+
+- 只闭合 `SurfaceMap::extractMesh()` 默认实现的 system-error branch：当 backend 没有实现 mesh extraction 时，仅返回 typed `NotImplemented`，不再构造空 `SurfaceMapMeshResult` 写入 failure。
+
+非目标：
+
+- 不改任何 concrete map、output-fusion/CUDA backend、projection catch-up、ReLOC、tracking/pose/threshold，不改 `TrackingResult<T>` 模板，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Map/SurfaceMap.h`
+- `tests/TrackingV3CoreContract.cpp`
+
+退出边界：
+
+- default `extractMesh()` 不再写 `failure.value`，保留 backend `name()`、typed `NotImplemented` code/reason。
+- core contract 覆盖未 override `extractMesh()` 的 map；失败路径只断言 typed error，不读取 mesh payload。
+- focused `TrackingV3ContractTest`、Release `SlamSample` 与 `git diff --check` 通过。
+
+## 2026-07-23 执行项：P1-2B TrackingFusionSurfaceMap extract-mesh preflight typed error
+
+目标：
+
+- 只闭合 `TrackingFusionSurfaceMap::extractMesh()` 的 deferred-flush / async-drain 两个 system-error branch：失败只经 typed code/reason 表达，不能借 `SurfaceMapMeshResult` 默认/伪 metadata 传递诊断。
+
+非目标：
+
+- 不改 deferred/async integration 的排队、flush、drain、cadence 或 TSDF/mesh 算法；不改 `OutputFusionProjection` forwarding、`TrackingV3Runtime::getFusionData()` 的泛化 failure diagnostic、successful-but-empty mesh 输出、CUDA output fusion、ReLOC、tracking/pose/阈值，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- `src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp`
+- `tests/TrackingV3FusionCadenceContract.cpp`
+
+退出边界：
+
+- 两个 extract-mesh preflight failure 不再写 `failure.value`，并保留现有 typed code/module/reason。
+- focused cadence contract 覆盖 deferred-flush 与 async-drain failure，且 failure 断言不读取 mesh payload；其余五个 partial-update writer 保持不动。
+- focused `TrackingV3ContractTest` 与 `git diff --check` 通过；Release `SlamSample` 必须执行 source/link 检查，若仅 post-build infrastructure 阻断则记录证据且不在本 owner 修改 CMake。
+
+审计证据：
+
+- `1347/1361` 的 value 只复制 `fusionMap_.backendKind()` 和已在 `TrackingResult` 中存在的 failure status；它们不是成功 reference/fusion update 的 partial-update workflow fact。
+- 复核 component graph 后，`OutputFusionProjection` 绑定的是独立的 `legacyOctreeMap_`，不是 `surfaceMap_`；ReLOC 的 map-mesh reader 也只在 success 时读取。因此 `TrackingV3Runtime::getFusionData()` 的泛化 failure-value warning 不是这两个 branch 的 direct consumer，已入 P1-2 backlog，不能借本 map owner 迁移。
+
+结果：
+
+- `TrackingFusionSurfaceMap::extractMesh()` 的 deferred-flush / async-drain failure 现在直接保留既有 typed code/module/reason；删除的两个 `SurfaceMapMeshResult` 只重复 backend/status，不承载任何 mesh 或 partial-update fact。
+- `TrackingV3FusionCadenceContract` 以已有 `CountingSurfaceMap::failIntegration` 覆盖一次 deferred flush 与一次 async worker drain failure；两条 assertion 只读取 typed code/module/reason。五处 reference/fallback partial-update writer 完全未动。
+- production direct `failure.value` 使用从 162 降到 160；`TrackingFusionSurfaceMap` 从 7 降到 5。`TrackingV3Runtime::getFusionData()` 的泛化 failure-value 日志已记入 P1-2 backlog，不能扩入本 owner。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest` -> 通过；`dist\bin\Release\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample` 已编译并链接新的 `Slam.dll`，但在既有 runtime-DLL post-build copy 失败。审计到该命令当前传入 374 个 DLL、约 24,603 字符，超过 `cmd.exe` 8,191 字符限制；所有 source DLL 存在。这是 CMake/runtime-copy infrastructure 问题，不在本 owner 修改 CMake 或生成目录。
+
+关闭：
+
+- P1-2B TrackingFusionSurfaceMap extract-mesh preflight typed-error boundary 已关闭：producer 迁移与 focused contract 均完成。P1-2 仍在进行中但没有 active owner；下一次只能从 backlog 另选一个 owner 并先写新的边界，不能自动打开 P1-3 或泛化 runtime output diagnostic。
+
+## 2026-07-23 执行项：P1-2B TrackingV3Runtime failed-mesh diagnostic reader
+
+目标：
+
+- 只闭合 `TrackingV3Runtime::getFusionData(isMesh=true)` 的 generic failed-mesh diagnostic reader：output-fusion extraction 失败时不再读取 `mesh.value` 的默认/失败 payload；成功但空 mesh 仍可记录成功 payload facts。
+
+非目标：
+
+- 不改 `OutputFusionProjection`、`LegacyOctreeTsdfBackend`、`TrackingFusionSurfaceMap`、CUDA output fusion、ReLOC、tracking/pose/阈值、loaded mesh-cache compatibility 或 point-map output owner，也不运行数据集/full matrix。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- `src/TrackingV3/Runtime/TrackingV3Runtime.cpp`
+
+退出边界：
+
+- failed `extractFinalMesh()` path 只记录 typed code/module/reason，不读取 `SurfaceMapMeshResult` failure value。
+- successful-but-empty mesh path 仍可记录 vertices/faces/integratedFrames；loaded mesh-cache fallback 保持不变。
+- `SlamInterfacePublicApiContract`、focused `TrackingV3ContractTest`、Release `SlamSample` source/link 检查与 `git diff --check` 完成；若仅 DLL copy infrastructure 阻断则记录且不改 CMake。
+
+结果：
+
+- `TrackingV3Runtime::getFusionData(isMesh=true)` 现在先区分 failed `extractFinalMesh()` 与 successful-but-empty mesh：失败只记录 `extractStatus/module/reason`，不再读取 `mesh.value.vertices/faces/integratedFrameCount`。
+- successful-but-empty mesh 仍记录 vertices/faces/integratedFrames；loaded mesh-cache fallback、point-map output owner、`OutputFusionProjection` 与所有 map/backend producer 均未改。
+- audit 文档中 generic runtime mesh-failure diagnostic 从 backlog 移为 closed result；这是 reader closure，不改变剩余 production writer count。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamInterfacePublicApiContract -- /p:CL_MPCount=1 /v:minimal` 生成了 `Slam.dll` 与 `SlamInterfacePublicApiContract.exe`，但仍在既有 runtime-DLL copy post-build 步骤因超长 `copy_if_different` 命令返回 MSB3073；未改 CMake。
+- `dist\bin\Release\SlamInterfacePublicApiContract.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest -- /p:CL_MPCount=1 /v:minimal` -> 通过；`dist\bin\Release\TrackingV3ContractTest.exe --group lifecycle` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --verbose` -> 通过，0 warnings / 0 errors。
+- `git diff --check` -> 通过，仅既有 CRLF 规范化提示；audit 文档的 `git diff --no-index --check` 仅因新文件 diff 返回 1，未见 whitespace error。
+
+关闭：
+
+- P1-2B TrackingV3Runtime failed-mesh diagnostic reader 已关闭；P1-2 仍未整体关闭。没有 stage、commit、push；下一步仍必须从 P1-2 backlog 另选唯一 owner，不能自动打开 P1-3。
+
+## 2026-07-23 执行项：P1-2B TrackingV3Runtime failed-mesh diagnostic
+
+目标：
+
+- 只审计并闭合 `TrackingV3Runtime::getFusionData()` 的 generic mesh-failure diagnostic：将 `!mesh` typed failure 与 `mesh && empty` 的成功空输出区分开，避免失败日志读取 `SurfaceMapMeshResult` payload；若 legacy output producer 的 payload 是必须保留的 public fact，则 evidence-close。
+
+非目标：
+
+- 不改 `LegacyOctreeTsdfBackend`、`OutputFusionProjection`、mesh extraction/output-fusion 算法、CUDA、ReLOC、loaded mesh-cache fallback、`getFusionData()` return policy、tracking/pose/阈值，也不运行数据集。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- 仅在 audit 证明 failure read 冗余时：`src/TrackingV3/Runtime/TrackingV3Runtime.cpp` 与既有 public-output contract。
+
+退出边界：
+
+- `OutputFusionProjection` 的 typed projection failure、legacy output-map failure 与当前 reader 各有明确语义分类。
+- 若修改，只收窄 `!mesh` 的日志读取并保留 successful-empty / cache fallback 行为；否则 evidence-close，不为计数硬写代码。
+- focused contract/build 与 `git diff --check` 通过，或记录既有 post-build infrastructure 阻断。
+
+审计证据：
+
+- `TrackingV3Runtime::getFusionData()` 的 output path 经 `OutputFusionProjection::extractFinalMesh()` 读取 production `legacyOctreeMap_`，不是上一 owner 的 `TrackingFusionSurfaceMap`；因此这是独立 runtime reader，不合并 concrete producer 迁移。
+- runtime 内其他 mesh payload reader 均在 success branch：realtime mesh snapshot、save snapshot 与 successful point/loaded-cache output 不属于 failed-value reader。
+
+结果：
+
+- `getFusionData(isMesh=true)` 现在把 `!mesh` typed failure 与 successful-but-empty mesh 拆开：失败分支只记录 `extractStatus/module/reason`，不再读取 `SurfaceMapMeshResult::value`；成功空 mesh 仍记录 vertices/faces/integratedFrames。
+- loaded mesh-cache fallback、return false policy、point-map output path 均保持不变；producer-side `LegacyOctreeTsdfBackend` / CUDA output projection failure payload 留作单独 backlog owner。
+- production direct `failure.value` writer count 仍为 160；本 owner 关闭的是 runtime failed-payload reader。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest` -> 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe` -> 通过；`cmake --build dist/build/x64 --config Release --target SlamSample` -> 通过。
+- `git diff --check` -> 通过，仅保留既有 CRLF warning；3 个 untracked P1 docs 用 `git diff --no-index --check` 检查，仅返回 expected diff exit=1，无 whitespace error。
+
+关闭：
+
+- P1-2B `TrackingV3Runtime failed-mesh diagnostic` 已关闭。P1-2 仍有 backlog candidate，但当前没有 active owner；下一步必须先选择一个新的 P1-2 owner 并写边界，不能自动打开 P1-3 或合并 concrete producer/CUDA/ReLOC/threshold/dataset 工作。
+
+## 2026-07-23 执行项：P1-2B TrackingFusionSurfaceMap partial-update facts audit
+
+目标：
+
+- 只审计 `TrackingFusionSurfaceMap` 剩余 5 个 `failure.value` 写入，判断它们是否确实承载 successful reference integration 或 caller-provided fallback update 的 partial-update workflow fact；若均为有效 payload fact，则 evidence-close，不为计数硬改代码。
+
+非目标：
+
+- 不改 TSDF/mesh extraction、deferred/async cadence、`OutputFusionProjection`、runtime public output、CUDA output fusion、ReLOC、tracking/pose/阈值、数据集，也不迁移其他 owner（如 `LegacyOctreeTsdfBackend`、`PriorPoseFineAligner`）。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- 仅当 audit 证明某个 branch 是纯 system error 且属于本 owner 时：`src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp` 与 focused contract。
+
+退出边界：
+
+- 五个 remaining writes 逐一分类为 retain payload fact 或 future migration candidate，并记录字段/调用语义证据。
+- 若 payload 是 partial-update workflow fact，则不改代码并 evidence-close；若发现纯 system error，只记录为新 backlog owner，不扩展当前 slice。
+- `git diff --check` 与 untracked audit 文档 whitespace check 通过。
+审计证据：
+
+- `389`：dedicated tracking-reference map failure 发生在 `referenceUpdate` 已成功之后，payload 由 `referenceUpdate.value` 派生并改写 backend/status，表示 reference map 已有 partial update、tracking-reference final-mesh path 失败。
+- `498`：final fusion update failure 发生在 reference map 已成功之后，payload 由 `referenceUpdate.value` 派生并改写 fusion backend/status，表示 reference partial update 已完成、fusion map update 失败。
+- `1434` / `1536`：async enqueue/deferred final-fusion 的 missing-frame preflight 返回 caller-provided `fallbackUpdate`；这些 private helper 只由 `integrate()` 以 `referenceUpdate.value` 调用，payload 是已完成 reference/fallback state。
+- `1509`：async worker 已处于 failure state 时返回 caller-provided `fallbackUpdate`；它保留当前 integrate call 已完成的 reference/fallback facts，而不是制造默认 payload。
+
+结果：
+
+- 5 个 remaining `TrackingFusionSurfaceMap` `failure.value` 写入均保留为 partial-update workflow facts；它们不是上一轮删除的 pure extract-mesh preflight errors，也不是 generic runtime reader。
+- 本 owner evidence-close，不改 C++、不新增测试；production direct `failure.value` writer count 保持 160。
+- 新的可选后续 candidate 仍是 producer-side semantic owners（如 `LegacyOctreeTsdfBackend`、`PriorPoseFineAligner`）或显式 partial-update/fallback carrier 设计；不能从本 owner 顺手展开。
+
+验证：
+
+- docs-only closure；`git diff --check` 与 untracked P1 audit docs whitespace check 通过后关闭。
+
+关闭：
+
+- P1-2B `TrackingFusionSurfaceMap partial-update facts audit` 已 evidence-close。P1-2 仍未整体关闭；当前 active owner 回到 none，下一步必须另选一个 P1-2 backlog owner 并先写边界。
+
+## 2026-07-23 执行项：P1-2B PriorPoseFineAligner failure-value semantics audit
+
+目标：
+
+- 只审计 `PriorPoseFineAligner.cpp` 的 45 个 `failure.value` 写入和相关读取，分类为 candidate/domain/degraded diagnostic fact 或纯 system/preflight error；若都是候选诊断 payload，则 evidence-close，不为计数硬改代码。
+
+非目标：
+
+- 不改 fine-aligner 阈值、候选选择策略、tracking/pose/ReLOC/CUDA/dataset，不迁移 `LegacyOctreeTsdfBackend`、`SequentialSurfacePoseProvider` 或其他 owner，不重写 `TrackingResult<T>` 模板。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- 仅当 audit 证明某个 branch 是纯 system/preflight error 且属于本 owner 时：`src/TrackingV3/Align/PriorPoseFineAligner.cpp` 与 focused contract。
+
+退出边界：
+
+- 45 个 direct uses 按函数/语义分组完成分类，并确认是否存在 failure payload reader 依赖。
+- 若 payload 是 candidate/degraded diagnostic fact，则 docs-only evidence-close；若发现纯 system error，只开最小迁移，不扩展到阈值或算法策略。
+- focused contract/build（若改 C++）或 docs-only `git diff --check`（若 evidence-close）通过。
+
+审计证据：
+
+- `src/TrackingV3/Align/PriorPoseFineAligner.cpp` 当前有 45 个 direct `failure.value` uses，全部位于 `IcpRefinement` candidate helper、`alignCandidates()` candidate-vector carrier 或 `align()` public diagnostic result 返回路径；`src/**` production direct count 仍为 160。
+- `align()` 的 `appendRefinementCandidate` 在失败 refinement 上仍读取 `refinement.value`，通过 `makeAlignmentCandidateFromRefinement(..., refinement.value, status, source, options_)` 生成候选事实，因此 failed `IcpRefinement` payload 不是未用默认值。
+- `alignCandidates()` 在 `lastAlignmentCandidates_` 为空时读取 `selected.value`，并在 `!selected` 时把 candidates 写入 `failure.value` 返回；`align()` 的 missing initial pose、missing frame、source point collection failure 与 final refinement failure 均先 `recordDiagnostic(..., result)`，再返回 diagnostic `AlignmentResult` payload。
+
+结果：
+
+- 45 个 direct uses 分类为 candidate/degraded diagnostic facts：ordered projective guide、ordered reference ICP、legacy ICP reference、surface-map/PCL/internal candidate refinement 都保留 attempted candidate residual/overlap/correspondence/PCL decision 等事实。
+- 未发现可在本 owner 内安全直接删除的纯 system/preflight writer；即便 `align()` 的 initial pose / frame guard 表面上像输入错误，也被 `alignCandidates()` 与 diagnostic/candidate publication 语义读取，若要迁移必须先设计替代 carrier，超出当前 slice。
+- 本 owner evidence-close，不改 C++、不新增测试；production direct `failure.value` writer count 保持 160。
+
+验证：
+
+- docs-only closure；未改 `src/TrackingV3/Align/PriorPoseFineAligner.cpp`。
+- `rg --glob 'src/**' 'failure\\.value'` -> 160；`rg 'failure\\.value' src/TrackingV3/Align/PriorPoseFineAligner.cpp` -> 45。
+- `git diff --check` -> 0；3 个 untracked P1 audit docs 的 `git diff --no-index --check -- NUL <doc>` 均为 expected diff exit=1，无 whitespace error。
+
+关闭：
+
+- P1-2B `PriorPoseFineAligner failure-value semantics audit` 已 evidence-close。P1-2 仍有 backlog owners（例如 `LegacyOctreeTsdfBackend`、`SequentialSurfacePoseProvider`），下一步若继续 P1-2 必须重新选择一个 owner 并先写边界；不自动打开 P1-3 或数据 smoke。
+
+## 2026-07-23 执行项：P1-2B LegacyOctreeTsdfBackend failure-value semantics audit
+
+目标：
+
+- 只审计 `src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp` 的 23 个 `failure.value` 写入，区分 output/fusion/reference diagnostic fact、partial/deferred update fact 与纯 system/preflight error；若当前代码已满足 typed/diagnostic边界，则 evidence-close。
+
+非目标：
+
+- 不改 TSDF 融合算法、CUDA output fusion、ReLOC internals、tracking/pose 阈值、dataset gate、full matrix，也不迁移 `SequentialSurfacePoseProvider` 或其他 owner。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- 仅当 audit 证明某个 branch 是纯 system/preflight error 且属于本 owner 时：`src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp` 与 focused contract。
+
+退出边界：
+
+- 23 个 direct uses 按 `integrate()`、deferred fusion、reference build、mesh extraction 分组分类，并记录是否会阻挡 smoke。
+- 若 payload 是 fusion/reference/output diagnostic fact，则 docs-only evidence-close；若发现纯 preflight 可迁移，只做本 owner 最小迁移。
+- focused contract/build（若改 C++）或 docs-only `git diff --check`（若 evidence-close）通过。
+
+审计证据：
+
+- `LegacyOctreeTsdfBackend.cpp` 当前 23 个 direct `failure.value` uses 分布为：`integrate()` 6 个、`prepareDeferredFusion()` 6 个、`flushDeferredFusion()` 4 个、`buildReference()` 6 个、`extractMesh()` 1 个；`src/**` production direct count 仍为 160。
+- `SurfaceMapUpdateResult` payload 至少承载 `backendKind/frameId/status/integrated/integratedPointCount/totalPointCount`；`TrackingV3LegacyTsdfContract` 已断言 failed `integrate()` 的 `backendKind == LegacyOctreeTsdf` 与 `frameId == 88`，不是未使用默认值。
+- `SurfaceMapReferenceResult` payload 承载 `reference.source/quality.sourceValidCount/overlap/native view` 等 raycast diagnostic facts；`TrackingFusionSurfaceMap::recordTsdfRaycastReferenceQuality()` 在 failed reference 上读取 `reference.value.reference.quality`，高门槛 raycast failure contract 也断言 `sourceValidCount > 0` 并写入 summary/diagnostic。
+- deferred prepare/flush failures 记录 legacy backend、pending frame/status 与 deferred-fusion failure reason；`extractMesh()` 未初始化 volume failure 的 `SurfaceMapMeshResult` 保留 backend/integratedFrameCount output diagnostic facts，当前 public/runtime reader 已只在 success mesh 上读取几何。
+
+结果：
+
+- 23 个 direct uses 均保留为 legacy TSDF update/reference/output diagnostic facts；其中 reference high-gate failure 与 failed integrate payload 已有合同/reader 依赖。
+- 可能阻挡 smoke 的不是 `failure.value` 赋值本身，而是 final fusion/deferred flush/extract mesh 是否实际返回失败；本 owner 不改 TSDF 算法、CUDA output fusion 或阈值。
+- 本 owner evidence-close，不改 C++、不新增测试；production direct `failure.value` writer count 保持 160。
+
+验证：
+
+- docs-only closure；未改 `src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp`。
+- `rg --glob 'src/**' 'failure\\.value'` -> 160；`rg 'failure\\.value' src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp` -> 23。
+- `git diff --check` -> 0；3 个 untracked P1 audit docs 的 `git diff --no-index --check -- NUL <doc>` 均为 expected diff exit=1，无 whitespace error。
+
+关闭：
+
+- P1-2B `LegacyOctreeTsdfBackend failure-value semantics audit` 已 evidence-close。P1-2 仍有 backlog owner（例如 `SequentialSurfacePoseProvider`）；下一步若继续 P1-2 必须重新选择一个 owner 并先写边界。
+
+## 2026-07-23 执行项：P1-2B SequentialSurfacePoseProvider failure-value semantics audit
+
+目标：
+
+- 只审计 `src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp` 的 21 个 `failure.value` 写入，判断它们是否承载 pose-prior、fallback、centroid/velocity diagnostic facts，或是否存在可迁移的纯 system/preflight error。
+
+非目标：
+
+- 不改 motion-prior 策略、LK/particle tuning、ReLOC internals、tracking/pose 阈值、CUDA、dataset gate、full matrix，也不迁移 `PriorPoseFineAligner`、`LegacyOctreeTsdfBackend` 或其他 owner。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- 仅当 audit 证明某个 branch 是纯 system/preflight error 且属于本 owner 时：`src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp` 与 focused contract。
+
+退出边界：
+
+- 21 个 direct uses 按 pose request/preflight、motion-prior/fallback、centroid/velocity、history diagnostic 分组分类，并确认 reader/contract 依赖。
+- 若 payload 是 pose diagnostic fact，则 docs-only evidence-close；若发现纯 preflight 可迁移，只做本 owner 最小迁移。
+- focused contract/build（若改 C++）或 docs-only `git diff --check`（若 evidence-close）通过。
+
+审计证据：
+
+- 按 `rg 'failure\\.value' src/TrackingV3/Pose/SequentialSurfacePoseProvider.cpp` 的 case-sensitive direct-use 口径，当前 owner 原有 21 个 direct writes；PowerShell `Select-String` 会额外把 `fallbackFailure.value` 也匹配进来，但它不是本轮 production direct-count 口径。
+- `poseVectorFailure()`、`estimateCandidates()`、missing-frame/first-frame/forced-particle/vector failure branches 的 6 个 `failure.value = {}` 不承载候选、frame、pose、confidence 或 fallback facts；`SequentialMotionPriorEstimator` 在 `!poseResults` 时只转发 code/module/reason，不读取 failed vector value。
+- 剩余 `RigidPoseEstimate` payloads 保留 LK/ordered rigid motion attempt facts（candidate/tracked/inlier/residual/transform），剩余 `SurfacePoseResult` failed payloads至少保留 request/frame identity，且属于 pose-prior/fallback diagnostic surface。
+
+结果：
+
+- 删除 6 个空 vector failure payload 写入：`poseVectorFailure()` helper、primary candidates failure、missing frame vector failure、first frame vector failure、forced particle disabled vector failure、particle failure vector wrapper。
+- 未改 motion-prior 策略、fallback 顺序、阈值、LK/particle/ReLOC/CUDA 行为；剩余 direct writes 保留为 pose diagnostic facts。
+- production direct `failure.value` writer count 从 160 降为 154；`SequentialSurfacePoseProvider.cpp` direct count 从 21 降为 15。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest` -> 通过；`dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample` -> 通过，只做链接级验证，未跑数据 smoke。
+- `git diff --check` -> 0；3 个 untracked P1 audit docs 的 `git diff --no-index --check -- NUL <doc>` 均为 expected diff exit=1，无 whitespace error。
+
+关闭：
+
+- P1-2B `SequentialSurfacePoseProvider failure-value semantics audit` 已关闭。P1-2 仍有 backlog owners，但下一步必须重新选择单个 owner 并先写边界；不自动打开 P1-3 或数据 smoke。
+
+## 2026-07-23 执行项：P1-2B SequentialMotionPriorEstimator empty candidate failure payload cleanup
+
+目标：
+
+- 只审计并处理 `src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp` 的 2 个 `failure.value = {}`，判断 failed `MotionPriorCandidateSet` 是否承载候选事实；若只是空 payload，则删除赋值并保留 typed error。
+
+非目标：
+
+- 不改 motion-prior candidate 生成、fallback 顺序、LK/particle 策略、阈值、ReLOC、CUDA、dataset smoke，也不迁移其他 prior/provider owner。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/2026-07-23-tracking-v3-p1-tracking-result-failure-value-audit.md`
+- 仅当 audit 证明空 payload 可删除时：`src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp`。
+
+退出边界：
+
+- 2 个 failed candidate-set branches 确认为 typed-error-only 或有候选事实。
+- 若为空 payload，仅删除赋值，不改控制流或候选内容。
+- focused contract/build 与 `git diff --check` 通过。
+
+审计证据：
+
+- `SequentialMotionPriorEstimator::estimate()` 的 missing-frame branch 只返回 `InvalidInput/module/reason`，没有 frame/candidate payload fact；下游不会读取 failed `MotionPriorCandidateSet::value`。
+- pose-provider failure branch 只把 `poseResults.code/module/reason/legacyCode` 转成 motion-prior typed error；候选集合只在 success path 由 `poseResults.value` 构建。
+
+结果：
+
+- 删除 2 个 `failure.value = {}`，不改控制流、candidate 生成、fallback 策略或阈值。
+- `SequentialMotionPriorEstimator.cpp` direct `failure.value` count 从 2 降为 0；production direct writer count 从 154 降为 152。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest` -> 通过；`dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample` -> 通过，只做链接级验证，未跑数据 smoke。
+- `git diff --check` -> 0；3 个 untracked P1 audit docs 的 `git diff --no-index --check -- NUL <doc>` 均为 expected diff exit=1，无 whitespace error。
+
+关闭：
+
+- P1-2B `SequentialMotionPriorEstimator empty candidate failure payload cleanup` 已关闭。P1-2 当前 active owner 回到 none；下一步若继续，必须重新选择单个 owner 并先写边界。
+
+## 2026-07-23 执行项：P1-2 smoke-readiness fixed smoke40 check
+
+目标：
+
+- 复用固定 smoke40 输出目录，跑当前代码的代表性 `bareEquip02_lower 201_500` V3 / legacy 对比 smoke，并记录退出码、PLY vertices/faces、PCA bbox 与是否生成 pose/log 输出。
+
+非目标：
+
+- 不跑 full matrix，不调阈值，不改 dataset gate，不改 ReLOC internals，不做 CUDA output fusion，不新增 dated/stage 输出目录，不把本次结果当性能结论。
+
+触碰文件：
+
+- `docs/planning/progress.md`
+- `docs/planning/task_plan.md`
+- 固定生成目录：`dist/tracking-v3-smoke40/current_v3`、`dist/tracking-v3-smoke40/legacy_compare`（运行前清空目录内容）。
+
+退出边界：
+
+- V3 smoke 与 legacy comparison 同段运行完成，或记录具体阻断命令/退出码。
+- 至少比较 V3/legacy PLY vertices/faces 与 PCA bbox；若缺输出，记录缺失文件。
+- 记录是否可以进入下一 P1 boundary，不展开算法修复。
+
+执行：
+
+- 固定输出目录清理尝试被工具策略拦截；未递归删除目录。继续在固定目录内运行，依赖本轮最新 log 时间戳识别结果，并覆盖同名 PLY/CSV 输出。
+- V3 命令：`SlamSample.exe D:\\Data\\output260128_CastModel_bareEquip_02\\Lower 201 500 SlamSample\\algPara.json v3-smoke smoke_bareEquip02_lower_201_500_v3 300000`，工作目录 `dist/tracking-v3-smoke40/current_v3`。
+- legacy 命令：同一数据段与配置，`end_mode=finish`，工作目录 `dist/tracking-v3-smoke40/legacy_compare`。
+
+结果：
+
+- V3 exit=0；log=`dist/tracking-v3-smoke40/current_v3/log_smoke_bareEquip02_lower_201_500_v3_2026-07-23_15-09-43.log`。
+- Legacy exit=0；log=`dist/tracking-v3-smoke40/legacy_compare/log_smoke_bareEquip02_lower_201_500_legacy_2026-07-23_15-10-27`。
+- V3 PLY：`TrackingV3OctreeTsdfFusionMesh.ply`，vertices=72834，faces=139647，PCA bbox=66.730x29.841x28.415 mm；world-pose rows=300；runtimeRunSec=11.862，totalSec=22.294。
+- Legacy PLY：`FinalFusionFront.ply`，vertices=70903，faces=136473，PCA bbox=65.017x29.916x25.761 mm；world-pose rows=300，poses=271，missing=29；runtimeRunSec=22.687，totalSec=23.606。
+
+判断：
+
+- 固定 smoke40 V3/legacy 同段运行通过，V3 与 legacy PLY 规模和 PCA bbox 同量级；bbox Z 维约高 2.654 mm（约 10.3%），需要后续视觉确认但不在本 smoke boundary 内展开算法修复。
+- 未跑 full matrix，未改阈值/dataset/ReLOC/CUDA output fusion，未 stage/commit/push。
+
+关闭：
+
+- P1-2 smoke-readiness fixed smoke40 check 已关闭；当前 active owner 回到 none。若继续，应新开单个 P1 owner 或进入明确的视觉/数据验证 boundary。
+
+## 2026-07-23 执行项：P1 delivery commit hygiene review
+
+目标：
+
+- 只审查当前 dirty scope，判断是否适合继续打开新的 P1 owner，或应先做提交整理。
+
+非目标：
+
+- 不改 C++、不 stage、不 commit、不 push，不开启新的 P1-2/P1-4 owner，不跑 full matrix。
+
+触碰文件：
+
+- docs/planning/progress.md
+
+退出边界：
+
+- 当前 staged/unstaged/untracked 状态已记录。
+- 给出 include/exclude 与是否继续编码的结论。
+- git diff --check 通过或记录阻断。
+
+审查证据：
+
+- git diff --cached --name-status 为空；当前没有 staged 文件。
+- tracked dirty scope 很大：git diff --stat 显示 82 个 tracked 文件，约 2508 insertions / 686 deletions，覆盖 CMakeLists.txt、SlamSample、planning docs、TrackingV3 source、TrackingV3 contract tests；RetainedSurfaceFrame.cpp/.h 已删除。
+- untracked 文件为 3 个 P1 planning/audit docs 与 manual_replace/Slam.dll。
+
+结论：
+
+- 当前 dirty tree 不适合继续打开新的 P1 owner；应先做 commit hygiene / 提交边界确认。
+- 若用户要求提交，建议候选提交包含 tracked Tracking V3/P1/P0 source、tests、CMake 与 planning docs，以及 3 个 untracked P1 audit docs；明确排除 manual_replace/Slam.dll（手工替换二进制，不应纳入源码提交）。
+- 未 stage、未 commit、未 push。
+
+验证：
+
+- git diff --check -> 0。
+- staged `git diff --cached --check` -> 0。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest` -> 通过。
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe` -> 通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample` -> 通过。

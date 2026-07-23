@@ -1,13 +1,20 @@
 #include "TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.h"
 
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
-
 #include <chrono>
 #include <cstddef>
 #include <optional>
 #include <utility>
 
 namespace aidite::slam::tracking_v3 {
+namespace {
+
+bool hasCapturedFrameStorage(const SurfaceFrame& frame) noexcept
+{
+    return frame.handle() && frame.handle()->payloadOwner() &&
+           !frame.handle()->storage().empty();
+}
+
+} // namespace
 
 AcceptedFramePostCommitWorkflow::AcceptedFramePostCommitWorkflow(
     TrackingModeStateMachine& modeState,
@@ -86,7 +93,6 @@ TrackingStatusCode AcceptedFramePostCommitWorkflow::continueReplayCommit(
     accepted.referenceSource = metrics.referenceSource;
     accepted.frame = record.frame;
     modeState_.commitAccepted(std::move(accepted), false);
-    modeState_.recordAcceptedFrame();
     return motionPrior_.notifyFrameAccepted(record.frame, record.pose);
 }
 
@@ -96,28 +102,43 @@ AcceptedFramePostCommitWorkflow::advanceAcceptedState(
 {
     AcceptedFrameStateAdvanceResult result;
 
+    const AcceptedFrameRecord* committedRecord = request.committedRecord;
+    const SurfaceFrame* committedStateFrame = committedRecord != nullptr
+        ? &committedRecord->frame
+        : request.storedFrame;
+    const SurfaceFrame& stateFrame = committedStateFrame != nullptr
+        ? *committedStateFrame
+        : request.frame;
+    const Eigen::Matrix4f& statePose = committedRecord != nullptr
+        ? committedRecord->pose
+        : request.decision.pose;
+    const TrackingDecision& stateDecision = committedRecord != nullptr
+        ? committedRecord->decision
+        : request.decision;
+    const int stateFrameId = committedRecord != nullptr
+        ? committedRecord->frameId
+        : request.frame.frameId();
+
     if (request.currentFrameConfirmsPendingRecovery) {
         const auto confirmedPending = modeState_.confirmPendingRecovery();
         if (confirmedPending.has_value() &&
             confirmedPending->frame.has_value()) {
             const TrackingStatusCode status =
-                request.reuseRetainedFrameForMotionPriorNotify
-                    ? motionPrior_.notifyFrameAccepted(
-                          confirmedPending->frame.value(),
-                          confirmedPending->pose)
-                    : motionPrior_.notifyFrameAccepted(
-                          confirmedPending->frame->frame,
-                          confirmedPending->pose);
+                motionPrior_.notifyFrameAccepted(
+                    confirmedPending->frame.value(),
+                    confirmedPending->pose);
             appendMotionPriorStatus(result, status);
         }
     }
 
-    std::optional<RetainedSurfaceFrame> retainedCurrentFrame;
-    if (request.retainedFrame != nullptr) {
-        retainedCurrentFrame = *request.retainedFrame;
+    std::optional<SurfaceFrame> storedCurrentFrame;
+    if (committedStateFrame != nullptr) {
+        storedCurrentFrame = *committedStateFrame;
     } else {
         const auto retainStart = std::chrono::steady_clock::now();
-        retainedCurrentFrame = retainSurfaceFrame(request.frame);
+        if (hasCapturedFrameStorage(request.frame)) {
+            storedCurrentFrame = request.frame;
+        }
         result.retainSnapshotSeconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() -
                                           retainStart)
@@ -127,12 +148,12 @@ AcceptedFramePostCommitWorkflow::advanceAcceptedState(
 
     if (request.currentFrameStartsPendingRecovery) {
         TrackingPendingRecoveryState pending;
-        pending.pose = request.decision.pose;
-        pending.poseValid = request.decision.poseValid;
-        pending.frameId = request.frame.frameId();
+        pending.pose = statePose;
+        pending.poseValid = stateDecision.poseValid;
+        pending.frameId = stateFrameId;
         pending.priorSource = request.metrics.priorSource;
         pending.referenceSource = request.metrics.referenceSource;
-        pending.frame = std::move(retainedCurrentFrame);
+        pending.frame = std::move(storedCurrentFrame);
         modeState_.beginPendingRecovery(std::move(pending));
     } else {
         if (request.pendingRecoveryWasContiguous &&
@@ -140,29 +161,28 @@ AcceptedFramePostCommitWorkflow::advanceAcceptedState(
             modeState_.abandonPendingRecovery();
         }
 
+        const SurfaceFrame motionPriorFrame =
+            request.reuseRetainedFrameForMotionPriorNotify &&
+                    storedCurrentFrame.has_value()
+                ? storedCurrentFrame.value()
+                : stateFrame;
+
         TrackingAcceptedState accepted;
-        accepted.pose = request.decision.pose;
-        accepted.poseValid = true;
-        accepted.frameId = request.frame.frameId();
+        accepted.pose = statePose;
+        accepted.poseValid = stateDecision.poseValid;
+        accepted.frameId = stateFrameId;
         accepted.priorSource = request.metrics.priorSource;
         accepted.referenceSource = request.metrics.referenceSource;
-        accepted.frame = std::move(retainedCurrentFrame);
+        accepted.frame = std::move(storedCurrentFrame);
         modeState_.commitAccepted(std::move(accepted),
                                   request.promoteReferenceAnchor);
 
         const TrackingStatusCode status =
-            request.reuseRetainedFrameForMotionPriorNotify &&
-                    modeState_.state().accepted.frame.has_value()
-                ? motionPrior_.notifyFrameAccepted(
-                      modeState_.state().accepted.frame.value(),
-                      request.decision.pose)
-                : motionPrior_.notifyFrameAccepted(request.frame,
-                                                   request.decision.pose);
+            motionPrior_.notifyFrameAccepted(motionPriorFrame, statePose);
         appendMotionPriorStatus(result, status);
     }
 
     modeState_.recordAttemptResult(request.primaryCoarseArbiterBypassed);
-    modeState_.recordAcceptedFrame();
     result.acceptedFrameRecorded = true;
     return result;
 }

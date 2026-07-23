@@ -66,7 +66,7 @@ verification as a substitute for a clear owner boundary.
 
 ## 2. P1-0: Handoff and Dirty Scope Baseline
 
-Status: pending.
+Status: complete (recorded in `progress.md` on 2026-07-23).
 
 Target:
 
@@ -95,7 +95,7 @@ Exit:
 
 ## 3. P1-1: Public API Semantics and Output Owner
 
-Status: pending.
+Status: complete (P1-1A through P1-1D closed on 2026-07-23).
 
 This is the first code-capable P1 item. It is split into bounded sub-slices.
 Do not merge them into a broad lifecycle rewrite.
@@ -232,11 +232,16 @@ Exit:
 3. Focused public API/contract check and `git diff --check` pass.
 
 Close P1-1 only after P1-1A through P1-1D are either complete or explicitly
-evidence-closed. Do not add P1-1E.
+evidence-closed. P1-1 is closed; do not add P1-1E.
 
 ## 4. P1-2: TrackingResult Error Model
 
-Status: pending after P1-1.
+Status: in progress (P1-2A audit plus P1-2B source-driven, TrackingFacade,
+TrackingSession ingress-failure, `SurfaceMap` default mesh-unsupported, and
+the `SourceDrivenTrackingRuntime` `InvalidInput` failed-pipeline reader and
+`BasicTrackingPipeline` null-input guard, and `TrackingResidentMapBackend`
+default output-projection unsupported, and `PointCloudSurfaceMap` integrate
+input-guard boundaries are closed; no next owner is open).
 
 Do not start by changing `TrackingResult<T>` itself. First classify current
 callers; changing the template before migrating readers only creates fake
@@ -287,7 +292,8 @@ auto-chain the next migration.
 
 ## 5. P1-3: Metrics and Trace Boundary
 
-Status: pending after P1-1, can run before P1-2 only if it is docs-only.
+Status: complete (`P1-3A` schema catch-up and `P1-3B` stable-summary consumer
+audit are evidence-closed. P1-2 remains open with no selected code owner).
 
 ### P1-3A: Schema Catch-up
 
@@ -329,7 +335,9 @@ Exit:
 
 ## 6. P1-4: Contract and CMake Boundary
 
-Status: pending after P1-1 and preferably after P1-2/P1-3 decisions.
+Status: in progress (`P1-4A` is closed; `P1-4B` remains conditional on real
+duplicated-source-list maintenance cost. P1-3 is closed and P1-2 has no
+selected code owner).
 
 ### P1-4A: Targeted Contract Entry Points
 

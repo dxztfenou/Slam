@@ -101,6 +101,27 @@ TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
     return options;
 }
 
+ComputeContext TrackingV3ComponentGraph::makeSessionComputeContext(
+    bool gpuSessionSelected) noexcept
+{
+    ComputeContext context;
+    if (gpuSessionSelected) {
+        context.requestedResidency = FrameResidency::DevicePreferred;
+        context.preferredBackend = ComputeBackendKind::Cuda;
+        context.allowCpuFallback = false;
+    }
+    return context;
+}
+
+TrackingV3OutputFusionProjectionCapability
+TrackingV3ComponentGraph::makeOutputFusionProjectionCapability() noexcept
+{
+    TrackingV3OutputFusionProjectionCapability capability;
+    capability.backendKind = SurfaceMapBackendKind::LegacyOctreeTsdf;
+    capability.residentOutputFusionProjection = false;
+    return capability;
+}
+
 TrackingResult<TrackingV3SessionFactoryResult> TrackingV3ComponentGraph::install(
     TrackingFacade& facade,
     TrackingMetricsSink& metricsSink,
@@ -175,6 +196,17 @@ const char* TrackingV3ComponentGraph::cudaFallbackReason() const noexcept
         return "none";
     }
     return cudaRequested() ? "cuda_startup_unavailable" : "cuda_disabled";
+}
+
+ComputeContext TrackingV3ComponentGraph::sessionComputeContext() const noexcept
+{
+    return makeSessionComputeContext(gpuSessionSelected_);
+}
+
+TrackingV3OutputFusionProjectionCapability
+TrackingV3ComponentGraph::outputFusionProjectionCapability() const noexcept
+{
+    return makeOutputFusionProjectionCapability();
 }
 
 PointCloudSurfaceMap& TrackingV3ComponentGraph::pointMap() noexcept

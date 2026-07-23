@@ -4,28 +4,35 @@ namespace aidite::slam::tracking_v3 {
 
 TrackingModeSnapshot TrackingModeStateMachine::beginFrame(int frameId)
 {
+    return beginFrame(frameId, state_.accepted);
+}
+
+TrackingModeSnapshot TrackingModeStateMachine::beginFrame(
+    int frameId,
+    const TrackingAcceptedState& accepted)
+{
     if (state_.pendingRecovery.has_value() &&
         state_.pendingRecovery->frameId + 1 < frameId) {
         state_.pendingRecovery.reset();
     }
 
     TrackingModeSnapshot snapshot;
-    snapshot.accepted = state_.accepted;
+    snapshot.accepted = accepted;
     snapshot.pendingRecoveryWasContiguous =
         state_.pendingRecovery.has_value() &&
         state_.pendingRecovery->poseValid &&
         state_.pendingRecovery->frameId + 1 == frameId;
     snapshot.continuingLostRecovery =
-        state_.accepted.poseValid && state_.accepted.frameId >= 0 &&
-        state_.accepted.frameId + 1 < frameId;
+        accepted.poseValid && accepted.frameId >= 0 &&
+        accepted.frameId + 1 < frameId;
     snapshot.lostRecoveryAnchorFrameId =
-        snapshot.continuingLostRecovery ? state_.accepted.frameId : -1;
+        snapshot.continuingLostRecovery ? accepted.frameId : -1;
 
     if (snapshot.pendingRecoveryWasContiguous) {
         snapshot.mode = TrackingMode::PendingRecoveryConfirmation;
     } else if (snapshot.continuingLostRecovery) {
         snapshot.mode = TrackingMode::LostRecovery;
-    } else if (state_.accepted.poseValid) {
+    } else if (accepted.poseValid) {
         snapshot.mode = TrackingMode::Continuous;
     }
     return snapshot;
@@ -206,11 +213,6 @@ void TrackingModeStateMachine::recordAttemptResult(
         primaryCoarseArbiterBypassed
             ? state_.consecutivePrimaryCoarseArbiterBypassAcceptCount + 1
             : 0;
-}
-
-void TrackingModeStateMachine::recordAcceptedFrame() noexcept
-{
-    ++state_.acceptedFrameCount;
 }
 
 void TrackingModeStateMachine::recordRejectedFrame() noexcept

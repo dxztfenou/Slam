@@ -19,6 +19,7 @@ struct InitialAttemptWorkflowContext {
     const MotionPriorCandidateSet& priorCandidates;
     const TrackingModeSnapshot& mode;
     const TrackingModeStateMachine& modeState;
+    TrackingAcceptedState accepted{};
     const FrameQuality& frameQuality;
     TrackingReferenceRequestContext referenceRequestContext{};
     bool lostRecoveryLightweightReacquisitionActive = false;
@@ -37,7 +38,9 @@ using WorkflowAttemptExecution = std::function<TrackingPoseAttempt(
     bool,
     bool,
     bool,
-    const TrackingWorkflowState&)>;
+    const TrackingAcceptedState&,
+    bool,
+    int)>;
 
 struct InitialAttemptWorkflowOutcome {
     TrackingPoseAttempt selectedAttempt{};
@@ -74,7 +77,8 @@ public:
 private:
     TrackingResult<ReferenceResult> buildReference(
         const InitialAttemptWorkflowContext& context,
-        const TrackingWorkflowState& workflow,
+        const TrackingAcceptedState& accepted,
+        const TrackingAcceptedState* referenceAnchor,
         ReferenceSource source,
         const MotionPriorCandidateSet& priorCandidates,
         bool blocking) const;

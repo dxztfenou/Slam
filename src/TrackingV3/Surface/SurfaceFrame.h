@@ -26,6 +26,7 @@ public:
     SurfaceStorage& storage() noexcept;
     const SurfaceStorage& storage() const noexcept;
     const FrameHandle& handle() const noexcept;
+    TrackingStatusCode captureStorage(std::shared_ptr<const void> payloadOwner);
     SurfaceView view(FrameResidency requestedResidency) const noexcept;
 
 private:

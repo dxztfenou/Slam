@@ -2,8 +2,6 @@
 
 #include "TrackingV3/Reference/TrackingReferenceMapService.h"
 
-#include <utility>
-
 namespace aidite::slam::tracking_v3 {
 
 struct TrackingResidentMapBackendSupport {
@@ -43,15 +41,10 @@ public:
 
     virtual TrackingResult<SurfaceMapMeshResult> projectOutputSurface()
     {
-        SurfaceMapMeshResult mesh;
-        mesh.backendKind = SurfaceMapBackendKind::None;
-        mesh.status = TrackingStatusCode::NotImplemented;
-        auto failure = TrackingResult<SurfaceMapMeshResult>::failure(
+        return TrackingResult<SurfaceMapMeshResult>::failure(
             TrackingStatusCode::NotImplemented,
             name(),
             "resident map backend does not expose output projection");
-        failure.value = std::move(mesh);
-        return failure;
     }
 };
 

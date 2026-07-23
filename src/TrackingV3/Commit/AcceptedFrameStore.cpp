@@ -16,11 +16,12 @@ TrackingResult<AcceptedFrameRecord> failure(TrackingStatusCode status,
 
 TrackingResult<AcceptedFrameRecord> AcceptedFrameStore::prepare(AcceptedFrameDraft draft)
 {
-    if (draft.frameId < 0 || draft.frame.frame.frameId() != draft.frameId ||
-        !draft.frame.storage || !draft.frame.frame.handle() ||
+    if (draft.frameId < 0 || draft.frame.frameId() != draft.frameId ||
+        !draft.frame.handle() || !draft.frame.handle()->payloadOwner() ||
+        draft.frame.handle()->storage().empty() ||
         draft.decision.type != TrackingDecisionType::Accepted || !draft.decision.poseValid) {
         return failure(TrackingStatusCode::InvalidInput,
-                       "prepared accepted record requires a retained accepted frame");
+                       "prepared accepted record requires a captured immutable frame handle");
     }
     if (!records_.empty() && draft.frameId <= records_.back().frameId) {
         return failure(TrackingStatusCode::InvalidInput,
@@ -31,7 +32,6 @@ TrackingResult<AcceptedFrameRecord> AcceptedFrameStore::prepare(AcceptedFrameDra
     record.commitOrdinal = summary_.nextCommitOrdinal++;
     record.frameId = draft.frameId;
     record.frame = std::move(draft.frame);
-    record.frameHandle = record.frame.storage;
     record.pose = draft.pose;
     record.decision = std::move(draft.decision);
     record.metrics = std::move(draft.metrics);

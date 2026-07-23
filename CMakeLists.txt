@@ -544,8 +544,6 @@ set(SOURCE_FILES
     src/TrackingV3/Surface/FrameStorage.h
     src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
     src/TrackingV3/Surface/OrderedSurfaceAccess.h
-    src/TrackingV3/Surface/RetainedSurfaceFrame.cpp
-    src/TrackingV3/Surface/RetainedSurfaceFrame.h
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.h
     src/TrackingV3/Surface/SurfaceFrame.cpp
@@ -904,7 +902,6 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
         src/TrackingV3/Surface/FrameStorage.cpp
         src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
-        src/TrackingV3/Surface/RetainedSurfaceFrame.cpp
         src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
         src/TrackingV3/Surface/SurfaceFrame.cpp
         src/TrackingV3/Surface/SurfaceStorage.cpp

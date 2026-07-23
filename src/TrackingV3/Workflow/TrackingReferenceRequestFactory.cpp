@@ -18,11 +18,29 @@ const MotionPriorCandidate* bestUsablePriorCandidate(
     return best;
 }
 
+void setLastAcceptedFromRecord(ReferenceRequest& request,
+                               const AcceptedFrameRecord& record) noexcept
+{
+    request.lastAcceptedPose = record.pose;
+    request.lastAcceptedPoseValid = record.decision.poseValid;
+    request.lastAcceptedFrameId = record.frameId;
+    request.lastAcceptedFrame = &record.frame;
+}
+
+void setLastAcceptedFromState(ReferenceRequest& request,
+                              const TrackingAcceptedState& state) noexcept
+{
+    request.lastAcceptedPose = state.pose;
+    request.lastAcceptedPoseValid = state.poseValid;
+    request.lastAcceptedFrameId = state.frameId;
+    request.lastAcceptedFrame = state.frame.has_value()
+        ? &state.frame.value()
+        : nullptr;
+}
 } // namespace
 
 ReferenceRequest TrackingReferenceRequestFactory::make(
     const TrackingReferenceRequestContext& context,
-    const TrackingWorkflowState& workflow,
     ReferenceSource source,
     const MotionPriorCandidateSet& priorCandidates,
     bool allowReferenceRescue,
@@ -33,35 +51,23 @@ ReferenceRequest TrackingReferenceRequestFactory::make(
     request.frame = context.frame;
     request.source = source;
 
+    const AcceptedFrameRecord* const committedAccepted =
+        context.lastCommittedAcceptedRecord;
     const bool useLatestAcceptedForRaycast = source == ReferenceSource::TsdfRaycast;
-    if (useLatestAcceptedForRaycast) {
-        request.lastAcceptedPose = workflow.accepted.pose;
-        request.lastAcceptedPoseValid = workflow.accepted.poseValid;
-        request.lastAcceptedFrameId = workflow.accepted.frameId;
-        request.lastAcceptedFrame = workflow.accepted.frame.has_value()
-            ? &workflow.accepted.frame->frame
-            : nullptr;
-    } else if (context.projectiveReferenceUsesAnchor) {
-        request.lastAcceptedPose = workflow.referenceAnchor.pose;
-        request.lastAcceptedPoseValid = workflow.referenceAnchor.poseValid;
-        request.lastAcceptedFrameId = workflow.referenceAnchor.frameId;
-        request.lastAcceptedFrame = workflow.referenceAnchor.frame.has_value()
-            ? &workflow.referenceAnchor.frame->frame
-            : nullptr;
+    if (useLatestAcceptedForRaycast && committedAccepted != nullptr) {
+        setLastAcceptedFromRecord(request, *committedAccepted);
+    } else if (useLatestAcceptedForRaycast) {
+        setLastAcceptedFromState(request, context.accepted);
+    } else if (context.projectiveReferenceUsesAnchor &&
+               context.referenceAnchor != nullptr) {
+        setLastAcceptedFromState(request, *context.referenceAnchor);
+    } else if (context.referenceAnchor != nullptr &&
+               context.referenceAnchor->poseValid) {
+        setLastAcceptedFromState(request, *context.referenceAnchor);
+    } else if (committedAccepted != nullptr) {
+        setLastAcceptedFromRecord(request, *committedAccepted);
     } else {
-        request.lastAcceptedPose = workflow.referenceAnchor.poseValid
-            ? workflow.referenceAnchor.pose
-            : workflow.accepted.pose;
-        request.lastAcceptedPoseValid =
-            workflow.referenceAnchor.poseValid || workflow.accepted.poseValid;
-        request.lastAcceptedFrameId = workflow.referenceAnchor.poseValid
-            ? workflow.referenceAnchor.frameId
-            : workflow.accepted.frameId;
-        request.lastAcceptedFrame = workflow.referenceAnchor.frame.has_value()
-            ? &workflow.referenceAnchor.frame->frame
-            : (workflow.accepted.frame.has_value()
-                   ? &workflow.accepted.frame->frame
-                   : nullptr);
+        setLastAcceptedFromState(request, context.accepted);
     }
 
     request.guideFrameAvailable = request.lastAcceptedPoseValid;

@@ -52,6 +52,18 @@ void appendStageStatus(TrackingPipelineResult& result,
     }
 }
 
+TrackingAcceptedState makeAcceptedState(const AcceptedFrameRecord& record)
+{
+    TrackingAcceptedState state;
+    state.pose = record.pose;
+    state.poseValid = record.decision.poseValid;
+    state.frameId = record.frameId;
+    state.priorSource = record.mapRequest.priorSource;
+    state.referenceSource = record.mapRequest.referenceSource;
+    state.frame = record.frame;
+    return state;
+}
+
 } // namespace
 
 BasicTrackingPipeline::BasicTrackingPipeline(PreprocessStage& preprocess,
@@ -91,12 +103,12 @@ BasicTrackingPipeline::BasicTrackingPipeline(PreprocessStage& preprocess,
     , recoverySurfaceMap_(recoverySurfaceMap != nullptr ? recoverySurfaceMap
                                                         : surfaceMap)
     , options_(options)
+    , acceptedFrameCommitCoordinator_(acceptedFrameCommitCoordinator)
     , attemptExecutor_(referenceProvider_,
                        coarseAligner_,
                        poseInitializer_,
                        fineAligner_,
-                       poseValidator_,
-                       candidateSelector_)
+                       poseValidator_)
     , initialAttemptWorkflow_(attemptPlanner_,
                               attemptExecutor_,
                               candidateSelector_,
@@ -166,12 +178,12 @@ BasicTrackingPipeline::BasicTrackingPipeline(
     , recoverySurfaceMap_(recoverySurfaceMap != nullptr ? recoverySurfaceMap
                                                         : surfaceMap)
     , options_(options)
+    , acceptedFrameCommitCoordinator_(acceptedFrameCommitCoordinator)
     , attemptExecutor_(referenceProvider_,
                        coarseAligner_,
                        poseInitializer_,
                        fineAligner_,
-                       poseValidator_,
-                       candidateSelector_)
+                       poseValidator_)
     , initialAttemptWorkflow_(attemptPlanner_,
                               attemptExecutor_,
                               candidateSelector_,
@@ -205,6 +217,18 @@ BasicTrackingPipeline::BasicTrackingPipeline(
 {
 }
 
+int BasicTrackingPipeline::acceptedFrameOrdinalBeforeFrame() const noexcept
+{
+    if (acceptedFrameCommitCoordinator_ == nullptr) {
+        return 0;
+    }
+    const uint64_t committedOrdinal =
+        acceptedFrameCommitCoordinator_->store().summary().committedOrdinal;
+    return committedOrdinal > static_cast<uint64_t>(std::numeric_limits<int>::max())
+        ? std::numeric_limits<int>::max()
+        : static_cast<int>(committedOrdinal);
+}
+
 const BasicTrackingPipelineOptions& BasicTrackingPipeline::options() const noexcept
 {
     return options_;
@@ -222,24 +246,33 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     ++runtimeSummary_.processCount;
 
     if (input.frame == nullptr) {
-        auto failure = TrackingResult<TrackingPipelineResult>::failure(TrackingStatusCode::InvalidInput,
-                                                                       "BasicTrackingPipeline",
-                                                                       "pipeline input frame is missing");
-        failure.value = makeInitialResult(input, TrackingStatusCode::InvalidInput);
-        failure.value.stageStatuses.push_back({TrackingPipelineStage::Pipeline, TrackingStatusCode::InvalidInput});
-        return failure;
+        return TrackingResult<TrackingPipelineResult>::failure(TrackingStatusCode::InvalidInput,
+                                                               "BasicTrackingPipeline",
+                                                               "pipeline input frame is missing");
     }
 
     TrackingPipelineResult result = makeInitialResult(input, TrackingStatusCode::Ok);
     TrackingStatusCode firstFailure = TrackingStatusCode::Ok;
+    std::optional<AcceptedFrameRecord> lastCommittedAcceptedRecord;
+    if (acceptedFrameCommitCoordinator_ != nullptr) {
+        const auto lastCommitted =
+            acceptedFrameCommitCoordinator_->store().lastCommitted();
+        if (lastCommitted && lastCommitted.value.has_value()) {
+            lastCommittedAcceptedRecord = lastCommitted.value.value();
+        }
+    }
+    const TrackingAcceptedState committedAccepted =
+        lastCommittedAcceptedRecord.has_value()
+            ? makeAcceptedState(lastCommittedAcceptedRecord.value())
+            : modeState_.state().accepted;
     const TrackingModeSnapshot frameMode =
-        modeState_.beginFrame(input.frame->frameId());
-    const bool contextLastAcceptedPoseValid = frameMode.accepted.poseValid;
-    const int contextLastAcceptedFrameId = frameMode.accepted.frameId;
+        modeState_.beginFrame(input.frame->frameId(), committedAccepted);
+    const bool contextLastAcceptedPoseValid = committedAccepted.poseValid;
+    const int contextLastAcceptedFrameId = committedAccepted.frameId;
     const MotionPriorSource contextLastAcceptedPriorSource =
-        frameMode.accepted.priorSource;
+        committedAccepted.priorSource;
     const ReferenceSource contextLastAcceptedReferenceSource =
-        frameMode.accepted.referenceSource;
+        committedAccepted.referenceSource;
     const bool pendingRecoveryWasContiguous =
         frameMode.pendingRecoveryWasContiguous;
 
@@ -279,7 +312,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         rejectedInput.lastAcceptedPoseValid = contextLastAcceptedPoseValid;
         rejectedInput.lastAcceptedFrameId = contextLastAcceptedFrameId;
         rejectedInput.acceptedFrameOrdinalBeforeFrame =
-            modeState_.state().acceptedFrameCount;
+            acceptedFrameOrdinalBeforeFrame();
         rejectedInput.lastAcceptedPriorSource =
             contextLastAcceptedPriorSource;
         rejectedInput.lastAcceptedReferenceSource =
@@ -302,8 +335,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     priorRequest.frameId = input.frame->frameId();
     priorRequest.frame = input.frame;
     const bool continuousAcceptedFrameForPrior =
-        modeState_.state().accepted.poseValid &&
-        modeState_.state().accepted.frameId + 1 == input.frame->frameId();
+        committedAccepted.poseValid &&
+        committedAccepted.frameId + 1 == input.frame->frameId();
     const bool routinePrimaryCoarseWillHandlePrior =
         continuousAcceptedFrameForPrior &&
         !options_.deferPrimaryCoarseAlignment &&
@@ -337,16 +370,22 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     TrackingReferenceRequestContext workflowReferenceContext;
     workflowReferenceContext.frameId = input.frame->frameId();
     workflowReferenceContext.frame = input.frame;
+    workflowReferenceContext.accepted = committedAccepted;
     workflowReferenceContext.projectiveReferenceUsesAnchor =
         surfaceMap_ != nullptr;
     workflowReferenceContext.sustainedLostRecoveryNeedsDenseLegacyIcp =
         orchestrationPreflight.sustainedLostRecoveryNeedsDenseLegacyIcp;
+    workflowReferenceContext.lastCommittedAcceptedRecord =
+        lastCommittedAcceptedRecord.has_value()
+            ? &lastCommittedAcceptedRecord.value()
+            : nullptr;
     TrackingAttemptOrchestrationOutcome orchestrationOutcome =
         attemptOrchestrationWorkflow_.execute({
         input.frame->frameId(),
         input.frame,
         priorResult.value,
         frameMode,
+        committedAccepted,
         qualityResult.value,
         workflowReferenceContext,
         orchestrationPreflight,
@@ -405,10 +444,14 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             recoverySurfaceMap_,
             qualityResult.value,
             relocOptions,
+            committedAccepted,
             modeState_,
             result,
             firstFailure,
             runtimeSummary_,
+            lastCommittedAcceptedRecord.has_value()
+                ? &lastCommittedAcceptedRecord.value()
+                : nullptr,
             alignmentRequest,
             alignmentResult.value});
     const int legacyIcpFailureCountForSummary =
@@ -454,7 +497,6 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             initializerResult.value,
             alignmentResult.value,
             metrics,
-            modeState_.state(),
             runtimeSummary_,
             selectedAttemptKind,
             selectedAttemptWasAccepted,
@@ -462,6 +504,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             contextLastAcceptedPoseValid,
             contextLastAcceptedFrameId,
             pendingRecoveryWasContiguous,
+            modeState_.state().pendingRecovery.has_value(),
             options_.stageLowObservableParticleAfterArbiterBypassAsPendingRecovery,
             options_.usePrimaryCoarseArbiter,
             selectedAttemptFollowsPrimaryCoarseArbiterBypass,
@@ -489,9 +532,9 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
 
     if (result.decision.type == TrackingDecisionType::Accepted) {
         const bool hadAcceptedPoseBeforeCommit =
-            modeState_.state().accepted.poseValid;
-        const int acceptedFrameCountBeforeCommit =
-            modeState_.state().acceptedFrameCount;
+            committedAccepted.poseValid;
+        const int acceptedFrameOrdinalBeforeCommit =
+            acceptedFrameOrdinalBeforeFrame();
         const AcceptedFrameTransactionResult transaction =
             transactionWorkflow_.commitAcceptedFrame({
                 *input.frame,
@@ -504,7 +547,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 referenceResult.value,
                 raycastReferenceForGuideUpdate,
                 runtimeSummary_,
-                acceptedFrameCountBeforeCommit,
+                acceptedFrameOrdinalBeforeCommit,
                 hadAcceptedPoseBeforeCommit,
                 currentFrameStartsPendingRecovery,
                 currentFrameConfirmsPendingRecovery,
@@ -607,7 +650,7 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
               relocAccepted},
              {contextLastAcceptedPoseValid,
               contextLastAcceptedFrameId,
-              modeState_.state().acceptedFrameCount,
+              acceptedFrameOrdinalBeforeFrame(),
               contextLastAcceptedPriorSource,
               contextLastAcceptedReferenceSource},
              {acceptedCommitOrdinal,

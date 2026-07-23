@@ -42,6 +42,7 @@ struct TrackingAttemptOrchestrationInput {
     const SurfaceFrame* frame = nullptr;
     const MotionPriorCandidateSet& priorCandidates;
     const TrackingModeSnapshot& mode;
+    TrackingAcceptedState accepted{};
     const FrameQuality& frameQuality;
     TrackingReferenceRequestContext referenceRequestContext{};
     TrackingAttemptOrchestrationPreflight preflight{};

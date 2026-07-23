@@ -12,8 +12,8 @@ namespace aidite::slam::tracking_v3 {
 // snapshot but owns no algorithm adapter, map, or scan lifecycle state.
 class CandidateSelector final {
 public:
-    std::optional<std::size_t> selectAlignmentCandidate(
-        const std::vector<AlignmentResult>& candidates) const noexcept;
+    static std::optional<std::size_t> selectAlignmentCandidate(
+        const std::vector<AlignmentResult>& candidates) noexcept;
 
     bool prefers(const TrackingPoseAttempt& candidate,
                  const TrackingPoseAttempt& current,

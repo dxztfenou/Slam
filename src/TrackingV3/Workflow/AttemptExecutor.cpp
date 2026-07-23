@@ -308,7 +308,7 @@ void recordIcpUpdateBucket(double translationMm,
 void recordPrimaryCoarseTelemetry(
     const TrackingPoseAttempt& selectedAttempt,
     const MotionPriorCandidateSet& priorCandidates,
-    const TrackingWorkflowState& workflow,
+    const TrackingAcceptedState& accepted,
     int parentAttemptKind,
     BasicTrackingPipelineRuntimeSummary& runtimeSummary)
 {
@@ -380,12 +380,12 @@ void recordPrimaryCoarseTelemetry(
                           .primaryCoarseSelectedAcceptedOverTwoMmFiveDegCount;
                 }
 
-                const double priorStepMm = workflow.accepted.poseValid
-                    ? poseStepTranslationMm(workflow.accepted.pose,
+                const double priorStepMm = accepted.poseValid
+                    ? poseStepTranslationMm(accepted.pose,
                                             comparablePrior->pose)
                     : 0.0;
-                const double priorStepRotRad = workflow.accepted.poseValid
-                    ? poseStepRotationRad(workflow.accepted.pose,
+                const double priorStepRotRad = accepted.poseValid
+                    ? poseStepRotationRad(accepted.pose,
                                           comparablePrior->pose)
                     : 0.0;
                 const bool closeToCoarse =
@@ -640,14 +640,12 @@ AttemptExecutor::AttemptExecutor(ReferenceProvider& referenceProvider,
                                  CoarseAligner& coarseAligner,
                                  PoseInitializer& poseInitializer,
                                  FineAligner& fineAligner,
-                                 PoseValidator& poseValidator,
-                                 CandidateSelector& candidateSelector)
+                                 PoseValidator& poseValidator)
     : referenceProvider_(referenceProvider)
     , coarseAligner_(coarseAligner)
     , poseInitializer_(poseInitializer)
     , fineAligner_(fineAligner)
     , poseValidator_(poseValidator)
-    , candidateSelector_(candidateSelector)
 {
 }
 
@@ -678,14 +676,14 @@ TrackingPoseAttempt AttemptExecutor::execute(
     const MotionPriorCandidate* predicted =
         bestUsablePriorCandidate(context.priorCandidates);
     const bool previousFrameAccepted =
-        context.workflow.accepted.poseValid &&
-        context.workflow.accepted.frameId + 1 == context.frameId;
+        context.accepted.poseValid &&
+        context.accepted.frameId + 1 == context.frameId;
     const bool isPrimaryAttempt =
         context.parentAttemptKind == attempt_kind::kPrimaryReference;
     const bool supportsPrimaryArbiter =
         isPrimaryAttempt && previousFrameAccepted &&
         hasRaycastOrderedReference(attempt.referenceResult.value) &&
-        !context.workflow.pendingRecovery.has_value();
+        !context.pendingRecoveryActive;
 
     const auto applyCoarseArbiterEvidence = [&]() {
         attempt.primaryCoarseArbiterReferenceCoverage =
@@ -700,9 +698,9 @@ TrackingPoseAttempt AttemptExecutor::execute(
         }
         attempt.primaryCoarseArbiterComparablePriorSource = comparablePrior->source;
         attempt.primaryCoarseArbiterPriorStepMm =
-            poseStepTranslationMm(context.workflow.accepted.pose, comparablePrior->pose);
+            poseStepTranslationMm(context.accepted.pose, comparablePrior->pose);
         attempt.primaryCoarseArbiterPriorStepRad =
-            poseStepRotationRad(context.workflow.accepted.pose, comparablePrior->pose);
+            poseStepRotationRad(context.accepted.pose, comparablePrior->pose);
         return true;
     };
 
@@ -731,7 +729,7 @@ TrackingPoseAttempt AttemptExecutor::execute(
                 ++context.runtimeSummary.nativePrimaryInitializerLargeUpdateRejectCount;
             } else if (context.options.nativePrimaryInitializerMaxConsecutiveBypassAccepted >
                            0 &&
-                       context.workflow.consecutivePrimaryCoarseArbiterBypassAcceptCount >=
+                       context.primaryCoarseArbiterBypassAcceptCount >=
                            context.options.nativePrimaryInitializerMaxConsecutiveBypassAccepted) {
                 ++context.runtimeSummary.nativePrimaryInitializerConsecutiveBypassRejectCount;
             } else {
@@ -776,9 +774,9 @@ TrackingPoseAttempt AttemptExecutor::execute(
             coarseRequest.predictedPoseValid = predicted->poseValid;
             coarseRequest.predictedPoseSource = predicted->source;
         }
-        coarseRequest.lastAcceptedPose = context.workflow.accepted.pose;
-        coarseRequest.lastAcceptedPoseValid = context.workflow.accepted.poseValid;
-        coarseRequest.lastAcceptedFrameId = context.workflow.accepted.frameId;
+        coarseRequest.lastAcceptedPose = context.accepted.pose;
+        coarseRequest.lastAcceptedPoseValid = context.accepted.poseValid;
+        coarseRequest.lastAcceptedFrameId = context.accepted.frameId;
         const auto coarseKindIndex = coarseAttemptKindIndex(context.parentAttemptKind);
         if (coarseKindIndex.has_value() && *coarseKindIndex < kCoarseAttemptKindCount) {
             ++context.runtimeSummary.coarseAttemptCountByKind[*coarseKindIndex];
@@ -826,19 +824,17 @@ TrackingPoseAttempt AttemptExecutor::execute(
         ScopedPipelineSeconds timer(context.runtimeSummary.initializerSeconds);
         return poseInitializer_.select(initializerInput);
     }();
-    TrackingPoseAttempt selectedAttempt =
-        executeWithInitializer(std::move(attempt),
-                               std::move(initializerResult),
-                               context.parentAttemptKind,
-                               context);
-    const auto finishAttempt = [&](TrackingPoseAttempt attemptToFinish) {
-        recordPrimaryCoarseTelemetry(attemptToFinish,
-                                     context.priorCandidates,
-                                     context.workflow,
-                                     context.parentAttemptKind,
-                                     context.runtimeSummary);
-        return attemptToFinish;
-    };
+    return executeWithInitializer(std::move(attempt),
+                                  std::move(initializerResult),
+                                  context.parentAttemptKind,
+                                  context);
+}
+
+std::optional<TrackingPoseAttempt>
+AttemptExecutor::executeAlternatePriorHypothesis(
+    const TrackingPoseAttempt& selectedAttempt,
+    const AttemptExecutionContext& context)
+{
     const bool selectedAttemptUsedCoarseAlignment =
         selectedAttempt.initializerResult &&
         selectedAttempt.initializerResult.value.coarseAlignmentUsed;
@@ -876,14 +872,14 @@ TrackingPoseAttempt AttemptExecutor::execute(
         ++context.runtimeSummary.legacyIcpRescuePriorHypothesisSkippedCount;
     }
     if (!context.allowAlternatePriorHypothesis ||
-        !context.workflow.accepted.poseValid ||
+        !context.accepted.poseValid ||
         !selectedAttempt.initializerResult ||
         !selectedAttempt.initializerResult.value.poseValid ||
-        skipPriorHypothesis ||
-        skipArbiterAcceptedPriorHypothesis ||
-        skipAcceptedOrderedPrimaryPriorHypothesis ||
-        skipLegacyIcpRescuePriorHypothesis) {
-        return finishAttempt(std::move(selectedAttempt));
+         skipPriorHypothesis ||
+         skipArbiterAcceptedPriorHypothesis ||
+         skipAcceptedOrderedPrimaryPriorHypothesis ||
+         skipLegacyIcpRescuePriorHypothesis) {
+        return std::nullopt;
     }
 
     const MotionPriorCandidate* priorHypothesis = nullptr;
@@ -902,7 +898,7 @@ TrackingPoseAttempt AttemptExecutor::execute(
         }
     }
     if (priorHypothesis == nullptr) {
-        return finishAttempt(std::move(selectedAttempt));
+        return std::nullopt;
     }
 
     TrackingPoseAttempt priorAttempt;
@@ -917,11 +913,18 @@ TrackingPoseAttempt AttemptExecutor::execute(
         std::move(priorInitializer),
         context.parentAttemptKind + attempt_kind::kPriorHypothesisOffset,
         alternateContext);
-    if (candidateSelector_.prefers(
-            priorAttempt, selectedAttempt, context.workflow.accepted)) {
-        selectedAttempt = std::move(priorAttempt);
-    }
-    return finishAttempt(std::move(selectedAttempt));
+    return priorAttempt;
+}
+
+void AttemptExecutor::recordSelectedAttemptTelemetry(
+    const TrackingPoseAttempt& selectedAttempt,
+    const AttemptExecutionContext& context) const
+{
+    recordPrimaryCoarseTelemetry(selectedAttempt,
+                                 context.priorCandidates,
+                                 context.accepted,
+                                 context.parentAttemptKind,
+                                 context.runtimeSummary);
 }
 
 TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
@@ -947,12 +950,12 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
     attempt.alignmentRequest.reference = attempt.referenceResult.value;
     attempt.alignmentRequest.initialPose = attempt.initializerResult.value.pose;
     attempt.alignmentRequest.initialPoseValid = attempt.initializerResult.value.poseValid;
-    attempt.alignmentRequest.lastAcceptedPose = context.workflow.accepted.pose;
-    attempt.alignmentRequest.lastAcceptedPoseValid = context.workflow.accepted.poseValid;
-    attempt.alignmentRequest.lastAcceptedFrameId = context.workflow.accepted.frameId;
+    attempt.alignmentRequest.lastAcceptedPose = context.accepted.pose;
+    attempt.alignmentRequest.lastAcceptedPoseValid = context.accepted.poseValid;
+    attempt.alignmentRequest.lastAcceptedFrameId = context.accepted.frameId;
     attempt.alignmentRequest.lastAcceptedFrame =
-        context.workflow.accepted.frame.has_value()
-            ? &context.workflow.accepted.frame->frame
+        context.accepted.frame.has_value()
+            ? &context.accepted.frame.value()
             : nullptr;
     attempt.alignmentRequest.priorSource =
         attempt.initializerResult.value.selectedPriorSource != MotionPriorSource::None
@@ -1032,7 +1035,9 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
     }();
     attempt.alignmentCandidates = alignmentCandidatesResult.value;
     const std::optional<std::size_t> selectedAlignmentCandidate =
-        candidateSelector_.selectAlignmentCandidate(attempt.alignmentCandidates);
+        context.chooseAlignmentCandidate != nullptr
+            ? context.chooseAlignmentCandidate(attempt.alignmentCandidates)
+            : std::nullopt;
     const bool selectedAlignmentCandidateUsable =
         selectedAlignmentCandidate.has_value() &&
         !isFailure(attempt.alignmentCandidates[*selectedAlignmentCandidate].status) &&
@@ -1100,9 +1105,9 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
     validationInput.referenceQuality = attempt.referenceResult.value.quality;
     validationInput.priorCandidates = context.priorCandidates;
     validationInput.frameQuality = context.frameQuality;
-    validationInput.lastAcceptedPose = context.workflow.accepted.pose;
-    validationInput.lastAcceptedPoseValid = context.workflow.accepted.poseValid;
-    validationInput.lastAcceptedFrameId = context.workflow.accepted.frameId;
+    validationInput.lastAcceptedPose = context.accepted.pose;
+    validationInput.lastAcceptedPoseValid = context.accepted.poseValid;
+    validationInput.lastAcceptedFrameId = context.accepted.frameId;
     ++context.runtimeSummary.validationCount;
     attempt.validationResult = [&]() {
         ScopedPipelineSeconds timer(context.runtimeSummary.validationSeconds);

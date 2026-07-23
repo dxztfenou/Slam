@@ -223,6 +223,9 @@ void buildShiftedLkSurfaceFrame(TestOrderedSurfaceFrame& target,
         SurfaceTensorShape::image(height, width, 1),
         target.validity.data(),
         FrameResidency::HostOnly));
+    assert(target.frame.captureStorage(
+               std::shared_ptr<const void>(&target, [](const void*) noexcept {})) ==
+           TrackingStatusCode::Ok);
 }
 
 class AcceptingPreprocessStage final : public PreprocessStage {

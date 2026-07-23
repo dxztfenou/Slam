@@ -1,7 +1,7 @@
 #pragma once
 
 #include "TrackingV3/Reference/ReferenceTypes.h"
-#include "TrackingV3/Surface/RetainedSurfaceFrame.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
 
 #include <Eigen/Core>
 
@@ -22,7 +22,7 @@ struct TrackingAcceptedState {
     int frameId = -1;
     MotionPriorSource priorSource = MotionPriorSource::None;
     ReferenceSource referenceSource = ReferenceSource::None;
-    std::optional<RetainedSurfaceFrame> frame{};
+    std::optional<SurfaceFrame> frame{};
 };
 
 struct TrackingPendingRecoveryState {
@@ -31,7 +31,7 @@ struct TrackingPendingRecoveryState {
     int frameId = -1;
     MotionPriorSource priorSource = MotionPriorSource::None;
     ReferenceSource referenceSource = ReferenceSource::None;
-    std::optional<RetainedSurfaceFrame> frame{};
+    std::optional<SurfaceFrame> frame{};
 };
 
 struct TrackingWorkflowState {
@@ -39,7 +39,6 @@ struct TrackingWorkflowState {
     TrackingAcceptedState referenceAnchor{};
     std::optional<TrackingPendingRecoveryState> pendingRecovery{};
     int consecutivePrimaryCoarseArbiterBypassAcceptCount = 0;
-    int acceptedFrameCount = 0;
     int lostRecoveryEscalationAnchorFrameId = -1;
     int lostRecoveryEscalationDeferredAnchorFrameCount = 0;
     int lostRecoveryLightweightAnchorFrameId = -1;
@@ -70,6 +69,9 @@ enum class LostRecoveryLightweightCadence {
 class TrackingModeStateMachine final {
 public:
     TrackingModeSnapshot beginFrame(int frameId);
+    TrackingModeSnapshot beginFrame(
+        int frameId,
+        const TrackingAcceptedState& accepted);
 
     std::optional<TrackingWorkflowState> provisionalRecoveryWorkflow(
         int frameId) const;
@@ -96,7 +98,6 @@ public:
     void recordFeatureRelocAttempt(int acceptedAnchorFrameId) noexcept;
     void clearFeatureRelocEpisode() noexcept;
     void recordAttemptResult(bool primaryCoarseArbiterBypassed) noexcept;
-    void recordAcceptedFrame() noexcept;
     void recordRejectedFrame() noexcept;
 
     TrackingWorkflowState& state() noexcept;

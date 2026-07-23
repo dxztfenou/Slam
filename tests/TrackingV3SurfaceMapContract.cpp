@@ -111,6 +111,33 @@ void runTrackingV3SurfaceMapContract()
     assert(rejectingMapReference.value.backendKind == SurfaceMapBackendKind::None);
     assert(rejectingMapReference.value.reference.source == ReferenceSource::None);
     PointCloudSurfaceMap pointCloudSurfaceMap;
+    SurfaceMapIntegrationRequest missingFrameRequest = mapIntegrationRequest;
+    missingFrameRequest.frame = nullptr;
+    const auto missingFrameUpdate = pointCloudSurfaceMap.integrate(missingFrameRequest);
+    assert(!missingFrameUpdate);
+    assert(missingFrameUpdate.code == TrackingStatusCode::InvalidInput);
+    assert(missingFrameUpdate.error.module == "PointCloudSurfaceMap");
+    assert(missingFrameUpdate.error.reason == "surface map integration requires a frame");
+
+    SurfaceMapIntegrationRequest invalidPoseRequest = mapIntegrationRequest;
+    invalidPoseRequest.poseValid = false;
+    const auto invalidPoseUpdate = pointCloudSurfaceMap.integrate(invalidPoseRequest);
+    assert(!invalidPoseUpdate);
+    assert(invalidPoseUpdate.code == TrackingStatusCode::InvalidInput);
+    assert(invalidPoseUpdate.error.module == "PointCloudSurfaceMap");
+    assert(invalidPoseUpdate.error.reason ==
+           "surface map integration requires a valid frame-to-map pose");
+
+    SurfaceFrame missingPositionsFrame;
+    SurfaceMapIntegrationRequest missingPositionsRequest = mapIntegrationRequest;
+    missingPositionsRequest.frame = &missingPositionsFrame;
+    const auto missingPositionsUpdate = pointCloudSurfaceMap.integrate(missingPositionsRequest);
+    assert(!missingPositionsUpdate);
+    assert(missingPositionsUpdate.error.module == "PointCloudSurfaceMap");
+    assert(missingPositionsUpdate.error.reason == "surface positions tensor is required");
+    assert(pointCloudSurfaceMap.vertexCount() == 0U);
+    assert(pointCloudSurfaceMap.integratedFrameCount() == 0);
+
     auto pointMapIntegrate = pointCloudSurfaceMap.integrate(mapIntegrationRequest);
     assert(pointMapIntegrate);
     assert(pointMapIntegrate.value.integrated);

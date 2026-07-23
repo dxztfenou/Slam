@@ -44,6 +44,11 @@ struct TrackingV3ComponentGraphOptions {
     CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions{};
 };
 
+struct TrackingV3OutputFusionProjectionCapability {
+    SurfaceMapBackendKind backendKind = SurfaceMapBackendKind::None;
+    bool residentOutputFusionProjection = false;
+};
+
 class TrackingV3ComponentGraph final {
 public:
     TrackingV3ComponentGraph(TrackingFacade& facade,
@@ -58,6 +63,10 @@ public:
     static TrackingV3ComponentGraphOptions makeOptions(
         const TrackingV3Config& config,
         LegacyOctreeTsdfBackendOptions legacyOctreeOptions);
+    static ComputeContext makeSessionComputeContext(
+        bool gpuSessionSelected) noexcept;
+    static TrackingV3OutputFusionProjectionCapability
+    makeOutputFusionProjectionCapability() noexcept;
 
     TrackingResult<TrackingV3SessionFactoryResult> install(
         TrackingFacade& facade,
@@ -74,6 +83,9 @@ public:
     bool startupCpuFallback() const noexcept;
     bool validCudaConfiguration() const noexcept;
     const char* cudaFallbackReason() const noexcept;
+    ComputeContext sessionComputeContext() const noexcept;
+    TrackingV3OutputFusionProjectionCapability
+    outputFusionProjectionCapability() const noexcept;
 
     PointCloudSurfaceMap& pointMap() noexcept;
     const PointCloudSurfaceMap& pointMap() const noexcept;

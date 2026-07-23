@@ -78,6 +78,12 @@ bool matricesNearlyEqual(const Eigen::Matrix4f& lhs,
     return (lhs - rhs).cwiseAbs().maxCoeff() < 1.0e-5f;
 }
 
+bool hasCapturedFrameStorage(const SurfaceFrame& frame) noexcept
+{
+    return frame.handle() && frame.handle()->payloadOwner() &&
+           !frame.handle()->storage().empty();
+}
+
 SurfaceMapIntegrationAttribution trackingReferenceAttribution(
     const SurfaceMapIntegrationRequest& request,
     const FusionEligibilityDecision& eligibility,
@@ -1331,29 +1337,19 @@ TrackingResult<SurfaceMapMeshResult> TrackingFusionSurfaceMap::extractMesh()
     const TrackingStatusCode deferredFlushStatus =
         flushDeferredFinalFusionVolumeIntegrations();
     if (deferredFlushStatus != TrackingStatusCode::Ok) {
-        SurfaceMapMeshResult mesh;
-        mesh.backendKind = fusionMap_.backendKind();
-        mesh.status = deferredFlushStatus;
-        auto failure = TrackingResult<SurfaceMapMeshResult>::failure(
+        return TrackingResult<SurfaceMapMeshResult>::failure(
             deferredFlushStatus,
             name(),
             "deferred final-fusion volume integration failed");
-        failure.value = std::move(mesh);
-        return failure;
     }
     const TrackingStatusCode drainStatus = drainAsyncFusionMapIntegrations();
     if (drainStatus != TrackingStatusCode::Ok) {
-        SurfaceMapMeshResult mesh;
-        mesh.backendKind = fusionMap_.backendKind();
-        mesh.status = drainStatus;
-        auto failure = TrackingResult<SurfaceMapMeshResult>::failure(
+        return TrackingResult<SurfaceMapMeshResult>::failure(
             drainStatus,
             name(),
             asyncFusionFailureReason_.empty()
                 ? "async fusion map integration failed"
                 : asyncFusionFailureReason_);
-        failure.value = std::move(mesh);
-        return failure;
     }
     if (residentMapBackend_ != nullptr &&
         residentMapBackend_->support().outputFusionProjection) {
@@ -1464,8 +1460,7 @@ TrackingFusionSurfaceMap::enqueueFusionMapIntegration(
             ReferenceNativeViewKind::None;
         pending.request.refreshReferenceGuide = false;
     } else {
-        auto retainedFrame = retainSurfaceFrame(*request.frame);
-        if (!retainedFrame.has_value()) {
+        if (!hasCapturedFrameStorage(*request.frame)) {
             TrackingResult<SurfaceMapUpdateResult> syncUpdate;
             {
                 ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
@@ -1477,7 +1472,7 @@ TrackingFusionSurfaceMap::enqueueFusionMapIntegration(
             return syncUpdate;
         }
 
-        pending.retainedFrame = std::move(retainedFrame.value());
+        pending.storedFrame = *request.frame;
         pending.request = request;
         pending.request.frame = nullptr;
         pending.request.orderedReferenceFrame = nullptr;
@@ -1542,8 +1537,7 @@ TrackingFusionSurfaceMap::deferFinalFusionVolumeIntegration(
         return failure;
     }
 
-    auto retainedFrame = retainSurfaceFrame(*request.frame);
-    if (!retainedFrame.has_value()) {
+    if (!hasCapturedFrameStorage(*request.frame)) {
         TrackingResult<SurfaceMapUpdateResult> syncUpdate;
         {
             ScopedSeconds totalTimer(referenceSummary_.fusionMapIntegrateSeconds);
@@ -1556,7 +1550,7 @@ TrackingFusionSurfaceMap::deferFinalFusionVolumeIntegration(
     }
 
     PendingFusionMapIntegration pending;
-    pending.retainedFrame = std::move(retainedFrame.value());
+    pending.storedFrame = *request.frame;
     pending.request = request;
     pending.request.frame = nullptr;
     pending.request.orderedReferenceFrame = nullptr;
@@ -1610,7 +1604,7 @@ TrackingFusionSurfaceMap::flushDeferredFinalFusionVolumeIntegrations()
                         SurfaceMapIntegrationAttribution::FinalFusion);
                 }
             } else {
-                pending.request.frame = &pending.retainedFrame.frame;
+                pending.request.frame = &pending.storedFrame;
                 update = fusionMap_.integrate(pending.request);
             }
         }
@@ -1685,7 +1679,7 @@ void TrackingFusionSurfaceMap::asyncFusionWorkerLoop()
                     SurfaceMapIntegrationAttribution::FinalFusion);
             }
         } else {
-            pending.request.frame = &pending.retainedFrame.frame;
+            pending.request.frame = &pending.storedFrame;
             ScopedSeconds detailTimer(
                 referenceSummary_.finalFusionMapIntegrateSeconds);
             ScopedSeconds timer(referenceSummary_.asyncFusionMapWorkerSeconds);

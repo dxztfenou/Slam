@@ -105,18 +105,16 @@ TrackingResult<TrackingV3ContractRunSummary> TrackingV3ContractRunner::run(Surfa
 {
     SourceDrivenTrackingRuntime runtime;
     auto runtimeResult = runtime.run(facade_, source, context);
-    const TrackingV3ContractRunSummary summary = toContractRunSummary(runtimeResult.value);
 
     if (!runtimeResult) {
-        auto failure = TrackingResult<TrackingV3ContractRunSummary>::failure(
+        return TrackingResult<TrackingV3ContractRunSummary>::failure(
             runtimeResult.code,
             runtimeResult.error.module,
             runtimeResult.error.reason,
             runtimeResult.error.legacyCode);
-        failure.value = summary;
-        return failure;
     }
 
+    const TrackingV3ContractRunSummary summary = toContractRunSummary(runtimeResult.value);
     return TrackingResult<TrackingV3ContractRunSummary>::success(summary);
 }
 

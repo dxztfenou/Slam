@@ -16,7 +16,6 @@ TrackingResult<MotionPriorCandidateSet> SequentialMotionPriorEstimator::estimate
         auto failure = TrackingResult<MotionPriorCandidateSet>::failure(TrackingStatusCode::InvalidInput,
                                                                         "SequentialMotionPriorEstimator",
                                                                         "motion prior request frame is missing");
-        failure.value = {};
         return failure;
     }
 
@@ -37,7 +36,6 @@ TrackingResult<MotionPriorCandidateSet> SequentialMotionPriorEstimator::estimate
                                                                         "SequentialMotionPriorEstimator",
                                                                         poseResults.error.reason,
                                                                         poseResults.error.legacyCode);
-        failure.value = {};
         return failure;
     }
 
@@ -65,13 +63,6 @@ TrackingResult<MotionPriorCandidateSet> SequentialMotionPriorEstimator::estimate
 
 TrackingStatusCode SequentialMotionPriorEstimator::notifyFrameAccepted(
     const SurfaceFrame& frame,
-    const Eigen::Matrix4f& frameToMapPose)
-{
-    return poseProvider_.notifyFrameAccepted(frame, frameToMapPose);
-}
-
-TrackingStatusCode SequentialMotionPriorEstimator::notifyFrameAccepted(
-    const RetainedSurfaceFrame& frame,
     const Eigen::Matrix4f& frameToMapPose)
 {
     return poseProvider_.notifyFrameAccepted(frame, frameToMapPose);

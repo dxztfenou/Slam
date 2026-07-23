@@ -3,6 +3,7 @@
 #include "TrackingV3/Prior/MotionPriorEstimator.h"
 #include "TrackingV3/Workflow/AttemptExecutor.h"
 #include "TrackingV3/Workflow/AttemptPlanner.h"
+#include "TrackingV3/Workflow/CandidateSelector.h"
 #include "TrackingV3/Workflow/RecoveryAttemptEligibility.h"
 #include "TrackingV3/Workflow/TrackingReferenceRequestFactory.h"
 
@@ -39,7 +40,10 @@ struct RecoveryAttemptWorkflowContext {
     int frameId = -1;
     const SurfaceFrame* frame = nullptr;
     const MotionPriorCandidateSet& priorCandidates;
-    const TrackingWorkflowState& workflow;
+    TrackingAcceptedState accepted{};
+    const TrackingAcceptedState* referenceAnchor = nullptr;
+    bool pendingRecoveryActive = false;
+    int primaryCoarseArbiterBypassAcceptCount = 0;
     const FrameQuality& frameQuality;
     TrackingReferenceRequestContext referenceRequestContext{};
     bool lostRecoveryLightweightReacquisitionActive = false;
