@@ -1,5 +1,6 @@
 #include "TrackingV3ResidentMapContract.h"
 
+#include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
 #include "TrackingV3/Reference/CudaResidentReferenceQuality.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
@@ -147,6 +148,23 @@ void runCudaResidentReferenceQualityContract()
     assert(fallbackQuality.sourceValidCount == 12345);
     assert(fallbackQuality.validCount == 12345);
     assert(fallbackQuality.overlap == 1.0);
+}
+
+void runCudaTsdfSurfaceStateFailureValueContract()
+{
+    CudaTsdfSurfaceState state;
+    CudaTsdfGuidedRaycastReferenceRequest request;
+    request.frameId = 77;
+
+    const auto disabledReference = state.buildGuidedRaycastReference(request);
+
+    assert(!disabledReference);
+    assert(disabledReference.code == TrackingStatusCode::DeviceUnavailable);
+    assert(disabledReference.error.module == "CudaTsdfSurfaceState");
+    assert(disabledReference.value.frameId == -1);
+    assert(disabledReference.value.status == TrackingStatusCode::NotImplemented);
+    assert(disabledReference.value.orderedReferenceFrame == nullptr);
+    assert(!disabledReference.value.orderedReferencePoseValid);
 }
 
 class CountingSurfaceMap final : public SurfaceMap {
@@ -328,6 +346,7 @@ public:
 void runTrackingV3ResidentMapContract()
 {
     runCudaResidentReferenceQualityContract();
+    runCudaTsdfSurfaceStateFailureValueContract();
 
     SurfaceFrame surfaceFrame = makeResidentMapContractFrame();
     SurfaceMapIntegrationRequest mapIntegrationRequest;

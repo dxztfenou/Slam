@@ -795,17 +795,15 @@ Completed P1 results:
 - P1-3A/P1-3B: metrics/schema boundary evidence-closed.
 - P1-4A: aggregate contract groups are independently filterable; P1-4B stays
   conditional on a demonstrated duplicate-source-list maintenance cost.
-- P1-2A classified `failure.value` users. P1-2B has closed the source-driven
-  result/reader, `TrackingFacade`, `TrackingSession` ingress, default
-  `SurfaceMap` mesh unsupported, `BasicTrackingPipeline` null input, default
-  resident output-projection unsupported, point-map integrate input guards, the
-  two pure `TrackingFusionSurfaceMap::extractMesh()` preflight errors, the
-  `TrackingFusionSurfaceMap` partial-update facts audit, and the
-  `PriorPoseFineAligner` candidate/degraded diagnostic facts audit. The
-  current production direct-use count is 146.
+- P1-2A classified `failure.value` users. P1-2B has now closed the selected
+  backlog owners through targeted cleanup or evidence-close, including
+  `TrackingFusionSurfaceMap`, `PriorPoseFineAligner`,
+  `LegacyOctreeTsdfBackend`, `SequentialSurfacePoseProvider`, source/history
+  adapters, reference services, resident CUDA backend wrappers, and
+  `CudaTsdfSurfaceState`. The current production direct writer count is 120.
 
 Current active owner: none. P1-2 smoke-readiness check on fixed smoke40 segment
-passed; P1-2 remains open only for selected backlog owners.
+passed; P1-2 selected backlog owner closure is complete.
 
 Previously closed P1-2B owner: `TrackingV3Runtime::getFusionData()` generic
 failed-mesh diagnostic. The failed output path now logs typed
@@ -1006,6 +1004,30 @@ payload audit. Its defensive failed `ReferenceResult.frameId` payload is
 retained because public constructors always bind a service and there is no safe
 public null-service contract path for deleting the guard payload in this slice.
 No C++ change was made and production direct writer count remains 134.
+
+Latest closed P1-2B owner: `TrackingReferenceSurfaceMapService` failure-value
+semantics audit. Its three failed `ReferenceResult` payload writes are retained
+because active reference arbitration/fallback diagnostics consume failed
+frame/source/quality/provenance facts through `finishWithDiagnostic()`.
+No C++ change was made and production direct writer count remains 134.
+
+Latest closed P1-2B owner: `CudaResidentTrackingMapBackend` failure-value
+semantics audit. Its four direct writes across resident update, reference, and
+output-projection failures are retained because they carry CUDA resident backend
+kind/frame/status/source/projection facts. No C++ change was made,
+`CudaTsdfSurfaceState` was not touched, and production direct writer count
+remains 134.
+
+Latest closed P1-2B owner: `CudaTsdfSurfaceState` guided-reference failed
+value cleanup. Fourteen failed `CudaTsdfGuidedRaycastReferenceResult` payload
+writes were removed because the only production caller propagates
+code/module/reason and default value fields already preserve failure 判定
+semantics. TrackingV3ResidentMapContract now locks disabled CUDA state failures
+as typed-error-only/default-value. Production direct writer count is now 120.
+
+P1-2 closure: selected backlog owners are either cleaned or evidence-closed.
+Do not continue splitting `failure.value` solely for count reduction; open a
+new P1-3/P1 follow-up owner boundary before further architecture work.
 
 Latest smoke result: fixed `bareEquip02_lower 201_500` V3/legacy smoke passed
 on 2026-07-23. V3 generated `TrackingV3OctreeTsdfFusionMesh.ply` with

@@ -5119,3 +5119,142 @@ P1-4A 最终文档核验补记：
 关闭：
 
 - P1-2B SurfaceMapReferenceProvider missing-service payload audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B TrackingReferenceSurfaceMapService failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp 的 3 个 failure.value 写入，判断 failed ReferenceResult 是否是 reference arbitration/fallback diagnostic fact 或可删除空 payload。
+
+非目标：
+
+- 不改 TrackingReferenceSurfaceMapService reference arbitration/fallback order、resident/CUDA backend、SurfaceMapReferenceProvider、CpuSurfaceMapTrackingReferenceMapService、TrackingFusionSurfaceMap、ReLOC、threshold、dataset gate 或 CUDA output fusion。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 本 owner 不改 C++。
+
+退出边界：
+
+- 3 个 failed ReferenceResult payload 按 reader/diagnostic 语义分类。
+- 若 payload 参与 arbitration/fallback diagnostics，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- tryAcquireResidentReference() 的 primary-resident preflight failure 写入 request.frameId；该 failure 作为 resident candidate failure 返回给 acquireReference()，后者会记录 candidate decision/fallback 诊断。
+- acquireReference() 的两处 final tracking-reference failure rewrap 都把 trackingReference.value.reference 写回 failure.value；finishWithDiagnostic() 会读取 result.value.source 并保存 latestReferenceDiagnostic_，因此 failed value 是 reference source/quality/provenance 的诊断载体。
+- 这 3 个写入位于 active reference arbitration/fallback service，不是空 system-error payload；删除会丢失失败 reference 的 frame/source/quality/provenance 上下文。
+
+结果：
+
+- 3 个 failure.value 写入保留为 TrackingReferenceSurfaceMapService arbitration/fallback diagnostic facts；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B TrackingReferenceSurfaceMapService failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B CudaResidentTrackingMapBackend failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp 的 4 行 failure.value 写入（3 个 failure branch），判断 failed update/reference/output payload 是否是 CUDA resident diagnostic fact 或可删除空 payload。
+
+非目标：
+
+- 不改 CudaTsdfSurfaceState、CUDA allocation/upload/kernel/readback、resident reference quality helper、TrackingReferenceSurfaceMapService arbitration、CPU fallback policy、threshold、dataset gate 或 CUDA output fusion。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 本 owner 不改 C++。
+
+退出边界：
+
+- resident update/reference/output projection failed payload 按诊断语义分类。
+- 若 payload 表达 CUDA resident backend facts，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- integrateAcceptedFrame() 的失败 payload 是 SurfaceMapUpdateResult，包含 CudaTsdf backendKind、frameId、totalPointCount、status、integrated 与 integratedPointCount，用于表达 resident map integration failure，而不是空 error shell。
+- acquireReference() 的失败 payload 写入 request.frameId 与 source=TsdfRaycast；上层 reference service 用 resident candidate 失败参与 fallback/arbitration diagnostic。
+- projectOutputSurface() 的失败 payload 是 SurfaceMapMeshResult，包含 backendKind=CudaTsdf 与 status=NotImplemented；这记录 concrete CUDA output projection 尚未实现，不等于允许在本 slice 做 CUDA output fusion。
+
+结果：
+
+- 4 行 / 3 branch failure.value 写入保留为 CudaResidentTrackingMapBackend resident update/reference/output projection diagnostic facts；本 owner evidence-close，不改 C++。
+- src/** direct failure.value count 保持 134。
+
+验证：
+
+- docs-only closure；下一步运行 git diff --check。
+
+关闭：
+
+- P1-2B CudaResidentTrackingMapBackend failure-value semantics audit 已 evidence-close。当前 active owner 回到 none；下一步若继续，必须另选一个 P1-2 backlog owner 并先写边界。
+
+
+## 2026-07-23 执行项：P1-2B CudaTsdfSurfaceState failure-value semantics audit
+
+目标：
+
+- 只审计 src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp 的 14 个 failure.value 写入，判断 failed TSDF state/update/reference/output payload 是否是 CUDA resident diagnostic fact 或可删除空 payload。
+
+非目标：
+
+- 不改 CUDA allocation/upload/kernel/readback、CUDA output fusion、resident reference backend arbitration、CPU fallback policy、threshold、dataset gate、ReLOC 或 public API 语义。
+
+触碰文件：
+
+- docs/planning/progress.md
+- docs/planning/task_plan.md
+- 本 owner 默认不改 C++；仅当证明为 typed-error-only 空 payload 且无 reader 时才另行写入 C++ 边界。
+
+退出边界：
+
+- 14 个 failed payload 按 allocation/upload/integration/reference/output projection 语义分类。
+- 若 payload 表达 CUDA resident state facts，则 docs-only evidence-close；不为计数硬改 C++。
+- git diff --check 通过。
+
+审计证据：
+
+- 14 个写入都位于 CudaTsdfSurfaceState::buildGuidedRaycastReference() 的失败分支，failed value 仅从局部 result 携带 request frameId/status；真实失败传播使用 TrackingResult code/module/reason。
+- 唯一生产调用者 CudaResidentTrackingMapBackend::acquireReference() 在失败时只用 residentReference.code/error 生成 ReferenceResult failure；其 value 检查依赖默认 orderedReferenceFrame=nullptr / orderedReferencePoseValid=false 即可判定失败。
+- tests/src 搜索未发现对 failed CudaTsdfGuidedRaycastReferenceResult.value.frameId/status 的 reader；success path 的 ordered frame/pose/quality 仍由原 CudaResidentReferenceQuality contract 覆盖。
+
+结果：
+
+- 删除 14 个 CudaTsdfSurfaceState guided-reference failed value 赋值；失败语义收敛为 typed-error-only/default-value。
+- 新增 TrackingV3ResidentMapContract 覆盖 disabled CudaTsdfSurfaceState failed reference 默认 value，锁定 error code/module 与默认 frame/status/ordered-reference 字段。
+- src/** direct failure.value count 从 134 降到 120；CudaTsdfSurfaceState.cpp 内不再有 failure.value 写入。
+
+验证：
+
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest：通过。
+- dist\\bin\\Release\\TrackingV3ContractTest.exe：通过。
+- cmake --build dist/build/x64 --config Release --target SlamSample：通过。
+- git diff --check：通过（仅 CRLF warning）。
+
+关闭：
+
+- P1-2B CudaTsdfSurfaceState failure-value semantics audit 已关闭。当前 active owner 回到 none。
+
+
+## 2026-07-23 执行项：P1-2 closure summary
+
+结论：
+
+- P1-2B backlog owners 已逐一清理或 evidence-close；剩余 120 个 production direct failure.value 写入均已有 owner 级 reader/diagnostic 语义记录，本阶段不再为计数继续拆分。
+- 本轮未重开 P0、旧 P1 sourceIndex=460、threshold、dataset gate、ReLOC internals、CUDA output fusion 或 full matrix。
+- 下一阶段可进入 P1-3/P1 follow-up backlog，但必须另开 owner boundary。

@@ -262,7 +262,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::DeviceUnavailable,
             "CudaTsdfSurfaceState",
             "CUDA TSDF surface state is not in use");
-        failure.value = result;
         return failure;
     }
 
@@ -273,7 +272,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::NotImplemented,
             "CudaTsdfSurfaceState",
             "resident CUDA guided raycast reference output is not implemented");
-        failure.value = result;
         return failure;
     }
 
@@ -289,7 +287,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::InvalidInput,
             "CudaTsdfSurfaceState",
             "resident CUDA reference requires an integrated voxel map and a valid guide pose");
-        failure.value = result;
         return failure;
     }
 
@@ -307,7 +304,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::InvalidInput,
             "CudaTsdfSurfaceState",
             "resident CUDA ordered reference requires guide positions and normals");
-        failure.value = result;
         return failure;
     }
 
@@ -336,7 +332,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::InvalidInput,
             "CudaTsdfSurfaceState",
             "resident CUDA ordered reference requires image-shaped guide tensors");
-        failure.value = result;
         return failure;
     }
 
@@ -384,7 +379,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::InvalidInput,
             "CudaTsdfSurfaceState",
             "resident CUDA ordered reference requires a finite guide depth range");
-        failure.value = result;
         return failure;
     }
     const float depthMarginMm =
@@ -403,7 +397,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::HostMemory,
             "CudaTsdfSurfaceState",
             "resident CUDA reference host buffers could not be allocated");
-        failure.value = result;
         return failure;
     }
     stats_.residentReferencePackSeconds += std::chrono::duration<double>(
@@ -458,7 +451,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::DeviceMemory,
             "CudaTsdfSurfaceState",
             "resident CUDA reference device buffers could not be allocated");
-        failure.value = result;
         return failure;
     }
     const auto uploadStart = std::chrono::steady_clock::now();
@@ -476,7 +468,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::DeviceUnavailable,
             "CudaTsdfSurfaceState",
             "resident CUDA guide tensor upload failed");
-        failure.value = result;
         return failure;
     }
     if (guideValidityBytesCount > 0U &&
@@ -490,7 +481,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::DeviceUnavailable,
             "CudaTsdfSurfaceState",
             "resident CUDA guide validity upload failed");
-        failure.value = result;
         return failure;
     }
     stats_.residentReferenceTransferSeconds += std::chrono::duration<double>(
@@ -564,7 +554,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             status,
             "CudaTsdfSurfaceState",
             "resident CUDA reference kernel failed");
-        failure.value = result;
         return failure;
     }
 
@@ -588,7 +577,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::DeviceUnavailable,
             "CudaTsdfSurfaceState",
             "resident CUDA reference readback failed");
-        failure.value = result;
         return failure;
     }
     stats_.residentReferenceTransferSeconds += std::chrono::duration<double>(
@@ -618,7 +606,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::InvalidInput,
             "CudaTsdfSurfaceState",
             "resident CUDA reference produced too few valid points");
-        failure.value = result;
         return failure;
     }
 
@@ -665,7 +652,6 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
             TrackingStatusCode::InvalidInput,
             "CudaTsdfSurfaceState",
             "resident CUDA reference surface frame could not be published");
-        failure.value = result;
         return failure;
     }
 
