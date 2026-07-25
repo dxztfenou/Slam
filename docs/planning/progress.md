@@ -6029,6 +6029,473 @@ exit criteria：
 - `git diff --check` 通过；仅提示当前 dirty 文件 LF/CRLF warning。
 
 
+## 2026-07-25 执行项：P1-3C TrackingFrameSummary stable-summary / typed-trace regression audit
+
+dirty baseline：
+
+- 当前 branch：`refactor...origin/refactor [ahead 12]`。
+- 当前 worktree clean；P4 workflow / observability closure 已提交为 `9803807 refactor(tracking-v3): 收口 P4 workflow 与观测边界`。
+- `.codegraph/` 当前不存在，按仓库规则使用 `rg` / 定点读取。
+
+target：
+
+- 复核当前 `TrackingFrameSummary`、`TrackingFrameDecisionSummary`、`TrackingFrameDiagnosticTrace`、metrics sink、publisher、CSV writers 与 contracts 的真实 consumer，判断 P1-3A/B 是否仍成立：稳定 public summary 是否已经是窄投影，raw carrier 是否只服务 typed trace / offline diagnostics / contract。
+
+non-target：
+
+- 不删除/重命名字段，不改 CSV 格式，不改 runtime/logging behavior。
+- 不重开 P1-2 failure-value count reduction，不改 tracking/map/pose/CUDA/ReLOC/threshold/dataset gate。
+- 不跑 dataset/full matrix；除非有 C++ 变更，否则只做 docs/check。
+
+touched files：
+
+- docs/planning/progress.md
+- docs/planning/2026-07-23-tracking-v3-p1-metrics-summary-consumer-audit.md（仅当当前源码证据让旧 audit 需要补充）
+- src/TrackingV3/Metrics/*、src/TrackingV3/Publish/*、src/TrackingV3/Diagnostics/*、SlamSample/SlamSample.cpp、tests/*（只读审计；仅发现一个安全字段族 owner 时另开代码切片）
+
+exit criteria：
+
+1. 重新列出当前 direct consumers，并按 stable public summary / typed trace / offline CSV diagnostic / contract-only / producer-forwarder 分类。
+2. 若 public stable summary 仍只消费 `TrackingFrameDecisionSummary`，P1-3C evidence-close；若发现 raw `TrackingFrameSummary` 泄漏到 public summary，只选一个字段族 owner。
+3. `git diff --check` 通过；无 C++ 变更则不跑 build。
+
+审计证据：
+
+- `TrackingMetricsTypes.h` 当前仍把完整 `TrackingFrameSummary` 作为 pipeline 到 metrics sink 的内部载体；`frameDecisionSummary()` 只投影 event/frame/status/prior/reference/residual/overlap/correspondence/reason，`frameDiagnosticTrace()` 只投影 alignment/reference/recovery/coarse/quality 子结构。
+- `StreamingTrackingMetricsSink::publishFrameSummary()` 立即把 raw carrier 投影为 `lastDecisionSummary_` 和 `lastDiagnosticTrace_`，类内不保存 `TrackingFrameSummary` 原始对象；这是当前 stable public summary / typed trace 边界。
+- `CollectingTrackingMetricsSink` 保留 `std::vector<TrackingFrameSummary>`，但用途是 diagnostic/test carrier：`SlamSample` 的 `TrackingV3DiagnosticMetricsTee` 同时转发到 streaming sink 与 collecting sink，后者供 runtime failure log 和 `TrackingV3PoseDiagnostics.csv` 使用。
+- `TrackingFramePublicationWorkflow`、`AcceptedFramePostCommitWorkflow`、`RejectedFrameWorkflow` 是 raw summary producer/forwarder；它们组装 final/accepted/rejected frame facts 并发布，不定义新的 public stable summary。
+- contract consumer 仍是 focused diagnostics：`TrackingV3MetricsContract` 显式断言 stable projection、diagnostic trace、collecting raw carrier 与 streaming sink 的投影行为；pipeline/retry/recovery/reloc/concrete contracts 读取 raw fields 是 safety/diagnostic contract，不是 product public summary。
+- `TrackingLogSchema.md` 当前已写明 `TrackingFrameSummary` 不等于默认 info 稳定协议；稳定帧决策、帧级诊断、attempt/run summary、committed projection、resident backend/session summary 分属不同输出边界。
+
+判定：
+
+- P1-3A/B 当前仍成立：stable public summary 没有重新读取 raw `TrackingFrameSummary`；默认稳定面是 `TrackingFrameDecisionSummary`，typed trace 是 `TrackingFrameDiagnosticTrace`。
+- raw `TrackingFrameSummary` 没有新的 public stable-summary 泄漏；它仍服务 offline CSV diagnostics、runtime failure diagnostics、producer-forwarder 和 contracts。
+- 不打开字段删除/CSV 迁移 owner；若后续要收缩 raw carrier，只能按单一字段族开新边界，并先定义 trace/CSV replacement。
+
+关闭：
+
+- P1-3C evidence-close；未修改 C++。当前 active owner 回到 none。
+
+验证：
+
+- `git diff --check` 通过；仅提示当前 dirty 文件 LF/CRLF warning。无 C++ 变更，不跑 build。
+
+
+## 2026-07-25 执行项：P5-0 Tracking V3 architecture closure sprint dirty baseline
+
+dirty baseline：
+
+- 当前 branch：`refactor...origin/refactor [ahead 12]`；本轮不 push、不自动 commit。
+- 当前 worktree 仅有 `docs/planning/progress.md` dirty，内容是上一项 P1-3C docs-only evidence-close；该 dirty scope 保留，后续可与实质架构 owner 一起交付或最后统一提交。
+- `git diff --stat` 仅显示 `docs/planning/progress.md` 54 行新增；`git diff` 未发现 C++、测试、配置或生成物改动。
+- `.codegraph/` 当前不存在，按仓库规则使用 `rg` 与定点源码读取。
+- `manual_replace/` 继续作为显式排除项，不 stage、不 commit。
+
+target：
+
+- 建立本次连续 Tracking V3 architecture closure sprint 的入口边界，并以当前源码 / git 状态替代旧标签作为后续判断依据。
+- 先按单一 owner boundary 顺序推进 P5-1 `TrackingModeStateMachine` state type split；若源码已满足边界则 evidence-close，不为收尾硬写代码。
+
+non-target：
+
+- 本项不改 C++、测试、运行时配置、日志协议或构建边界。
+- 不重开 P0/P1/P2/P3/P4，不做 CUDA active/fallback/speed proof，不做 tracking 阈值、dataset gate、ReLOC internals、CUDA output fusion、full matrix 或下游项目分析。
+- 不处理 `sourceIndex=460` workflow-policy，不把 `PointImage` / `RangeImage` 放回 V3 core。
+
+touched files：
+
+- `docs/planning/progress.md`
+
+exit criteria：
+
+1. 当前 branch、ahead 状态、dirty scope、未 stage/未 push 约束已记录。
+2. P1-3C docs-only dirty 被明确保留，且 `manual_replace/`、生成物继续排除。
+3. P5-1 被指定为下一个且唯一 active owner；P5-0 完成后 active owner 回到 none。
+
+关闭：
+
+- P5-0 dirty baseline / architecture closure entry 完成；未修改 C++。
+- 当前 active owner：none；下一 owner 仅允许开启 P5-1 TrackingModeStateMachine state type split。
+
+验证：
+
+- 待本项写入后执行 `git diff --check`；无 C++ 变更，不跑 build。
+
+
+## 2026-07-25 执行项：P5-1 TrackingModeStateMachine state type split
+
+target：
+
+- 审查并收口 `TrackingWorkflowState`、`TrackingModeStateMachine`、`TrackingReferenceRequestFactory`、`AttemptExecutionContext`、recovery workflow 与 post-commit workflow 中 `TrackingAcceptedState` / `generic TrackingAcceptedState` 的真实语义。
+- 判断 committed accepted summary、reference anchor snapshot、pending recovery candidate 是否已经由不同类型/明确字段边界表达；只有存在实际混用且能保持行为不变时，才做这一组最小 state-type split。
+
+non-target：
+
+- 不改 candidate 选择、tracking 阈值、PoseValidator、ReLOC internals、CUDA、FrameStorage、lifecycle effect、output/cache 或 CMake。
+- 不改变 accepted/recovery 行为、runtime/logging/CSV schema 或 public API 语义。
+- 不扩展到 P5-2 及后续 owner；新发现只记 backlog。
+
+touched files：
+
+- docs/planning/progress.md
+- 只读审查：`src/TrackingV3/Workflow/*`、`src/TrackingV3/Pipeline/*`、`src/TrackingV3/Tracking/*`、`src/TrackingV3/Reference/*`、`tests/*` 中上述符号的直接定义与调用者。
+- 若确认需要代码变更，仅允许该状态类型组及其 focused contract 文件。
+
+exit criteria：
+
+1. 列出三类状态的定义、写入者、读取者和生命周期，确认是否存在跨语义字段复用。
+2. 若边界已足够清晰，则 evidence-close 并记录 stop-line；若不清晰，只实施最小类型拆分并保持调用行为不变。
+3. docs-only 执行 `git diff --check`；若有 C++ 变更，仅运行 `TrackingV3ContractTest` 目标及相关 focused contract group。
+
+当前 active owner：P5-1 TrackingModeStateMachine state type split。
+
+审查证据：
+
+- `TrackingPendingRecoveryState` 原本已经是独立 pending candidate；其写入仅来自 `AcceptedFramePostCommitWorkflow::advanceAcceptedState()`，读取来自 `TrackingModeStateMachine::beginFrame()`、`provisionalRecoveryWorkflow()`、`confirmPendingRecovery()` 与 `InitialAttemptWorkflow::executePendingRecoveryConfirmation()`。
+- `TrackingAcceptedState` 原本同时用于 `TrackingWorkflowState::accepted` 和 `TrackingWorkflowState::referenceAnchor`，并被 `TrackingReferenceRequestContext::referenceAnchor`、initial/recovery workflow context、AttemptExecutor、CandidateSelector、ReLOC context 作为同一语义传递；这使 committed accepted truth 与可滞后的 reference anchor 在类型上不可区分。
+- `TrackingModeStateMachine::commitAccepted()` 的 anchor promotion 原本是 `state_.referenceAnchor = state_.accepted`；该赋值已改为显式字段复制，保留 anchor 可滞后语义并阻止未来把 accepted wrapper 隐式当作 anchor。
+
+实现：
+
+- 新增共享 `TrackingStateSnapshot`，保留 pose/frame/prior/reference/frame payload 的共同表示。
+- `TrackingAcceptedState` 明确标注 committed accepted truth；新增 `TrackingReferenceAnchorState` 明确标注 stable reference context。
+- `TrackingReferenceRequestContext`、`InitialAttemptWorkflow`、`RecoveryAttemptWorkflow` 的 anchor 指针改为 `const TrackingReferenceAnchorState*`；request factory 的只读字段投影接受共享 snapshot。
+- 未改 candidate selector、attempt arbitration、tracking threshold、ReLOC、CUDA、lifecycle 或 runtime output。
+
+判定：
+
+- P5-1 state type split 完成；这是实际类型混用的最小 owner 修正，不改变现有状态转移和 reference 选择行为。
+- committed accepted summary、reference anchor snapshot、pending recovery candidate 现在分别由 `TrackingAcceptedState`、`TrackingReferenceAnchorState`、`TrackingPendingRecoveryState` 表达。
+- 当前 active owner 回到 none；P5-2 lifecycle effect closure 尚未开启。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` 通过，生成 `dist/bin/Release/TrackingV3ContractTest.exe`。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group lifecycle` 通过；未跑 full matrix。
+- 待最终检查：`git diff --check`。
+
+
+## 2026-07-25 执行项：P5-1 focused contract completion for state snapshot promotion
+
+target：
+
+- 补齐 `TrackingModeStateMachine::commitAccepted()` 的 focused contract，锁定 `TrackingAcceptedState` 到 `TrackingReferenceAnchorState` 的完整 snapshot 复制语义。
+- 同时锁定 `promoteReferenceAnchor=false` 时 anchor 保持既有值，防止未来字段增加或手工复制遗漏重新引入 accepted/anchor 混用。
+
+non-target：
+
+- 不改生产 C++ 行为，不改 candidate 选择、tracking 阈值、ReLOC、CUDA、lifecycle、FrameStorage 或 public API。
+- 不扩展到 pending recovery 之外的状态模型，不新增测试框架，不跑 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- tests/TrackingV3WorkflowContract.cpp
+
+exit criteria：
+
+1. contract 覆盖 pose、poseValid、frameId、priorSource、referenceSource、frame payload 的 promotion 结果。
+2. contract 覆盖不 promotion 时 anchor 保持旧 snapshot，且 accepted 仍更新。
+3. `TrackingV3ContractTest` 目标构建通过，运行包含 workflow state 的 focused group，并通过 `git diff --check`。
+
+当前 active owner：P5-1 focused contract completion。
+
+实现与验证：
+
+- `tests/TrackingV3WorkflowContract.cpp` 补充 `commitAccepted()` focused contract：promotion=true 覆盖 pose、poseValid、frameId、priorSource、referenceSource、frame payload；promotion=false 覆盖 accepted 更新且 reference anchor 保持旧值。
+- 未修改生产 C++ 行为；P5-1 owner 的类型拆分实现保持不变。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` 通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group lifecycle` 通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group all` 通过；未跑 full dataset matrix。
+- `git diff --check` 通过；仅有当前 dirty 文件的 LF/CRLF warning。
+
+关闭：
+
+- P5-1 focused contract completion 完成；当前 active owner 回到 none。
+- review 中记录的 snapshot promotion 测试缺口已关闭；剩余 `TrackingStateSnapshot` 到 reference request 的窄投影属于有意保留的 projection 边界，不在本 owner 扩展。
+
+
+## 2026-07-25 验证项：Tracking V3 default-CUDA random 3/12 exit smoke
+
+target：
+
+- 从既有 12-pair 数据清单随机抽取 3 组，验证当前默认 Tracking V3 CUDA session 能在每组 300 秒硬超时内正常退出。
+
+non-target：
+
+- 不做 CUDA speed proof、active/fallback matrix、legacy 对比、PLY/mesh 质量判断、阈值调整或 full 12-pair matrix。
+- 不改 C++、配置或 dataset gate；关闭 VTK 和最终 TSDF mesh 导出，只验证 runtime completion/exit。
+
+touched files：
+
+- docs/planning/progress.md
+- `dist/tracking-v3-cuda-exit-smoke3/`（ignored generated runtime evidence，不 stage/commit）
+
+exit criteria：
+
+1. 三组均由 12-pair 清单随机选出，并逐组使用 300 秒 process timeout。
+2. 三组均记录 `selectedBackend=cuda`、`cpuFallbackAtStartup=false`、return code 0、`timedOut=false`。
+3. 每组 wall time 小于 300 秒，结束后无残留 `SlamSample` 进程。
+
+执行证据：
+
+- 随机结果：`bareEquip03_upper 301_600`、`bareEquip04_upper 000_300`、`bareEquip01_upper 000_300`。
+- 首次按常规 `dist/build/x64` 重建后，日志显示该旧 cache 仍为 `SLAM_ENABLE_CUDA=OFF`，三组发生 startup CPU fallback；这些结果随后被清理，不计入 CUDA smoke 结论。
+- 使用现有默认 CUDA build `dist/build/x64-cuda-default`（`SLAM_ENABLE_CUDA=ON`）重建当前 `SlamSample`；运行日志均为 `requestedGpu=true selectedBackend=cuda compiledWithCuda=true available=true allocated=true selectedDevice=0 cpuFallbackAtStartup=false fallbackReason=none`。
+- `bareEquip03_upper 301_600`：requested/pose rows `300/300`，valid/missing world poses `296/4`，return code `0`，`timedOut=false`，process elapsed `10.156s`，harness total `9.870s`。
+- `bareEquip04_upper 000_300`：requested/pose rows `301/301`，valid/missing world poses `287/14`，return code `0`，`timedOut=false`，process elapsed `10.641s`，harness total `10.394s`。
+- `bareEquip01_upper 000_300`：requested/pose rows `301/301`，valid/missing world poses `301/0`，return code `0`，`timedOut=false`，process elapsed `9.719s`，harness total `9.455s`。
+- 三组结束后 `Get-Process SlamSample` 无结果；没有残留 runtime 进程。
+
+关闭：
+
+- default-CUDA random 3/12 exit smoke 通过；三组均远低于 5 分钟限制并正常退出。
+- 该验证不评价 tracking 精度或 mesh 输出，不重开 CUDA 性能/回退证明；当前 active owner 保持 none。
+
+
+## 2026-07-25 执行项：P5-2 lifecycle effect closure
+
+target：
+
+- 审查 `Pause`、`Finish`、`Stop` 在 Tracking V3 runtime/facade/interface/lifecycle state machine 中是否具有真实 input drain、flush、cancel、timeout effect，而不只是状态标签。
+- 只选择一个明确 lifecycle command effect owner；优先收口 documented/contract behavior，保持 public API 语义兼容。
+
+non-target：
+
+- 不改 output/cache/frame-storage、TrackingModeStateMachine、tracking 阈值、ReLOC internals、CUDA、dataset gate、CMake 或 public API 形状。
+- 不把 lifecycle 审查扩展为线程模型重构；新发现只记 backlog。
+
+touched files：
+
+- docs/planning/progress.md
+- 只读审查：`src/TrackingV3/Lifecycle/*`、`src/TrackingV3/Runtime/*`、`src/TrackingV3/TrackingFacade.*`、`src/Interface/SlamInterface.*`、`SlamSample/SlamSample.cpp`、相关 lifecycle/runtime contracts。
+- 若确认需要 C++ 变更，仅允许一个 lifecycle command effect owner 及其 focused contract。
+
+exit criteria：
+
+1. 逐项列出 Pause / Finish / Stop 的当前 state transition、input effect、flush/cancel/timeout effect 和调用者。
+2. 若当前行为已满足 public contract，则 evidence-close 并记录 stop-line；否则只实施一个 command effect 的最小修正。
+3. docs-only 执行 `git diff --check`；若有 C++ 变更，仅运行相关 focused contract group。
+
+当前 active owner：P5-2 lifecycle effect closure。
+
+审查证据：
+
+- `SlamInterface::Pause/Finish/Stop` 的 V3 分支只委托 `TrackingV3Runtime`；V3 lifecycle truth 不依赖旧 `_isRunning` mirror。
+- `TrackingFacade::pause()` 先驱动 `ScanLifecycleStateMachine::pause()`，再调用 `TrackingSession::pauseInput()`；Pause 的明确 effect 是停止输入，不做 drain、flush、output catch-up 或资源同步。
+- `TrackingFacade::finish(timeoutMs)` 接受 `Running` 或 `Paused`，lifecycle 记录 `Finishing` 后回到调用前状态；随后 `TrackingSession::finishInput(timeoutMs)` 关闭输入、保存 timeout、增加 drain/flush 计数，并通知 `OptimizationScheduler::FinishRequested`。
+- `TrackingFacade::stop()` 驱动 lifecycle 到 `Idle`，调用 `TrackingSession::cancelInput()` 关闭输入并增加 cancel 计数，再通知 `StopRequested`；runtime stop result 暴露同一 facade/session summary，`SlamInterface` 随后销毁 V3 runtime。
+- `TrackingSession` 当前没有异步 worker/queue；其 drain/flush/cancel 是同步 session effect 计数与 input gate，不能凭空扩展成线程 drain 或 output-fusion catch-up。
+- 现有 `TrackingV3LifecycleConfigContract` 已覆盖 Pause 后 Finish、输入关闭、timeout、drain/flush、Start 重开输入、Stop cancel；`SlamInterfacePublicApiContract` 已覆盖 public `Start -> Pause -> IsPaused -> Finish -> IsPaused`。
+- `docs/planning/2026-07-23-tracking-v3-p1-public-api-semantic-table.md` 已明确 Pause input-only、Finish point-map drain/flush、Stop cancellation/teardown 语义；当前源码与 contract 一致。
+
+判定：
+
+- P5-2 evidence-close；当前 lifecycle command 已有真实且可观测的 input drain/flush/cancel/timeout effect，不是仅状态标签。
+- 不修改 C++，不重写 lifecycle state machine，不增加异步队列或 output/cache owner。
+- 当前 active owner 回到 none；P5-3 typed FrameStorage / retainSurfaceFrame ownership 尚未开启。
+
+验证：
+
+- docs-only owner；执行 `git diff --check`，不跑 C++ build。
+
+
+## 2026-07-25 执行项：P5-5 error/result model residual
+
+target：
+
+- 审查一个明确 residual：`TrackingResult<T>::failure.value` 是否在当前 production reader/writer 中真实造成 system error 与 domain rejection 混淆。
+- 只迁移一个真实 owner；若 `failure.value` 只是 typed diagnostic/domain facts 且 reader 已按 success/failure 分流，则 evidence-close。
+
+non-target：
+
+- 不为 count reduction 继续拆，不先改 `TrackingResult<T>` 模板，不批量删除 failure payload，不改 tracking/map/pose/CUDA/ReLOC/lifecycle/threshold。
+- 不修改已关闭 P1-2 owners；新发现只记 backlog。
+
+touched files：
+
+- docs/planning/progress.md
+- 只读审查：当前仍有 direct `failure.value` reader/writer 的一个 owner 及其 focused contract。
+- 若确认需要 C++ 变更，仅允许该单一 error/result owner。
+
+exit criteria：
+
+1. 证明一个具体 failure.value 是否被当作 system success/error 或 domain rejection 混读。
+2. 若未发现真实混淆，则 evidence-close；若发现，只迁移一个 reader/writer owner。
+3. docs-only 执行 `git diff --check`；若有 C++ 变更，仅运行相关 focused contract group。
+
+当前 active owner：P5-5 error/result model residual。
+
+审查证据：
+
+- `TrackingResult<T>` 的 `operator bool()` 只由 typed `code` 决定；当前 production readers 先判断 result success/failure，再读取 `failure.value` 中的 domain/diagnostic facts。
+- `SurfacePoseValidator` 的 recoverable rejection 将 `TrackingDecision` 放入 failure value，供 `AttemptExecutor` 记录 decision/reason 并进入 recovery workflow；它没有被当作成功结果提交。
+- `SurfaceMapReferenceProvider` / alignment / pose-prior / commit writers 的 failure values 分别保留 reference quality、candidate facts、pose estimate 或 commit diagnostics；读取者在失败分支消费，不替代 `TrackingError.code/module/reason`。
+- 已关闭的 P1-2 owners 已按单一 reader/writer 清理或 evidence-close；本轮没有发现新的 production reader 把 failure value 当作 system success/error，亦没有发现 domain rejection 被统一改写为不可恢复 system error。
+- `TrackingResult<T>` 模板承担统一 typed transport；先改模板会扩大所有 subsystem 的 blast radius，当前没有足够 owner 证据支持。
+
+判定：
+
+- P5-5 evidence-close；不为 count reduction 继续拆，不改 `TrackingResult<T>`、failure payload 或 readers。
+- 当前 active owner 回到 none；P5-6 CMake/module boundary 尚未开启。
+
+验证：
+
+- docs-only owner；执行 `git diff --check`，不跑 C++ build。
+
+
+## 2026-07-25 执行项：P5-6 CMake/module boundary
+
+target：
+
+- 审查当前 CMake/source-list ownership 是否仍有真实 source duplication 或 build-owner 不清晰问题，确认是否需要一个最小 module boundary 修正。
+
+non-target：
+
+- 不为形式拆分 `TrackingV3Core` / `Legacy` / `Cuda` target，不重复 CUDA proof，不改源码模块职责、链接行为或产物布局。
+- 不混入前述 P5 owner，也不处理生成物或 `manual_replace/`。
+
+touched files：
+
+- docs/planning/progress.md
+- 只读审查：顶层 `CMakeLists.txt` 的 `SOURCE_FILES`、`TRACKING_V3_*_SOURCES`、contract target source ownership 与当前 git diff。
+
+exit criteria：
+
+1. 证明 source-list duplication / build ownership 是否仍是实际维护成本。
+2. 若当前 CMake 已有单一 owner，则 evidence-close；否则只修一处明确重复。
+3. docs-only 执行 `git diff --check`。
+
+当前 active owner：P5-6 CMake/module boundary。
+
+审查证据：
+
+- 顶层 `CMakeLists.txt` 已由 `TRACKING_V3_LEGACY_DEPENDENCY_SOURCES`、`TRACKING_V3_SHARED_SOURCES` 与 `SOURCE_FILES` 组成单一 source ownership；主库、`TrackingV3ContractTest`、`TrackingV3ContractRunner` 和 `SlamSample` 复用同一 production source boundary。
+- 当前 `git diff` 没有 CMake 改动；`rg` 未发现 P1-4B 关闭后重新出现的 literal duplicate cpp ownership。CUDA `.cu` 仍只由 `TrackingV3CudaKernels` 负责，未产生新的 target ownership 缺口。
+- 现有独立 contract executable 和 `--group` 入口已经提供验证边界；新增 `TrackingV3Core/Legacy/Cuda` target 只会增加链接/导出维护，没有当前行为需求。
+
+判定：
+
+- P5-6 evidence-close；CMake/module boundary 当前已满足 source ownership 约束，不做形式拆 target。
+- 本次 architecture closure sprint 的 P5-0 至 P5-6 连续 owner 审查完成；没有新增未关闭 C++ owner。
+- 当前 active owner：none。后续新发现只进入 backlog，不自动扩展本 sprint。
+
+验证：
+
+- docs-only owner；执行 `git diff --check`，不跑 C++ build。
+
+
+## 2026-07-25 Tracking V3 architecture closure sprint 总结
+
+- P5-0：dirty baseline / entry boundary 已记录，保留 P1-3C docs-only dirty，不 push、不自动 commit。
+- P5-1：完成 committed accepted summary、reference anchor snapshot、pending recovery candidate 的类型区分；`TrackingV3ContractTest --group lifecycle` 与 Release build 通过。
+- P5-2：Pause / Finish / Stop 已证实具有真实 input gate、drain/flush/cancel/timeout effect；evidence-close。
+- P5-3：FrameStorage/FrameHandle 是唯一 payload owner，SurfaceStorage 是 non-owning view；未发现真实重复 copy/lifetime owner，evidence-close。
+- P5-4：SurfacePoseValidator 只验证单候选，最终 arbitration 在 executor/workflow；evidence-close。
+- P5-5：failure.value 当前仅承载 typed diagnostic/domain facts，未发现 system error/domain rejection 混淆；evidence-close。
+- P5-6：CMake source ownership 已由共享 source lists 收口，无新的 literal duplication；evidence-close。
+
+当前 active owner：none。
+
+总体验证：
+
+- `git diff --check` 通过；无新增 docs error。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` 通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group lifecycle` 通过。
+- 未跑 full matrix、dataset smoke、下游项目或重复 CUDA proof；未 stage、未 commit、未 push。
+
+
+## 2026-07-25 执行项：P5-4 adapter aggregation split
+
+target：
+
+- 只审 `SurfacePoseValidator` 这一 adapter owner，确认它是否把 candidate facts、semantic evidence 与 workflow final decision 聚合在同一职责内。
+- 若存在明确混合，只把一个可复用的事实/证据切面移出，保留 workflow/selector 的最终裁定；若当前边界已足够清晰则 evidence-close。
+
+non-target：
+
+- 不审或修改 ReLOC internals、PriorPoseFineAligner、SequentialSurfacePoseProvider、candidate selection、tracking 阈值、CUDA、FrameStorage、lifecycle 或 output/cache。
+- 不改变 validator 判定结果、failure/status 语义或 public API；新发现只记 backlog。
+
+touched files：
+
+- docs/planning/progress.md
+- 只读审查：`src/TrackingV3/Validate/SurfacePoseValidator.*`、调用它的 `AttemptExecutor` / workflow、相关 focused contracts。
+- 若确认需要 C++ 变更，仅允许 `SurfacePoseValidator` 及其一个 focused contract owner。
+
+exit criteria：
+
+1. 列出 validator 产生的 candidate facts、semantic evidence、decision/status 写入者和消费者。
+2. 若 validator 已只验证单候选并输出 facts，则 evidence-close；否则只迁移一个明确 aggregation owner。
+3. docs-only 执行 `git diff --check`；若有 C++ 变更，仅运行相关 focused contract group。
+
+当前 active owner：P5-4 adapter aggregation split（SurfacePoseValidator）。
+
+审查证据：
+
+- `ValidationInput` 由 `AttemptExecutor::executeValidation()` 组装，包含单次 alignment/reference/quality/prior/last-accepted facts；`SurfacePoseValidator::decide()` 只消费这组事实并产生一个 `TrackingDecision`。
+- Validator 内部按固定顺序执行输入有效性、frame quality、confidence/overlap/correspondence/residual、pose-step、grounded/ungrounded reference、stale accepted-pose 与 legacy ICP special-case checks；summary 只记录计数和最后一次事实。
+- `AttemptExecutor` 负责把 validator result 写回 attempt、标记 recoverable decision、追加 stage status；`CandidateSelector` / recovery workflow 仍负责候选/attempt 之间的最终选择，validator 不提交 accepted frame、reference、ReLOC 或 map state。
+- focused contracts 直接验证 validator 的单候选 decision/reason/summary facts，并分别验证 workflow/candidate selector 的 arbitration；没有发现 validator 把跨候选事实聚合成 pipeline-level winner。
+
+判定：
+
+- P5-4 evidence-close；`SurfacePoseValidator` 已是单候选 semantic validator，不存在可安全拆出的 adapter aggregation owner。
+- 不改 validator、阈值、failure/result model 或 workflow arbitration；若未来要拆，只能针对一个新增的 validation-evidence type，而不是机械搬运现有 checks。
+- 当前 active owner 回到 none；P5-5 error/result model residual 尚未开启。
+
+验证：
+
+- docs-only owner；执行 `git diff --check`，不跑 C++ build。
+
+
+## 2026-07-25 执行项：P5-3 typed FrameStorage / retainSurfaceFrame ownership
+
+target：
+
+- 审查 `FrameStorage`、`SurfaceTensor` view、`SurfaceSource` ownerToken 与 `retainSurfaceFrame()` 调用点，确认当前 frame lifetime/owner 是否存在真实重复 copy 或 transient owner 泄漏。
+- 只迁移一个明确重复 copy/lifetime owner；若 production composition 已有单一 owner，则 evidence-close。
+
+non-target：
+
+- 不预铺 device frame residency，不新增 typed device view 框架，不改 CUDA backend、tracking/map/pose、lifecycle、ReLOC、阈值、dataset gate 或 output/cache。
+- 不改变 `PointImage` / `RangeImage` 边界，不批量替换所有 frame call sites。
+
+touched files：
+
+- docs/planning/progress.md
+- 只读审查：`src/TrackingV3/Surface/*`、`src/TrackingV3/FrameStorage*`、`src/TrackingV3/FrameIngress*`、`src/TrackingV3/Commit/*`、runtime composition 与相关 frame contracts。
+- 若确认需要 C++ 变更，仅允许一个真实 owner 迁移及其 focused contract。
+
+exit criteria：
+
+1. 列出 FrameStorage owner、view、ownerToken、retainSurfaceFrame 的 producer/consumer/lifetime 证据。
+2. 若没有真实重复 copy 或 lifetime 误用，则 evidence-close；若有，只修一个 owner。
+3. docs-only 执行 `git diff --check`；若有 C++ 变更，仅运行相关 focused contract group。
+
+当前 active owner：P5-3 typed FrameStorage / retainSurfaceFrame ownership。
+
+审查证据：
+
+- `FrameStorage` / `FrameHandle` 已明确是 frame payload 的唯一 owner；`SurfaceStorage` 只保存 `SurfaceTensor` attribute views，不持有底层 buffer。`SurfaceFrame::captureStorage()` 以 `shared_ptr<const void>` 建立 immutable `FrameHandle`，之后复制 `SurfaceFrame` 只复制 handle，不复制 payload。
+- production `TrackingV3Runtime::buildSurfaceFrame()` 在 attaching positions/normals/colors/validity/labels views 后只调用一次 `captureStorage(payload)`；`AcceptedFrameStore::prepare()` 要求 captured handle、payload owner 与非空 storage，拒绝 transient frame。
+- `AcceptedFramePostCommitWorkflow`、`TrackingModeStateMachine` accepted/reference/pending 状态、`SequentialSurfacePoseProvider` transient/tracking-only history 和 map deferred request 都通过 `SurfaceFrame` value 复制共享同一 `FrameHandle`；没有第二个 payload owner，也没有 deep-copy retention path。
+- `sourceOwnerToken` 只属于 ingress/source provenance；它不是 frame lifetime owner。真正 lifetime 由 `FrameHandle::payloadOwner()` 保持，已有 ingress/accepted-frame contracts 覆盖二者区别。
+- `hasCapturedFrameStorage()` 在 workflow、pose provider、fusion map 中有局部重复判断，但这是相同的 guard 事实，不是重复 copy 或错误 lifetime owner；把它预先抽成跨 subsystem helper 会扩大本 owner，且当前没有行为收益。
+
+判定：
+
+- P5-3 evidence-close；当前 production composition 已有单一 typed payload owner 和 shared-handle retention，未发现安全的真实重复 copy/lifetime 迁移点。
+- 不预铺 typed device view/residency 框架，不改 `FrameStorage`、`SurfaceTensor`、`SurfaceSource` 或 retention call sites。
+- 当前 active owner 回到 none；P5-4 adapter aggregation split 尚未开启。
+
+验证：
+
+- docs-only owner；执行 `git diff --check`，不跑 C++ build。
+
+
 ## 2026-07-25 执行项：P4-9 TrackingResidentMapBackend typed contract audit
 
 target：

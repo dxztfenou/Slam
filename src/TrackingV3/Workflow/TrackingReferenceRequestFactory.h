@@ -13,7 +13,7 @@ struct TrackingReferenceRequestContext {
     int frameId = -1;
     const SurfaceFrame* frame = nullptr;
     TrackingAcceptedState accepted{};
-    const TrackingAcceptedState* referenceAnchor = nullptr;
+    const TrackingReferenceAnchorState* referenceAnchor = nullptr;
     bool projectiveReferenceUsesAnchor = false;
     bool sustainedLostRecoveryNeedsDenseLegacyIcp = false;
     const AcceptedFrameRecord* lastCommittedAcceptedRecord = nullptr;

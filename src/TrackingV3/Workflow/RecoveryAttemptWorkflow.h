@@ -41,7 +41,7 @@ struct RecoveryAttemptWorkflowContext {
     const SurfaceFrame* frame = nullptr;
     const MotionPriorCandidateSet& priorCandidates;
     TrackingAcceptedState accepted{};
-    const TrackingAcceptedState* referenceAnchor = nullptr;
+    const TrackingReferenceAnchorState* referenceAnchor = nullptr;
     bool pendingRecoveryActive = false;
     int primaryCoarseArbiterBypassAcceptCount = 0;
     const FrameQuality& frameQuality;

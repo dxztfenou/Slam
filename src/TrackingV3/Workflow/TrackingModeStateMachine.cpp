@@ -102,7 +102,13 @@ void TrackingModeStateMachine::commitAccepted(
     state_.featureRelocFailureAnchorFrameId = -1;
     state_.featureRelocFailureCount = 0;
     if (promoteReferenceAnchor) {
-        state_.referenceAnchor = state_.accepted;
+        state_.referenceAnchor.pose = state_.accepted.pose;
+        state_.referenceAnchor.poseValid = state_.accepted.poseValid;
+        state_.referenceAnchor.frameId = state_.accepted.frameId;
+        state_.referenceAnchor.priorSource = state_.accepted.priorSource;
+        state_.referenceAnchor.referenceSource =
+            state_.accepted.referenceSource;
+        state_.referenceAnchor.frame = state_.accepted.frame;
     }
 }
 

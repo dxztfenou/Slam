@@ -28,7 +28,7 @@ InitialAttemptWorkflow::InitialAttemptWorkflow(
 TrackingResult<ReferenceResult> InitialAttemptWorkflow::buildReference(
     const InitialAttemptWorkflowContext& context,
     const TrackingAcceptedState& accepted,
-    const TrackingAcceptedState* referenceAnchor,
+    const TrackingReferenceAnchorState* referenceAnchor,
     ReferenceSource source,
     const MotionPriorCandidateSet& priorCandidates,
     bool blocking) const

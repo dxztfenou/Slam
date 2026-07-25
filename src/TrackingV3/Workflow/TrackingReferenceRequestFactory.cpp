@@ -28,7 +28,7 @@ void setLastAcceptedFromRecord(ReferenceRequest& request,
 }
 
 void setLastAcceptedFromState(ReferenceRequest& request,
-                              const TrackingAcceptedState& state) noexcept
+                              const TrackingStateSnapshot& state) noexcept
 {
     request.lastAcceptedPose = state.pose;
     request.lastAcceptedPoseValid = state.poseValid;

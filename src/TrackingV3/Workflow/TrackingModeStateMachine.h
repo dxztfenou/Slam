@@ -16,7 +16,7 @@ enum class TrackingMode : uint8_t {
     LostRecovery,
 };
 
-struct TrackingAcceptedState {
+struct TrackingStateSnapshot {
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
     bool poseValid = false;
     int frameId = -1;
@@ -24,6 +24,12 @@ struct TrackingAcceptedState {
     ReferenceSource referenceSource = ReferenceSource::None;
     std::optional<SurfaceFrame> frame{};
 };
+
+// Committed accepted truth. This is the only state promoted by commitAccepted.
+struct TrackingAcceptedState : TrackingStateSnapshot {};
+
+// Stable reference context. It may intentionally lag committed accepted truth.
+struct TrackingReferenceAnchorState : TrackingStateSnapshot {};
 
 struct TrackingPendingRecoveryState {
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
@@ -36,7 +42,7 @@ struct TrackingPendingRecoveryState {
 
 struct TrackingWorkflowState {
     TrackingAcceptedState accepted{};
-    TrackingAcceptedState referenceAnchor{};
+    TrackingReferenceAnchorState referenceAnchor{};
     std::optional<TrackingPendingRecoveryState> pendingRecovery{};
     int consecutivePrimaryCoarseArbiterBypassAcceptCount = 0;
     int lostRecoveryEscalationAnchorFrameId = -1;
