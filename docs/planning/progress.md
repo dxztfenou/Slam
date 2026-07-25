@@ -5639,3 +5639,149 @@ stop-line：
 关闭：
 
 - P3-2 evidence-close；未修改 C++、未运行 behavior smoke/full matrix。当前 active owner 回到 none。
+
+
+## 2026-07-25 执行项：P4-0 next-owner dirty baseline
+
+target：
+
+- 审查 P3 提交后的 dirty scope，判断是否需要先做提交卫生，或可进入 P4/backlog 单 owner。
+
+non-target：
+
+- 不改 C++，不 stage、不 commit、不 push；不重开 P0/P1/P2/P3。
+
+touched files：
+
+- docs/planning/progress.md
+
+审查证据：
+
+- `git status --porcelain=v1` 为空；`git diff --stat` 与 `git diff --cached --stat` 为空。
+- 当前分支：`refactor`；最新提交：`7d66dc5 refactor(tracking-v3): 收口 P3 CUDA 资源 ownership`。
+- `git status --short --branch` 显示 `## refactor...origin/refactor [ahead 10]`；当前没有 tracked/untracked dirty。
+
+结论：
+
+- P3 已提交，当前无需先做 commit hygiene；可进入 P4/backlog 的第一个单 owner boundary。
+- `manual_replace/` 当前不在 dirty scope 中；如后续重新出现，仍按既定规则排除。
+- 当前 active owner 为 none；未打开新 owner 前不改 C++。
+
+
+## 2026-07-25 执行项：P4-1 SlamInterface V3 lifecycle mirror audit
+
+target：
+
+- 审计 `SlamInterface` 是否仍把 `_isRunning` / 兼容 bool 当作 V3 lifecycle truth，或 V3 是否只委托给 `TrackingV3Runtime`。
+
+non-target：
+
+- 不改 lifecycle command effect、不重开 P0/P1 public API 语义；不改 ReLOC、tracking 阈值、dataset gate、CUDA output fusion 或真实数据验证。
+
+touched files：
+
+- docs/planning/progress.md
+- src/Interface/SlamInterface.*（仅当审计发现 V3 lifecycle truth 仍被 mirror bool 驱动时）
+- src/TrackingV3/Runtime/*、tests/*PublicApiContract*（仅当需要最小 contract/patch 时）
+
+exit criteria：
+
+1. 源码证据说明 V3 Start/Pause/Finish/Stop 是否消费 `_isRunning` / mirror bool 作为 lifecycle truth。
+2. 若只是 legacy-chain 兼容状态，P4-1 evidence-close 并写 stop-line；若是 active V3 owner duplication，只做最小 owner patch。
+3. docs-only 至少 `git diff --check`；C++ 变更才跑 focused public/lifecycle contract。
+
+审计证据：
+
+- `SlamInterface::Start()` 在 `_trackingV3Runtime` 存在时只调用 `_trackingV3Runtime->start(_commonParam)`，成功后清 `_resumePendingAfterLoad` 并返回；不会读取 `_isRunning`。
+- `SlamInterface::Pause()`、`Finish()`、`Stop()` 的 V3 分支分别委托 `_trackingV3Runtime->pause()` / `finish()` / `stop()`；`Stop()` 只 reset runtime、清 `_resumePendingAfterLoad` 并释放 `_commonParam`，不会用 `_isRunning` 决定 V3 状态。
+- `SlamInterface::IsPaused()` 的 V3 分支调用 `_trackingV3Runtime->isPaused()`；runtime 内部查询 `facade.lifecycleState()`。
+- `_isRunning` 仅在 legacy `_fusionMgr` 分支的 start/resume/stop/load 路径中读写；V3 `LoadTsdfVolume()` 设置 `_resumePendingAfterLoad=true`，但下一次 V3 `Start()` 不按该 flag 分支，只由 runtime lifecycle 接管。
+
+判定：
+
+- 当前没有 active V3 lifecycle truth duplication：V3 public lifecycle truth 是 `TrackingV3Runtime -> TrackingFacade / ScanLifecycleStateMachine`。
+- `_isRunning` 是 legacy-chain 兼容状态，不属于 V3 owner；本轮不删除，避免把 P4-1 扩大成 legacy lifecycle cleanup。
+- `_resumePendingAfterLoad` 在 V3 mesh-cache compatibility 路径仍有标记/清理痕迹，但不驱动 V3 lifecycle command；若未来清理该字段，应单独开 save/load compatibility cleanup owner，而不是并入 lifecycle mirror audit。
+
+关闭：
+
+- P4-1 evidence-close；未修改 C++。当前 active owner 回到 none。
+
+
+## 2026-07-25 执行项：P4-2 runtime / SlamSample component graph parity audit
+
+target：
+
+- 审计 `TrackingV3Runtime` 与 repo-local `SlamSample` 是否仍各自手工装配算法 graph，或是否已共享 `TrackingV3ConfigLoader` / `TrackingV3ComponentGraph` / session runtime path。
+
+non-target：
+
+- 不改 production/replay 行为、不重写 factory；不重开 P0 composition 任务，不改 pose 决策、ReLOC、threshold、dataset gate、CUDA output fusion 或 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Runtime/*、SlamSample/SlamSample.cpp（仅当发现 active duplicate graph owner 且有最小修正时）
+
+exit criteria：
+
+1. 源码证据说明 runtime 与 SlamSample 的 config/component graph/session context 是否共享同一对象模型。
+2. 若重复手工装配仍是 active owner，记录最小后续切片；若已满足当前 parity，P4-2 evidence-close。
+3. docs-only 至少 `git diff --check`；C++ 变更才跑 focused contract/build。
+
+审计证据：
+
+- `TrackingV3Runtime` 构造 `componentGraph(facade, TrackingV3ComponentGraph::makeOptions(common, config))`，随后通过 `componentGraph.install(...)` 安装 pipeline，并使用 `componentGraph.sessionComputeContext()`。
+- `SlamSample` 先用 `TrackingV3ConfigLoader::load(jsonConfig)` 读取同一 JSON config，再用 `TrackingV3ComponentGraph::makeOptions(sharedTrackingV3Config, legacyOctreeOptions)` 构造 `graphOptions`。
+- `RunTrackingV3Smoke()` 构造本地 `TrackingV3ComponentGraph componentGraph(facade, graphOptions)`，再走同一个 `componentGraph.install(...)` / `TrackingV3SessionFactory::createAndInstall(...)` 路径。
+- `SlamSample` 仍读取 graph 内部组件用于 replay diagnostics、CSV/PLY 输出、runtime summary 和 harness policy；这些是 repo-local replay/diagnostic surfaces，不是第二套 production algorithm construction。
+
+判定：
+
+- 当前 runtime 与 SlamSample 已共享 config loader、component graph options、component graph constructor、session install factory 和 compute context model；没有 active duplicate algorithm graph owner。
+- `SlamSample` 与 product 分别实例化各自 session graph 是正常运行实例边界，不是 duplicate owner；差异保留在 frame source、diagnostic sink、output policy。
+
+stop-line：
+
+- 若未来要进一步收口，应单独开 `SlamSample diagnostic accessor cleanup`：减少 harness 对 `componentGraph` 单个组件 accessor 的日志读取，或把 replay summary 迁到统一 runtime summary；不要把它混入 production composition owner。
+
+关闭：
+
+- P4-2 evidence-close；未修改 C++。当前 active owner 回到 none。
+
+
+## 2026-07-25 执行项：P4-3 TrackingFacade default graph ownership audit
+
+target：
+
+- 审计 `TrackingFacade` 是否仍拥有第二套 `DefaultTrackingPipelineComponents` / null graph，导致 production graph 与 facade default graph 并存。
+
+non-target：
+
+- 不改 lifecycle effect、不改 production/replay graph 行为、不删除测试 helper；不改 ReLOC、threshold、dataset gate、CUDA output fusion 或 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/TrackingFacade.*、src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.*（仅当发现 active duplicate default graph owner 时）
+
+exit criteria：
+
+1. 源码证据说明 `TrackingFacade` 是否持有默认 pipeline components。
+2. 若 default graph 只剩 test/helper seam，P4-3 evidence-close；若仍是 active production owner，只做最小 owner 删除/迁移。
+3. docs-only 至少 `git diff --check`；C++ 变更才跑 focused lifecycle/runtime contract。
+
+审计证据：
+
+- `TrackingFacade.h` 当前成员只有 `ScanLifecycleStateMachine lifecycle_`、`TrackingSession session_`、metrics/publisher/scheduler 指针和 streaming sink/publisher 指针；没有 `DefaultTrackingPipelineComponents` 成员。
+- `TrackingFacade.cpp` 的 `installPipeline()` 只转发到 `session_.installPipeline(std::move(pipeline))`；`installSessionServices()` 只保存外部传入的 services 指针，不构造默认 graph。
+- 全仓 `DefaultTrackingPipelineComponents` 使用面只在自身实现和 focused lifecycle/config contract 中；runtime 与 `SlamSample` production/replay 均通过 `TrackingV3ComponentGraph::install()` 安装外部 graph。
+
+判定：
+
+- 当前不存在 `TrackingFacade` second default graph active owner；旧 assessment 中 “facade 仍拥有 DefaultTrackingPipelineComponents” 已过期。
+- `DefaultTrackingPipelineComponents` 作为独立 helper/test seam 保留，不进入 production component graph；本轮不删除。
+
+关闭：
+
+- P4-3 evidence-close；未修改 C++。当前 active owner 回到 none。
