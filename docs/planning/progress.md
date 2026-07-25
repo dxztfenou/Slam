@@ -6029,6 +6029,128 @@ exit criteria：
 - `git diff --check` 通过；仅提示当前 dirty 文件 LF/CRLF warning。
 
 
+## 2026-07-25 执行项：P5-1 ponytail review cleanup
+
+target：
+
+- 收口 `e38f33e` ponytail review 中可安全落地的状态 promotion 与 focused contract 冗余，保持 P5-1 类型边界和行为不变。
+
+non-target：
+
+- 不改状态转移、candidate 选择、tracking 阈值、ReLOC、CUDA、lifecycle、FrameStorage 或 public API。
+- 不删除本 sprint 按用户硬约束记录的逐 owner target/non-target/touched files/exit criteria/evidence；该 docs 建议 evidence-close。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Workflow/TrackingModeStateMachine.cpp
+- tests/TrackingV3WorkflowContract.cpp
+
+exit criteria：
+
+1. reference anchor promotion 从字段手工复制收缩为共享 snapshot 的类型化 aggregate copy。
+2. contract 删除默认值重复赋值、accepted 直接赋值重复断言和复杂 opaque payload，同时保留完整 anchor promotion 与 non-promotion 保护。
+3. Release `TrackingV3ContractTest` 构建及 `--group lifecycle` 通过，`git diff --check` 通过。
+
+当前 active owner：P5-1 ponytail review cleanup。
+
+实现与判定：
+
+- `commitAccepted()` 使用 `TrackingReferenceAnchorState{state_.accepted}` 完成共享 snapshot aggregate copy，删除 6 个字段的手工同步；新增 snapshot 字段时不再需要维护第二份复制列表。
+- focused contract 删除显式 `Identity` / `false` 默认值、accepted 直接赋值重复断言、无关 extent 和 `vector<float>` opaque payload；改用 `std::make_shared<int>(1)`，保留 anchor pose/valid/frameId/prior/reference/frame 完整 promotion 断言及 non-promotion 保护。
+- `docs/planning/progress.md` 的历史 owner 记录不压缩：这些 target/non-target/touched files/exit criteria/evidence 是用户明确要求的 architecture closure 审计证据，不属于可删除的生产复杂度。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` 通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group lifecycle` 通过。
+- `git diff --check` 通过；仅有当前 dirty 文件的 LF/CRLF warning。
+
+关闭：
+
+- P5-1 ponytail review cleanup 完成；可落地的 4 个 review finding 已关闭，docs finding 按硬约束 evidence-close。
+- 当前 active owner 回到 none。
+
+
+## 2026-07-26 执行项：Tracking V3 默认 CUDA 12 组点云导出验证
+
+target：
+
+- 使用默认 CUDA build/session 跑完 12 组 `bareEquip*` × `000_300/201_500/301_600` Tracking V3-only 验证，并导出每组 `TrackingV3PointCloudSurfaceMap.ply`。
+
+non-target：
+
+- 不改 C++、不调 tracking 阈值、不改 ReLOC、不加 dataset gate、不做 legacy 对比、不做 CUDA speed proof、不导出 final TSDF mesh。
+
+touched files：
+
+- docs/planning/progress.md
+- dist/tracking-v3-cuda-pointmap-matrix12/（生成输出；不 stage/commit）
+
+exit criteria：
+
+1. 12 组 run summary 均 return code 0、无 timeout，并确认默认 CUDA session 选择 `selectedBackend=cuda` 且无 startup CPU fallback。
+2. 12 组均存在 `TrackingV3PointCloudSurfaceMap.ply`，记录 vertex count 和 PLY 路径。
+3. 验证结束后执行 `git diff --check`，active owner 回到 none。
+
+当前 active owner：Tracking V3 默认 CUDA 12 组点云导出验证。
+
+问题与代码边界：
+
+target：
+
+- 修复 `SlamSample` 在默认 CUDA resident reference session 下请求 `TrackingV3PointCloudSurfaceMap.ply` 时因 hot-path point map 为空而返回 `-1` 的 harness 导出问题。
+
+non-target：
+
+- 不开启 CUDA output fusion、不改 resident backend contract、不改 tracking/reference/candidate/阈值/ReLOC、不新增 env 配置。
+
+touched files：
+
+- docs/planning/progress.md
+- SlamSample/SlamSample.cpp
+
+exit criteria：
+
+1. `SLAM_SAMPLE_EXPORT_TRACKING_V3_POINT_SURFACE_MAP=1` 在 point map 非空时保持原 surface-map snapshot 导出。
+2. 默认 CUDA point map 为空时，仅用已保留的 refined poses 生成同名点云 PLY，进程 return code 0。
+3. 重新构建 CUDA `SlamSample`，至少单组验证 CUDA backend、return code 0、PLY exists，再跑 12 组矩阵。
+
+根因与实现：
+
+- 首轮 12 组 `SLAM_SAMPLE_EXPORT_TRACKING_V3_POINT_SURFACE_MAP=1` 验证确认默认 CUDA session 正常选择 `selectedBackend=cuda` 且 `cpuFallbackAtStartup=false`，但 `TrackingV3PointCloudSurfaceMap.ply` 导出失败：`TRACKING_V3_SURFACE_MAP_POINT_CLOUD_SUMMARY vertices=0`，`ExportPlyFile ... No vertices to export`，进程 return code 为 `4294967295`。
+- 根因是默认 CUDA resident reference path 中 `TrackingV3ComponentGraph::makeTrackingReferenceServiceOptions()` 固定 `updatePointMapInHotPath=false`，真实 tracking reference 走 resident CUDA backend，`componentGraph.pointMap()` 不在 hot path 集成；这不是 CUDA 启动失败，也不是 dataset timeout。
+- `SlamSample` 修复：请求 `exportPointCloudSurfaceMap` 时保留输入帧；若 point-map snapshot 非空仍走原 snapshot 导出；若为空，则记录 `TRACKING_V3_SURFACE_MAP_POINT_CLOUD_FALLBACK`，复用 refined-pose diagnostic map 生成同名 `TrackingV3PointCloudSurfaceMap.ply`。不新增 env、不改 CUDA resident backend、不做 output fusion。
+
+验证：
+
+- `cmake --build dist/build/x64-cuda-default --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` 通过。
+- 单组 `bareEquip01_upper/000_300` fallback smoke：return code 0，`selectedBackend=cuda`，`cpuFallbackAtStartup=false`，`TrackingV3PointCloudSurfaceMap.ply` exists，vertices=32,998,971，elapsed=78.579 sec。
+- 完整 12 组一次性矩阵：`SLAM_SAMPLE_EXPORT_TRACKING_V3_POINT_SURFACE_MAP=1 python tools/run_slam_sample_dataset_matrix.py --mode-set v3 --timeout-sec 300 --finish-timeout-ms 300000 --no-plot --skip-v3-tsdf-mesh`，total elapsed=955.156 sec。
+
+12 组点云输出：
+
+| dataset | range | elapsedSec | valid/missing poses | vertices | bytes | PLY |
+|---|---:|---:|---:|---:|---:|---|
+| bareEquip01_upper | 000_300 | 73.031 | 299/2 | 32,948,525 | 889,610,433 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip01_upper/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip01_upper | 201_500 | 80.672 | 297/3 | 36,470,825 | 984,712,533 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip01_upper/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip01_upper | 301_600 | 85.985 | 297/3 | 36,286,244 | 979,728,846 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip01_upper/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip02_lower | 000_300 | 138.046 | 101/200 | 38,059,013 | 1,027,593,609 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip02_lower/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip02_lower | 201_500 | 71.938 | 299/1 | 31,149,846 | 841,046,100 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip02_lower/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip02_lower | 301_600 | 79.734 | 294/6 | 30,675,816 | 828,247,290 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip02_lower/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip03_upper | 000_300 | 52.547 | 300/1 | 20,459,869 | 552,416,721 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip03_upper/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip03_upper | 201_500 | 60.500 | 298/2 | 27,146,144 | 732,946,146 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip03_upper/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip03_upper | 301_600 | 77.531 | 295/5 | 31,721,773 | 856,488,129 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip03_upper/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip04_upper | 000_300 | 101.735 | 284/17 | 34,418,091 | 929,288,715 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip04_upper/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip04_upper | 201_500 | 66.000 | 299/1 | 26,743,841 | 722,083,965 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip04_upper/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
+| bareEquip04_upper | 301_600 | 67.407 | 297/3 | 28,058,777 | 757,587,237 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip04_upper/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
+
+关闭：
+
+- 12 组均 return code 0、无 timeout、`selectedBackend=cuda`、`cpuFallbackAtStartup=false`、PLY exists 且 vertices > 0；max elapsed 138.046 sec，满足每组 5 分钟内。
+- 当前 active owner 回到 none。
+
+
 ## 2026-07-25 执行项：P1-3C TrackingFrameSummary stable-summary / typed-trace regression audit
 
 dirty baseline：

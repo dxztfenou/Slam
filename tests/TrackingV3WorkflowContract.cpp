@@ -82,7 +82,6 @@ void runTrackingV3WorkflowStateContract()
     pendingTransitionState.abandonPendingRecovery();
     assert(!pendingTransitionState.state().pendingRecovery.has_value());
     TrackingAcceptedState committedTransition;
-    committedTransition.pose = Eigen::Matrix4f::Identity();
     committedTransition.pose(0, 3) = 3.5F;
     committedTransition.poseValid = true;
     committedTransition.frameId = 34;
@@ -90,22 +89,11 @@ void runTrackingV3WorkflowStateContract()
     committedTransition.referenceSource = ReferenceSource::ProjectiveMapAssociation;
     SurfaceFrameDescriptor committedFrameDescriptor;
     committedFrameDescriptor.frameId = 34;
-    committedFrameDescriptor.extent.width = 1;
-    committedFrameDescriptor.extent.height = 1;
-    committedTransition.frame.emplace(
-        committedFrameDescriptor,
-        std::make_shared<std::vector<float>>(std::initializer_list<float>{3.5F}));
+    committedTransition.frame.emplace(committedFrameDescriptor,
+                                      std::make_shared<int>(1));
     pendingTransitionState.state().featureRelocFailureCount = 2;
     pendingTransitionState.commitAccepted(committedTransition, true);
     assert(pendingTransitionState.state().accepted.frameId == 34);
-    assert(pendingTransitionState.state().accepted.pose(0, 3) == 3.5F);
-    assert(pendingTransitionState.state().accepted.poseValid);
-    assert(pendingTransitionState.state().accepted.priorSource ==
-           MotionPriorSource::Lk);
-    assert(pendingTransitionState.state().accepted.referenceSource ==
-           ReferenceSource::ProjectiveMapAssociation);
-    assert(pendingTransitionState.state().accepted.frame.has_value());
-    assert(pendingTransitionState.state().accepted.frame->frameId() == 34);
     assert(pendingTransitionState.state().referenceAnchor.frameId == 34);
     assert(pendingTransitionState.state().referenceAnchor.pose(0, 3) == 3.5F);
     assert(pendingTransitionState.state().referenceAnchor.poseValid);
@@ -119,16 +107,9 @@ void runTrackingV3WorkflowStateContract()
     assert(pendingTransitionState.state().featureRelocFailureCount == 0);
 
     TrackingAcceptedState unpromotedTransition;
-    unpromotedTransition.pose = Eigen::Matrix4f::Identity();
-    unpromotedTransition.pose(0, 3) = 8.5F;
-    unpromotedTransition.poseValid = false;
     unpromotedTransition.frameId = 35;
-    unpromotedTransition.priorSource = MotionPriorSource::ParticleFallback;
-    unpromotedTransition.referenceSource = ReferenceSource::TsdfRaycast;
     pendingTransitionState.commitAccepted(std::move(unpromotedTransition), false);
     assert(pendingTransitionState.state().accepted.frameId == 35);
-    assert(pendingTransitionState.state().accepted.pose(0, 3) == 8.5F);
-    assert(!pendingTransitionState.state().accepted.poseValid);
     assert(pendingTransitionState.state().referenceAnchor.frameId == 34);
     assert(pendingTransitionState.state().referenceAnchor.pose(0, 3) == 3.5F);
     assert(pendingTransitionState.state().referenceAnchor.poseValid);

@@ -2377,7 +2377,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto smokeStartTime = std::chrono::steady_clock::now();
   const int maxFrames = force20Frames ? kTrackingV3SmokeFrameCount : 0;
   const bool retainInputFrames =
-      force20Frames || outputOptions.exportDiagnosticPointClouds;
+      force20Frames || outputOptions.exportDiagnosticPointClouds ||
+      outputOptions.exportPointCloudSurfaceMap;
   std::vector<TrackingV3SmokeFrame> retainedFrames;
   std::vector<TrackingV3SmokeFrameInfo> frameInfos;
   std::unique_ptr<TrackingV3SmokeFrameSource> retainedSource;
@@ -3534,7 +3535,17 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     LogInfo("TRACKING_V3_SURFACE_MAP_POINT_CLOUD_SUMMARY file={} vertices={} faces=0 pcaBBoxMm={:.3f}x{:.3f}x{:.3f} poseMode={} export=true",
             kTrackingV3PointCloudSurfaceMapPly, vertices.size(), pcaExtents[0],
             pcaExtents[1], pcaExtents[2], poseProvider.modeName());
-    if (!ExportPlyFile(surfaceMapPointCloud, kTrackingV3PointCloudSurfaceMapPly)) {
+    if (vertices.empty()) {
+      LogWarn("TRACKING_V3_SURFACE_MAP_POINT_CLOUD_FALLBACK file={} reason=empty-point-map source=refined-pose-diagnostics",
+              kTrackingV3PointCloudSurfaceMapPly);
+      if (!ExportTrackingV3PoseDiagnosticPointCloud(
+              retainedFrames, poseDiagnostics, true,
+              kTrackingV3PointCloudSurfaceMapPly,
+              "refined-surface-map-fallback")) {
+        return -1;
+      }
+    } else if (!ExportPlyFile(surfaceMapPointCloud,
+                              kTrackingV3PointCloudSurfaceMapPly)) {
       return -1;
     }
     const auto pointMapSnapshotEndTime = std::chrono::steady_clock::now();
