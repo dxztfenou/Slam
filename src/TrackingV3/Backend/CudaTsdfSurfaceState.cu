@@ -13,35 +13,6 @@ namespace aidite::slam::tracking_v3 {
 
 namespace {
 
-struct DeviceBuffers {
-    int* counters = nullptr;
-
-    ~DeviceBuffers()
-    {
-        release();
-    }
-
-    DeviceBuffers() = default;
-    DeviceBuffers(const DeviceBuffers&) = delete;
-    DeviceBuffers& operator=(const DeviceBuffers&) = delete;
-
-    void release() noexcept
-    {
-        if (counters != nullptr) cudaFree(counters);
-        counters = nullptr;
-    }
-
-    bool ensure() noexcept
-    {
-        if (counters == nullptr &&
-            cudaMalloc(reinterpret_cast<void**>(&counters), 3U * sizeof(int)) != cudaSuccess) {
-            counters = nullptr;
-            return false;
-        }
-        return true;
-    }
-};
-
 __device__ bool isFinite3(float x, float y, float z)
 {
     return isfinite(x) && isfinite(y) && isfinite(z);
@@ -584,6 +555,7 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
     if (input.positions == nullptr ||
         input.tsdf == nullptr ||
         input.weight == nullptr ||
+        input.integrationCounters == nullptr ||
         input.pointCount == 0U ||
         input.positionStrideFloats < 3U ||
         input.voxelCapacity == 0U ||
@@ -595,7 +567,6 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
         return TrackingStatusCode::InvalidInput;
     }
 
-    static thread_local DeviceBuffers buffers;
     const std::size_t positionBytes =
         input.pointCount * input.positionStrideFloats * sizeof(float);
     const std::size_t normalBytes =
@@ -604,9 +575,6 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
             : 0U;
     const std::size_t validityBytes =
         input.validity != nullptr ? input.pointCount * sizeof(unsigned char) : 0U;
-    if (!buffers.ensure()) {
-        return TrackingStatusCode::DeviceMemory;
-    }
     auto ensureResidentBuffer = [](void** ptr,
                                    std::size_t& capacityBytes,
                                    std::size_t requiredBytes) noexcept {
@@ -646,7 +614,7 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
                    input.positions,
                    positionBytes,
                    cudaMemcpyHostToDevice) != cudaSuccess ||
-        cudaMemset(buffers.counters, 0, 3U * sizeof(int)) != cudaSuccess) {
+        cudaMemset(input.integrationCounters, 0, 3U * sizeof(int)) != cudaSuccess) {
         return TrackingStatusCode::DeviceUnavailable;
     }
     if (normalBytes > 0U &&
@@ -706,7 +674,7 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
         input.frameToMap[9],
         input.frameToMap[10],
         input.frameToMap[11],
-        buffers.counters);
+        input.integrationCounters);
     const cudaError_t kernelStatus = cudaGetLastError();
     const cudaError_t syncStatus = cudaDeviceSynchronize();
     stats.integrationKernelSeconds += std::chrono::duration<double>(
@@ -718,7 +686,7 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
     int counters[3] = {0, 0, 0};
     const auto readbackStart = std::chrono::steady_clock::now();
     if (cudaMemcpy(counters,
-                   buffers.counters,
+                   input.integrationCounters,
                    3U * sizeof(int),
                    cudaMemcpyDeviceToHost) != cudaSuccess) {
         return TrackingStatusCode::DeviceUnavailable;

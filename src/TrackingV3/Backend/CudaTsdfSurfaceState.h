@@ -108,6 +108,7 @@ struct CudaTsdfSurfaceStateDeviceInput {
     std::size_t normalStrideFloats = 3U;
     void* tsdf = nullptr;
     void* weight = nullptr;
+    int* integrationCounters = nullptr;
     void* residentPositions = nullptr;
     void* residentNormals = nullptr;
     void* residentValidity = nullptr;

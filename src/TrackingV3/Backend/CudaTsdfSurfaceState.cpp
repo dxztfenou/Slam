@@ -25,6 +25,7 @@ struct TensorPointLayout {
 struct CudaTsdfSurfaceState::Impl {
     void* tsdf = nullptr;
     void* weight = nullptr;
+    void* integrationCounters = nullptr;
     void* residentPositions = nullptr;
     void* residentNormals = nullptr;
     void* residentValidity = nullptr;
@@ -720,9 +721,11 @@ TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
     }
 
     const std::size_t bytes = voxelCapacity * sizeof(float);
+    const std::size_t counterBytes = 3U * sizeof(int);
     const auto start = std::chrono::steady_clock::now();
     if (cudaMalloc(&impl_->tsdf, bytes) != cudaSuccess ||
-        cudaMalloc(&impl_->weight, bytes) != cudaSuccess) {
+        cudaMalloc(&impl_->weight, bytes) != cudaSuccess ||
+        cudaMalloc(&impl_->integrationCounters, counterBytes) != cudaSuccess) {
         release();
         stats_.status = TrackingStatusCode::DeviceMemory;
         return stats_.status;
@@ -734,7 +737,7 @@ TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
     stats_.allocated = true;
     stats_.selectedDevice = selectedDevice;
     stats_.voxelCapacity = voxelCapacity;
-    stats_.allocatedBytes = bytes * 2U;
+    stats_.allocatedBytes = bytes * 2U + counterBytes;
     stats_.residentFrameCapacity = 0U;
     stats_.residentFrameBytes = 0U;
     stats_.residentNormalCapacity = 0U;
@@ -920,6 +923,8 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
             : 0U;
     deviceInput.tsdf = impl_ != nullptr ? impl_->tsdf : nullptr;
     deviceInput.weight = impl_ != nullptr ? impl_->weight : nullptr;
+    deviceInput.integrationCounters =
+        impl_ != nullptr ? static_cast<int*>(impl_->integrationCounters) : nullptr;
     deviceInput.residentPositions =
         impl_ != nullptr ? impl_->residentPositions : nullptr;
     deviceInput.residentNormals =
@@ -1003,6 +1008,9 @@ void CudaTsdfSurfaceState::release() noexcept
         }
         if (impl_->weight != nullptr) {
             cudaFree(impl_->weight);
+        }
+        if (impl_->integrationCounters != nullptr) {
+            cudaFree(impl_->integrationCounters);
         }
         if (impl_->residentPositions != nullptr) {
             cudaFree(impl_->residentPositions);

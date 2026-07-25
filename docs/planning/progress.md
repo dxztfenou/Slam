@@ -5489,3 +5489,153 @@ exit criteria：
 关闭：
 
 - P2 到此 closed；current active owner 为 none。后续如继续，应先开启 P3/backlog 单 owner，而不是继续扩展 P2。
+
+
+## 2026-07-24 执行项：P3-0 handoff / dirty scope baseline
+
+target：
+
+- 只审查 P2 收口后的 dirty scope 与 handoff 状态，判断是否可安全进入 P3。
+
+non-target：
+
+- 不改 C++，不 stage、不 commit、不 push；不处理 `manual_replace/`，不重开 P0/P1/P2。
+
+touched files：
+
+- docs/planning/progress.md
+
+审查证据：
+
+- `git status --short` 仅显示 `?? manual_replace/`。
+- `git diff --stat`、`git diff --name-status`、`git diff --cached --stat` 均为空。
+- 当前分支 `refactor` ahead of `origin/refactor` 9 commits；无 staged/unstaged tracked 文件。
+
+结论：
+
+- 当前 dirty scope 与 handoff 预期一致；`manual_replace/` 继续排除，commit hygiene 不阻塞 P3。
+- P3-0 closed；current active owner 为 none，可开启 P3 的单 owner boundary。
+
+
+## 2026-07-24 执行项：P3-1 typed device resource ownership boundary
+
+target：
+
+- 审查 typed device RAII resource / stream / buffer / typed device view 是否是当前 production semantic gap。
+- 判断该项应进入当前实现，还是作为未来 CUDA infrastructure backlog evidence-close。
+
+non-target：
+
+- 不预铺 CUDA output fusion 框架，不重复 CUDA active/fallback 或速度 proof，不跑 full matrix。
+- 不改 ReLOC internals、tracking 阈值、dataset gate、`sourceIndex=460` workflow-policy，不把 `PointImage` / `RangeImage` 放回 V3 core。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Backend/CudaTsdfSurfaceState.h
+- src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
+- src/TrackingV3/Backend/CudaTsdfSurfaceState.cu
+
+exit criteria：
+
+1. 源码证据说明当前 CUDA resident backend 的 state/resource/stream/buffer ownership 是否闭合。
+2. 若无 current production semantic gap，则 P3-1 evidence-close 并转 backlog；若有缺口，只修改一个明确 owner。
+3. 最小验证通过；文档-only 至少 `git diff --check`，C++ 变更才跑 focused contract。
+
+审计证据：
+
+- TrackingV3ComponentGraph 只构造一个 production CudaResidentTrackingMapBackend；backend 的 ownedState_ 持有 CudaTsdfSurfaceState，graph 不再并列持有 state。backend 明确禁止 copy/move；external-state constructor 仅保留给 focused contract seam。
+- CudaTsdfSurfaceState 的 TSDF、weight、resident frame/reference buffer 已在 private Impl，并由 class destructor -> release() 统一释放；但 integrateAcceptedFrameCuda() 在 `CudaTsdfSurfaceState.cu` 内另有 `static thread_local DeviceBuffers buffers`，其 `counters` 只在线程退出时释放。
+- CudaTsdfSurfaceState::integrateAcceptedFrame() 当前没有把该 counter pointer 经 CudaTsdfSurfaceStateDeviceInput 回存到 Impl；同一宿主线程反复创建/销毁 CUDA resident backend 时，这块 allocation 不随 session/backend 析构释放。
+- TrackingReferenceSurfaceMapService::updateAcceptedFrame() / tryAcquireResidentReference() 同步调用 resident backend；TrackingFusionSurfaceMap 的 async worker 只处理 legacy fusionMap_ integration，没有把 resident CUDA state 放到异步线程。
+- CudaDeviceFrameCache、GpuResourceManager、CudaBackend 目前只有 backend contract/test 入口，没有 production component-graph/runtime 调用链；全仓 Tracking V3 当前没有 cudaStream/cudaEvent/async allocation owner。
+- CudaOrderedReferenceQuality.cu 与 CudaTsdfIntegrationPrepass.cu 的 TLS scratch buffer 属 legacy/support route，不由当前 production component graph 调用；不并入本 owner。
+- resident state 私有 device buffers 与 SurfaceFrameDescriptor.residency=HostOnly 是两层语义：frame 仍由 host storage 拥有，backend 内部上传的 resident buffers 由 state 拥有，不构成公开 frame residency 冲突。
+
+判定：
+
+- 当前存在一个 production resource ownership semantic gap：integration counter buffer 的生命周期长于 CudaTsdfSurfaceState / CudaResidentTrackingMapBackend session。
+- P3-1 保持 active；最小修复只把这一个 counter buffer 归入 CudaTsdfSurfaceState::Impl，经既有 call-scoped device input 传递，并由 release() 释放。
+
+backlog stop-line：
+
+- 只有 production composition 开始注入/消费 device frame payload，或出现跨线程/多设备/非默认 CUDA stream 的异步执行时，才另开 owner 定义 typed RAII resource、stream/context 和 device view；本次不预铺该框架。
+- CudaTsdfSurfaceState 的 public default move-assignment 在未来允许已分配 state 被移动赋值时需要先改为显式 release-safe 实现或删除；当前无 production state move callsite，CudaResidentTrackingMapBackend 也不可移动，本轮不改。
+
+验证计划：
+
+- C++ 修改后先构建 `TrackingV3ContractTest`，再运行 `--group backend`；不跑 full matrix 或 CUDA speed/active-fallback 重复证明。
+
+2026-07-25 实现记录：
+
+- `CudaTsdfSurfaceStateDeviceInput` 新增 `integrationCounters`，只作为 integration kernel 的 3-int counter buffer 传入。
+- `CudaTsdfSurfaceState::Impl` 现在拥有并在 `ensureAllocated()` 中分配 `integrationCounters`；分配失败沿用现有 transaction 行为 `release()` + `DeviceMemory`。
+- `integrateAcceptedFrameCuda()` 不再持有 `static thread_local DeviceBuffers`；counter memset、kernel 参数和 readback 均使用 state-owned `input.integrationCounters`。
+- `release()` 释放 `integrationCounters`；`residentReferenceCounters` 继续只服务 guided raycast reference output，未复用、未改动其语义。
+
+待验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`
+- `dist\bin\Release\TrackingV3ContractTest.exe --group backend`
+- `git diff --check`
+
+验证结果：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group backend`：通过，仅输出既有 leaf pool stdout。
+- `git diff --check`：通过，仅提示 `docs/planning/progress.md` 既有 CRLF/LF warning。
+
+关闭：
+
+- P3-1 已完成最小 owner 修复：integration counter buffer 现在随 `CudaTsdfSurfaceState` / `CudaResidentTrackingMapBackend` session 生命周期释放。
+- 未引入 CUDA output fusion、stream/context/device-view 框架、ReLOC/threshold/dataset/workflow-policy 改动；current active owner 回到 none。
+
+
+## 2026-07-25 执行项：P3-2 TrackingFusionSurfaceMap raw resident backend route / two-map-manager cleanup
+
+target：
+
+- 审查 `TrackingFusionSurfaceMap` 与 `TrackingReferenceSurfaceMapService` / resident backend 是否仍存在 active production ownership duplication。
+- 若只是 legacy/support route，写清 stop-line 并 evidence-close；若是真实重复 owner，只迁移或删除一个明确 owner。
+
+non-target：
+
+- 不重构整条 map pipeline，不实现 CUDA output fusion，不调 tracking 阈值，不加 dataset gate，不改 ReLOC internals。
+- 不重复 CUDA active/fallback、CUDA speed proof、full matrix 或 focused smoke；不处理 `sourceIndex=460` workflow-policy。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Map/TrackingFusionSurfaceMap.*
+- src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.*
+- src/TrackingV3/Reference/CudaResidentTrackingMapBackend.*
+- src/TrackingV3/Runtime/TrackingV3ComponentGraph.*
+
+exit criteria：
+
+1. 明确 active production update/reference/output owner 是否重复。
+2. legacy/support-only route 有 stop-line；真实重复 owner 则只做一个 owner 的最小迁移/删除。
+3. docs-only 至少 `git diff --check`；若 C++ 改动再跑 focused contract。
+
+审计证据：
+
+- `TrackingV3ComponentGraph` 当前仍同时构造 `surfaceMap_` 与 `trackingReferenceService_`，并在 GPU session 下把同一个 `CudaResidentTrackingMapBackend` 传给 `trackingReferenceService_`，也调用 `surfaceMap_.setResidentMapBackend()`。
+- active accepted-frame projection 不会双写：`TrackingMapAcceptedFrameProjection::apply()` 在 `trackingMapService_ != nullptr` 时只调用 `trackingMapService_->updateAcceptedFrame()`；只有 service 为空才回退到 `surfaceMap_->integrate()`。
+- `AcceptedFrameTransactionWorkflow::commitWithCoordinator()` 与 legacy fallback 分支都保持同一优先级：tracking service 优先，surface map 仅为 service 缺失时的旧 fallback。
+- `TrackingReferenceSurfaceMapService::updateAcceptedFrame()` 在 resident CUDA primary reference 下先调用 `residentMapBackend_->integrateAcceptedFrame()`，并跳过 CPU tracking map hot-path update；`acquireReference()` 也由该 service 负责 resident TSDF reference query。
+- `TrackingFusionSurfaceMap::integrateResidentMapBackend()` 仍存在，但当前 production graph 不通过 active projection 调用它；其 active 使用面是 focused resident-map contracts、surface-map direct tests，以及 future/legacy service-null fallback。
+- final mesh output 仍由 `OutputFusionProjection(facade.acceptedFrames(), legacyOctreeMap_)` 和 `TrackingV3Runtime::getFusionData()` / save mesh paths读取；`TrackingFusionSurfaceMap` 的 resident `extractMesh()` route 没有接入 production output owner。
+
+判定：
+
+- 当前没有 active production ownership duplication：accepted integration/reference query 的 CUDA resident owner 是 `TrackingReferenceSurfaceMapService -> CudaResidentTrackingMapBackend`。
+- `TrackingFusionSurfaceMap` 的 raw resident backend route 是 legacy/support/test seam；虽然 production graph 仍设置该 pointer，但 active accepted projection 不消费它。本轮不删除该 route，避免把 P3-2 扩大成 surface-map fallback/API 删除。
+
+stop-line：
+
+- 只有当 `BasicTrackingPipeline` 不再需要 `SurfaceMap*` fallback，或 `TrackingFusionSurfaceMap` direct resident-map contract 被正式迁移到 `TrackingReferenceSurfaceMapService`/backend contract 后，才删除 `TrackingFusionSurfaceMap::setResidentMapBackend()` 与 `integrateResidentMapBackend()`。
+- 若未来要处理两代 map manager，应单独开 owner：先删除 service-null fallback 或迁移 direct tests，再考虑 `TrackingFusionSurfaceMap` 的 reference-summary fields；不得顺手重构 map pipeline。
+
+关闭：
+
+- P3-2 evidence-close；未修改 C++、未运行 behavior smoke/full matrix。当前 active owner 回到 none。
