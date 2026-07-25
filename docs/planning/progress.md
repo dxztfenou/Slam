@@ -5785,3 +5785,293 @@ exit criteria：
 关闭：
 
 - P4-3 evidence-close；未修改 C++。当前 active owner 回到 none。
+
+
+## 2026-07-25 执行项：P4-4 retainSurfaceFrame production ownership audit
+
+target：
+
+- 审计生产路径中 `retainSurfaceFrame()` 是否仍承担重复深拷贝 owner，优先识别一个真实 active duplicate-copy owner。
+
+non-target：
+
+- 不重写 FrameStorage/SurfaceTensor，不引入 device payload 或 CUDA RAII framework。
+- 不改 pose 决策、ReLOC internals、tracking 阈值、dataset gate、CUDA output fusion 或 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Surface/*、src/TrackingV3/Workflow/*、src/TrackingV3/Map/*、src/TrackingV3/Pose/*（仅当发现一个可安全收口的 active owner）
+- focused frame-storage / contract tests（仅当 C++ 变更需要锁定语义）
+
+exit criteria：
+
+1. 列出 `retainSurfaceFrame()` active production callers，并区分 adapter/test seam 与 duplicate-copy owner。
+2. 若有一个明确 duplicate-copy owner，只修一个 owner；若当前调用均有语义用途，evidence-close 并写 backlog stop-line。
+3. docs-only 至少 `git diff --check`；C++ 变更才跑 focused contract/build。
+
+审计证据：
+
+- 全仓已无 `retainSurfaceFrame()` / `RetainedSurfaceFrame.*` 实现或调用；旧评估中的“多处 retainSurfaceFrame 深拷贝”已过期。
+- 当前唯一生产 input capture 在边界发生：`TrackingV3Runtime::buildOwnedSurfaceFrame()` 构造 owner-backed payload 后调用 `SurfaceFrame::captureStorage(payload)`；repo-local `SlamSample` replay 构造 `TrackingV3SmokeFramePayload` 后同样只在 `BuildTrackingV3SmokeSurfaceFrame()` 调一次 `captureStorage(frame.payload)`。
+- `SurfaceFrame::captureStorage()` 只把当前 descriptor、non-owning `SurfaceStorage` view 和 `payloadOwner` 包进 `FrameStorage` / `FrameHandle`；它不复制 payload buffer。
+- `AcceptedFrameStore::prepare()` 要求 draft frame 已有 immutable `FrameHandle`，并把 `SurfaceFrame` 移入 record；`AcceptedFrameStoreMapProjection::makeReplayRequest()` 从 committed record rebind frame pointer，不重新 capture/copy。
+- `SequentialSurfacePoseProvider`、`TrackingFusionSurfaceMap`、`AcceptedFramePostCommitWorkflow` 仅检查 `hasCapturedFrameStorage()` 并复制 `SurfaceFrame` handle 或在缺 handle 时同步 fallback/跳过 snapshot；没有重新深拷贝 payload。
+
+判定：
+
+- 当前没有 active production duplicate-copy owner：frame payload ownership 已收敛为 input-boundary capture + shared immutable `FrameHandle`。
+- `ScannerSurfaceFrameAdapter` / `FrameIngressStage` / synthetic sources 仍可产生未 captured 的 non-owning `SurfaceFrame`，但这些路径要么是 adapter/test seam，要么会被 store/projection/async paths 的 handle guard 拦住；不属于本轮可删除的重复 owner。
+
+stop-line：
+
+- 后续若继续 FrameStorage，应单独开 `typed owning host payload` owner：把 `SurfaceStorage` 从 non-owning tensor view 进一步升级为 typed host payload owner。该任务会触碰 input adapters 和 tensor schema，不能混入本轮 retain/copy 审计。
+- `hasCapturedFrameStorage()` 在三个 cpp 中有重复局部 helper；这是轻微重复，不是 ownership gap。本轮不为抽 helper 修改 C++。
+
+关闭：
+
+- P4-4 evidence-close；未修改 C++。当前 active owner 回到 none。
+
+
+## 2026-07-25 执行项：P4-5 TrackingModeStateMachine accepted/recovery payload truth audit
+
+target：
+
+- 审计 `TrackingModeStateMachine` 是否仍保存 committed accepted frame/pose/recovery payload，形成与 `AcceptedFrameStore` 并行的 accepted truth。
+
+non-target：
+
+- 不重写 `AcceptedFrameStore`、不改 recovery 策略、不改 pose 决策；不改 ReLOC、tracking 阈值、dataset gate、CUDA output fusion 或 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Workflow/TrackingModeStateMachine.*、src/TrackingV3/Workflow/AcceptedFramePostCommitWorkflow.*、src/TrackingV3/Pipeline/BasicTrackingPipeline.*（仅当发现一个可安全收口的 active duplicate owner）
+- focused workflow/commit contracts（仅当 C++ 变更需要锁定语义）
+
+exit criteria：
+
+1. 列出 `TrackingModeStateMachine` 保存的 accepted/recovery payload，并区分 mode/episode fact 与 committed truth duplication。
+2. 若存在一个明确可移走 payload owner，只修一个 owner；否则 evidence-close 并写下一步 stop-line。
+3. docs-only 至少 `git diff --check`；C++ 变更才跑 focused contract/build。
+
+审计证据：
+
+- `TrackingWorkflowState` 仍持有 `accepted`、`referenceAnchor` 和 `pendingRecovery`；三者都包含 pose/poseValid/frameId/priorSource/referenceSource，且 accepted/pending recovery 可带 `std::optional<SurfaceFrame>` handle。
+- coordinator 路径中，`BasicTrackingPipeline::process()` 每帧先读 `AcceptedFrameStore::lastCommitted()`，有 committed record 时用 record 构造 `committedAccepted`；只有没有 coordinator/record 时才 fallback 到 `modeState_.state().accepted`。
+- `AcceptedFrameTransactionWorkflow::commitWithCoordinator()` 对 accepted frame 先构造 `AcceptedFrameDraft` 并由 `AcceptedFrameCommitCoordinator` / `AcceptedFrameStore` commit；`AcceptedFramePostCommitWorkflow::advanceAcceptedState()` 后续只是把 committed record/frame 摘要推进到 mode state。
+- `TrackingReferenceRequestFactory` 在有 `lastCommittedAcceptedRecord` 时优先从 record 填 latest accepted；`referenceAnchor` 只在 projective anchor / fallback 语义中使用，且可以故意不同于 latest committed accepted。
+- `pendingRecovery` 是待确认 recovery candidate：confirmation 分支用其 pose/source/frame 做 provisional attempt，并在确认后通知 motion prior；它不是已发布 committed history，不能直接用 `AcceptedFrameStore::lastCommitted()` 代替。
+
+判定：
+
+- `AcceptedFrameStore` 当前是 coordinator production 路径的 committed accepted truth；mode state 的 `accepted` 在该路径中不是下一帧 truth source，只是 legacy/no-coordinator fallback 与 mode snapshot 兼容状态。
+- `referenceAnchor` 是 reference-selection anchor fact，不等同于 latest committed accepted truth；删除或强行改读 store 会改变 projective/reference fallback 语义。
+- `pendingRecovery` 是跨帧 episode fact，保存的是 pending candidate 的 handle 摘要，不是第二份 committed accepted owner；当前没有一个可安全单点移走的 payload owner。
+
+stop-line：
+
+- 后续若继续收口，应单独开 `TrackingModeStateMachine state type split`：把 generic `TrackingAcceptedState` 拆成 committed accepted summary、reference anchor snapshot、pending recovery candidate，减少字段误用；该任务会触碰 reference request / attempt context / workflow contracts，不能混入本轮 truth audit。
+- 不为 header 旧注释或类型命名单独修改 C++；当前代码行为已满足“AcceptedFrameStore 为 committed accepted truth”的 production 边界。
+
+关闭：
+
+- P4-5 evidence-close；未修改 C++。当前 active owner 回到 none。
+
+
+## 2026-07-25 执行项：P4-6 BasicTrackingPipeline sequencing glue / workflow owner audit
+
+target：
+
+- 审计 `BasicTrackingPipeline::process()` 是否仍私自拥有 candidate/recovery/publication final policy，或是否已经只是 preprocess/quality/prior/ReLOC/transaction 的 sequencing glue。
+
+non-target：
+
+- 不调 candidate 选择、fallback、tracking 阈值、ReLOC internals、dataset gate、CUDA output fusion 或 sourceIndex=460 workflow-policy。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Pipeline/BasicTrackingPipeline.*、src/TrackingV3/Workflow/*（仅当发现一个 active final-policy owner 仍留在 pipeline 时）
+- focused workflow/pipeline contracts（仅当 C++ 变更需要锁定语义）
+
+exit criteria：
+
+1. 列出 `process()` 内 remaining policy blocks，并映射到已有 workflow owner。
+2. 若发现一个明确仍由 pipeline 直接拥有的 final policy，只移动一个 owner；若只是 sequencing glue，evidence-close。
+3. docs-only 至少 `git diff --check`；C++ 变更才跑 focused contract/build。
+
+审计证据：
+
+- `process()` 的 attempt/retry/final selected-attempt arbitration 已由 `TrackingAttemptOrchestrationWorkflow::prepareFrame()` / `execute()` 持有；lost-recovery cadence、retry sequencing、alternate prior hypothesis、pending-recovery confirmation 选择都不在 pipeline 内直接决策。
+- `process()` 的 ReLOC outcome 由 `ReLOCRecoveryWorkflow::execute()` 持有；recovery pending/start/confirm 分类由 `TrackingRecoveryTransitionWorkflow::classify()` 持有；accepted commit/projection/state-advance 由 `AcceptedFrameTransactionWorkflow` + `AcceptedFramePostCommitWorkflow` 持有。
+- `process()` 的 rejected-frame scheduler/publication 由 `RejectedFrameWorkflow` 持有；final summary/publish/stage-log emission 由 `TrackingFramePublicationWorkflow::publishFinalFrameOutcome()` 持有。
+- 发现一个真实留存 owner：routine motion-prior request policy（连续帧时是否跳过 LK、是否禁用 large-step/low-confidence particle fallback）仍在 `BasicTrackingPipeline::process()` 内按 options 手写。
+
+修正：
+
+- 把 routine motion-prior request policy 移到 `TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest()`；`BasicTrackingPipeline::process()` 只调用该 workflow factory 后执行 `motionPrior_.estimate()`。
+- 新增 workflow contract 覆盖 bootstrap/default、primary-coarse handles prior、lightweight prior、non-continuous gap 四种 request 组装结果，锁定原布尔语义不变。
+
+关闭：
+
+- P4-6 关闭：移走一个真实 candidate-entry policy owner；pipeline 保留 stage-order glue、adapter invocation、result status wrapping。
+- 未引入新文件、未改算法阈值/候选选择/ReLOC/CUDA/output fusion。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1` 通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group lifecycle` 通过。
+- `git diff --check` 通过，仅提示当前 dirty 文件 LF/CRLF warning。
+
+当前 active owner：
+
+- none。
+
+
+## 2026-07-25 执行项：P4-7 adapter / fine-aligner candidate-facts arbitration audit
+
+target：
+
+- 审计 `PriorPoseFineAligner`、`SequentialSurfacePoseProvider`、`LegacyFeatureReLOCAdapter` 是否仍只输出 candidate facts，最终 selected alignment / accepted recovery outcome 是否由 workflow 层持有。
+
+non-target：
+
+- 不改 ReLOC internals、不调 tracking 阈值、不改 candidate 选择规则、不跑 dataset/full matrix；不处理 sourceIndex=460 workflow-policy。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Align/*、src/TrackingV3/Pose/*、src/TrackingV3/Recovery/*、src/TrackingV3/Workflow/*（仅当发现一个 active final-arbitration owner 仍在 adapter/provider 内）
+- focused workflow/pose/reloc contracts（仅当 C++ 变更需要锁定语义）
+
+exit criteria：
+
+1. 列出三个组件输出的 candidate/result facts 与最终仲裁 consumer。
+2. 若某组件仍直接拥有 final selected winner/accepted recovery，只移走一个 owner；否则 evidence-close。
+3. docs-only 至少 `git diff --check`；C++ 变更才跑 focused contract/build。
+
+审计证据：
+
+- `PriorPoseFineAligner::alignCandidates()` 调用 `align()` 获取内部细配准结果后，将 `lastAlignmentCandidates_` 或 selected-derived candidate facts 返回，并显式 `clearAdapterCandidateSelection()`；adapter 返回前不保留 `selectedCandidate=true`。
+- `AttemptExecutor::executeWithInitializer()` 调 `fineAligner_.alignCandidates()` 后，由 `context.chooseAlignmentCandidate` / `CandidateSelector::selectAlignmentCandidate` 选取 usable candidate，再统一设置唯一 `selectedCandidate=true` 并写入 `attempt.alignmentResult`。
+- `SequentialSurfacePoseProvider::estimateCandidates()` / `SequentialMotionPriorEstimator::estimate()` 只输出 `SurfacePoseResult` / `MotionPriorCandidateSet`；最终 selected prior source 由 `PoseInitializer` / `AttemptExecutor` 消费并记录到 alignment request，不在 pose provider 内提交 accepted pose。
+- `SequentialSurfacePoseProvider::notifyFrameAccepted()` 才提交 accepted frame 到 provider state；这是 post-commit notification，不是 provider 对当前 frame 的 final arbitration。
+- `LegacyFeatureReLOCAdapter::tryRecover()` 生成 feature/coarse/fine `ReLOCCandidate`，最终返回 `accepted=false`、`selectedCandidateSource=None` 的 candidate-facts result；fine candidate 只用 `selectable` 标记可被 workflow 采纳。
+- `ReLOCRecoveryWorkflow::normalizeRelocResultForWorkflow()` 从 adapter candidates 中选择 accepted fine candidate 并调用 `applyAcceptedRelocCandidate()`；若 adapter 直接返回 accepted 但无 candidates，workflow 会清掉 accepted/poseValid，防止 adapter 私自拥有 accepted recovery outcome。
+
+判定：
+
+- 当前三个被审计组件没有 active final-arbitration owner：fine alignment winner、motion prior/prior source、ReLOC accepted recovery 均由 workflow/executor 层采纳。
+- `PriorPoseFineAligner` 内部的 `select*` options 和 `used*` 字段属于单次细配准算法内部候选事实/diagnostics，不是 pipeline-level final selected attempt。
+- `SequentialSurfacePoseProvider` 的 tracking-only transient advancement 是 prior-chain state，不是 accepted-frame truth；accepted truth 仍通过 post-commit notify 进入 provider。
+
+关闭：
+
+- P4-7 evidence-close；未修改 C++。当前 active owner 回到 none。
+
+验证：
+
+- docs-only closure；执行 `git diff --check`。
+
+
+## 2026-07-25 执行项：P4-8 next-owner dirty baseline / TrackingLogSchema observability contract audit
+
+dirty baseline：
+
+- 当前 branch：`refactor...origin/refactor [ahead 11]`。
+- 当前 dirty scope：`docs/planning/progress.md`、`src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp`、`src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp`、`src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.h`、`tests/TrackingV3WorkflowContract.cpp`。
+- `manual_replace/` 当前未出现在 `git status --short --branch`；继续作为显式排除项，不 stage、不 commit。
+- P4-6 是已验证 C++ 改动，后续如要交付应先做 commit hygiene；用户已明确“不必为它提交，进入下一步”，因此本轮只开 docs/observability 边界，避免继续堆新 C++。
+
+target：
+
+- 审计 `docs/planning/TrackingLogSchema.md` 是否覆盖 reference diagnostics、attempt diagnostics 与 committed pose/world-pose history 的区别，并对齐当前 session backend / CUDA resident summary 口径。
+
+non-target：
+
+- 不改 C++ logging emitters、不改 runtime behavior、不跑 dataset/full matrix。
+- 不重开 P1 `sourceIndex=460` workflow-policy，不重复 CUDA active/fallback/speed proof。
+- 不改 tracking 阈值、ReLOC internals、dataset gate、CUDA output fusion 或 PointImage/RangeImage V3 core。
+
+touched files：
+
+- docs/planning/progress.md
+- docs/planning/TrackingLogSchema.md（仅当发现 schema 文档落后于当前日志/CSV contract）
+
+exit criteria：
+
+1. 源码/文档证据说明 schema 是否区分 reference diagnostics、attempt diagnostics、committed pose/world-pose history。
+2. 若 schema 缺当前字段，只补文档 contract；不改 C++ emitter。
+3. 执行 `git diff --check`；不跑 C++ build。
+
+审计证据：
+
+- `TrackingLogSchema.md` 已有“当前 typed 输出所有权”表，明确稳定帧决策、帧级诊断、attempt run-summary、committed pose/projection 与 resident backend/session summary 的输出边界。
+- `SlamSample::WriteTrackingV3PoseDiagnosticsCsv()` 当前 header 包含 `attemptKindName`、`parentAttemptKind`、`alternatePriorHypothesis`、`frameSummaryFinalAttemptKind`、`frameSummaryTsdfRetry*`、`frameSummaryParticlePriorRetry*` 与 projection ordinal/status/handle-match 字段；这些是 candidate/attempt/projection diagnostics，不是默认 info contract。
+- `SlamSample::WriteTrackingV3ReferenceDiagnosticsCsv()` 当前 header 覆盖 `allowReferenceRescue`、selected candidate/source/status、TSDF raw/template/native/guide 支撑、guide stale restart，以及 map-projective grounded/provisional frame counts。
+- `SlamSample::WriteTrackingV3WorldPoseDiagnosticsCsv()` 当前从 `AcceptedFrameStore::committedRecords()` 建 world-pose 输出；`ReferenceOnlyProvisional` record 写 `hasWorldPose=0, poseSource=v3-provisional-deferred`，只有非 provisional committed pose 写 `hasWorldPose=1, poseSource=v3-committed`。
+- `TRACKING_V3_SESSION_BACKEND` production/runtime 与 `SlamSample` 正常路径共享字段；`SlamSample` 对 invalid CUDA config 有 `selectedBackend=none reason=invalid_cuda_configuration` 的启动失败行。
+- CUDA resident state summary 当前输出 allocation、resident frame upload、integration、resident reference capability/attempt/success/fallback/valid 与耗时；这只是 tracking-reference capability，不是 CUDA output fusion。
+
+修正：
+
+- 补充 `TrackingLogSchema.md` 中 invalid CUDA session backend 错误行、CUDA resident TSDF state summary、candidate/attempt diagnostics、world-pose deferred publication 以及 reference diagnostics 新字段边界。
+- 未修改 C++ emitter、runtime behavior、测试或配置。
+
+关闭：
+
+- P4-8 关闭：schema 已覆盖 reference diagnostics、attempt diagnostics、committed pose/world-pose history 与 resident backend/session summary 的区别。
+- 当前 active owner 回到 none；当前 dirty tree 仍包含 P4-6 C++ 改动和 P4-8 docs 改动，未 stage、未 commit、未 push。
+
+验证：
+
+- `git diff --check` 通过；仅提示当前 dirty 文件 LF/CRLF warning。
+
+
+## 2026-07-25 执行项：P4-9 TrackingResidentMapBackend typed contract audit
+
+target：
+
+- 审计 `TrackingResidentMapBackend` typed contract 是否真实承载 accepted integration、tracking reference query 和 output projection capability，并确认当前 CUDA/CPU 路由没有把 P2 已关闭的 active/fallback/speed proof 重新打开。
+
+non-target：
+
+- 不重复 CUDA active/fallback/speed proof，不跑 CUDA build 或 dataset。
+- 不实现 CUDA output fusion，不改 final mesh owner，不改 `TrackingFusionSurfaceMap` two-map-manager 路由。
+- 不改 C++、tracking 阈值、ReLOC internals、dataset gate 或 workflow-policy。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Reference/TrackingResidentMapBackend.h、src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp、src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp、src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp、src/TrackingV3/Runtime/TrackingV3ComponentGraph.*（只读审计；仅发现当前 contract 真实缺口时另开代码切片）
+
+exit criteria：
+
+1. 列出 backend support/capability、accepted integration、tracking reference query、output projection 的当前 owner。
+2. 若 contract 已清楚表达 CUDA resident reference 可用且 output fusion unsupported，P4-9 evidence-close。
+3. 执行 `git diff --check`；不跑 C++ build。
+
+审计证据：
+
+- `.codegraph/` 当前不存在，按仓库规则使用定点读取 / `rg`。
+- `TrackingResidentMapBackendSupport` 显式表达 `backendKind`、`surfaceBackendKind`、`preferredResidency`、`cpuFallbackAvailable`、`acceptedFrameIntegration`、`trackingReferenceQuery`、`guideReferenceProjection`、`outputFusionProjection`。
+- `CudaResidentTrackingMapBackend::support()` 当前返回 `CudaResidentTsdf` / `CudaTsdf` / `DevicePreferred`，`cpuFallbackAvailable=false`，按 `CudaTsdfSurfaceState` options/capability 打开 accepted integration 和 ordered/raycast tracking reference query，并固定 `outputFusionProjection=false`。
+- `CudaResidentTrackingMapBackend::integrateAcceptedFrame()` 是 accepted-frame resident integration owner；`acquireReference()` 构造 CUDA guided raycast reference 并返回 `ReferenceSource::TsdfRaycast`、ordered reference frame/pose 和 resident quality；`projectOutputSurface()` 明确返回 `NotImplemented`。
+- `TrackingReferenceSurfaceMapService` 是 active accepted/reference query consumer：GPU session 且配置允许 resident primary 时，accepted update 会先调用 backend integration；TSDF raycast reference acquire 会优先走 backend `acquireReference()`，并记录 resident attempt/success/fallback/valid 与 reference diagnostics。
+- `TrackingFusionSurfaceMap` 仅在 `support().outputFusionProjection` 为 true 时委托 resident backend 输出 mesh；当前 CUDA backend support 为 false，因此 final mesh 仍走 dedicated tracking reference map 或 legacy fusion map extraction。
+- `TrackingV3ComponentGraph` 只在 `gpuSessionSelected_` 时把 CUDA resident backend 注入 surface map 和 tracking reference service；GPU session compute context 为 `DevicePreferred/Cuda/no frame-level fallback`，output projection capability 固定 `LegacyOctreeTsdf + residentOutputFusionProjection=false`。
+- contract 覆盖已有：inactive/active CUDA resident support、output fusion unsupported、resident integration skip/fail/success、resident reference success/failure diagnostics、以及仅当 backend support output projection 时才委托 resident output mesh。
+
+判定：
+
+- 当前 typed resident backend contract 已真实承载 accepted integration 与 tracking reference query；CPU fallback 只在 session startup 层面，运行期 resident reference failure 通过 service fallback/error stats 表达，不伪装成 output fusion。
+- CUDA output fusion 明确 unsupported，final mesh owner 仍是 `OutputFusionProjection(... legacyOctreeMap_)` / legacy fusion map extraction；不应把 P4-9 扩展成 CUDA output fusion 或 two-map-manager cleanup。
+
+关闭：
+
+- P4-9 evidence-close；未修改 C++。当前 active owner 回到 none。
+
+验证：
+
+- `git diff --check` 通过；仅提示当前 dirty 文件 LF/CRLF warning。

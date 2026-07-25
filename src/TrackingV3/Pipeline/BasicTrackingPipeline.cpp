@@ -331,33 +331,12 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         return TrackingResult<TrackingPipelineResult>::success(result);
     }
 
-    MotionPriorRequest priorRequest;
-    priorRequest.frameId = input.frame->frameId();
-    priorRequest.frame = input.frame;
-    const bool continuousAcceptedFrameForPrior =
-        committedAccepted.poseValid &&
-        committedAccepted.frameId + 1 == input.frame->frameId();
-    const bool routinePrimaryCoarseWillHandlePrior =
-        continuousAcceptedFrameForPrior &&
-        !options_.deferPrimaryCoarseAlignment &&
-        options_.skipLkWhenPrimaryCoarseAlignment;
-    const bool routinePrimaryCoarseWillUseLightweightPrior =
-        continuousAcceptedFrameForPrior &&
-        options_.deferPrimaryCoarseAlignment &&
-        options_.useLightweightPriorWhenPrimaryCoarseDeferred;
-    priorRequest.useLkCandidate =
-        !(continuousAcceptedFrameForPrior &&
-          (routinePrimaryCoarseWillHandlePrior ||
-           routinePrimaryCoarseWillUseLightweightPrior));
-    const bool skipRoutineParticleFallback =
-        continuousAcceptedFrameForPrior &&
-        (routinePrimaryCoarseWillHandlePrior ||
-         routinePrimaryCoarseWillUseLightweightPrior);
-    priorRequest.allowParticleFallback = true;
-    priorRequest.allowLargeStepParticleFallback =
-        !skipRoutineParticleFallback;
-    priorRequest.allowLowConfidenceParticleFallback =
-        !skipRoutineParticleFallback;
+    const MotionPriorRequest priorRequest =
+        TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+            input.frame->frameId(),
+            input.frame,
+            committedAccepted,
+            options_);
     auto priorResult = [&]() {
         ScopedPipelineSeconds timer(runtimeSummary_.motionPriorSeconds);
         return motionPrior_.estimate(priorRequest);

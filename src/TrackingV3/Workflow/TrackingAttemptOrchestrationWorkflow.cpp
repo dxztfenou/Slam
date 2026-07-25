@@ -131,6 +131,40 @@ TrackingAttemptOrchestrationWorkflow::prepareFrame(
     return preflight;
 }
 
+MotionPriorRequest
+TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+    int frameId,
+    const SurfaceFrame* frame,
+    const TrackingAcceptedState& accepted,
+    const BasicTrackingPipelineOptions& options)
+{
+    MotionPriorRequest request;
+    request.frameId = frameId;
+    request.frame = frame;
+    const bool continuousAcceptedFrameForPrior =
+        accepted.poseValid && accepted.frameId + 1 == frameId;
+    const bool routinePrimaryCoarseWillHandlePrior =
+        continuousAcceptedFrameForPrior &&
+        !options.deferPrimaryCoarseAlignment &&
+        options.skipLkWhenPrimaryCoarseAlignment;
+    const bool routinePrimaryCoarseWillUseLightweightPrior =
+        continuousAcceptedFrameForPrior &&
+        options.deferPrimaryCoarseAlignment &&
+        options.useLightweightPriorWhenPrimaryCoarseDeferred;
+    request.useLkCandidate =
+        !(continuousAcceptedFrameForPrior &&
+          (routinePrimaryCoarseWillHandlePrior ||
+           routinePrimaryCoarseWillUseLightweightPrior));
+    const bool skipRoutineParticleFallback =
+        continuousAcceptedFrameForPrior &&
+        (routinePrimaryCoarseWillHandlePrior ||
+         routinePrimaryCoarseWillUseLightweightPrior);
+    request.allowParticleFallback = true;
+    request.allowLargeStepParticleFallback = !skipRoutineParticleFallback;
+    request.allowLowConfidenceParticleFallback = !skipRoutineParticleFallback;
+    return request;
+}
+
 TrackingAttemptOrchestrationOutcome
 TrackingAttemptOrchestrationWorkflow::execute(
     const TrackingAttemptOrchestrationInput& input)

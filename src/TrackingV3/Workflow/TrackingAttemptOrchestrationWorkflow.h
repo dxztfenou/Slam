@@ -78,6 +78,12 @@ public:
     TrackingAttemptOrchestrationPreflight prepareFrame(
         const TrackingAttemptOrchestrationPreflightInput& input);
 
+    static MotionPriorRequest makeRoutineMotionPriorRequest(
+        int frameId,
+        const SurfaceFrame* frame,
+        const TrackingAcceptedState& accepted,
+        const BasicTrackingPipelineOptions& options);
+
     TrackingAttemptOrchestrationOutcome execute(
         const TrackingAttemptOrchestrationInput& input);
 

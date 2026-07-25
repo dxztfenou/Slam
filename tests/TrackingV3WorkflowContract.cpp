@@ -14,6 +14,7 @@
 #include "TrackingV3/Workflow/CandidateSelector.h"
 #include "TrackingV3/Workflow/InitialAttemptWorkflow.h"
 #include "TrackingV3/Workflow/RecoveryAttemptEligibility.h"
+#include "TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.h"
 #include "TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.h"
 
 #ifdef NDEBUG
@@ -118,6 +119,50 @@ void runTrackingV3WorkflowStateContract()
     pendingTransitionState.recordFeatureRelocFailure(34);
     pendingTransitionState.recordFeatureRelocFailure(34);
     assert(pendingTransitionState.state().featureRelocFailureCount == 2);
+
+    SurfaceFrame priorFrame;
+    TrackingAcceptedState noAccepted;
+    BasicTrackingPipelineOptions defaultOptions;
+    const MotionPriorRequest bootstrapPrior =
+        TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+            10, &priorFrame, noAccepted, defaultOptions);
+    assert(bootstrapPrior.frameId == 10);
+    assert(bootstrapPrior.frame == &priorFrame);
+    assert(bootstrapPrior.useLkCandidate);
+    assert(bootstrapPrior.allowParticleFallback);
+    assert(bootstrapPrior.allowLargeStepParticleFallback);
+    assert(bootstrapPrior.allowLowConfidenceParticleFallback);
+
+    TrackingAcceptedState previousAccepted;
+    previousAccepted.poseValid = true;
+    previousAccepted.frameId = 10;
+    BasicTrackingPipelineOptions primaryCoarseHandlesPrior;
+    primaryCoarseHandlesPrior.skipLkWhenPrimaryCoarseAlignment = true;
+    const MotionPriorRequest primaryCoarsePrior =
+        TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+            11, &priorFrame, previousAccepted, primaryCoarseHandlesPrior);
+    assert(!primaryCoarsePrior.useLkCandidate);
+    assert(primaryCoarsePrior.allowParticleFallback);
+    assert(!primaryCoarsePrior.allowLargeStepParticleFallback);
+    assert(!primaryCoarsePrior.allowLowConfidenceParticleFallback);
+
+    BasicTrackingPipelineOptions lightweightPriorOptions;
+    lightweightPriorOptions.deferPrimaryCoarseAlignment = true;
+    lightweightPriorOptions.useLightweightPriorWhenPrimaryCoarseDeferred = true;
+    const MotionPriorRequest lightweightPrior =
+        TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+            11, &priorFrame, previousAccepted, lightweightPriorOptions);
+    assert(!lightweightPrior.useLkCandidate);
+    assert(lightweightPrior.allowParticleFallback);
+    assert(!lightweightPrior.allowLargeStepParticleFallback);
+    assert(!lightweightPrior.allowLowConfidenceParticleFallback);
+
+    const MotionPriorRequest nonContinuousPrior =
+        TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+            12, &priorFrame, previousAccepted, primaryCoarseHandlesPrior);
+    assert(nonContinuousPrior.useLkCandidate);
+    assert(nonContinuousPrior.allowLargeStepParticleFallback);
+    assert(nonContinuousPrior.allowLowConfidenceParticleFallback);
     assert(!pendingTransitionState.featureRelocAttemptedFor(34));
     pendingTransitionState.recordFeatureRelocAttempt(34);
     assert(pendingTransitionState.featureRelocAttemptedFor(34));
