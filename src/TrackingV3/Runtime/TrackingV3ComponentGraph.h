@@ -118,8 +118,11 @@ public:
     const TrackingReferenceSurfaceMapServiceOptions&
     trackingReferenceServiceOptions() const noexcept;
     const LegacyFeatureReLOCAdapterOptions& relocAdapterOptions() const noexcept;
+    TrackingResult<SurfaceMapMeshResult> extractFinalMesh(
+        bool allowOutputProjectionReplayFallback = true);
 
 private:
+    bool usesTrackingReferenceMapForFinalMeshOutput() const noexcept;
     static TrackingReferenceSurfaceMapServiceOptions
     makeTrackingReferenceServiceOptions(
         const TrackingV3ComponentGraphOptions& options,

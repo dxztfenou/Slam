@@ -42,6 +42,14 @@ TrackingResult<SurfaceMapIntegrationRequest> makeReplayRequest(
     return TrackingResult<SurfaceMapIntegrationRequest>::success(std::move(request));
 }
 
+bool isSkippableOutputFusionInput(const TrackingResult<SurfaceMapUpdateResult>& update)
+{
+    return update.code == TrackingStatusCode::InvalidInput &&
+           update.error.reason.find(
+               "legacy TSDF integration received no valid points") !=
+               std::string::npos;
+}
+
 template <typename T>
 TrackingResult<T> withProjectionFailure(TrackingStatusCode status,
                                         const char* component,
@@ -123,6 +131,25 @@ AcceptedFrameStoreMapProjection::consumeRecord(const AcceptedFrameRecord& record
     ++stats_.integrationAttemptCount;
     const auto update = map_.integrate(request.value);
     if (!update) {
+        if (projection_ == AcceptedFrameProjection::OutputFusion &&
+            isSkippableOutputFusionInput(update)) {
+            const TrackingStatusCode cursorStatus =
+                store_.markProjectionApplied(record.commitOrdinal, projection_);
+            if (cursorStatus != TrackingStatusCode::Ok) {
+                return projectionFailure(cursorStatus,
+                                         "AcceptedFrameStoreMapProjection",
+                                         "failed to advance projection cursor");
+            }
+            stats_.consumedCommitOrdinal = record.commitOrdinal;
+            stats_.lastConsumedFrameId = record.frameId;
+            SurfaceMapUpdateResult skippedUpdate;
+            skippedUpdate.backendKind = map_.backendKind();
+            skippedUpdate.status = update.code;
+            skippedUpdate.integrated = false;
+            skippedUpdate.integratedPointCount = 0;
+            return TrackingResult<SurfaceMapUpdateResult>::success(
+                std::move(skippedUpdate));
+        }
         return update;
     }
     const TrackingStatusCode cursorStatus =

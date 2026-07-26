@@ -211,7 +211,7 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help=(
             "After collecting stats, delete generated PLY files except "
-            "TrackingV3OctreeTsdfFusionMesh.ply."
+            "FinalFusionFront.ply."
         ),
     )
     parser.add_argument(
@@ -647,7 +647,7 @@ def run_case(
     pose_stats = pose_csv_stats(pose_csv)
     timing_stats = parse_slam_sample_timing(run_dir, case.mode)
     if case.mode == "v3":
-        mesh = ply_stats(run_dir / "TrackingV3OctreeTsdfFusionMesh.ply")
+        mesh = ply_stats(run_dir / "FinalFusionFront.ply")
         point_map = ply_stats(run_dir / "TrackingV3PointCloudSurfaceMap.ply")
     else:
         mesh = ply_stats(run_dir / "FinalFusionFront.ply")

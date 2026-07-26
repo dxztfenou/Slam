@@ -519,6 +519,35 @@ void runTrackingV3ResidentMapContract()
     assert(failingResidentReferenceService.referenceFrameDiagnostics().back()
                .selectedStatus == TrackingStatusCode::ComputeFailed);
 
+    PointCloudSurfaceMap residentFinalMeshPointMap;
+    CountingSurfaceMap residentFinalMeshTrackingMap;
+    CapturingResidentMapBackend residentFinalMeshBackend;
+    residentFinalMeshBackend.supportTrackingReferenceQuery = true;
+    TrackingReferenceSurfaceMapServiceOptions residentFinalMeshOptions =
+        residentServiceOptions;
+    residentFinalMeshOptions.updateTrackingMapInHotPath = true;
+    residentFinalMeshOptions.updateTrackingMapForFinalMesh = true;
+    TrackingReferenceSurfaceMapService residentFinalMeshService(
+        residentFinalMeshPointMap,
+        residentFinalMeshTrackingMap,
+        residentFusionEligibilityOptions,
+        residentFinalMeshOptions,
+        &residentFinalMeshBackend);
+    TrackingReferenceUpdateRequest residentFinalMeshUpdate;
+    residentFinalMeshUpdate.mapRequest = mapIntegrationRequest;
+    residentFinalMeshUpdate.mapRequest.frameValidPointCount = 1;
+    residentFinalMeshUpdate.mapRequest.frameTotalPointCount = 1;
+    residentFinalMeshUpdate.mapRequest.frameValidRatio = 1.0;
+    residentFinalMeshUpdate.mapRequest.alignmentOverlap = 1.0;
+    residentFinalMeshUpdate.mapRequest.alignmentStable = true;
+    auto residentFinalMeshUpdated =
+        residentFinalMeshService.updateAcceptedFrame(residentFinalMeshUpdate);
+    assert(residentFinalMeshUpdated);
+    assert(residentFinalMeshBackend.integrateCount == 1);
+    assert(residentFinalMeshTrackingMap.integrateCount == 1);
+    assert(residentFinalMeshService.stats().trackingMapUpdateAttemptCount == 1);
+    assert(residentFinalMeshService.stats().trackingMapUpdateSuccessCount == 1);
+
     CountingSurfaceMap residentOutputReferenceMap;
     CountingSurfaceMap residentOutputFusionMap;
     TrackingFusionSurfaceMap residentOutputSurfaceMap(

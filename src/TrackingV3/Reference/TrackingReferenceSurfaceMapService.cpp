@@ -263,7 +263,9 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
         options_.allowResidentCudaReferenceAsPrimaryTsdf &&
         residentMapBackend_->support().trackingReferenceQuery;
     const bool shouldUpdateTrackingMap =
-        options_.updateTrackingMapInHotPath && !residentCudaPrimaryReference;
+        options_.updateTrackingMapInHotPath &&
+        (!residentCudaPrimaryReference ||
+         options_.updateTrackingMapForFinalMesh);
     if (!shouldUpdateTrackingMap) {
         ++stats_.trackingMapUpdateSkippedCount;
         return makeSkippedUpdate(mapRequest, trackingMap_.backendKind());

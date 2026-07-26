@@ -578,7 +578,7 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
             result.realtimeMeshAttempted = true;
             result.realtimeMeshSnapshotChunkId =
                 realtimeMeshOptions.snapshotChunkId;
-            auto mesh = componentGraph.outputFusionProjection().extractFinalMesh();
+            auto mesh = componentGraph.extractFinalMesh(false);
             result.realtimeMeshStatus = mesh.code;
             if (mesh) {
                 result.realtimeMeshIntegratedFrames =
@@ -723,7 +723,7 @@ bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
                 std::get<3>(outData).size());
             return true;
         }
-        auto mesh = componentGraph.outputFusionProjection().extractFinalMesh();
+        auto mesh = componentGraph.extractFinalMesh();
         if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
             const int integratedFrames = mesh.value.integratedFrameCount;
             const std::size_t vertexCount = mesh.value.vertices.size();
@@ -789,7 +789,7 @@ bool TrackingV3Runtime::snapshotMeshCacheForSave(
     resumePose = Eigen::Matrix4f::Identity();
 
     std::lock_guard<std::mutex> lock(mutex);
-    auto mesh = componentGraph.outputFusionProjection().extractFinalMesh();
+    auto mesh = componentGraph.extractFinalMesh();
     if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
         meshData = BuildTrackingV3RuntimeMeshData(std::move(mesh.value));
     } else if (hasLoadedMeshCache) {

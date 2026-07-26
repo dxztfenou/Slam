@@ -104,8 +104,7 @@ constexpr const char *kTrackingV3InitialPosePointCloudPly =
     "TrackingV3InitialPosePointCloud.ply";
 constexpr const char *kTrackingV3RefinedPosePointCloudPly =
     "TrackingV3RefinedPosePointCloud.ply";
-constexpr const char *kTrackingV3OctreeTsdfFusionMeshPly =
-    "TrackingV3OctreeTsdfFusionMesh.ply";
+constexpr const char *kTrackingV3OctreeTsdfFusionMeshPly = kFinalFusionFrontPly;
 constexpr const char *kTrackingV3PoseDiagnosticsCsv =
     "TrackingV3PoseDiagnostics.csv";
 constexpr const char *kTrackingV3MotionPriorDiagnosticsCsv =
@@ -2377,8 +2376,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto smokeStartTime = std::chrono::steady_clock::now();
   const int maxFrames = force20Frames ? kTrackingV3SmokeFrameCount : 0;
   const bool retainInputFrames =
-      force20Frames || outputOptions.exportDiagnosticPointClouds ||
-      outputOptions.exportPointCloudSurfaceMap;
+      force20Frames || outputOptions.exportDiagnosticPointClouds;
   std::vector<TrackingV3SmokeFrame> retainedFrames;
   std::vector<TrackingV3SmokeFrameInfo> frameInfos;
   std::unique_ptr<TrackingV3SmokeFrameSource> retainedSource;
@@ -3535,17 +3533,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     LogInfo("TRACKING_V3_SURFACE_MAP_POINT_CLOUD_SUMMARY file={} vertices={} faces=0 pcaBBoxMm={:.3f}x{:.3f}x{:.3f} poseMode={} export=true",
             kTrackingV3PointCloudSurfaceMapPly, vertices.size(), pcaExtents[0],
             pcaExtents[1], pcaExtents[2], poseProvider.modeName());
-    if (vertices.empty()) {
-      LogWarn("TRACKING_V3_SURFACE_MAP_POINT_CLOUD_FALLBACK file={} reason=empty-point-map source=refined-pose-diagnostics",
-              kTrackingV3PointCloudSurfaceMapPly);
-      if (!ExportTrackingV3PoseDiagnosticPointCloud(
-              retainedFrames, poseDiagnostics, true,
-              kTrackingV3PointCloudSurfaceMapPly,
-              "refined-surface-map-fallback")) {
-        return -1;
-      }
-    } else if (!ExportPlyFile(surfaceMapPointCloud,
-                              kTrackingV3PointCloudSurfaceMapPly)) {
+    if (!ExportPlyFile(surfaceMapPointCloud, kTrackingV3PointCloudSurfaceMapPly)) {
       return -1;
     }
     const auto pointMapSnapshotEndTime = std::chrono::steady_clock::now();
@@ -3564,7 +3552,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   std::array<double, 3> octreePcaExtents{0.0, 0.0, 0.0};
   if (outputOptions.exportOctreeTsdfMesh) {
     const auto meshServiceExtractStartTime = std::chrono::steady_clock::now();
-    auto octreeMeshResult = outputFusionProjection.extractFinalMesh();
+    const int outputProjectionAttemptsBefore =
+        outputFusionProjection.stats().integrationAttemptCount;
+    auto octreeMeshResult = componentGraph.extractFinalMesh();
     const auto meshServiceExtractEndTime = std::chrono::steady_clock::now();
     meshServiceExtractSec =
         secondsBetween(meshServiceExtractStartTime, meshServiceExtractEndTime);
@@ -3583,7 +3573,14 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     const auto meshPcaEndTime = std::chrono::steady_clock::now();
     meshPcaSummarySec = secondsBetween(meshPcaStartTime, meshPcaEndTime);
     const auto& outputProjectionStats = outputFusionProjection.stats();
-    LogInfo("TRACKING_V3_OUTPUT_FUSION_PROJECTION_SUMMARY consumedOrdinal={} integrationAttempts={} integrationSuccess={} lastFrameId={} catchUpSec={:.3f}",
+    const bool usedOutputProjectionReplay =
+        outputFusionProjection.stats().integrationAttemptCount >
+        outputProjectionAttemptsBefore;
+    LogInfo("TRACKING_V3_FINAL_MESH_SOURCE_SUMMARY source={} trackingReferenceFrames={} trackingReferenceVertices={} outputConsumedOrdinal={} outputIntegrationAttempts={} outputIntegrationSuccess={} outputLastFrameId={} outputCatchUpSec={:.3f}",
+            usedOutputProjectionReplay ? "outputProjectionReplay"
+                                       : "trackingReferenceMap",
+            trackingReferenceOctreeMap.stats().integratedFrameCount,
+            trackingReferenceOctreeMap.stats().meshVertexCount,
             outputProjectionStats.consumedCommitOrdinal,
             outputProjectionStats.integrationAttemptCount,
             outputProjectionStats.integrationSuccessCount,

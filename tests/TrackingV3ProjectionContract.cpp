@@ -47,14 +47,20 @@ public:
         const SurfaceMapIntegrationRequest& request) override
     {
         ++integrateCount;
+        const int frameId = request.frame != nullptr ? request.frame->frameId() : -1;
         if (failIntegration) {
             return TrackingResult<SurfaceMapUpdateResult>::failure(
                 TrackingStatusCode::ComputeFailed,
                 name(),
                 "injected projection integration failure");
         }
-        integratedFrameIds.push_back(
-            request.frame != nullptr ? request.frame->frameId() : -1);
+        if (noValidPointsFrameId == frameId) {
+            return TrackingResult<SurfaceMapUpdateResult>::failure(
+                TrackingStatusCode::InvalidInput,
+                name(),
+                "legacy TSDF integration received no valid points");
+        }
+        integratedFrameIds.push_back(frameId);
         integrationModes.push_back(request.integrationMode);
         refreshReferenceGuideFlags.push_back(request.refreshReferenceGuide);
         SurfaceMapUpdateResult result;
@@ -109,6 +115,7 @@ public:
     std::vector<SurfaceMapIntegrationMode> integrationModes;
     std::vector<bool> refreshReferenceGuideFlags;
     bool failIntegration = false;
+    int noValidPointsFrameId = -1;
 };
 
 
@@ -427,14 +434,19 @@ void runTrackingV3ProjectionContract()
     assert(nativeProjectionTrackingMap.integrateCount == 0);
     assert(nativeProjectionOutputMap.integrateCount == 0);
 
+    nativeProjectionOutputMap.noValidPointsFrameId = 702;
     auto nativeCacheFinalMesh = nativeOutputProjection.extractFinalMesh();
     assert(nativeCacheFinalMesh);
     assert(nativeCacheFinalMesh.value.backendKind ==
            SurfaceMapBackendKind::LegacyOctreeTsdf);
     assert(nativeProjectionOutputMap.integrateCount == 6);
+    assert(nativeProjectionOutputMap.integratedFrameIds.size() == 5U);
+    assert(nativeProjectionOutputMap.integratedFrameIds[2] == 703);
     assert(nativeProjectionOutputMap.extractMeshCount == 1);
     assert(nativeProjectionStore.summary().applied.outputFusionOrdinal == 6U);
     assert(nativeOutputProjection.consumedCommitOrdinal() == 6U);
+    assert(nativeOutputProjection.stats().integrationAttemptCount == 6);
+    assert(nativeOutputProjection.stats().integrationSuccessCount == 5);
 
     AcceptedFrameStore failedOutputStore;
     CountingSurfaceMap failedOutputMap;

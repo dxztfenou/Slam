@@ -208,6 +208,40 @@ TrackingV3ComponentGraph::outputFusionProjectionCapability() const noexcept
     return makeOutputFusionProjectionCapability();
 }
 
+bool TrackingV3ComponentGraph::usesTrackingReferenceMapForFinalMeshOutput()
+    const noexcept
+{
+    return options_.referenceOptions.useDedicatedTrackingReferenceTsdfMap &&
+           (options_.referenceOptions.useTrackingReferenceMapForFinalMesh ||
+            (options_.referenceOptions.deferFinalFusionVolumeAfterTrackingReferenceReady &&
+             options_.referenceOptions.useTrackingReferenceMapForDeferredFinalMesh));
+}
+
+TrackingResult<SurfaceMapMeshResult>
+TrackingV3ComponentGraph::extractFinalMesh(
+    bool allowOutputProjectionReplayFallback)
+{
+    if (usesTrackingReferenceMapForFinalMeshOutput() &&
+        trackingReferenceService_.stats().trackingMapUpdateSuccessCount > 0) {
+        auto mesh = trackingReferenceOctreeMap_.extractMesh();
+        if (mesh && !mesh.value.vertices.empty() &&
+            !mesh.value.faces.empty()) {
+            return mesh;
+        }
+        if (!allowOutputProjectionReplayFallback) {
+            return mesh;
+        }
+    }
+
+    if (!allowOutputProjectionReplayFallback) {
+        return TrackingResult<SurfaceMapMeshResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "TrackingV3ComponentGraph",
+            "maintained final mesh is unavailable");
+    }
+    return outputFusionProjection_.extractFinalMesh();
+}
+
 PointCloudSurfaceMap& TrackingV3ComponentGraph::pointMap() noexcept
 {
     return pointMap_;
@@ -394,8 +428,14 @@ TrackingV3ComponentGraph::makeTrackingReferenceServiceOptions(
         gpuSessionSelected &&
         options.cudaTsdfSurfaceStateOptions.useResidentReferenceOutput &&
         options.cudaTsdfSurfaceStateOptions.allowResidentReferenceAsPrimaryTsdf;
+    serviceOptions.updateTrackingMapForFinalMesh =
+        options.referenceOptions.useDedicatedTrackingReferenceTsdfMap &&
+        (options.referenceOptions.useTrackingReferenceMapForFinalMesh ||
+         (options.referenceOptions.deferFinalFusionVolumeAfterTrackingReferenceReady &&
+          options.referenceOptions.useTrackingReferenceMapForDeferredFinalMesh));
     serviceOptions.updateTrackingMapInHotPath =
-        !serviceOptions.allowResidentCudaReferenceAsPrimaryTsdf;
+        !serviceOptions.allowResidentCudaReferenceAsPrimaryTsdf ||
+        serviceOptions.updateTrackingMapForFinalMesh;
     return serviceOptions;
 }
 

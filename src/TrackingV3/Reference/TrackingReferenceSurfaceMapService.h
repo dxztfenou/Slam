@@ -19,6 +19,7 @@ struct TrackingReferenceSurfaceMapServiceOptions {
     bool preferResidentCudaReference = false;
     bool allowResidentCudaReferenceAsPrimaryTsdf = false;
     bool updateTrackingMapInHotPath = true;
+    bool updateTrackingMapForFinalMesh = false;
     int bootstrapFrameCount = 16;
 };
 

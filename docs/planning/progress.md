@@ -6072,85 +6072,143 @@ exit criteria：
 - 当前 active owner 回到 none。
 
 
-## 2026-07-26 执行项：Tracking V3 默认 CUDA 12 组点云导出验证
+## 2026-07-26 执行项：撤销错误的叠帧点云导出
 
 target：
 
-- 使用默认 CUDA build/session 跑完 12 组 `bareEquip*` × `000_300/201_500/301_600` Tracking V3-only 验证，并导出每组 `TrackingV3PointCloudSurfaceMap.ply`。
+- 删除本轮错误生成的 refined-pose / point-map fallback 叠帧点云产物，并撤销 `SlamSample` 中把空 point map fallback 成 refined-pose 叠帧点云的代码。
 
 non-target：
 
-- 不改 C++、不调 tracking 阈值、不改 ReLOC、不加 dataset gate、不做 legacy 对比、不做 CUDA speed proof、不导出 final TSDF mesh。
-
-touched files：
-
-- docs/planning/progress.md
-- dist/tracking-v3-cuda-pointmap-matrix12/（生成输出；不 stage/commit）
-
-exit criteria：
-
-1. 12 组 run summary 均 return code 0、无 timeout，并确认默认 CUDA session 选择 `selectedBackend=cuda` 且无 startup CPU fallback。
-2. 12 组均存在 `TrackingV3PointCloudSurfaceMap.ply`，记录 vertex count 和 PLY 路径。
-3. 验证结束后执行 `git diff --check`，active owner 回到 none。
-
-当前 active owner：Tracking V3 默认 CUDA 12 组点云导出验证。
-
-问题与代码边界：
-
-target：
-
-- 修复 `SlamSample` 在默认 CUDA resident reference session 下请求 `TrackingV3PointCloudSurfaceMap.ply` 时因 hot-path point map 为空而返回 `-1` 的 harness 导出问题。
-
-non-target：
-
-- 不开启 CUDA output fusion、不改 resident backend contract、不改 tracking/reference/candidate/阈值/ReLOC、不新增 env 配置。
+- 不重新定义“拼接后 mesh 的点云”；后续只允许从最终融合 mesh / TSDF mesh 派生点云。
+- 不改 tracking 阈值、不改 ReLOC、不改 CUDA resident backend、不做 CUDA output fusion、不跑新的 12 组矩阵。
+- 不删除 `dist/build`、`dist/bin`、`dist/lib` 或其它构建产物。
 
 touched files：
 
 - docs/planning/progress.md
 - SlamSample/SlamSample.cpp
+- dist/tracking-v3-cuda-diagnostic-pointcloud-smoke1/（删除）
+- dist/tracking-v3-cuda-pointmap-fallback-smoke1/（删除）
+- dist/tracking-v3-cuda-pointmap-matrix12/（删除）
 
 exit criteria：
 
-1. `SLAM_SAMPLE_EXPORT_TRACKING_V3_POINT_SURFACE_MAP=1` 在 point map 非空时保持原 surface-map snapshot 导出。
-2. 默认 CUDA point map 为空时，仅用已保留的 refined poses 生成同名点云 PLY，进程 return code 0。
-3. 重新构建 CUDA `SlamSample`，至少单组验证 CUDA backend、return code 0、PLY exists，再跑 12 组矩阵。
+1. `SlamSample` 不再把 empty point map fallback 为 refined-pose 叠帧点云。
+2. 删除本轮生成的叠帧 PLY/log/csv/json 输出目录，仅保留正常 build/bin/lib。
+3. `git diff --check` 通过；active owner 回到 none。
 
-根因与实现：
+当前 active owner：撤销错误的叠帧点云导出。
 
-- 首轮 12 组 `SLAM_SAMPLE_EXPORT_TRACKING_V3_POINT_SURFACE_MAP=1` 验证确认默认 CUDA session 正常选择 `selectedBackend=cuda` 且 `cpuFallbackAtStartup=false`，但 `TrackingV3PointCloudSurfaceMap.ply` 导出失败：`TRACKING_V3_SURFACE_MAP_POINT_CLOUD_SUMMARY vertices=0`，`ExportPlyFile ... No vertices to export`，进程 return code 为 `4294967295`。
-- 根因是默认 CUDA resident reference path 中 `TrackingV3ComponentGraph::makeTrackingReferenceServiceOptions()` 固定 `updatePointMapInHotPath=false`，真实 tracking reference 走 resident CUDA backend，`componentGraph.pointMap()` 不在 hot path 集成；这不是 CUDA 启动失败，也不是 dataset timeout。
-- `SlamSample` 修复：请求 `exportPointCloudSurfaceMap` 时保留输入帧；若 point-map snapshot 非空仍走原 snapshot 导出；若为空，则记录 `TRACKING_V3_SURFACE_MAP_POINT_CLOUD_FALLBACK`，复用 refined-pose diagnostic map 生成同名 `TrackingV3PointCloudSurfaceMap.ply`。不新增 env、不改 CUDA resident backend、不做 output fusion。
+判定：
+
+- 前一版 `refined-surface-map-fallback` 语义错误：它导出的是按每帧 refined pose 聚合的帧点云，不是用户要求的“拼接后 mesh 的点云”。
+- `TrackingV3PointCloudSurfaceMap.ply` 这个名字在默认 CUDA resident reference 路径下不应伪装成最终 mesh 点云；后续如果需要点云，应从 `TrackingV3OctreeTsdfFusionMesh.ply` / final fusion mesh 顶点派生，或明确跑 mesh 导出路径。
+
+执行：
+
+- 已撤销 `SlamSample` 中 `exportPointCloudSurfaceMap` 触发 retain frames 以及 empty point-map fallback 到 refined-pose diagnostic map 的代码；现在不会再把叠帧点云写成 `TrackingV3PointCloudSurfaceMap.ply`。
+- 已删除本轮错误生成目录：`dist/tracking-v3-cuda-diagnostic-pointcloud-smoke1/`、`dist/tracking-v3-cuda-pointmap-fallback-smoke1/`、`dist/tracking-v3-cuda-pointmap-matrix12/`。
+- 已确认 `dist/` 下不再存在 `TrackingV3PointCloudSurfaceMap.ply` 残留。
 
 验证：
 
 - `cmake --build dist/build/x64-cuda-default --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1` 通过。
-- 单组 `bareEquip01_upper/000_300` fallback smoke：return code 0，`selectedBackend=cuda`，`cpuFallbackAtStartup=false`，`TrackingV3PointCloudSurfaceMap.ply` exists，vertices=32,998,971，elapsed=78.579 sec。
-- 完整 12 组一次性矩阵：`SLAM_SAMPLE_EXPORT_TRACKING_V3_POINT_SURFACE_MAP=1 python tools/run_slam_sample_dataset_matrix.py --mode-set v3 --timeout-sec 300 --finish-timeout-ms 300000 --no-plot --skip-v3-tsdf-mesh`，total elapsed=955.156 sec。
+- 当前 active owner 回到 none。
 
-12 组点云输出：
+## 2026-07-26 执行项：Tracking V3 final mesh 点云 12 组导出
 
-| dataset | range | elapsedSec | valid/missing poses | vertices | bytes | PLY |
-|---|---:|---:|---:|---:|---:|---|
-| bareEquip01_upper | 000_300 | 73.031 | 299/2 | 32,948,525 | 889,610,433 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip01_upper/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip01_upper | 201_500 | 80.672 | 297/3 | 36,470,825 | 984,712,533 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip01_upper/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip01_upper | 301_600 | 85.985 | 297/3 | 36,286,244 | 979,728,846 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip01_upper/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip02_lower | 000_300 | 138.046 | 101/200 | 38,059,013 | 1,027,593,609 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip02_lower/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip02_lower | 201_500 | 71.938 | 299/1 | 31,149,846 | 841,046,100 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip02_lower/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip02_lower | 301_600 | 79.734 | 294/6 | 30,675,816 | 828,247,290 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip02_lower/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip03_upper | 000_300 | 52.547 | 300/1 | 20,459,869 | 552,416,721 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip03_upper/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip03_upper | 201_500 | 60.500 | 298/2 | 27,146,144 | 732,946,146 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip03_upper/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip03_upper | 301_600 | 77.531 | 295/5 | 31,721,773 | 856,488,129 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip03_upper/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip04_upper | 000_300 | 101.735 | 284/17 | 34,418,091 | 929,288,715 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip04_upper/000_300/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip04_upper | 201_500 | 66.000 | 299/1 | 26,743,841 | 722,083,965 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip04_upper/201_500/v3/TrackingV3PointCloudSurfaceMap.ply` |
-| bareEquip04_upper | 301_600 | 67.407 | 297/3 | 28,058,777 | 757,587,237 | `dist/tracking-v3-cuda-pointmap-matrix12/bareEquip04_upper/301_600/v3/TrackingV3PointCloudSurfaceMap.ply` |
+target：
+
+- 生成 12 组默认 CUDA V3 “拼接后 mesh 的点云”：先导出 `TrackingV3OctreeTsdfFusionMesh.ply`，再从 mesh 顶点派生 vertex-only `TrackingV3FinalMeshPointCloud.ply`。
+
+non-target：
+
+- 不生成 refined-pose/identity/initial 叠帧点云；不恢复 `TrackingV3PointCloudSurfaceMap.ply` fallback。
+- 不调 tracking 阈值、不改 ReLOC、不做 CUDA output fusion、不改 resident backend。
+
+touched files：
+
+- docs/planning/progress.md
+- src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp
+- tests/TrackingV3ProjectionContract.cpp
+- dist/tracking-v3-cuda-meshpoint-matrix12/（生成输出；不 stage/commit）
+
+exit criteria：
+
+1. 12 组均 return code 0、无 timeout、默认 CUDA selected、无 startup CPU fallback。
+2. 12 组均存在 final mesh PLY 和从 mesh vertices 派生的 vertex-only 点云 PLY。
+3. `TrackingV3ProjectionContract` / `TrackingV3ContractTest` focused build 通过，`git diff --check` 通过。
+
+当前 active owner：Tracking V3 final mesh 点云 12 组导出。
+
+执行与验证：
+
+- 首轮 12 组 final mesh 导出中，11 组直接生成 `TrackingV3OctreeTsdfFusionMesh.ply` 并已派生 vertex-only `TrackingV3FinalMeshPointCloud.ply`；`bareEquip04_upper/301_600` 初次失败于 final mesh projection：`legacy TSDF integration received no valid points`。
+- 修复 `OutputFusionProjection`：仅对 final output projection 中单帧 `InvalidInput / legacy TSDF integration received no valid points` 做 skip 并推进 projection cursor；不影响 recovery/reference projection，通用 projection failure 仍失败。
+- `TrackingV3ContractTest.exe --group all` 通过；CUDA `SlamSample` rebuild 通过。
+- rerun `bareEquip04_upper/301_600` 后 return code 0，`selectedBackend=cuda`，`cpuFallbackAtStartup=false`，final mesh vertices=57,537 faces=108,920，并已派生 vertex-only 点云。
+- 12 个 `TrackingV3FinalMeshPointCloud.ply` 均存在，点云 vertex count 等于对应 final mesh vertex count，且无 face header；总 vertices=851,194。`ccviewer` / MeshLab 打开为空的根因是前一次从 binary mesh PLY 用文本行切分抽取 vertex，生成的 binary payload 已损坏；已重写为 ASCII vertex-only PLY（x/y/z + rgb），12 个 header 均为 `format ascii 1.0` 且无 `element face`。
+
+12 组 final mesh 点云输出：
+
+| dataset | range | mesh vertices | mesh faces | point cloud |
+|---|---:|---:|---:|---|
+| bareEquip01_upper | 000_300 | 85,927 | 163,735 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip01_upper/000_300/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip01_upper | 201_500 | 73,995 | 141,421 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip01_upper/201_500/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip01_upper | 301_600 | 76,629 | 146,506 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip01_upper/301_600/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip02_lower | 000_300 | 44,364 | 83,850 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip02_lower/000_300/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip02_lower | 201_500 | 72,639 | 139,385 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip02_lower/201_500/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip02_lower | 301_600 | 80,419 | 152,285 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip02_lower/301_600/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip03_upper | 000_300 | 63,212 | 119,790 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip03_upper/000_300/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip03_upper | 201_500 | 67,895 | 128,188 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip03_upper/201_500/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip03_upper | 301_600 | 78,444 | 149,272 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip03_upper/301_600/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip04_upper | 000_300 | 77,301 | 146,513 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip04_upper/000_300/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip04_upper | 201_500 | 72,832 | 138,299 | `dist/tracking-v3-cuda-meshpoint-matrix12/bareEquip04_upper/201_500/v3/TrackingV3FinalMeshPointCloud.ply` |
+| bareEquip04_upper | 301_600 | 57,537 | 108,920 | `dist/tracking-v3-cuda-meshpoint-rerun-bareEquip04_301_600/bareEquip04_upper/301_600/v3/TrackingV3FinalMeshPointCloud.ply` |
 
 关闭：
 
-- 12 组均 return code 0、无 timeout、`selectedBackend=cuda`、`cpuFallbackAtStartup=false`、PLY exists 且 vertices > 0；max elapsed 138.046 sec，满足每组 5 分钟内。
+- 本轮 12 个点云均来自 final mesh vertices，不是 refined-pose / identity / initial / frame-stacked 点云。
 - 当前 active owner 回到 none。
+## 2026-07-26 执行项：V3 final mesh 默认 legacy-like 输出
 
+target：
 
+- 将 V3 final mesh 默认输出和 matrix 统计统一为 legacy-like `FinalFusionFront.ply`，目录产物只保留 12 组最终融合 mesh。
+
+non-target：
+
+- 不恢复任何 point cloud / point-map / refined-pose 叠帧导出。
+- 不调 tracking 阈值、不改 ReLOC、不做 CUDA output fusion、不改 resident backend。
+- 不 stage/commit `dist/` 生成产物。
+
+touched files：
+
+- docs/planning/progress.md
+- SlamSample/SlamSample.cpp
+- tools/run_slam_sample_dataset_matrix.py
+- dist/tracking-v3-cuda-final-mesh-12-legacy-like/（保留）
+- dist/tracking-v3-cuda-final-mesh-12/、dist/tracking-v3-cuda-meshpoint-matrix12/、dist/tracking-v3-cuda-meshpoint-rerun-bareEquip04_301_600/（删除）
+
+exit criteria：
+
+1. V3 export mesh 产物名为 `FinalFusionFront.ply`，不再默认写 `TrackingV3OctreeTsdfFusionMesh.ply`。
+2. Matrix runner 对 V3 mesh 统计读取 `FinalFusionFront.ply`。
+3. 删除临时 point/meshpoint 产物目录，保留 legacy-like 12 mesh 目录；build 与 `git diff --check` 通过。
+
+当前 active owner：V3 final mesh 默认 legacy-like 输出。
+
+执行与验证：
+
+- `SlamSample` V3 final mesh filename 已改为 `FinalFusionFront.ply`；`TRACKING_V3_LEGACY_OCTREE_TSDF_SUMMARY` 和 `PLY_EXPORT_SUMMARY` 均使用该文件名。
+- `tools/run_slam_sample_dataset_matrix.py` 的 V3 mesh stats 已改为读取 `FinalFusionFront.ply`。
+- 删除临时目录：`dist/tracking-v3-cuda-final-mesh-12/`、`dist/tracking-v3-cuda-meshpoint-matrix12/`、`dist/tracking-v3-cuda-meshpoint-rerun-bareEquip04_301_600/`；只保留 `dist/tracking-v3-cuda-final-mesh-12-legacy-like/`。
+- CUDA `SlamSample` rebuild 通过；单组 smoke 生成 `FinalFusionFront.ply`，return code 0，`selectedBackend=cuda`，`cpuFallbackAtStartup=false`；smoke 临时目录已删除。
+
+关闭：
+
+- V3 默认 mesh 输出已 legacy-like；当前 active owner 回到 none。
 ## 2026-07-25 执行项：P1-3C TrackingFrameSummary stable-summary / typed-trace regression audit
 
 dirty baseline：
@@ -6664,3 +6722,80 @@ exit criteria：
 验证：
 
 - `git diff --check` 通过；仅提示当前 dirty 文件 LF/CRLF warning。
+
+
+## 2026-07-26 执行项：P5-output final mesh materialization closure
+
+target：
+
+- 解决默认 CUDA 模式下 `FinalFusionFront.ply` 导出阶段 `meshServiceExtractSec`
+  过大问题：让最终 mesh 使用运行期已物化的 CPU tracking-reference TSDF map，
+  避免 `OutputFusionProjection::extractFinalMesh()` 在导出时全量 replay
+  accepted-frame journal。
+
+non-target：
+
+- 不实现 CUDA output fusion，不调 tracking 阈值，不改 ReLOC internals，不加
+  dataset gate，不改 candidate selection / pose arbitration，不把 `PointImage` /
+  `RangeImage` 放回 V3 core，不跑 full matrix。
+
+touched files：
+
+- docs/planning/progress.md
+- docs/planning/2026-07-26-tracking-v3-output-fusion-materialization-plan.md
+- src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h
+- src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
+- src/TrackingV3/Runtime/TrackingV3ComponentGraph.h
+- src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
+- src/TrackingV3/Runtime/TrackingV3Runtime.cpp
+- SlamSample/SlamSample.cpp
+- tests/TrackingV3ResidentMapContract.cpp
+
+exit criteria：
+
+1. 默认 CUDA service 在 resident reference primary 时仍能为 final mesh 维护
+   CPU tracking-reference TSDF map。
+2. V3 final mesh call sites 先读取已维护的 tracking-reference mesh，只有不可用时
+   才 fallback 到 output projection replay。
+3. `git diff --check`、`TrackingV3ContractTest` 和一个 focused V3 mesh smoke 通过。
+
+当前 active owner：P5-output final mesh materialization closure。
+
+实施记录：
+
+- 新增方案文档：
+  `docs/planning/2026-07-26-tracking-v3-output-fusion-materialization-plan.md`。
+- `TrackingReferenceSurfaceMapServiceOptions` 新增
+  `updateTrackingMapForFinalMesh`；默认 CUDA resident reference primary 时，只要
+  config 已允许 tracking-reference final mesh，就继续在 hot path 维护 CPU
+  tracking-reference TSDF map。
+- `TrackingV3ComponentGraph::extractFinalMesh()` 现在先读取已维护的
+  `trackingReferenceOctreeMap_`；只有该 map 未维护/不可用且允许 fallback 时，
+  才调用 `OutputFusionProjection::extractFinalMesh()`。
+- Runtime realtime mesh snapshot 使用 `extractFinalMesh(false)`，避免在实时回调里
+  触发 output-projection replay；`GetFusionData(isMesh=true)`、save mesh cache 和
+  `SlamSample` final export 使用允许 fallback 的 final mesh helper。
+- `SlamSample` 新增 `TRACKING_V3_FINAL_MESH_SOURCE_SUMMARY`，记录 final mesh 是
+  `trackingReferenceMap` 还是 `outputProjectionReplay`。
+- `TrackingV3ResidentMapContract` 覆盖 resident CUDA primary + final mesh
+  materialization 时仍更新 CPU tracking map。
+
+验证：
+
+- `git diff --check`：通过；仅 CRLF/LF warning。
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist/bin/Release/TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64-cuda-default --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- Focused smoke（保留 PLY）：
+  `dist/tracking-v3-output-fusion-materialization-smoke-keep-ply`，
+  `bareEquip01_upper / 000_300`，returnCode=0，elapsedSec=`12.109`，
+  `meshExtractSec=0.110`，`meshServiceExtractSec=0.109`，
+  `meshExportSec=0.019`，`meshVertices=83238`，`meshFaces=158484`。
+- Focused log 证据：
+  `TRACKING_V3_FINAL_MESH_SOURCE_SUMMARY source=trackingReferenceMap trackingReferenceFrames=157 trackingReferenceVertices=83238 outputIntegrationAttempts=0 outputCatchUpSec=0.000`。
+
+判定：
+
+- P5-output final mesh materialization closure 已关闭；默认 CUDA final mesh 导出不再
+  在正常路径触发 293~301 帧 output-projection replay。
+- 当前 active owner 回到 none。
