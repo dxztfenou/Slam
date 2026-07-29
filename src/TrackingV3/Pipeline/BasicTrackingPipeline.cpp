@@ -580,11 +580,15 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         }
 
         const TrackingFrameSchedulerResult schedulerResult =
-            schedulerWorkflow_.notifyAcceptedFrameOutcome(input.frame->frameId(),
-                                                          commitResult,
-                                                          result.decision,
-                                                          metrics,
-                                                          committed);
+            transaction.committed && transaction.commit
+                ? schedulerWorkflow_.notifyFrameAccepted(transaction.commit.value,
+                                                         result.decision,
+                                                         metrics)
+                : schedulerWorkflow_.notifyAcceptedFrameOutcome(input.frame->frameId(),
+                                                                commitResult,
+                                                                result.decision,
+                                                                metrics,
+                                                                committed);
         runtimeSummary_.schedulerSeconds += schedulerResult.seconds;
         appendStageStatus(result,
                           TrackingPipelineStage::OptimizationScheduler,

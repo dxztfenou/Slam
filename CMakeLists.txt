@@ -207,6 +207,8 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Map/TrackingFusionSurfaceMap.cpp
     src/TrackingV3/Metrics/CollectingTrackingMetricsSink.cpp
     src/TrackingV3/Metrics/StreamingTrackingMetricsSink.cpp
+    src/TrackingV3/Optimization/GraphTypes.cpp
+    src/TrackingV3/Optimization/LoopClosureTypes.cpp
     src/TrackingV3/Optimization/OptimizationScheduler.cpp
     src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
     src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
@@ -519,6 +521,7 @@ set(SOURCE_FILES
     src/TrackingV3/Metrics/StreamingTrackingMetricsSink.h
     src/TrackingV3/Metrics/TrackingMetricsSink.h
     src/TrackingV3/Metrics/TrackingMetricsTypes.h
+    src/TrackingV3/Optimization/GraphTypes.h
     src/TrackingV3/Optimization/OptimizationScheduler.h
     src/TrackingV3/Optimization/OptimizationTypes.h
     src/TrackingV3/Pipeline/BasicTrackingPipeline.h
@@ -844,6 +847,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         tests/TrackingV3CoreContract.cpp
         tests/TrackingV3FrameIngressContract.cpp
         tests/TrackingV3FusionCadenceContract.cpp
+        tests/TrackingV3GraphOptimizationContract.cpp
         tests/TrackingV3ReferenceStrategyContract.cpp
         tests/TrackingV3PoseAlignContract.cpp
         tests/TrackingV3ProjectionContract.cpp

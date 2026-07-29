@@ -139,6 +139,7 @@ public:
     StopResult stop();
     bool isPaused();
     TrackingStatusCode setOptimizationMode(OptimizationMode mode);
+    TrackingStatusCode requestGlobalOptimization();
     FrameProcessingResult processInterfaceMats(cv::Mat& imgDepth,
                                                cv::Mat& imgColor,
                                                cv::Mat& imgNorm,

@@ -9,6 +9,7 @@
 #include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
 #include "TrackingV3/Preprocess/SurfaceFrameIslandFilter.h"
 #include "TrackingV3/Prior/LkMotionPriorEstimator.h"
+#include "TrackingV3/TrackingTypes.h"
 #include "TrackingV3/TrackingResult.h"
 #include "TrackingV3/Validate/SurfacePoseValidator.h"
 #include "Utils/json.hpp"
@@ -36,6 +37,7 @@ public:
     const std::string& digest() const noexcept;
     const std::string& componentGraphDigest() const noexcept;
     bool usesSlamInterface() const noexcept;
+    OptimizationMode optimizationMode() const noexcept;
     TrackingV3FallbackPolicy fallbackPolicy() const noexcept;
     const FusionEligibilityOptions& fusionEligibilityOptions() const noexcept;
     const TrackingFusionReferenceOptions& referenceOptions() const noexcept;
@@ -57,6 +59,7 @@ private:
     std::string digest_;
     std::string componentGraphDigest_;
     bool usesSlamInterface_ = false;
+    OptimizationMode optimizationMode_ = OptimizationMode::Mode00;
     TrackingV3FallbackPolicy fallbackPolicy_ = TrackingV3FallbackPolicy::Default;
     FusionEligibilityOptions fusionEligibilityOptions_{};
     TrackingFusionReferenceOptions referenceOptions_{};

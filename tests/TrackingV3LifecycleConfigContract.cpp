@@ -65,15 +65,19 @@ void runTrackingV3LifecycleConfigContract()
     assert(scheduler.events().back().type == OptimizationEventType::FinishRequested);
     assert(scheduler.events().back().mode == OptimizationMode::Mode11);
 
+    auto request = scheduler.pollRequest();
+    assert(request);
+    assert(request.value.has_value());
+    assert(request.value->kind == OptimizationRequestKind::BatchEnd);
+    assert(request.value->mode == OptimizationMode::Mode11);
+    auto emptyRequest = scheduler.pollRequest();
+    assert(emptyRequest);
+    assert(!emptyRequest.value.has_value());
+
     assert(scheduler.notifyStopRequested() == TrackingStatusCode::Ok);
     assert(scheduler.events().back().type == OptimizationEventType::StopRequested);
     assert(scheduler.events().back().mode == OptimizationMode::Mode11);
     assert(scheduler.eventCount() == 4);
-
-    auto request = scheduler.pollRequest();
-    assert(!request);
-    assert(request.code == TrackingStatusCode::NotImplemented);
-    assert(request.error.module == "OptimizationScheduler");
 
     ScanLifecycleStateMachine lifecycle;
     assert(lifecycle.state() == ScanLifecycleState::Idle);
@@ -196,6 +200,8 @@ void runTrackingV3LifecycleConfigContract()
     const auto emptyTrackingV3Config = TrackingV3ConfigLoader::load("");
     assert(emptyTrackingV3Config);
     assert(!emptyTrackingV3Config.value.usesSlamInterface());
+    assert(emptyTrackingV3Config.value.optimizationMode() ==
+           OptimizationMode::Mode00);
     assert(!emptyTrackingV3Config.value.digest().empty());
     assert(emptyTrackingV3Config.value
                .fusionEligibilityOptions()
@@ -206,6 +212,22 @@ void runTrackingV3LifecycleConfigContract()
     assert(interfaceTrackingV3Config);
     assert(interfaceTrackingV3Config.value.usesSlamInterface());
     assert(interfaceTrackingV3Config.value.trackingV3() != nullptr);
+
+    const auto batchOptimizationConfig = TrackingV3ConfigLoader::load(
+        R"({"trackingV3":{"globalOptimization":{"mode":"batchEnd"}}})");
+    assert(batchOptimizationConfig);
+    assert(batchOptimizationConfig.value.optimizationMode() ==
+           OptimizationMode::Mode01);
+    const auto continuousOptimizationConfig = TrackingV3ConfigLoader::load(
+        R"({"trackingV3":{"globalOptimization":{"mode":"continuous"}}})");
+    assert(continuousOptimizationConfig);
+    assert(continuousOptimizationConfig.value.optimizationMode() ==
+           OptimizationMode::Mode10);
+    const auto fullOptimizationConfig = TrackingV3ConfigLoader::load(
+        R"({"trackingV3":{"globalOptimization":{"mode":"continuousAndBatchEnd"}}})");
+    assert(fullOptimizationConfig);
+    assert(fullOptimizationConfig.value.optimizationMode() ==
+           OptimizationMode::Mode11);
 
     const auto referenceTrackingV3Config = TrackingV3ConfigLoader::load(
         R"({"trackingV3":{"reference":{"selectTsdfRaycastReference":true,"maxAsyncFusionMapQueueSize":0}}})");
@@ -319,9 +341,10 @@ void runTrackingV3LifecycleConfigContract()
     assert(facadeScheduler.events().back().type == OptimizationEventType::FinishRequested);
     assert(facadeScheduler.events().back().mode == OptimizationMode::Mode01);
     auto facadeRequest = facadeScheduler.pollRequest();
-    assert(!facadeRequest);
-    assert(facadeRequest.code == TrackingStatusCode::NotImplemented);
-    assert(facadeRequest.error.module == "OptimizationScheduler");
+    assert(facadeRequest);
+    assert(facadeRequest.value.has_value());
+    assert(facadeRequest.value->kind == OptimizationRequestKind::BatchEnd);
+    assert(facadeRequest.value->mode == OptimizationMode::Mode01);
 
     OptimizationRequest manualOptimizationRequest;
     manualOptimizationRequest.kind = OptimizationRequestKind::Continuous;
@@ -340,9 +363,8 @@ void runTrackingV3LifecycleConfigContract()
     assert(scheduler.events().back().type == OptimizationEventType::OptimizationFinished);
     assert(scheduler.events().back().frameId == 41);
     auto requestAfterManualEvents = scheduler.pollRequest();
-    assert(!requestAfterManualEvents);
-    assert(requestAfterManualEvents.code == TrackingStatusCode::NotImplemented);
-    assert(requestAfterManualEvents.error.module == "OptimizationScheduler");
+    assert(requestAfterManualEvents);
+    assert(!requestAfterManualEvents.value.has_value());
 
     assert(facade.start() == TrackingStatusCode::Ok);
     assert(facade.lifecycleState() == ScanLifecycleState::Running);

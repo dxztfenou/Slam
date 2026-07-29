@@ -144,7 +144,7 @@ int main()
     assert(loadedPointMapColors.empty());
 
     const bool optimizationResult = slam.GlobalOptimization();
-    assert(!optimizationResult);
+    assert(optimizationResult);
 
     assert(slam.Stop());
     return 0;

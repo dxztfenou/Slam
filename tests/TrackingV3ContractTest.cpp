@@ -5,6 +5,7 @@
 #include "TrackingV3CoreContract.h"
 #include "TrackingV3FrameIngressContract.h"
 #include "TrackingV3FusionCadenceContract.h"
+#include "TrackingV3GraphOptimizationContract.h"
 #include "TrackingV3HistoryCommitContract.h"
 #include "TrackingV3LegacyTsdfContract.h"
 #include "TrackingV3LifecycleConfigContract.h"
@@ -41,6 +42,7 @@ void runLifecycleGroup()
 void runFrameStorageGroup()
 {
     contracts::runTrackingV3FrameIngressContract();
+    contracts::runTrackingV3GraphOptimizationContract();
     contracts::runTrackingV3HistoryCommitContract();
     contracts::runTrackingV3AcceptedFrameStoreContract();
     contracts::runTrackingV3SurfaceAdapterContract();
@@ -72,6 +74,7 @@ void runAllContracts()
     contracts::runTrackingV3WorkflowStateContract();
     contracts::runTrackingV3WorkflowExecutionContract();
     contracts::runTrackingV3FrameIngressContract();
+    contracts::runTrackingV3GraphOptimizationContract();
     contracts::runTrackingV3CoarseValidationContract();
     contracts::runTrackingV3MetricsSinkContract();
     contracts::runTrackingV3RejectingComponentContract();
@@ -111,6 +114,10 @@ bool runContractGroup(const char* group)
     }
     if (std::strcmp(group, "backend") == 0) {
         runBackendGroup();
+        return true;
+    }
+    if (std::strcmp(group, "graph-optimization") == 0) {
+        contracts::runTrackingV3GraphOptimizationContract();
         return true;
     }
     if (std::strcmp(group, "all") == 0) {

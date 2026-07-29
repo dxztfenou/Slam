@@ -307,6 +307,14 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
         throw std::runtime_error(
             "TrackingV3Runtime failed to install tracking pipeline");
     }
+    const TrackingStatusCode optimizationModeStatus =
+        facade.setOptimizationMode(config.optimizationMode());
+    if (optimizationModeStatus != TrackingStatusCode::Ok) {
+        throw std::runtime_error(
+            "TrackingV3Runtime failed to configure optimization mode");
+    }
+    LogInfo("TRACKING_V3_GLOBAL_OPTIMIZATION mode={}",
+        static_cast<int>(config.optimizationMode()));
     pipeline = factoryResult.value.pipeline;
     context = componentGraph.sessionComputeContext();
     const auto& referenceOptions = componentGraph.surfaceMap().referenceOptions();
@@ -494,6 +502,19 @@ TrackingStatusCode TrackingV3Runtime::setOptimizationMode(OptimizationMode mode)
 {
     std::lock_guard<std::mutex> lock(mutex);
     return facade.setOptimizationMode(mode);
+}
+
+TrackingStatusCode TrackingV3Runtime::requestGlobalOptimization()
+{
+    std::lock_guard<std::mutex> lock(mutex);
+    if (facade.lifecycleState() == ScanLifecycleState::Idle) {
+        return TrackingStatusCode::InvalidInput;
+    }
+    return facade.requestOptimization(OptimizationRequestKind::BatchEnd,
+                                      facade.scheduler() != nullptr &&
+                                          facade.scheduler()
+                                              ->currentEpoch()
+                                              .needsResync);
 }
 
 TrackingV3Runtime::FrameProcessingResult

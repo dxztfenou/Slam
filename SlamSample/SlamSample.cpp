@@ -13,6 +13,7 @@
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
 #include "TrackingV3/Metrics/CollectingTrackingMetricsSink.h"
 #include "TrackingV3/Metrics/StreamingTrackingMetricsSink.h"
+#include "TrackingV3/Optimization/LoopClosureTypes.h"
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
@@ -55,6 +56,7 @@
 #include <limits>
 #include <memory>
 #include <Eigen/Eigenvalues>
+#include <Eigen/Geometry>
 #include <opencv2/opencv.hpp>
 #include <mutex>
 #include <optional>
@@ -113,6 +115,10 @@ constexpr const char *kTrackingV3WorldPoseDiagnosticsCsv =
     "TrackingV3WorldPoseDiagnostics.csv";
 constexpr const char *kTrackingV3WorldPoseTextDump =
     "TrackingV3WorldPoses.txt";
+constexpr const char *kTrackingV3OptimizedPoseOverlayCsv =
+    "TrackingV3OptimizedPoseOverlay.csv";
+constexpr const char *kTrackingV3PoseGraphEdgeDiagnosticsCsv =
+    "TrackingV3PoseGraphEdgeDiagnostics.csv";
 constexpr const char *kTrackingV3ReferenceDiagnosticsCsv =
     "TrackingV3ReferenceDiagnostics.csv";
 constexpr const char *kLegacyWorldPoseDiagnosticsCsv =
@@ -223,6 +229,78 @@ std::string FormatFrameIdsCompact(const std::vector<int> &frameIds) {
     i = next;
   }
   return oss.str();
+}
+
+std::string FormatRt3x4ForLog(const Eigen::Matrix4f &pose) {
+  std::ostringstream oss;
+  oss << std::fixed << std::setprecision(6);
+  for (int row = 0; row < 3; ++row) {
+    if (row != 0) {
+      oss << "; ";
+    }
+    oss << pose(row, 0) << ' ' << pose(row, 1) << ' ' << pose(row, 2) << ' '
+        << pose(row, 3);
+  }
+  return oss.str();
+}
+
+double PoseTranslationDeltaMm(const Eigen::Matrix4f &before,
+                              const Eigen::Matrix4f &after) {
+  return static_cast<double>(
+      (after.block<3, 1>(0, 3) - before.block<3, 1>(0, 3)).norm());
+}
+
+double PoseRotationDeltaRad(const Eigen::Matrix4f &before,
+                            const Eigen::Matrix4f &after) {
+  Eigen::Quaterniond rotationDelta(
+      before.block<3, 3>(0, 0).cast<double>().transpose() *
+      after.block<3, 3>(0, 0).cast<double>());
+  if (!rotationDelta.coeffs().allFinite() || rotationDelta.norm() <= 0.0) {
+    return 0.0;
+  }
+  rotationDelta.normalize();
+  return Eigen::AngleAxisd(rotationDelta).angle();
+}
+
+void WriteMatrix4CsvFields(std::ostream &csv, const Eigen::Matrix4f &pose) {
+  for (int row = 0; row < 4; ++row) {
+    for (int col = 0; col < 4; ++col) {
+      csv << ',' << pose(row, col);
+    }
+  }
+}
+
+const char *ToCsvString(aidite::slam::tracking_v3::PoseGraphEdgeKind kind) {
+  switch (kind) {
+  case aidite::slam::tracking_v3::PoseGraphEdgeKind::Sequential:
+    return "Sequential";
+  case aidite::slam::tracking_v3::PoseGraphEdgeKind::SurfaceRevisit:
+    return "SurfaceRevisit";
+  default:
+    return "Unknown";
+  }
+}
+
+std::string FormatSurfaceRevisitRejectReasonCounts(
+    const aidite::slam::tracking_v3::SurfaceRevisitEdgeDiagnosticsSummary
+        &summary) {
+  std::ostringstream oss;
+  bool wrote = false;
+  for (std::size_t i = 0; i < summary.rejectReasonCounts.size(); ++i) {
+    const std::size_t count = summary.rejectReasonCounts[i];
+    if (count == 0U) {
+      continue;
+    }
+    if (wrote) {
+      oss << ';';
+    }
+    oss << aidite::slam::tracking_v3::toString(
+               static_cast<aidite::slam::tracking_v3::SurfaceRevisitRejectReason>(
+                   i))
+        << '=' << count;
+    wrote = true;
+  }
+  return wrote ? oss.str() : "none";
 }
 
 bool MeshHasVertices(const MeshData &mesh) {
@@ -1499,6 +1577,65 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
   return true;
 }
 
+bool WriteTrackingV3OptimizedPoseOverlayCsv(
+    const aidite::slam::tracking_v3::OptimizedPoseOverlay &overlay,
+    const std::filesystem::path &fileName) {
+  std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("TrackingV3 optimized pose overlay failed to open CSV: {}",
+            fileName.string());
+    return false;
+  }
+
+  csv << "commitOrdinal,frameId,poseValid,changed,deltaTranslationMm,"
+         "deltaRotationRad";
+  for (const char *prefix : {"tracking", "optimized"}) {
+    for (int row = 0; row < 4; ++row) {
+      for (int col = 0; col < 4; ++col) {
+        csv << ',' << prefix << row << col;
+      }
+    }
+  }
+  csv << '\n' << std::fixed << std::setprecision(9);
+  for (const auto &patch : overlay.poses) {
+    csv << patch.node.commitOrdinal << ',' << patch.node.frameId << ','
+        << (patch.poseValid ? 1 : 0) << ',' << (patch.changed ? 1 : 0) << ','
+        << PoseTranslationDeltaMm(patch.trackingPose, patch.globalPose) << ','
+        << PoseRotationDeltaRad(patch.trackingPose, patch.globalPose);
+    WriteMatrix4CsvFields(csv, patch.trackingPose);
+    WriteMatrix4CsvFields(csv, patch.globalPose);
+    csv << '\n';
+  }
+  return true;
+}
+
+bool WriteTrackingV3PoseGraphEdgeDiagnosticsCsv(
+    const aidite::slam::tracking_v3::OptimizedPoseOverlay &overlay,
+    const std::filesystem::path &fileName) {
+  std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("TrackingV3 pose graph edge diagnostics failed to open CSV: {}",
+            fileName.string());
+    return false;
+  }
+
+  csv << "kind,fromCommitOrdinal,fromFrameId,toCommitOrdinal,toFrameId,"
+         "usedInGraph,recoveryContext,revisitStatus,residual,overlap,"
+         "correspondenceCount,poseMismatchMm,robustWeight,switchedOut\n";
+  csv << std::fixed << std::setprecision(9);
+  for (const auto &edge : overlay.edgeDiagnostics) {
+    csv << ToCsvString(edge.kind) << ',' << edge.from.commitOrdinal << ','
+        << edge.from.frameId << ',' << edge.to.commitOrdinal << ','
+        << edge.to.frameId << ',' << (edge.usedInGraph ? 1 : 0) << ','
+        << (edge.recoveryContext ? 1 : 0) << ','
+        << aidite::slam::tracking_v3::toString(edge.revisitStatus) << ','
+        << edge.residual << ',' << edge.overlap << ','
+        << edge.correspondenceCount << ',' << edge.poseMismatchMm << ','
+        << edge.robustWeight << ',' << (edge.switchedOut ? 1 : 0) << '\n';
+  }
+  return true;
+}
+
 bool WriteTrackingV3PoseDiagnosticsCsv(
     const std::vector<aidite::slam::tracking_v3::
                           PriorPoseFineAlignerFrameDiagnostic> &diagnostics,
@@ -2356,6 +2493,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                                &islandFilterOptions,
                        const aidite::slam::tracking_v3::
                            TrackingV3ComponentGraphOptions &graphOptions,
+                       aidite::slam::tracking_v3::OptimizationMode optimizationMode,
                        aidite::slam::tracking_v3::TrackingV3FallbackPolicy fallbackPolicy,
                        const TrackingV3SmokeOutputOptions &outputOptions) {
   using namespace aidite::slam::tracking_v3;
@@ -2697,6 +2835,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   StreamingTrackingMetricsSink sessionMetricsSink;
   StreamingResultPublisher sessionResultPublisher;
   OptimizationScheduler sessionScheduler;
+  (void)sessionScheduler.setOptimizationMode(optimizationMode);
   CollectingTrackingMetricsSink diagnosticMetricsSink;
   TrackingV3DiagnosticMetricsTee metricsSink(
       sessionMetricsSink, diagnosticMetricsSink);
@@ -2770,6 +2909,225 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   }
 
   const auto &runtimeSummary = runtimeResult.value;
+  const bool runShadowEvidence =
+      sessionScheduler.mode() != OptimizationMode::Mode00;
+  TrackingStatusCode shadowRequestStatus = TrackingStatusCode::NotImplemented;
+  TrackingStatusCode shadowCycleStatus = TrackingStatusCode::NotImplemented;
+  TrackingStatusCode shadowResultStatus = TrackingStatusCode::NotImplemented;
+  bool shadowHasResult = false;
+  const auto shadowStartTime = std::chrono::steady_clock::now();
+  if (runShadowEvidence) {
+    shadowRequestStatus =
+        sessionScheduler.requestOptimization(OptimizationRequestKind::BatchEnd);
+    const auto shadowCycle = sessionScheduler.runNextOptimizationCycle();
+    shadowCycleStatus = shadowCycle.code;
+    shadowHasResult = shadowCycle && shadowCycle.value.has_value();
+    if (shadowHasResult) {
+      shadowResultStatus = shadowCycle.value->status;
+    }
+  }
+  const auto shadowEndTime = std::chrono::steady_clock::now();
+  const auto &shadowOverlay = sessionScheduler.lastOptimizedPoseOverlay();
+  const auto &shadowResult = sessionScheduler.lastOptimizationResult();
+  std::size_t shadowOverlayChangedPoses = 0U;
+  std::size_t shadowOverlayUsedSurfaceEdges = 0U;
+  std::size_t shadowOverlaySwitchedSurfaceEdges = 0U;
+  std::size_t shadowOverlayRejectedSurfaceEdges = 0U;
+  double shadowMaxPoseMismatchMm = 0.0;
+  double shadowMinNonZeroRobustWeight = 0.0;
+  double shadowChangedPoseMinDeltaMm = 0.0;
+  double shadowChangedPoseMaxDeltaMm = 0.0;
+  double shadowChangedPoseSumDeltaMm = 0.0;
+  double shadowChangedPoseMaxRotationDeltaRad = 0.0;
+  double shadowChangedPoseSumRotationDeltaRad = 0.0;
+  if (shadowOverlay.has_value()) {
+    for (const auto &patch : shadowOverlay->poses) {
+      if (patch.changed) {
+        ++shadowOverlayChangedPoses;
+        const double deltaMm =
+            PoseTranslationDeltaMm(patch.trackingPose, patch.globalPose);
+        const double deltaRotationRad =
+            PoseRotationDeltaRad(patch.trackingPose, patch.globalPose);
+        shadowChangedPoseSumDeltaMm += deltaMm;
+        shadowChangedPoseSumRotationDeltaRad += deltaRotationRad;
+        shadowChangedPoseMinDeltaMm =
+            shadowOverlayChangedPoses == 1U
+                ? deltaMm
+                : std::min(shadowChangedPoseMinDeltaMm, deltaMm);
+        shadowChangedPoseMaxDeltaMm =
+            std::max(shadowChangedPoseMaxDeltaMm, deltaMm);
+        shadowChangedPoseMaxRotationDeltaRad =
+            std::max(shadowChangedPoseMaxRotationDeltaRad, deltaRotationRad);
+        LogInfo("TRACKING_V3_OPTIMIZED_POSE_DELTA nodeOrdinal={} frameId={} "
+                "deltaTranslationMm={:.6f} deltaRotationRad={:.9f} "
+                "beforeRt=[{}] afterRt=[{}]",
+                patch.node.commitOrdinal,
+                patch.node.frameId,
+                deltaMm,
+                deltaRotationRad,
+                FormatRt3x4ForLog(patch.trackingPose),
+                FormatRt3x4ForLog(patch.globalPose));
+      }
+    }
+    for (const auto &edge : shadowOverlay->edgeDiagnostics) {
+      if (edge.kind != PoseGraphEdgeKind::SurfaceRevisit) {
+        continue;
+      }
+      if (edge.usedInGraph) {
+        ++shadowOverlayUsedSurfaceEdges;
+      }
+      if (edge.switchedOut) {
+        ++shadowOverlaySwitchedSurfaceEdges;
+      }
+      if (edge.revisitStatus == SurfaceRevisitEdgeStatus::Rejected) {
+        ++shadowOverlayRejectedSurfaceEdges;
+      }
+      shadowMaxPoseMismatchMm =
+          std::max(shadowMaxPoseMismatchMm, edge.poseMismatchMm);
+      if (edge.robustWeight > 0.0) {
+        shadowMinNonZeroRobustWeight =
+            shadowMinNonZeroRobustWeight == 0.0
+                ? edge.robustWeight
+                : std::min(shadowMinNonZeroRobustWeight, edge.robustWeight);
+      }
+    }
+    const bool wroteOverlayCsv = WriteTrackingV3OptimizedPoseOverlayCsv(
+        *shadowOverlay,
+        std::filesystem::current_path() / kTrackingV3OptimizedPoseOverlayCsv);
+    const bool wroteEdgeCsv = WriteTrackingV3PoseGraphEdgeDiagnosticsCsv(
+        *shadowOverlay,
+        std::filesystem::current_path() /
+            kTrackingV3PoseGraphEdgeDiagnosticsCsv);
+    LogInfo("TRACKING_V3_OPTIMIZATION_QUALITY_OUTPUTS poseCsv={} edgeCsv={} "
+            "poseRows={} edgeRows={}",
+            wroteOverlayCsv ? kTrackingV3OptimizedPoseOverlayCsv : "none",
+            wroteEdgeCsv ? kTrackingV3PoseGraphEdgeDiagnosticsCsv : "none",
+            shadowOverlay->poses.size(),
+            shadowOverlay->edgeDiagnostics.size());
+  }
+  const SurfaceRevisitEdgeDiagnosticsSummary revisitDiagnostics =
+      summarizeSurfaceRevisitEdges(sessionScheduler.surfaceRevisitEdges());
+  LogInfo("TRACKING_V3_SURFACE_REVISIT_DIAGNOSTIC_SUMMARY total={} accepted={} "
+          "promoted={} rejected={} rejectReasons=[{}] "
+          "geometryMismatchRejected={} centroidGateRejected={} "
+          "centroidPrealigned={} "
+          "minGeometryMismatchCentroidMm={:.3f} "
+          "maxGeometryMismatchCentroidMm={:.3f} "
+          "maxGeometryMismatchResidual={:.3f} maxCentroidGateDistanceMm={:.3f} "
+          "maxCentroidGateFromOrdinal={} maxCentroidGateFromFrame={} "
+          "maxCentroidGateToOrdinal={} maxCentroidGateToFrame={} "
+          "maxGeometryMismatchFromOrdinal={} "
+          "maxGeometryMismatchFromFrame={} maxGeometryMismatchToOrdinal={} "
+          "maxGeometryMismatchToFrame={}",
+          revisitDiagnostics.total,
+          revisitDiagnostics.accepted,
+          revisitDiagnostics.promoted,
+          revisitDiagnostics.rejected,
+          FormatSurfaceRevisitRejectReasonCounts(revisitDiagnostics),
+          revisitDiagnostics.geometryMismatchRejected,
+          revisitDiagnostics.centroidGateRejected,
+          revisitDiagnostics.centroidPrealigned,
+          revisitDiagnostics.hasGeometryMismatch
+              ? revisitDiagnostics.minGeometryMismatchCentroidDistanceMm
+              : 0.0,
+          revisitDiagnostics.hasGeometryMismatch
+              ? revisitDiagnostics.maxGeometryMismatchCentroidDistanceMm
+              : 0.0,
+          revisitDiagnostics.hasGeometryMismatch
+              ? revisitDiagnostics.maxGeometryMismatchResidual
+              : 0.0,
+          revisitDiagnostics.hasCentroidGateReject
+              ? revisitDiagnostics.maxCentroidGateDistanceMm
+              : 0.0,
+          revisitDiagnostics.maxCentroidGateFrom.commitOrdinal,
+          revisitDiagnostics.maxCentroidGateFrom.frameId,
+          revisitDiagnostics.maxCentroidGateTo.commitOrdinal,
+          revisitDiagnostics.maxCentroidGateTo.frameId,
+          revisitDiagnostics.maxGeometryMismatchFrom.commitOrdinal,
+          revisitDiagnostics.maxGeometryMismatchFrom.frameId,
+          revisitDiagnostics.maxGeometryMismatchTo.commitOrdinal,
+          revisitDiagnostics.maxGeometryMismatchTo.frameId);
+  LogInfo("TRACKING_V3_POSE_GRAPH_SHADOW_SUMMARY enabled={} mode={} requestStatus={} cycleStatus={} hasResult={} resultStatus={} backend={} fallbackUsed={} fallbackReason={} graphAdmissibility={} externalSolverInputReady={} refusionReady={} refusionGate={} resultPoseDeltaAvgMm={:.6f} resultPoseDeltaMaxMm={:.6f} resultPoseRotationDeltaAvgRad={:.9f} resultPoseRotationDeltaMaxRad={:.9f} requestState={} overlayReady={} globalVersion={} baseGeneration={} resultNodes={} resultSequentialEdges={} resultSurfaceEdges={} resultRejectedSurfaceEdges={} resultSwitchedSurfaceEdges={} resultChangedPoses={} overlayPoses={} overlayEdges={} overlayChangedPoses={} overlayUsedSurfaceEdges={} overlaySwitchedSurfaceEdges={} overlayRejectedSurfaceEdges={} maxPoseMismatchMm={:.3f} minNonZeroRobustWeight={:.3f} requestQueueSize={} backlogOverflow={} seconds={:.6f}",
+          runShadowEvidence,
+          static_cast<int>(sessionScheduler.mode()),
+          static_cast<int>(shadowRequestStatus),
+          static_cast<int>(shadowCycleStatus),
+          shadowHasResult,
+          static_cast<int>(shadowResultStatus),
+          shadowResult.has_value()
+              ? aidite::slam::tracking_v3::toString(shadowResult->backend)
+              : "None",
+          shadowResult.has_value() ? shadowResult->fallbackUsed : false,
+          shadowResult.has_value()
+              ? aidite::slam::tracking_v3::toString(
+                    shadowResult->fallbackReason)
+              : "None",
+          shadowResult.has_value()
+              ? aidite::slam::tracking_v3::toString(
+                    shadowResult->graphAdmissibility)
+              : "Unknown",
+          shadowResult.has_value() ? shadowResult->externalSolverInputReady : false,
+          shadowResult.has_value() ? shadowResult->refusionReady : false,
+          shadowResult.has_value()
+              ? aidite::slam::tracking_v3::toString(
+                    shadowResult->refusionGate)
+              : "Unknown",
+           shadowResult.has_value() ? shadowResult->poseDeltaAverageMm : 0.0,
+           shadowResult.has_value() ? shadowResult->poseDeltaMaxMm : 0.0,
+           shadowResult.has_value() ? shadowResult->poseRotationDeltaAverageRad
+                                    : 0.0,
+           shadowResult.has_value() ? shadowResult->poseRotationDeltaMaxRad
+                                    : 0.0,
+           static_cast<int>(sessionScheduler.lastRequestState()),
+          shadowOverlay.has_value() && shadowOverlay->ready,
+          shadowOverlay.has_value() ? shadowOverlay->globalVersion : 0U,
+          shadowOverlay.has_value() ? shadowOverlay->baseEpoch.generation : 0U,
+          shadowResult.has_value() ? shadowResult->nodeCount : 0U,
+          shadowResult.has_value() ? shadowResult->sequentialEdgeCount : 0U,
+          shadowResult.has_value() ? shadowResult->surfaceRevisitEdgeCount : 0U,
+          shadowResult.has_value()
+              ? shadowResult->rejectedSurfaceRevisitEdgeCount
+              : 0U,
+          shadowResult.has_value()
+              ? shadowResult->switchedSurfaceRevisitEdgeCount
+              : 0U,
+          shadowResult.has_value() ? shadowResult->changedPoseCount : 0U,
+          shadowOverlay.has_value() ? shadowOverlay->poses.size() : 0U,
+          shadowOverlay.has_value() ? shadowOverlay->edgeDiagnostics.size()
+                                    : 0U,
+          shadowOverlayChangedPoses,
+          shadowOverlayUsedSurfaceEdges,
+          shadowOverlaySwitchedSurfaceEdges,
+          shadowOverlayRejectedSurfaceEdges,
+          shadowMaxPoseMismatchMm,
+          shadowMinNonZeroRobustWeight,
+          sessionScheduler.requestQueueSize(),
+          sessionScheduler.backlogOverflowCount(),
+          secondsBetween(shadowStartTime, shadowEndTime));
+  LogInfo("TRACKING_V3_OPTIMIZATION_QUALITY_SUMMARY changedPoses={} "
+          "deltaMinMm={:.6f} deltaAvgMm={:.6f} deltaMaxMm={:.6f} "
+          "rotationDeltaAvgRad={:.9f} rotationDeltaMaxRad={:.9f} "
+          "usedSurfaceEdges={} switchedSurfaceEdges={} rejectedSurfaceEdges={} "
+          "maxPoseMismatchMm={:.6f} minNonZeroRobustWeight={:.6f}",
+          shadowOverlayChangedPoses,
+          shadowOverlayChangedPoses == 0U ? 0.0 : shadowChangedPoseMinDeltaMm,
+           shadowOverlayChangedPoses == 0U
+               ? 0.0
+               : shadowChangedPoseSumDeltaMm /
+                     static_cast<double>(shadowOverlayChangedPoses),
+           shadowOverlayChangedPoses == 0U ? 0.0 : shadowChangedPoseMaxDeltaMm,
+           shadowOverlayChangedPoses == 0U
+               ? 0.0
+               : shadowChangedPoseSumRotationDeltaRad /
+                     static_cast<double>(shadowOverlayChangedPoses),
+           shadowOverlayChangedPoses == 0U
+               ? 0.0
+               : shadowChangedPoseMaxRotationDeltaRad,
+           shadowOverlayUsedSurfaceEdges,
+          shadowOverlaySwitchedSurfaceEdges,
+          shadowOverlayRejectedSurfaceEdges,
+          shadowMaxPoseMismatchMm,
+          shadowMinNonZeroRobustWeight);
   const auto &poseSummary = poseProvider.summary();
   const auto &coarseSummary = coarseAligner.summary();
   const auto &pipelineRuntimeSummary = surfaceMapPipeline->runtimeSummary();
@@ -4699,6 +5057,7 @@ int main(int argc, char *argv[]) {
                               IsTrackingV3Smoke20Mode(endMode),
                               islandFilterOptions,
                               graphOptions,
+                              sharedTrackingV3Config.optimizationMode(),
                               fallbackPolicy,
                               trackingV3SmokeOutputOptions);
   }
@@ -4713,21 +5072,21 @@ int main(int argc, char *argv[]) {
   // 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
   slam.SetCameraMatrix(cameraParamsQ);
 
-  const bool useDirectImplOptimization = true;
-  const int directImplSimpleRate = 5;
-  const double directImplMaxDistance = 5.0;
-  const double directImplCenterDiffThr =
-      GetEnvDoubleOrDefault("SLAM_DIRECT_CENTER_DIFF_THR", 30.0);
-  const double directImplAngleDiffThr =
-      GetEnvDoubleOrDefault("SLAM_DIRECT_ANGLE_DIFF_THR", 30.0);
-  const double directImplAdjMeanDisThr = 0.5;
-  const double directImplDeleteThr = 10.0;
-  const bool directImplAccurateMode = true;
-  const int directImplLeastNum = 10;
-  const int directImplAdjPairNumThr = 10;
+  if (!trackingV3Config.value.usesSlamInterface()) {
+    const bool useDirectImplOptimization = true;
+    const int directImplSimpleRate = 5;
+    const double directImplMaxDistance = 5.0;
+    const double directImplCenterDiffThr =
+        GetEnvDoubleOrDefault("SLAM_DIRECT_CENTER_DIFF_THR", 30.0);
+    const double directImplAngleDiffThr =
+        GetEnvDoubleOrDefault("SLAM_DIRECT_ANGLE_DIFF_THR", 30.0);
+    const double directImplAdjMeanDisThr = 0.5;
+    const double directImplDeleteThr = 10.0;
+    const bool directImplAccurateMode = true;
+    const int directImplLeastNum = 10;
+    const int directImplAdjPairNumThr = 10;
 
-  slam.SetOptimizationMode(useDirectImplOptimization);
-  if (useDirectImplOptimization) {
+    slam.SetOptimizationMode(useDirectImplOptimization);
     LogInfo(
         "SlamSample: ConfigureTeethScanOptDirectImpl(simpleRate={}, maxDistance={}, centerDiffThr={}, angleDiffThr={}, adjMeanDisThr={}, deleteThr={}, accurateMode={}, leastNum={}, adjPairNumThr={})",
         directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
@@ -4737,6 +5096,8 @@ int main(int argc, char *argv[]) {
         directImplSimpleRate, directImplMaxDistance, directImplCenterDiffThr,
         directImplAngleDiffThr, directImplAdjMeanDisThr, directImplDeleteThr,
         directImplAccurateMode, directImplLeastNum, directImplAdjPairNumThr);
+  } else {
+    LogInfo("SlamSample: TrackingV3 global optimization mode is controlled by JSON.");
   }
 
   // 2. 启动SLAM系统

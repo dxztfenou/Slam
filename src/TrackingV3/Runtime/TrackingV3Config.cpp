@@ -346,6 +346,47 @@ TrackingV3FallbackPolicy readFallbackPolicy(const nlohmann::json& root)
     return TrackingV3FallbackPolicy::Default;
 }
 
+OptimizationMode readOptimizationMode(const nlohmann::json& root)
+{
+    const auto parse = [](const std::string& value) {
+        const std::string token = normalizeToken(value);
+        if (token == "off" || token == "none" || token == "disabled" ||
+            token == "mode00" || token == "00") {
+            return OptimizationMode::Mode00;
+        }
+        if (token == "on" || token == "manual" || token == "batch" ||
+            token == "batchend" || token == "mode01" || token == "01") {
+            return OptimizationMode::Mode01;
+        }
+        if (token == "continuous" || token == "realtime" ||
+            token == "mode10" || token == "10") {
+            return OptimizationMode::Mode10;
+        }
+        if (token == "both" || token == "continuousbatch" ||
+            token == "continuousandbatchend" ||
+            token == "continuousbatchend" || token == "batchcontinuous" ||
+            token == "mode11" || token == "11") {
+            return OptimizationMode::Mode11;
+        }
+        return OptimizationMode::Mode00;
+    };
+
+    if (const auto* globalOptimization =
+            trackingV3Section(root, "globalOptimization")) {
+        if (globalOptimization->contains("mode") &&
+            (*globalOptimization)["mode"].is_string()) {
+            return parse((*globalOptimization)["mode"].get<std::string>());
+        }
+    }
+    if (const auto* trackingV3 = objectMember(root, "trackingV3")) {
+        if (trackingV3->contains("optimizationMode") &&
+            (*trackingV3)["optimizationMode"].is_string()) {
+            return parse((*trackingV3)["optimizationMode"].get<std::string>());
+        }
+    }
+    return OptimizationMode::Mode00;
+}
+
 void applyFallbackPolicy(TrackingV3FallbackPolicy policy,
                          TrackingFusionReferenceOptions& options)
 {
@@ -885,6 +926,11 @@ bool TrackingV3Config::usesSlamInterface() const noexcept
     return usesSlamInterface_;
 }
 
+OptimizationMode TrackingV3Config::optimizationMode() const noexcept
+{
+    return optimizationMode_;
+}
+
 TrackingV3FallbackPolicy TrackingV3Config::fallbackPolicy() const noexcept
 {
     return fallbackPolicy_;
@@ -961,6 +1007,7 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
 
     config.digest_ = configDigest(config.root_);
     config.usesSlamInterface_ = readSlamInterfaceBackendSelection(config.root_);
+    config.optimizationMode_ = readOptimizationMode(config.root_);
     config.fallbackPolicy_ = readFallbackPolicy(config.root_);
     config.fusionEligibilityOptions_ = readFusionEligibilityOptions(config.root_);
     config.referenceOptions_ = readReferenceOptions(config.root_);
@@ -991,6 +1038,7 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
         {"fine", "PriorPoseFineAligner"},
         {"validator", "SurfacePoseValidator"},
         {"reloc", "LegacyFeatureReLOCAdapter"},
+        {"optimizationMode", static_cast<int>(config.optimizationMode_)},
         {"fallbackPolicy", static_cast<int>(config.fallbackPolicy_)},
     };
     config.componentGraphDigest_ = configDigest(componentGraph);

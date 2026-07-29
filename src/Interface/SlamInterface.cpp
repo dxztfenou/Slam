@@ -662,8 +662,12 @@ bool SlamInterface::Stop()
 bool SlamInterface::GlobalOptimization()
 {
     if (_trackingV3Runtime) {
-        LogWarn("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=GlobalOptimization status=unsupported reason=OptimizationBackendNotInstalled");
-        return false;
+        const auto status = _trackingV3Runtime->requestGlobalOptimization();
+        const bool queued = tracking_v3::isOk(status);
+        LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=GlobalOptimization status={} code={}",
+            queued ? "queued" : "rejected",
+            static_cast<int>(status));
+        return queued;
     }
 
     if (!_fusionMgr) return false;

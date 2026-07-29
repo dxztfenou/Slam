@@ -55,6 +55,8 @@ public:
     TrackingStatusCode replayDegradedAcceptedFrame();
 
     TrackingStatusCode setOptimizationMode(OptimizationMode mode);
+    TrackingStatusCode requestOptimization(OptimizationRequestKind kind,
+                                           bool fullResync = false);
     TrackingStatusCode publishFrameSourceSummary(const FrameSourceDiagnostics& diagnostics);
     OptimizationMode optimizationMode() const noexcept;
     ScanLifecycleState lifecycleState() const noexcept;

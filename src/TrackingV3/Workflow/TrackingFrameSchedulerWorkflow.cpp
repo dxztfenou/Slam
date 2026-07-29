@@ -36,11 +36,14 @@ TrackingFrameSchedulerWorkflow::notifyFrameAccepted(
     const TrackingDecision& decision,
     const TrackingMetrics& metrics)
 {
-    TrackingFrameRecord frameRecord;
-    frameRecord.frameId = record.frameId;
-    frameRecord.pose = record.pose;
-    frameRecord.poseValid = record.decision.poseValid;
-    return notifyFrameAccepted(frameRecord, decision, metrics);
+    TrackingFrameSchedulerResult result;
+    const auto start = std::chrono::steady_clock::now();
+    result.status =
+        optimizationScheduler_.notifyFrameAccepted(record, decision, metrics);
+    result.seconds =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start)
+            .count();
+    return result;
 }
 
 TrackingFrameSchedulerResult

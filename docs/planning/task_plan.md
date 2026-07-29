@@ -6,14 +6,130 @@
 
 ## 当前目标
 
-Tracking V3 架构主干替换当前进入封箱状态：Phase 1~6 不再作为继续拆分的
-活动阶段；当前证据口径是 `source_evidenced + representative smoke accepted`。
+Tracking V3 当前进入 GO loop closure / pose graph 下一阶段。执行依据是
+`docs/planning/2026-07-26-tracking-v3-loop-closure-pose-graph-next-stage-plan.md`。
 
-后续优先级不再是“再做一个 Phase 3F/3G/3H”，而是：
+GO-1：Graph snapshot 与后台 scheduler owner 已完成。GO-2 与 GO-CFG 已完成。
+GO-3 shadow pose graph backend 已完成。GO-3B real robust pose graph shadow
+solve 已完成。GO-3C fixed-data shadow evidence 已完成：V3 smoke harness 能在
+固定数据结束后消费一次 shadow request 并记录 overlay/backlog/bad-edge summary。
+GO-3D full-scan RT/PLY loop evidence 已完成：四组 bareEquip 全量 texture RT 均
+出现非相邻近邻回访窗口，四组 V3 full run 均产出 `FinalFusionFront.ply`；但当前
+surface edge 仍全部停留在 rejected/diagnostic，shadow changed poses=0。GO-3E
+optimized RT delta logging 已完成：优化产生 changed pose 时会打印优化前/后的
+RT，用于确认确实发生位姿变动。GO-3F real-data revisit debug harness /
+diagnostics prep 已完成：SlamSample 会打印真实数据 rejected reason 分布和 top
+geometry-mismatch 摘要。GO-3G loop-candidate recall distribution 已完成：候选
+召回不再只偏向最近或首个 anchor。GO-3H verifier centroid-gate diagnostics 已完成：
+真实数据 `GeometryMismatch` 全部死在 pre-ICP centroid gate。GO-3I
+centroid-seeded verifier prealignment 已完成：raw centroid 超限候选已进入
+verifier ICP，但当前短段转为 `LowCorrespondence`。GO-3J distributed verifier
+patch sampling 已完成：surface revisit accepted edges 与 optimized pose delta 已出现。
+GO-3K shadow overlay quality validation 已完成：优化确实改变 RT，但 switched edge 与 pose mismatch 过高。GO-3L accepted-edge quality / robust switch tightening 已完成：used edge 最大 mismatch 被压到约 5mm 内。GO-3M shadow correction accumulation bound 已完成：单条 loop edge 不再拖动 downstream tail，shadow delta 已收敛到 bounded diagnostic correction。GO-3N real pose graph solver handoff / backend integration prep 已完成：shadow summary 可区分 backend/fallback/gate，且有效图会标记 externalSolverInputReady。GO-3O real pose graph backend implementation 已完成：有效图切到 `InternalPoseGraph`，输出分布式 translation-only shadow optimized poses。GO-3P pose graph backend quality validation / SE(3) gate 已完成：shadow result 现在打印 pose delta 与 refusion gate，0..78 smoke 因 max delta 7.397793mm 被 `ExcessivePoseDelta` gate 拦住。GO-3Q SE(3) rotation solve / backend quality tightening 已完成：`InternalPoseGraph` 同时输出 translation/rotation shadow optimized poses，rotation max 0.073610148rad 未超 5°，但 translation max 6.778506mm 仍触发 `ExcessivePoseDelta`。GO-3R pose-graph quality tightening / used-edge robustness 已完成：surface revisit solve weight 降为 sequential 的 0.15，0..78 smoke 收敛到 `Se3BackendNotValidated`，translation max 4.885296mm、rotation max 0.079282337rad。下一步候选是 GO-3S fixed-data backend quality validation。GO-4 refusion
+继续 blocked，不能仅凭 PLY 存在进入
+optimized mesh 发布。
 
-1. 保持 docs 和源码事实一致；
-2. 审查 dirty 范围并准备交付；
-3. 如需更多行为证据，只跑少量历史风险代表，不做 full matrix 或调参。
+执行规则：
+
+1. 每次只打开一个 owner boundary；GO-3E 已关闭，GO-4 仍不得越过 gate。
+2. 代码修改前先更新 `docs/planning/progress.md`，写清 target / non-target /
+   touched files / exit criteria。
+3. 不直接 merge `D:\code\slam-refactor-global-opt`，不改 ReLOC internals，不把
+   `SurfaceMapIntegrationRequest` 的裸指针带到后台线程。
+4. `GlobalOptimization()` 在 V3 首版只做异步 request enqueue；`true` 表示入队，
+   不表示优化或重融合完成。
+
+## 2026-07-27 GO loop closure / pose graph 工作计划
+
+| 阶段 | 状态 | 进入条件 | 退出条件 |
+|---|---|---|---|
+| GO-0：方案与证据基线 | complete | 用户确认下一阶段方向 | 独立方案文档完成，`git diff --check` 通过 |
+| GO-1：Graph snapshot 与 scheduler owner | complete | 当前计划落盘后，先写 progress scope | snapshot/edge/request 契约和 contract test 通过；不调用真实 solver |
+| GO-2：Conservative LoopCueDetector + SurfaceRevisitVerifier | complete | GO-1 验收通过 | 产生可解释 `SurfaceRevisitEdgeFact`、reject reason、false-positive 记录 |
+| GO-CFG：global optimization JSON mode | complete | GO-2C contract 通过 | `trackingV3.globalOptimization.mode` 能配置 V3 scheduler 自动模式，不覆盖 legacy |
+| GO-3：Incremental Robust Pose Graph shadow backend | complete | GO-2 + GO-CFG 验收通过 | shadow `OptimizedPoseOverlay`、bad-edge 隔离、baseEpoch/backlog 证据稳定 |
+| GO-3B：Real robust pose graph shadow solve | complete | GO-3 overlay owner 完成 | accepted/promoted edge 在 shadow overlay 中产生 bounded pose correction；坏边被 switch out |
+| GO-3C：Fixed-data shadow evidence | complete | GO-3B shadow solve 完成 | V3 smoke harness 可消费 shadow request 并输出 overlay/backlog/bad-edge summary |
+| GO-3D：Full-scan RT/PLY loop evidence | complete | GO-3C harness 证据完成 | 四组 bareEquip 全量 RT/PLY 输出与近邻候选表完成；只给 GO-2/GO-3 诊断输入 |
+| GO-3E：Optimized RT delta logging | complete | 用户要求像 legacy 一样打印优化前/后 RT | shadow result 对 changed pose 打印 before/after RT；changed=0 时明确可见 |
+| GO-3F：Real-data revisit debug harness / diagnostics prep | complete | GO-3E 完成且 GO-4 gate 未满足 | shadow summary 暴露 rejected reason 分布与 top mismatch 诊断；不改优化算法 |
+| GO-3G：Loop-candidate recall distribution | complete | GO-3F 诊断显示真实数据候选主要被 GeometryMismatch 拒绝 | 有限候选覆盖 near/mid/far admitted anchors；不放宽 verifier |
+| GO-3H：Verifier centroid-gate diagnostics | complete | GO-3G 后仍主要 GeometryMismatch | 区分 centroid-gate reject 与 ICP residual mismatch；不改变判定 |
+| GO-3I：Centroid-seeded verifier prealignment | complete | GO-3H 证明 GeometryMismatch 全部是 pre-ICP centroid gate | Raw centroid 超限候选可进入 ICP correspondence；最终 residual/corr/observability 门槛不放宽 |
+| GO-3J：Distributed verifier patch sampling | complete | GO-3I 后短段全部转为 LowCorrespondence | Patch samples 覆盖整帧有效点序列；不放宽 correspondence/residual 门槛 |
+| GO-3K：Shadow overlay quality validation | complete | GO-3J 已产生 accepted surface edges 与 changed poses | 固定数据验证优化 RT/edge 质量；在通过前 GO-4 继续 blocked |
+| GO-3L：Accepted-edge quality gate / robust switch tightening | complete | GO-3K 显示 changed poses 真实存在但 switched/mismatch 过高 | 减少错误 accepted edges；保留优化输出但不进入 refusion |
+| GO-3M：Shadow correction accumulation bound / solver handoff gate | complete | GO-3L 后 used edge 质量改善但 optimized delta 仍偏大 | 限制 shadow 多边累计拉尾段伪优化，或明确进入真实 pose graph solver 前置 gate；不进入 refusion |
+| GO-3N：Real pose graph solver handoff / backend integration prep | complete | GO-3M 已将 shadow correction 收敛为 bounded diagnostic | 明确真实 solver backend 接口、输入图质量 gate 和 fallback 语义；不进入 refusion |
+| GO-3O：Real pose graph backend implementation | complete | GO-3N 已定义 backend/fallback/gate 输出契约，且固定数据图 `externalSolverInputReady=true` | 接入真实 pose graph backend 产生 shadow optimized poses；不进入 refusion，不修改前端 tracking truth |
+| GO-3P：Pose graph backend quality validation / SE(3) gate | complete | GO-3O 已产生 `InternalPoseGraph` shadow optimized poses | result 暴露 pose delta 与 refusion gate；translation-only 0..78 smoke 因 delta 过大阻止 refusion |
+| GO-3Q：SE(3) rotation solve / backend quality tightening | complete | GO-3P 显示 translation-only backend 可改 RT 但不能进入 refusion | 最小 SE(3) shadow solve 与 rotation delta summary 完成；translation delta 仍阻止 refusion |
+| GO-3R：Pose-graph quality tightening / used-edge robustness | complete | GO-3Q 已有 SE(3) shadow solve，但 0..78 translation max 仍 > 5mm | Surface revisit solve weight 保守收敛；0..78 smoke 不再 excessive delta，仍不进入 refusion |
+| GO-3S：Fixed-data backend quality validation | pending | GO-3R 单段 quality gate 已从 excessive delta 收敛为 `Se3BackendNotValidated` | 在固定数据上验证 backend delta / used-edge / fallback 稳定性；不发布 optimized mesh |
+| GO-4：Versioned background refusion | blocked | GO-3 在固定数据上稳定改善 | 独立 global pose/mesh version 安全发布，不 rebase 前端 tracking truth |
+
+GO-1 最小实施队列：
+
+1. GO-1A scope baseline：复查 `AcceptedFramePostCommitWorkflow`、
+   `AcceptedFrameStore`、`OptimizationScheduler`、`TrackingV3Runtime`、
+   `SurfaceMapIntegrationRequest`、`ReLOCResult` 当前契约；只记录事实，不改算法。
+2. GO-1B graph contract types：新增/补齐 `Optimization/GraphTypes.*`，定义
+   `GraphFrameSnapshot`、`PredecessorContinuity`、node admission、typed edge facts、
+   `OptimizedPoseOverlay` 和 request state。
+3. GO-1C snapshot publication：在 post-commit continuation 末尾生成 immutable
+   snapshot；复制 scalar facts 并持有 retained `SurfaceFrame`，不得复制裸指针 view。
+4. GO-1D scheduler/mailbox：让 `OptimizationScheduler` 接收 snapshot / edge fact /
+   explicit request，区分 empty queue、rejected、stale、cancelled 和 backlog overflow。
+5. GO-1E public API semantics：V3 `SlamInterface::GlobalOptimization()` 改为异步入队；
+   legacy `_fusionMgr` 同步语义不变。
+6. GO-1F contract verification：覆盖 snapshot ownership、`RecoveryGap/Unknown` 不生成
+   sequential edge、overflow `NeedsResync`、stale epoch reject、request enqueue 状态。
+
+GO-1 非目标：
+
+- 不接 GTSAM/g2o/Ceres，不实现 pose graph solver。
+- 不做 `LoopCueDetector` / `SurfaceRevisitVerifier` 的几何验证。
+- 不做 refusion，不发布 optimized mesh，不修改前端 tracking pose / accepted truth。
+- 不调 tracking acceptance threshold，不改变 ReLOC 内部算法。
+
+GO-2 当前实施队列：
+
+1. GO-2A contract baseline：新增 `LoopCueDetector` / `SurfaceRevisitVerifier`
+   最小事实层；metadata temporal exclusion 只做非相邻候选召回；verifier 使用
+   retained surface owned-storage 门禁和 positions centroid 粗几何残差，输出
+   accepted/rejected `SurfaceRevisitEdgeFact`、reject reason、sample count 和
+   recovery context。状态：complete。
+2. GO-2B surface verifier：补 robust point-to-plane correspondence、
+   normal coverage、observability / information matrix 和 CSV 所需字段。
+   状态：complete；GO-2B1 metric baseline 与 GO-2B2 independent CSV writer 已关闭，runtime 自动落盘未打开。
+3. GO-2C recovery promotion：记录 `RecoveryObservation`，做 anchor attribution 和
+   多帧一致性 promotion；ReLOC internals 仍冻结。状态：complete。
+
+GO-CFG 当前实施队列：
+
+1. 只解析 `trackingV3.globalOptimization.mode` 到现有 `OptimizationMode::Mode00/01/10/11`。
+2. `TrackingV3Runtime` 安装 scheduler 后应用该模式；`SlamSample` 不再用 legacy direct-impl bool 覆盖 V3 JSON。
+3. contract 覆盖默认 off、batchEnd、continuous、continuousAndBatchEnd；不接 solver、不加 runtime CSV 自动落盘。状态：complete。
+
+GO-2A 非目标：
+
+- 不接 solver，不调用 pose graph backend。
+- 不做 refusion / optimized mesh。
+- 不把 centroid 门禁声称为 robust ICP；它只是第一版可复盘 false-positive 过滤。
+
+GO-2B 已完成内容：
+
+- verifier 读取 retained `SurfaceFrame` 的 positions/normals/validity。
+- 使用有界 brute-force point-to-plane correspondence 与 Huber 权重，输出 residual、
+  overlap、correspondence、normal coverage、observable DoF、observability score
+  和 6x6 information matrix。
+- typed reject reason 覆盖 missing normals、low correspondence、low observability
+  和 geometry mismatch。
+
+GO-2B 非目标：
+
+- 不做 runtime 自动落盘；当前 CSV writer 是调用方传入 `std::ostream` 的无副作用序列化函数。
+- 不做多帧 promotion，不进入 pose graph backend。
 
 ## 2026-07-18 目标偏离复盘
 

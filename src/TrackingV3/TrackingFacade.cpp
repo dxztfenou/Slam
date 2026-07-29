@@ -145,6 +145,15 @@ TrackingStatusCode TrackingFacade::setOptimizationMode(OptimizationMode mode)
     return optimizationScheduler_->setOptimizationMode(mode);
 }
 
+TrackingStatusCode TrackingFacade::requestOptimization(OptimizationRequestKind kind,
+                                                       bool fullResync)
+{
+    if (optimizationScheduler_ == nullptr) {
+        return TrackingStatusCode::InvalidInput;
+    }
+    return optimizationScheduler_->requestOptimization(kind, 0U, fullResync);
+}
+
 TrackingStatusCode TrackingFacade::publishFrameSourceSummary(const FrameSourceDiagnostics& diagnostics)
 {
     if (metricsSink_ == nullptr) {

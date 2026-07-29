@@ -116,6 +116,9 @@
 	},
 	"trackingV3": {
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
+		"globalOptimization": {
+			"mode": "off"
+		},
 		"legacyOctreeTsdf": {
 			"useSpaceContributionStats": false
 		},
