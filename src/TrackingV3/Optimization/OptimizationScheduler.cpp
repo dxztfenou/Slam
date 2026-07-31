@@ -23,14 +23,18 @@ constexpr double kPoseGraphSurfaceRevisitWeightScale = 0.15;
 constexpr double kPoseGraphPriorWeight = 1.0e-4;
 constexpr double kPoseGraphRefusionMaxDeltaMm = 5.0;
 constexpr double kPoseGraphRefusionMaxRotationDeltaRad = 0.08726646259971647;
+// ponytail: bounded shadow rotation correction; surface overlap does not prove
+// identical scanner orientation.
+constexpr double kPoseGraphRotationCorrectionMaxRad = 0.065;
 constexpr int kPoseGraphRotationIterations = 4;
 
-struct PoseGraphTranslationConstraint {
+struct PoseGraphConstraint {
     std::size_t fromIndex = 0U;
     std::size_t toIndex = 0U;
     Eigen::Vector3d delta = Eigen::Vector3d::Zero();
     Eigen::Matrix3d relativeRotation = Eigen::Matrix3d::Identity();
-    double weight = 0.0;
+    double translationWeight = 0.0;
+    double rotationWeight = 0.0;
 };
 
 bool sameNode(GraphNodeRef lhs, GraphNodeRef rhs) noexcept
@@ -158,6 +162,19 @@ Eigen::Matrix3d rotationExpMap(const Eigen::Vector3d& delta) noexcept
     return Eigen::AngleAxisd(angle, delta / angle).toRotationMatrix();
 }
 
+Eigen::Matrix3d boundRotationCorrection(const Eigen::Matrix3d& trackingRotation,
+                                        const Eigen::Matrix3d& solvedRotation) noexcept
+{
+    const Eigen::Vector3d delta =
+        rotationLogVector(trackingRotation.transpose() * solvedRotation);
+    const double angle = delta.norm();
+    if (angle <= kPoseGraphRotationCorrectionMaxRad) {
+        return solvedRotation;
+    }
+    return trackingRotation *
+           rotationExpMap(delta * (kPoseGraphRotationCorrectionMaxRad / angle));
+}
+
 double poseRotationDeltaRad(const Eigen::Matrix4f& before,
                             const Eigen::Matrix4f& after) noexcept
 {
@@ -186,15 +203,17 @@ Eigen::Vector3d poseGraphMeasuredDelta(const Eigen::Matrix4f& fromPose,
            relativePose.block<3, 1>(0, 3).cast<double>();
 }
 
-bool addTranslationConstraint(
+bool addPoseConstraint(
     const OptimizedPoseOverlay& overlay,
     GraphNodeRef from,
     GraphNodeRef to,
     const Eigen::Matrix4f& relativePose,
-    double weight,
-    std::vector<PoseGraphTranslationConstraint>& constraints)
+    double translationWeight,
+    double rotationWeight,
+    std::vector<PoseGraphConstraint>& constraints)
 {
-    if (weight <= 0.0 || !isFinitePose(relativePose)) {
+    if ((translationWeight <= 0.0 && rotationWeight <= 0.0) ||
+        !isFinitePose(relativePose)) {
         return false;
     }
     const auto fromIndex = findPatchIndex(overlay, from);
@@ -211,21 +230,22 @@ bool addTranslationConstraint(
         return false;
     }
 
-    PoseGraphTranslationConstraint constraint;
+    PoseGraphConstraint constraint;
     constraint.fromIndex = fromIndex.value();
     constraint.toIndex = toIndex.value();
     constraint.delta =
         poseGraphMeasuredDelta(fromPatch.trackingPose, relativePose);
     constraint.relativeRotation =
         relativePose.block<3, 3>(0, 0).cast<double>();
-    constraint.weight = weight;
+    constraint.translationWeight = std::max(0.0, translationWeight);
+    constraint.rotationWeight = std::max(0.0, rotationWeight);
     constraints.push_back(std::move(constraint));
     return true;
 }
 
 bool solvePoseGraphTranslations(
     OptimizedPoseOverlay& overlay,
-    const std::vector<PoseGraphTranslationConstraint>& constraints)
+    const std::vector<PoseGraphConstraint>& constraints)
 {
     if (overlay.poses.size() < 2U || constraints.empty()) {
         return false;
@@ -249,7 +269,7 @@ bool solvePoseGraphTranslations(
 
     const Eigen::Vector3d anchorTranslation =
         overlay.poses.front().trackingPose.block<3, 1>(0, 3).cast<double>();
-    for (const PoseGraphTranslationConstraint& constraint : constraints) {
+    for (const PoseGraphConstraint& constraint : constraints) {
         Eigen::VectorXd row =
             Eigen::VectorXd::Zero(static_cast<Eigen::Index>(variableCount));
         addCoefficient(constraint.fromIndex, -1.0, row);
@@ -267,8 +287,10 @@ bool solvePoseGraphTranslations(
         }
         const Eigen::Vector3d edgeRhs =
             constraint.delta - anchorContribution;
-        normal.noalias() += constraint.weight * (row * row.transpose());
-        rhs.noalias() += constraint.weight * (row * edgeRhs.transpose());
+        normal.noalias() +=
+            constraint.translationWeight * (row * row.transpose());
+        rhs.noalias() +=
+            constraint.translationWeight * (row * edgeRhs.transpose());
     }
 
     for (std::size_t poseIndex = 1U; poseIndex < overlay.poses.size();
@@ -309,7 +331,7 @@ bool solvePoseGraphTranslations(
 
 bool solvePoseGraphRotations(
     OptimizedPoseOverlay& overlay,
-    const std::vector<PoseGraphTranslationConstraint>& constraints)
+    const std::vector<PoseGraphConstraint>& constraints)
 {
     if (overlay.poses.size() < 2U || constraints.empty()) {
         return false;
@@ -333,12 +355,13 @@ bool solvePoseGraphRotations(
             row(static_cast<Eigen::Index>(poseIndex - 1U)) += coefficient;
         };
 
-        for (const PoseGraphTranslationConstraint& constraint : constraints) {
+        for (const PoseGraphConstraint& constraint : constraints) {
             Eigen::VectorXd row =
                 Eigen::VectorXd::Zero(static_cast<Eigen::Index>(variableCount));
             addCoefficient(constraint.fromIndex, -1.0, row);
             addCoefficient(constraint.toIndex, 1.0, row);
-            if (row.squaredNorm() <= 0.0 || constraint.weight <= 0.0) {
+            if (row.squaredNorm() <= 0.0 ||
+                constraint.rotationWeight <= 0.0) {
                 continue;
             }
 
@@ -353,8 +376,10 @@ bool solvePoseGraphRotations(
             const Eigen::Vector3d residual = rotationLogVector(
                 constraint.relativeRotation.transpose() *
                 fromRotation.transpose() * toRotation);
-            normal.noalias() += constraint.weight * (row * row.transpose());
-            rhs.noalias() -= constraint.weight * (row * residual.transpose());
+            normal.noalias() +=
+                constraint.rotationWeight * (row * row.transpose());
+            rhs.noalias() -=
+                constraint.rotationWeight * (row * residual.transpose());
         }
 
         for (std::size_t poseIndex = 1U; poseIndex < overlay.poses.size();
@@ -393,10 +418,13 @@ bool solvePoseGraphRotations(
                     .transpose();
             maxUpdateRad = std::max(maxUpdateRad, delta.norm());
             OptimizedPosePatch& patch = overlay.poses[poseIndex];
+            const Eigen::Matrix3d trackingRotation =
+                patch.trackingPose.block<3, 3>(0, 0).cast<double>();
             const Eigen::Matrix3d rotation =
                 patch.globalPose.block<3, 3>(0, 0).cast<double>() *
                 rotationExpMap(delta);
-            patch.globalPose.block<3, 3>(0, 0) = rotation.cast<float>();
+            patch.globalPose.block<3, 3>(0, 0) =
+                boundRotationCorrection(trackingRotation, rotation).cast<float>();
         }
         if (maxUpdateRad <= 1.0e-7) {
             break;
@@ -447,6 +475,12 @@ void updateOptimizationQuality(const OptimizedPoseOverlay& overlay,
     result.refusionReady = false;
     result.refusionGate = OptimizationRefusionGate::NotReady;
 
+    if (result.graphAdmissibility ==
+        OptimizationGraphAdmissibility::NoUsableSurfaceRevisitEdges) {
+        result.refusionGate =
+            OptimizationRefusionGate::NoUsableSurfaceRevisitEdges;
+        return;
+    }
     if (result.backend != OptimizationBackendKind::InternalPoseGraph) {
         return;
     }
@@ -938,7 +972,7 @@ TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
         return TrackingStatusCode::InvalidInput;
     }
 
-    std::vector<PoseGraphTranslationConstraint> constraints;
+    std::vector<PoseGraphConstraint> constraints;
 
     for (const SequentialEdgeFact& edge : sequentialEdges_) {
         const bool used = edge.relativePoseValid &&
@@ -955,10 +989,11 @@ TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
         diagnostic.residual = edge.residual;
         diagnostic.overlap = edge.overlap;
         diagnostic.correspondenceCount = edge.correspondenceCount;
-        (void)addTranslationConstraint(overlay,
+        (void)addPoseConstraint(overlay,
                                        edge.from,
                                        edge.to,
                                        edge.relativePose,
+                                       kPoseGraphSequentialWeight,
                                        kPoseGraphSequentialWeight,
                                        constraints);
         overlay.edgeDiagnostics.push_back(diagnostic);
@@ -1003,10 +1038,12 @@ TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
                     diagnostic.robustWeight < kShadowMinimumRobustWeight;
                 diagnostic.usedInGraph = !diagnostic.switchedOut;
                 if (diagnostic.usedInGraph) {
-                    (void)addTranslationConstraint(overlay,
+                    (void)addPoseConstraint(overlay,
                                                    edge.from,
                                                    edge.to,
                                                    edge.relativePose,
+                                                   diagnostic.robustWeight *
+                                                       kPoseGraphSurfaceRevisitWeightScale,
                                                    diagnostic.robustWeight *
                                                        kPoseGraphSurfaceRevisitWeightScale,
                                                    constraints);

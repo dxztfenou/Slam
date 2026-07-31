@@ -35,11 +35,20 @@ double alignmentFitScore(const AlignmentResult& candidate) noexcept
     if (isFailure(candidate.status) || !candidate.poseValid) {
         return std::numeric_limits<double>::infinity();
     }
+    if (candidate.correspondenceCount <= 0 || candidate.overlap <= 0.0) {
+        return std::numeric_limits<double>::infinity();
+    }
     const double residual = std::max(candidate.residual, 0.0);
     const double correspondenceCount = static_cast<double>(
         std::max(candidate.correspondenceCount, 1));
     const double overlap = std::max(candidate.overlap, 1.0e-3);
     return residual / (std::sqrt(correspondenceCount) * overlap);
+}
+
+double poseUpdateScore(const AlignmentResult& candidate) noexcept
+{
+    return std::log1p(std::max(candidate.poseUpdateTranslationMm, 0.0)) +
+           std::max(candidate.poseUpdateRotationRad, 0.0);
 }
 
 bool prefersAlignmentCandidate(const AlignmentResult& candidate,
@@ -53,10 +62,18 @@ bool prefersAlignmentCandidate(const AlignmentResult& candidate,
     if (!std::isfinite(currentFit)) {
         return true;
     }
-    if (candidateFit + kScoreEpsilon < currentFit) {
+    if (candidateFit * kFitDominanceRatio + kScoreEpsilon < currentFit) {
         return true;
     }
-    if (currentFit + kScoreEpsilon < candidateFit) {
+    if (currentFit * kFitDominanceRatio + kScoreEpsilon < candidateFit) {
+        return false;
+    }
+    const double candidateUpdate = poseUpdateScore(candidate);
+    const double currentUpdate = poseUpdateScore(current);
+    if (candidateUpdate + kScoreEpsilon < currentUpdate) {
+        return true;
+    }
+    if (currentUpdate + kScoreEpsilon < candidateUpdate) {
         return false;
     }
     if (candidate.stable != current.stable) {

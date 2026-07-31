@@ -28,6 +28,10 @@ TrackingResult<ReferenceResult> SurfaceMapReferenceProvider::buildReference(cons
     mapRequest.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
     mapRequest.lastAcceptedFrameId = request.lastAcceptedFrameId;
     mapRequest.lastAcceptedFrame = request.lastAcceptedFrame;
+    mapRequest.lastAcceptedAnchorSource = request.lastAcceptedAnchorSource;
+    mapRequest.acceptedStateFrameId = request.acceptedStateFrameId;
+    mapRequest.referenceAnchorFrameId = request.referenceAnchorFrameId;
+    mapRequest.committedAcceptedFrameId = request.committedAcceptedFrameId;
     mapRequest.guideFrameAvailable = request.guideFrameAvailable;
     mapRequest.forceUnguidedRaycast = request.forceUnguidedRaycast;
     mapRequest.allowReferenceRescue = request.allowReferenceRescue;

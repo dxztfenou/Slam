@@ -25,19 +25,59 @@ geometry-mismatch 摘要。GO-3G loop-candidate recall distribution 已完成：
 centroid-seeded verifier prealignment 已完成：raw centroid 超限候选已进入
 verifier ICP，但当前短段转为 `LowCorrespondence`。GO-3J distributed verifier
 patch sampling 已完成：surface revisit accepted edges 与 optimized pose delta 已出现。
-GO-3K shadow overlay quality validation 已完成：优化确实改变 RT，但 switched edge 与 pose mismatch 过高。GO-3L accepted-edge quality / robust switch tightening 已完成：used edge 最大 mismatch 被压到约 5mm 内。GO-3M shadow correction accumulation bound 已完成：单条 loop edge 不再拖动 downstream tail，shadow delta 已收敛到 bounded diagnostic correction。GO-3N real pose graph solver handoff / backend integration prep 已完成：shadow summary 可区分 backend/fallback/gate，且有效图会标记 externalSolverInputReady。GO-3O real pose graph backend implementation 已完成：有效图切到 `InternalPoseGraph`，输出分布式 translation-only shadow optimized poses。GO-3P pose graph backend quality validation / SE(3) gate 已完成：shadow result 现在打印 pose delta 与 refusion gate，0..78 smoke 因 max delta 7.397793mm 被 `ExcessivePoseDelta` gate 拦住。GO-3Q SE(3) rotation solve / backend quality tightening 已完成：`InternalPoseGraph` 同时输出 translation/rotation shadow optimized poses，rotation max 0.073610148rad 未超 5°，但 translation max 6.778506mm 仍触发 `ExcessivePoseDelta`。GO-3R pose-graph quality tightening / used-edge robustness 已完成：surface revisit solve weight 降为 sequential 的 0.15，0..78 smoke 收敛到 `Se3BackendNotValidated`，translation max 4.885296mm、rotation max 0.079282337rad。下一步候选是 GO-3S fixed-data backend quality validation。GO-4 refusion
+GO-3K shadow overlay quality validation 已完成：优化确实改变 RT，但 switched edge 与 pose mismatch 过高。GO-3L accepted-edge quality / robust switch tightening 已完成：used edge 最大 mismatch 被压到约 5mm 内。GO-3M shadow correction accumulation bound 已完成：单条 loop edge 不再拖动 downstream tail，shadow delta 已收敛到 bounded diagnostic correction。GO-3N real pose graph solver handoff / backend integration prep 已完成：shadow summary 可区分 backend/fallback/gate，且有效图会标记 externalSolverInputReady。GO-3O real pose graph backend implementation 已完成：有效图切到 `InternalPoseGraph`，输出分布式 translation-only shadow optimized poses。GO-3P pose graph backend quality validation / SE(3) gate 已完成：shadow result 现在打印 pose delta 与 refusion gate，0..78 smoke 因 max delta 7.397793mm 被 `ExcessivePoseDelta` gate 拦住。GO-3Q SE(3) rotation solve / backend quality tightening 已完成：`InternalPoseGraph` 同时输出 translation/rotation shadow optimized poses，rotation max 0.073610148rad 未超 5°，但 translation max 6.778506mm 仍触发 `ExcessivePoseDelta`。GO-3R pose-graph quality tightening / used-edge robustness 已完成：surface revisit solve weight 降为 sequential 的 0.15，0..78 smoke 收敛到 `Se3BackendNotValidated`，translation max 4.885296mm、rotation max 0.079282337rad。GO-3S fixed-data backend quality validation 已完成：四段固定短段中 03U 因 rotation max 0.275350022rad 触发 `ExcessivePoseDelta`，GO-4 继续 blocked。GO-3T rotation robustness / angular edge conditioning 已完成：0.065rad bounded rotation correction 使 03U/01U/04U 不再 excessive。GO-3U fixed-data edge stability / refusion entry audit 已完成：no-edge 场景独立打印 `NoUsableSurfaceRevisitEdges`，不再混入泛化 `NotReady`。GO-4-preflight 已收口：GO-4 前只保留一个进入/阻断判定，不再继续开 GO-3V/GO-3W 或新的 preflight 子阶段。GO-4-data-gate 已完成：两组 260729 新数据证明有真实 loop/global-opt 救场需求，但当前 V3 shadow graph 因节点/可用边不足仍不能直接 refusion。GO-4-MVP shadow version 已收口：当前版本只发布 versioned overlay、优化前/后 RT delta 和 gate 诊断，不发布 optimized mesh。GO-4 refusion
 继续 blocked，不能仅凭 PLY 存在进入
-optimized mesh 发布。
+optimized mesh 发布。2026-07-31 provisional recovery 生命周期审计已完成最小诊断字段；当前新数据前缀的主要阻断不是 pending confirmation 长期卡住，而是后续帧没有持续产生可 start / 可晋升的 provisional recovery，仍属于前端可达性问题。下一步固定为 GO-4A versioned diagnostic refusion dry-run。
 
 执行规则：
 
 1. 每次只打开一个 owner boundary；GO-3E 已关闭，GO-4 仍不得越过 gate。
 2. 代码修改前先更新 `docs/planning/progress.md`，写清 target / non-target /
    touched files / exit criteria。
-3. 不直接 merge `D:\code\slam-refactor-global-opt`，不改 ReLOC internals，不把
+3. GO-3 字母子阶段到 GO-3U 截止；后续按 `GO-4-preflight` / `GO-4` 里程碑命名。
+4. 不直接 merge `D:\code\slam-refactor-global-opt`，不改 ReLOC internals，不把
    `SurfaceMapIntegrationRequest` 的裸指针带到后台线程。
-4. `GlobalOptimization()` 在 V3 首版只做异步 request enqueue；`true` 表示入队，
+5. `GlobalOptimization()` 在 V3 首版只做异步 request enqueue；`true` 表示入队，
    不表示优化或重融合完成。
+
+## GO-4 前收尾定义
+
+目的：
+
+- 收口 GO-3 shadow pose graph：确认后台优化是否已经能产生稳定、可审计、与前端隔离的 `OptimizedPoseOverlay`。
+- 把下一步变成单一决策：是否开始 GO-4 的 versioned background refusion 实现；不再继续用 GO-3 字母阶段做小修小补。
+- 在 GO-4 打开前明确失败原因，使“不进入 GO-4”也是可交付结论，而不是继续无限延伸。
+
+任务边界：
+
+- 只允许固化现有证据、entry gate、阻断原因、日志/合同测试口径和 versioned refusion 安全契约。
+- 不再新增 GO-3V/GO-3W，不继续调 loop detector / verifier / robust weight 阈值；除非某个 gate 无法被观测，才允许补最小诊断日志。
+- 不进入 GO-4 refusion，不发布 optimized mesh，不修改 front-end tracking truth、accepted truth、motion prior 或 live TSDF。
+- GO-4 的第一版只能消费独立 snapshot + global pose overlay，输出独立 global mesh/version；失败时丢弃该版本，不能回写前端事实。
+- `GlobalOptimization()` 仍只表示 request enqueue；任何 optimized RT / mesh 完成状态必须由 result/log/version 字段表达。
+- 新数据到手后的验证入口固定为 `docs/planning/2026-07-29-go4-new-data-validation-runbook.md`；先按 runbook 做 RT/edge/shadow summary 判定，再决定是否打开 GO-4 implementation。
+
+GO-4 可开始实现的最低条件：
+
+1. `graphAdmissibility=Ready`、`backend=InternalPoseGraph`、`externalSolverInputReady=true`，且 no-edge 场景明确返回 `NoUsableSurfaceRevisitEdges` 并跳过本次 refusion。
+2. 优化后 RT 变化可审计：changed pose 有 before/after RT，delta/rotation 不触发 `ExcessivePoseDelta`，坏边有 rejected/switched 解释。
+3. versioned refusion 只读 snapshot / overlay，不读取 live `AcceptedFrameStore`，不持有 tracking/runtime mutex，不携带 `SurfaceMapIntegrationRequest` 裸指针跨线程。
+4. 发布路径有 epoch/version 校验、取消/失败回滚、空 mesh 拦截和“继续前端输入时旧 overlay 过期”的保护。
+5. 固定数据 smoke 能证明 GO-4 入口不会把 `NoUsableSurfaceRevisitEdges`、`ExcessivePoseDelta` 或 stale overlay 当作可发布 mesh。
+
+如果打不成目的，优先怀疑：
+
+- 真实牙扫 surface revisit 边不足或不稳定：同一牙不同面有点云重合，但 6DoF 位姿约束不足，导致可用边太少或角度/平移拉动不可信。
+- verifier / switch-out 虽能接受边，但跨数据集质量不一致：某些段正常，某些段 no-edge、changed pose 过大或 edge mismatch 过高。
+- pose graph backend 仍只能产生 shadow diagnostic correction，尚未证明 refusion 后 mesh 比当前 V3/legacy baseline 更好。
+- 当前 map/refusion ownership 还不能安全隔离：如果 versioned mesh 需要回写 accepted truth、live TSDF 或 tracking map，GO-4 必须继续 blocked。
+- 后台实时性不满足：优化/refusion 耗时造成 request backlog、stale overlay 或前端 Stop/Finish 语义不清。
+- 证据集不足：如果固定 bareEquip 短段不能代表真实长扫回环，就只能给出 blocked 结论，不能用单段 PLY 非空替代质量证明。
+
+收尾判定：
+
+- 满足最低条件并经用户明确同意后，进入 GO-4 implementation。
+- 任一关键条件失败时，记录阻断原因并保持 GO-4 blocked；不再创建新的 GO-3 字母阶段。
 
 ## 2026-07-27 GO loop closure / pose graph 工作计划
 
@@ -65,8 +105,14 @@ optimized mesh 发布。
 | GO-3P：Pose graph backend quality validation / SE(3) gate | complete | GO-3O 已产生 `InternalPoseGraph` shadow optimized poses | result 暴露 pose delta 与 refusion gate；translation-only 0..78 smoke 因 delta 过大阻止 refusion |
 | GO-3Q：SE(3) rotation solve / backend quality tightening | complete | GO-3P 显示 translation-only backend 可改 RT 但不能进入 refusion | 最小 SE(3) shadow solve 与 rotation delta summary 完成；translation delta 仍阻止 refusion |
 | GO-3R：Pose-graph quality tightening / used-edge robustness | complete | GO-3Q 已有 SE(3) shadow solve，但 0..78 translation max 仍 > 5mm | Surface revisit solve weight 保守收敛；0..78 smoke 不再 excessive delta，仍不进入 refusion |
-| GO-3S：Fixed-data backend quality validation | pending | GO-3R 单段 quality gate 已从 excessive delta 收敛为 `Se3BackendNotValidated` | 在固定数据上验证 backend delta / used-edge / fallback 稳定性；不发布 optimized mesh |
-| GO-4：Versioned background refusion | blocked | GO-3 在固定数据上稳定改善 | 独立 global pose/mesh version 安全发布，不 rebase 前端 tracking truth |
+| GO-3S：Fixed-data backend quality validation | complete | GO-3R 单段 quality gate 已从 excessive delta 收敛为 `Se3BackendNotValidated` | 四段固定短段完成；03U rotation max 0.275350022rad 触发 `ExcessivePoseDelta`，GO-4 继续 blocked |
+| GO-3T：Rotation robustness / angular edge conditioning | complete | GO-3S 证明 03U translation 不超限但 rotation delta 超 5° | 0.065rad bounded rotation correction 使 03U/01U/04U 不再 excessive；仍只输出 shadow overlay，不 refusion |
+| GO-3U：Fixed-data edge stability / refusion entry audit | complete | GO-3T 解决 rotation excessive，但 02L 仍可能 NoUsableSurfaceRevisitEdges | `NoUsableSurfaceRevisitEdges` 独立成为 refusion gate；no-edge 只跳过本次 refusion opportunity |
+| GO-4-preflight：Versioned refusion preflight / entry design | complete | GO-3U 已明确 no-edge / quality gate 语义 | GO-4 前收尾边界、目的、entry gate、失败原因、不再延伸规则和新数据验证 runbook 已写清；仍不发布 optimized mesh |
+| GO-4-data-gate：New-data GO-4 candidate validation | complete | 用户提供 `output2607291521_castModel_01` / `output2607291530_castModel_02` 新鲜裂开数据 | 数据有大量 legacy/global-opt loop pairs 和 9–12mm pre→post RT 修正；当前 V3 shadow 因 no-edge / 前端不可达保持 GO-4 blocked |
+| GO-4-MVP：Versioned shadow optimization closeout | complete | 用户明确要求先做一个版本并收尾 | 后台 shadow 优化链路、versioned overlay、before/after RT 诊断和 gate 语义作为第一版收口；不发布 optimized mesh |
+| GO-4A：Versioned diagnostic refusion dry-run | pending | GO-4-MVP 已收口，且用户继续要求第四阶段实现 | 独立诊断 mesh version 可生成/丢弃；不替代实时输出，不回写前端 truth |
+| GO-4B：Optimized mesh publish gate | blocked | diagnostic refusion 证明 mesh 质量优于当前 V3/legacy baseline | 有 epoch/version/quality/rollback 保护后，才允许讨论产品发布 |
 
 GO-1 最小实施队列：
 

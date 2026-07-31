@@ -108,9 +108,15 @@ struct ReLOCResult {
     ReLOCFailureStage failureStage = ReLOCFailureStage::None;
     int mapMeshVertexCount = 0;
     int mapMeshFaceCount = 0;
+    uint64_t recoveryProjectionConsumedOrdinal = 0;
+    int recoveryProjectionIntegrationAttemptCount = 0;
+    int recoveryProjectionIntegrationSuccessCount = 0;
+    int recoveryProjectionLastConsumedFrameId = -1;
     int frameMeshVertexCount = 0;
     int frameMeshFaceCount = 0;
     int referenceValidCount = 0;
+    int referenceSourceValidCount = 0;
+    int referenceNativeValidCount = 0;
     double referenceOverlap = 0.0;
     double coarseResidual = 0.0;
     int coarseCorrespondenceCount = 0;
@@ -118,6 +124,8 @@ struct ReLOCResult {
     double fineResidual = 0.0;
     double fineOverlap = 0.0;
     int fineCorrespondenceCount = 0;
+    int fineFixedValidCount = 0;
+    int fineMovingValidCount = 0;
     bool fineCandidateValid = false;
     int fineRetVal = 0;
     std::vector<ReLOCCandidate> candidates;

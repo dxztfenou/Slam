@@ -12,6 +12,13 @@ namespace aidite::slam::tracking_v3 {
 class SurfaceMap;
 class SurfaceFrame;
 
+enum class ReferenceRequestAnchorSource : uint8_t {
+    Unknown = 0,
+    AcceptedState = 1,
+    ReferenceAnchor = 2,
+    CommittedAcceptedRecord = 3,
+};
+
 struct ReferenceRequest {
     int frameId = -1;
     const SurfaceFrame* frame = nullptr;
@@ -23,6 +30,11 @@ struct ReferenceRequest {
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
     const SurfaceFrame* lastAcceptedFrame = nullptr;
+    ReferenceRequestAnchorSource lastAcceptedAnchorSource =
+        ReferenceRequestAnchorSource::Unknown;
+    int acceptedStateFrameId = -1;
+    int referenceAnchorFrameId = -1;
+    int committedAcceptedFrameId = -1;
     bool guideFrameAvailable = false;
     bool forceUnguidedRaycast = false;
     bool allowReferenceRescue = true;

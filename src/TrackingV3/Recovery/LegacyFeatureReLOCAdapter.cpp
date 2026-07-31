@@ -5,6 +5,7 @@
 #include "Log.h"
 #include "ReLoc/ReLOC.h"
 #include "ReLoc/ReLOC_utils.h"
+#include "TrackingV3/Commit/AcceptedFrameMapProjections.h"
 #include "TrackingV3/Map/SurfaceMap.h"
 #include "TrackingV3/Reference/ReferenceTypes.h"
 
@@ -57,6 +58,14 @@ bool finitePose(const Eigen::Matrix4f& pose) noexcept
     return true;
 }
 
+bool hasLegacyIcpReferenceView(const ReferenceResult& reference) noexcept
+{
+    return reference.orderedReferenceFrame != nullptr ||
+           (reference.nativeReferenceView != nullptr &&
+            reference.nativeReferenceViewKind ==
+                ReferenceNativeViewKind::LegacyPointImage);
+}
+
 const char* relocStageName(ReLOCFailureStage stage) noexcept
 {
     switch (stage) {
@@ -91,6 +100,37 @@ int meshVertexCount(const MeshTuple& mesh) noexcept
 int meshFaceCount(const MeshTuple& mesh) noexcept
 {
     return static_cast<int>(std::get<1>(mesh).size());
+}
+
+int nativeReferenceValidCount(const ReferenceResult& reference) noexcept
+{
+    if (reference.nativeReferenceViewKind !=
+            ReferenceNativeViewKind::LegacyPointImage ||
+        reference.nativeReferenceView == nullptr) {
+        return 0;
+    }
+    return std::max(
+        static_cast<const PointImage*>(reference.nativeReferenceView)
+            ->count_vaildNum(),
+        0);
+}
+
+void captureRecoveryProjectionStats(SurfaceMap* surfaceMap,
+                                    ReLOCResult& result) noexcept
+{
+    const auto* projection =
+        dynamic_cast<const AcceptedFrameStoreMapProjection*>(surfaceMap);
+    if (projection == nullptr) {
+        return;
+    }
+
+    const auto& stats = projection->stats();
+    result.recoveryProjectionConsumedOrdinal = stats.consumedCommitOrdinal;
+    result.recoveryProjectionIntegrationAttemptCount =
+        stats.integrationAttemptCount;
+    result.recoveryProjectionIntegrationSuccessCount =
+        stats.integrationSuccessCount;
+    result.recoveryProjectionLastConsumedFrameId = stats.lastConsumedFrameId;
 }
 
 ReLOCCandidate makeFeaturePoseCandidate(int frameId,
@@ -342,18 +382,24 @@ TrackingResult<ReLOCResult> failWithValue(ReLOCResult result,
     result.log.status = code;
     result.log.event = ReLOCLogEvent::RecoveryRejected;
     LogInfo(
-        "TRACKING_V3_RELOC_ADAPTER_SUMMARY frameId={} accepted=false stage={} status={} reason={} mapV={} mapF={} frameV={} frameF={} candidates={} selectedDeltaMm={:.3f} refValid={} refOverlap={:.3f} coarseResidual={:.6f} coarseCorr={} coarsePoseValid={} fineResidual={:.6f} fineOverlap={:.3f} fineCorr={} fineCandidateValid={} fineRetVal={}",
+        "TRACKING_V3_RELOC_ADAPTER_SUMMARY frameId={} accepted=false stage={} status={} reason={} mapV={} mapF={} projectionOrdinal={} projectionAttempts={} projectionSuccess={} projectionLastFrame={} frameV={} frameF={} candidates={} selectedDeltaMm={:.3f} refValid={} refSourceValid={} refNativeValid={} refOverlap={:.3f} coarseResidual={:.6f} coarseCorr={} coarsePoseValid={} fineResidual={:.6f} fineOverlap={:.3f} fineCorr={} fineFixedValid={} fineMovingValid={} fineCandidateValid={} fineRetVal={}",
         result.frameId,
         relocStageName(result.failureStage),
         static_cast<int>(code),
         reason,
         result.mapMeshVertexCount,
         result.mapMeshFaceCount,
+        result.recoveryProjectionConsumedOrdinal,
+        result.recoveryProjectionIntegrationAttemptCount,
+        result.recoveryProjectionIntegrationSuccessCount,
+        result.recoveryProjectionLastConsumedFrameId,
         result.frameMeshVertexCount,
         result.frameMeshFaceCount,
         result.candidateCount,
         result.selectedDelta,
         result.referenceValidCount,
+        result.referenceSourceValidCount,
+        result.referenceNativeValidCount,
         result.referenceOverlap,
         result.coarseResidual,
         result.coarseCorrespondenceCount,
@@ -361,6 +407,8 @@ TrackingResult<ReLOCResult> failWithValue(ReLOCResult result,
         result.fineResidual,
         result.fineOverlap,
         result.fineCorrespondenceCount,
+        result.fineFixedValidCount,
+        result.fineMovingValidCount,
         result.fineCandidateValid ? 1 : 0,
         result.fineRetVal);
     auto failure =
@@ -436,6 +484,7 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     }
 
     auto mapMesh = request.surfaceMap->extractMesh();
+    captureRecoveryProjectionStats(request.surfaceMap, result);
     if (mapMesh) {
         result.mapMeshVertexCount =
             static_cast<int>(mapMesh.value.vertices.size());
@@ -499,21 +548,31 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     referenceRequest.referenceSource = ReferenceSource::TsdfRaycast;
 
     auto reference = request.surfaceMap->buildReference(referenceRequest);
+    captureRecoveryProjectionStats(request.surfaceMap, result);
     if (reference) {
         result.referenceValidCount =
             reference.value.reference.quality.validCount;
+        result.referenceSourceValidCount =
+            reference.value.reference.quality.sourceValidCount;
+        result.referenceNativeValidCount =
+            nativeReferenceValidCount(reference.value.reference);
         result.referenceOverlap = reference.value.reference.quality.overlap;
     }
-    if (!reference ||
-        reference.value.reference.source != ReferenceSource::TsdfRaycast ||
-        reference.value.reference.orderedReferenceFrame == nullptr ||
-        !reference.value.reference.orderedReferencePoseValid) {
+    if (!reference) {
         return failWithValue(
             result,
-            reference ? TrackingStatusCode::InvalidInput : reference.code,
+            reference.code,
             ReLOCFailureStage::RaycastReference,
-            reference ? "ReLOC raycast reference is unavailable"
-                      : reference.error.reason);
+            reference.error.reason);
+    }
+    const ReferenceResult& raycastReference = reference.value.reference;
+    if (raycastReference.source != ReferenceSource::TsdfRaycast ||
+        !hasLegacyIcpReferenceView(raycastReference) ||
+        !raycastReference.orderedReferencePoseValid) {
+        return failWithValue(result,
+                             TrackingStatusCode::InvalidInput,
+                             ReLOCFailureStage::RaycastReference,
+                             "ReLOC raycast reference is unavailable");
     }
 
     CoarseAlignmentRequest coarseRequest;
@@ -561,6 +620,8 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     result.fineResidual = refined.value.residual;
     result.fineOverlap = refined.value.overlap;
     result.fineCorrespondenceCount = refined.value.correspondenceCount;
+    result.fineFixedValidCount = refined.value.fixedValidCount;
+    result.fineMovingValidCount = refined.value.movingValidCount;
     result.fineCandidateValid = refined.value.candidateValid;
     result.fineRetVal = refined.value.retVal;
     result.selectedDelta =
@@ -604,17 +665,23 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     result.log.selectedCandidateSource = ReLOCCandidateSource::None;
     result.log.selectedDelta = 0.0;
     LogInfo(
-        "TRACKING_V3_RELOC_ADAPTER_SUMMARY frameId={} accepted=false stage={} status={} reason=candidate_facts mapV={} mapF={} frameV={} frameF={} candidates={} selectedDeltaMm={:.3f} refValid={} refOverlap={:.3f} coarseResidual={:.6f} coarseCorr={} coarsePoseValid={} fineResidual={:.6f} fineOverlap={:.3f} fineCorr={} fineCandidateValid={} fineRetVal={}",
+        "TRACKING_V3_RELOC_ADAPTER_SUMMARY frameId={} accepted=false stage={} status={} reason=candidate_facts mapV={} mapF={} projectionOrdinal={} projectionAttempts={} projectionSuccess={} projectionLastFrame={} frameV={} frameF={} candidates={} selectedDeltaMm={:.3f} refValid={} refSourceValid={} refNativeValid={} refOverlap={:.3f} coarseResidual={:.6f} coarseCorr={} coarsePoseValid={} fineResidual={:.6f} fineOverlap={:.3f} fineCorr={} fineFixedValid={} fineMovingValid={} fineCandidateValid={} fineRetVal={}",
         result.frameId,
         relocStageName(result.failureStage),
         static_cast<int>(result.status),
         result.mapMeshVertexCount,
         result.mapMeshFaceCount,
+        result.recoveryProjectionConsumedOrdinal,
+        result.recoveryProjectionIntegrationAttemptCount,
+        result.recoveryProjectionIntegrationSuccessCount,
+        result.recoveryProjectionLastConsumedFrameId,
         result.frameMeshVertexCount,
         result.frameMeshFaceCount,
         result.candidateCount,
         result.selectedDelta,
         result.referenceValidCount,
+        result.referenceSourceValidCount,
+        result.referenceNativeValidCount,
         result.referenceOverlap,
         result.coarseResidual,
         result.coarseCorrespondenceCount,
@@ -622,6 +689,8 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
         result.fineResidual,
         result.fineOverlap,
         result.fineCorrespondenceCount,
+        result.fineFixedValidCount,
+        result.fineMovingValidCount,
         result.fineCandidateValid ? 1 : 0,
         result.fineRetVal);
     return TrackingResult<ReLOCResult>::success(result);

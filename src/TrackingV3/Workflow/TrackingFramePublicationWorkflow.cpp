@@ -2,7 +2,12 @@
 
 #include "TrackingV3/Workflow/RecoveryAttemptWorkflow.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <iomanip>
+#include <limits>
+#include <sstream>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
@@ -62,6 +67,52 @@ void appendStageStatus(TrackingPipelineResult& result,
     if (isOk(firstFailure) && isFailure(status)) {
         firstFailure = status;
     }
+}
+
+double alignmentCandidateFitScore(const AlignmentResult& candidate) noexcept
+{
+    if (isFailure(candidate.status) || !candidate.poseValid ||
+        candidate.correspondenceCount <= 0 || candidate.overlap <= 0.0) {
+        return std::numeric_limits<double>::infinity();
+    }
+    const double residual = std::max(candidate.residual, 0.0);
+    const double correspondenceCount = static_cast<double>(
+        std::max(candidate.correspondenceCount, 1));
+    const double overlap = std::max(candidate.overlap, 1.0e-3);
+    return residual / (std::sqrt(correspondenceCount) * overlap);
+}
+
+std::string formatAlignmentCandidateSummary(
+    const std::vector<AlignmentResult>& candidates,
+    const AlignmentResult& selected)
+{
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(6);
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const AlignmentResult& candidate = candidates[i];
+        if (i != 0U) {
+            oss << ';';
+        }
+        const double fit = alignmentCandidateFitScore(candidate);
+        const bool selectedCandidate =
+            candidate.selectedCandidate ||
+            (candidate.candidateSource != AlignmentCandidateSource::None &&
+             candidate.candidateSource == selected.candidateSource);
+        oss << static_cast<int>(candidate.candidateSource) << ':'
+            << static_cast<int>(candidate.status) << ':'
+            << (candidate.poseValid ? 1 : 0) << ':'
+            << candidate.residual << ':' << candidate.overlap << ':'
+            << candidate.correspondenceCount << ':'
+            << candidate.poseUpdateTranslationMm << ':'
+            << candidate.poseUpdateRotationRad << ':';
+        if (std::isfinite(fit)) {
+            oss << fit;
+        } else {
+            oss << "inf";
+        }
+        oss << ':' << (selectedCandidate ? 1 : 0);
+    }
+    return oss.str();
 }
 
 TrackingFrameSummary makeFinalFrameSummary(
@@ -207,6 +258,14 @@ TrackingFrameSummary makeFinalFrameSummary(
         input.acceptedInputHandleMatchesRecord;
     summary.acceptedRecordCommitted = input.acceptedRecordCommitted;
     summary.statePromotionDeferred = postSelected.primaryAttempt.statePromotionDeferred;
+    summary.pendingRecoveryActiveAtFrameStart =
+        input.pendingRecovery.activeAtFrameStart;
+    summary.pendingRecoveryWasContiguous = input.pendingRecovery.wasContiguous;
+    summary.pendingRecoveryFrameId = input.pendingRecovery.frameId;
+    summary.currentFrameStartsPendingRecovery =
+        input.pendingRecovery.startsCurrentFrame;
+    summary.currentFrameConfirmsPendingRecovery =
+        input.pendingRecovery.confirmsCurrentFrame;
     summary.finalAttemptKind = finalAttempt.attemptKind;
     summary.primaryCoarseArbiterBypassed =
         finalAttempt.primaryCoarseArbiterBypassed;
@@ -226,6 +285,22 @@ TrackingFrameSummary makeFinalFrameSummary(
         finalAttempt.nativePrimaryInitializerRejectedLargeUpdate;
     summary.primaryAttemptDecisionType = postSelected.primaryAttempt.primaryAttemptDecision.type;
     summary.primaryAttemptDecisionReason = postSelected.primaryAttempt.primaryAttemptDecision.reason;
+    summary.recoveryInitialAttemptRecoverable =
+        postSelected.retry.initialAttemptRecoverable;
+    summary.recoveryWorkAvailable = postSelected.retry.recoveryWorkAvailable;
+    summary.recoveryNoWorkReason = postSelected.retry.noWorkReason;
+    summary.recoveryInitialNeedsAlternativeHypothesis =
+        postSelected.retry.initialNeedsAlternativeHypothesis;
+    summary.recoveryInitialLegacyIcpReferenceRescueAllowed =
+        postSelected.retry.initialLegacyIcpReferenceRescueAllowed;
+    summary.recoveryInitialTsdfRetryAllowed =
+        postSelected.retry.initialTsdfRetryAllowed;
+    summary.recoveryInitialNativeTsdfRetryRequired =
+        postSelected.retry.initialNativeTsdfRetryRequired;
+    summary.recoveryInitialParticlePriorRetryAllowed =
+        postSelected.retry.initialParticlePriorRetryAllowed;
+    summary.recoveryInitialSelectedDirectParticlePrior =
+        postSelected.retry.initialSelectedDirectParticlePrior;
     summary.tsdfRetryAttempted = postSelected.retry.tsdfRetryAttempted;
     summary.tsdfRetryAccepted = postSelected.retry.tsdfRetryAccepted;
     summary.tsdfRetryDecisionType = postSelected.retry.tsdfRetryDecision.type;
@@ -258,6 +333,20 @@ TrackingFrameSummary makeFinalFrameSummary(
         postSelected.retry.particlePriorRetryOverlap;
     summary.particlePriorRetryCorrespondenceCount =
         postSelected.retry.particlePriorRetryCorrespondenceCount;
+    summary.alignmentCandidateCount =
+        static_cast<int>(finalAttempt.alignmentCandidates.size());
+    summary.selectedAlignmentCandidateSource =
+        static_cast<int>(alignment.candidateSource);
+    const double selectedFit = alignmentCandidateFitScore(alignment);
+    summary.selectedAlignmentCandidateFitScore =
+        std::isfinite(selectedFit) ? selectedFit : -1.0;
+    summary.selectedAlignmentCandidateUpdateMm =
+        alignment.poseUpdateTranslationMm;
+    summary.selectedAlignmentCandidateUpdateRad =
+        alignment.poseUpdateRotationRad;
+    summary.alignmentCandidateSummary =
+        formatAlignmentCandidateSummary(finalAttempt.alignmentCandidates,
+                                        alignment);
     summary.event = decision.type == TrackingDecisionType::Accepted
         ? TrackingMetricsEvent::FrameAccepted
         : TrackingMetricsEvent::FrameRejected;
@@ -317,6 +406,7 @@ TrackingFinalFramePublicationInput makeFinalFramePublicationInput(
         input.acceptedCommit.acceptedInputHandleMatchesRecord;
     output.acceptedRecordCommitted =
         input.acceptedCommit.acceptedRecordCommitted;
+    output.pendingRecovery = input.pendingRecovery;
 
     output.committed = input.committed;
     return output;
@@ -337,6 +427,21 @@ TrackingFramePublicationWorkflow::makeRetryPublicationTrace(
     const RecoveryAttemptTelemetry& telemetry)
 {
     TrackingFrameRetryPublicationTrace trace;
+    trace.initialAttemptRecoverable =
+        telemetry.initialAttemptRecoverable;
+    trace.recoveryWorkAvailable = telemetry.recoveryWorkAvailable;
+    trace.noWorkReason = static_cast<int>(telemetry.noWorkReason);
+    trace.initialNeedsAlternativeHypothesis =
+        telemetry.initialNeedsAlternativeHypothesis;
+    trace.initialLegacyIcpReferenceRescueAllowed =
+        telemetry.initialLegacyIcpReferenceRescueAllowed;
+    trace.initialTsdfRetryAllowed = telemetry.initialTsdfRetryAllowed;
+    trace.initialNativeTsdfRetryRequired =
+        telemetry.initialNativeTsdfRetryRequired;
+    trace.initialParticlePriorRetryAllowed =
+        telemetry.initialParticlePriorRetryAllowed;
+    trace.initialSelectedDirectParticlePrior =
+        telemetry.initialSelectedDirectParticlePrior;
     trace.tsdfRetryAttempted = telemetry.tsdfRetryAttempted;
     trace.tsdfRetryAccepted = telemetry.tsdfRetryAccepted;
     trace.tsdfRetryDecision = telemetry.tsdfRetryDecision;

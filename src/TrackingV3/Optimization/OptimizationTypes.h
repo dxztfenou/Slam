@@ -69,6 +69,7 @@ enum class OptimizationRefusionGate : uint8_t {
     TranslationOnlyBackend,
     Se3BackendNotValidated,
     ExcessivePoseDelta,
+    NoUsableSurfaceRevisitEdges,
 };
 
 struct OptimizationRequest {
@@ -177,6 +178,8 @@ inline const char* toString(OptimizationRefusionGate gate) noexcept
         return "Se3BackendNotValidated";
     case OptimizationRefusionGate::ExcessivePoseDelta:
         return "ExcessivePoseDelta";
+    case OptimizationRefusionGate::NoUsableSurfaceRevisitEdges:
+        return "NoUsableSurfaceRevisitEdges";
     default:
         return "Unknown";
     }

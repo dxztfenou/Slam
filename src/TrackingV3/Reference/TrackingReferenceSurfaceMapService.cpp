@@ -76,6 +76,10 @@ makeReferenceDiagnostic(const SurfaceMapReferenceRequest& request) noexcept
     diagnostic.predictedPoseConfidence = request.predictedPoseConfidence;
     diagnostic.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
     diagnostic.lastAcceptedFrameId = request.lastAcceptedFrameId;
+    diagnostic.lastAcceptedAnchorSource = request.lastAcceptedAnchorSource;
+    diagnostic.acceptedStateFrameId = request.acceptedStateFrameId;
+    diagnostic.referenceAnchorFrameId = request.referenceAnchorFrameId;
+    diagnostic.committedAcceptedFrameId = request.committedAcceptedFrameId;
     diagnostic.allowReferenceRescue = request.allowReferenceRescue;
     return diagnostic;
 }
@@ -213,16 +217,6 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
 
     const FusionEligibilityDecision eligibility =
         fusionEligibility_.decide(mapRequest);
-    const bool gateFusionMapIntegration =
-        fusionEligibility_.options().gateFusionMapIntegration;
-    const bool bypassGateForInsufficientPoints =
-        !eligibility.eligible &&
-        fusionEligibility_.options().bypassFusionMapGateForInsufficientPoints &&
-        eligibility.reason == FusionEligibilityReason::InsufficientPoints;
-    const bool bypassFusionMapGate =
-        !eligibility.eligible &&
-        (!gateFusionMapIntegration || bypassGateForInsufficientPoints);
-    const bool trackingEligible = eligibility.eligible || bypassFusionMapGate;
     if (residentMapBackend_ != nullptr &&
         options_.preferResidentCudaReference &&
         residentMapBackend_->support().acceptedFrameIntegration) {
@@ -234,8 +228,7 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
     }
 
     const bool shouldUpdatePointMap =
-        options_.updatePointMapInHotPath &&
-        (!options_.pointMapUpdateFollowsTrackingMap || trackingEligible);
+        options_.updatePointMapInHotPath;
     if (shouldUpdatePointMap) {
         ++stats_.pointMapUpdateAttemptCount;
         auto pointMapUpdate = [&]() {
@@ -250,11 +243,6 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
         }
     } else {
         ++stats_.pointMapUpdateSkippedCount;
-    }
-
-    if (!trackingEligible) {
-        ++stats_.trackingMapUpdateSkippedCount;
-        return makeSkippedUpdate(mapRequest, trackingMap_.backendKind());
     }
 
     const bool residentCudaPrimaryReference =
@@ -411,7 +399,16 @@ TrackingReferenceSurfaceMapService::acquireReference(
                 ? TrackingFusionReferenceDecision::Adopted
                 : TrackingFusionReferenceDecision::CandidateFailed);
     }
-    if (trackingReference) {
+    const bool weakTrackingReference =
+        trackingReference && options_.allowPointMapReferenceFallback &&
+        request.referenceSource == ReferenceSource::TsdfRaycast &&
+        trackingReference.value.reference.quality.validCount <= 0 &&
+        trackingReference.value.reference.quality.overlap <= 0.0;
+    if (weakTrackingReference) {
+        diagnostic.tsdfRaycastDecision =
+            TrackingFusionReferenceDecision::QualityRejected;
+    }
+    if (trackingReference && !weakTrackingReference) {
         ++stats_.trackingReferenceAcquireSuccessCount;
         return finishWithDiagnostic(
             TrackingResult<ReferenceResult>::success(
@@ -461,6 +458,14 @@ TrackingReferenceSurfaceMapService::acquireReference(
         return finishWithDiagnostic(
             TrackingResult<ReferenceResult>::success(std::move(fallback)),
             TrackingFusionReferenceCandidate::PointMap);
+    }
+
+    if (trackingReference) {
+        ++stats_.trackingReferenceAcquireSuccessCount;
+        return finishWithDiagnostic(
+            TrackingResult<ReferenceResult>::success(
+                std::move(trackingReference.value.reference)),
+            trackingReferenceCandidate);
     }
 
     if (trackingReference.code == TrackingStatusCode::InvalidInput ||

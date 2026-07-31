@@ -50,24 +50,41 @@ ReferenceRequest TrackingReferenceRequestFactory::make(
     request.frameId = context.frameId;
     request.frame = context.frame;
     request.source = source;
+    request.acceptedStateFrameId = context.accepted.frameId;
+    request.referenceAnchorFrameId =
+        context.referenceAnchor != nullptr ? context.referenceAnchor->frameId : -1;
 
     const AcceptedFrameRecord* const committedAccepted =
         context.lastCommittedAcceptedRecord;
+    request.committedAcceptedFrameId =
+        committedAccepted != nullptr ? committedAccepted->frameId : -1;
     const bool useLatestAcceptedForRaycast = source == ReferenceSource::TsdfRaycast;
     if (useLatestAcceptedForRaycast && committedAccepted != nullptr) {
         setLastAcceptedFromRecord(request, *committedAccepted);
+        request.lastAcceptedAnchorSource =
+            ReferenceRequestAnchorSource::CommittedAcceptedRecord;
     } else if (useLatestAcceptedForRaycast) {
         setLastAcceptedFromState(request, context.accepted);
+        request.lastAcceptedAnchorSource =
+            ReferenceRequestAnchorSource::AcceptedState;
     } else if (context.projectiveReferenceUsesAnchor &&
                context.referenceAnchor != nullptr) {
         setLastAcceptedFromState(request, *context.referenceAnchor);
+        request.lastAcceptedAnchorSource =
+            ReferenceRequestAnchorSource::ReferenceAnchor;
     } else if (context.referenceAnchor != nullptr &&
                context.referenceAnchor->poseValid) {
         setLastAcceptedFromState(request, *context.referenceAnchor);
+        request.lastAcceptedAnchorSource =
+            ReferenceRequestAnchorSource::ReferenceAnchor;
     } else if (committedAccepted != nullptr) {
         setLastAcceptedFromRecord(request, *committedAccepted);
+        request.lastAcceptedAnchorSource =
+            ReferenceRequestAnchorSource::CommittedAcceptedRecord;
     } else {
         setLastAcceptedFromState(request, context.accepted);
+        request.lastAcceptedAnchorSource =
+            ReferenceRequestAnchorSource::AcceptedState;
     }
 
     request.guideFrameAvailable = request.lastAcceptedPoseValid;

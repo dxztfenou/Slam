@@ -25,6 +25,15 @@ struct TrackingFramePublicationResult {
 };
 
 struct TrackingFrameRetryPublicationTrace {
+    bool initialAttemptRecoverable = false;
+    bool recoveryWorkAvailable = false;
+    int noWorkReason = 0;
+    bool initialNeedsAlternativeHypothesis = false;
+    bool initialLegacyIcpReferenceRescueAllowed = false;
+    bool initialTsdfRetryAllowed = false;
+    bool initialNativeTsdfRetryRequired = false;
+    bool initialParticlePriorRetryAllowed = false;
+    bool initialSelectedDirectParticlePrior = false;
     bool tsdfRetryAttempted = false;
     bool tsdfRetryAccepted = false;
     TrackingDecision tsdfRetryDecision{};
@@ -88,6 +97,14 @@ struct TrackingFinalFramePrimaryAttemptPublicationTrace {
     TrackingDecision primaryAttemptDecision{};
 };
 
+struct TrackingFinalFramePendingRecoveryPublicationTrace {
+    bool activeAtFrameStart = false;
+    bool wasContiguous = false;
+    int frameId = -1;
+    bool startsCurrentFrame = false;
+    bool confirmsCurrentFrame = false;
+};
+
 struct TrackingPostSelectedAttemptPublicationTrace {
     const AlignmentResult& alignment;
     const TrackingResult<CoarseAlignmentResult>& coarseResult;
@@ -135,6 +152,7 @@ struct TrackingFinalFramePublicationInput {
     bool acceptedInputHandleMatchesRecord = false;
     bool acceptedRecordCommitted = false;
 
+    TrackingFinalFramePendingRecoveryPublicationTrace pendingRecovery{};
 
     bool committed = false;
 };
@@ -149,6 +167,7 @@ struct TrackingFinalFramePublicationAssemblyInput {
     TrackingFinalFrameRelocPublicationTrace relocTrace{};
     TrackingFinalFrameAcceptedContextPublicationTrace acceptedContext{};
     TrackingFinalFrameAcceptedCommitPublicationTrace acceptedCommit{};
+    TrackingFinalFramePendingRecoveryPublicationTrace pendingRecovery{};
 
     bool committed = false;
 };

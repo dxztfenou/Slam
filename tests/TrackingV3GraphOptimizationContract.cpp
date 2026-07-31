@@ -575,7 +575,7 @@ void runTrackingV3GraphOptimizationContract()
     assert(!rejectedOptimization.value->externalSolverInputReady);
     assert(!rejectedOptimization.value->refusionReady);
     assert(rejectedOptimization.value->refusionGate ==
-           OptimizationRefusionGate::NotReady);
+           OptimizationRefusionGate::NoUsableSurfaceRevisitEdges);
     assert(rejectedOptimization.value->surfaceRevisitEdgeCount == 0U);
     assert(rejectedOptimization.value->rejectedSurfaceRevisitEdgeCount == 1U);
     assert(rejectedRevisitScheduler.lastOptimizedPoseOverlay().has_value());
@@ -639,6 +639,7 @@ void runTrackingV3GraphOptimizationContract()
     assert(shadowSolve.value->poseDeltaMaxMm > 0.0);
     assert(shadowSolve.value->poseRotationDeltaAverageRad >= 0.0);
     assert(shadowSolve.value->poseRotationDeltaMaxRad > 0.0);
+    assert(shadowSolve.value->poseRotationDeltaMaxRad <= 0.065001);
     assert(shadowSolve.value->poseRotationDeltaMaxRad >=
            shadowSolve.value->poseRotationDeltaAverageRad);
     assert(shadowSolve.value->surfaceRevisitEdgeCount == 1U);
@@ -705,6 +706,9 @@ void runTrackingV3GraphOptimizationContract()
     assert(switchedSolve.value->graphAdmissibility ==
            OptimizationGraphAdmissibility::NoUsableSurfaceRevisitEdges);
     assert(!switchedSolve.value->externalSolverInputReady);
+    assert(!switchedSolve.value->refusionReady);
+    assert(switchedSolve.value->refusionGate ==
+           OptimizationRefusionGate::NoUsableSurfaceRevisitEdges);
     assert(switchedSolve.value->surfaceRevisitEdgeCount == 0U);
     assert(switchedSolve.value->switchedSurfaceRevisitEdgeCount == 1U);
     assert(switchedSolve.value->changedPoseCount == 0U);
@@ -747,6 +751,9 @@ void runTrackingV3GraphOptimizationContract()
     assert(weakAcceptedSolve.value->graphAdmissibility ==
            OptimizationGraphAdmissibility::NoUsableSurfaceRevisitEdges);
     assert(!weakAcceptedSolve.value->externalSolverInputReady);
+    assert(!weakAcceptedSolve.value->refusionReady);
+    assert(weakAcceptedSolve.value->refusionGate ==
+           OptimizationRefusionGate::NoUsableSurfaceRevisitEdges);
     assert(weakAcceptedSolve.value->surfaceRevisitEdgeCount == 0U);
     assert(weakAcceptedSolve.value->switchedSurfaceRevisitEdgeCount == 1U);
     assert(weakAcceptedSolve.value->changedPoseCount == 0U);

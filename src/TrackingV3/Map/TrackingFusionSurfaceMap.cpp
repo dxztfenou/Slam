@@ -700,6 +700,10 @@ TrackingResult<SurfaceMapReferenceResult> TrackingFusionSurfaceMap::buildReferen
     diagnostic.predictedPoseConfidence = request.predictedPoseConfidence;
     diagnostic.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
     diagnostic.lastAcceptedFrameId = request.lastAcceptedFrameId;
+    diagnostic.lastAcceptedAnchorSource = request.lastAcceptedAnchorSource;
+    diagnostic.acceptedStateFrameId = request.acceptedStateFrameId;
+    diagnostic.referenceAnchorFrameId = request.referenceAnchorFrameId;
+    diagnostic.committedAcceptedFrameId = request.committedAcceptedFrameId;
     diagnostic.allowReferenceRescue = request.allowReferenceRescue;
 
     auto finishWithDiagnostic =

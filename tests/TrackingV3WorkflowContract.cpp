@@ -1073,6 +1073,61 @@ void runTrackingV3WorkflowExecutionContract()
     assert(candidateSelector.prefers(
         directParticleCandidate, raycastCoarseCandidate, acceptedForSelection));
 
+    auto makeAlignmentCandidate = [](AlignmentCandidateSource source,
+                                     double residual,
+                                     double overlap,
+                                     int correspondenceCount,
+                                     double updateTranslationMm,
+                                     double updateRotationRad) {
+        AlignmentResult result;
+        result.status = TrackingStatusCode::Ok;
+        result.candidateSource = source;
+        result.poseValid = true;
+        result.residual = residual;
+        result.overlap = overlap;
+        result.correspondenceCount = correspondenceCount;
+        result.confidence = 0.80;
+        result.poseUpdateTranslationMm = updateTranslationMm;
+        result.poseUpdateRotationRad = updateRotationRad;
+        result.stable = true;
+        return result;
+    };
+    const std::vector<AlignmentResult> closeFitAlignmentCandidates{
+        makeAlignmentCandidate(AlignmentCandidateSource::InitialPose,
+                               1.10,
+                               0.78,
+                               800,
+                               0.0,
+                               0.0),
+        makeAlignmentCandidate(AlignmentCandidateSource::InternalIcp,
+                               1.00,
+                               0.80,
+                               820,
+                               35.0,
+                               0.45)};
+    const std::optional<std::size_t> closeFitAlignmentSelection =
+        CandidateSelector::selectAlignmentCandidate(closeFitAlignmentCandidates);
+    assert(closeFitAlignmentSelection.has_value());
+    assert(*closeFitAlignmentSelection == 0U);
+
+    std::vector<AlignmentResult> strongFitAlignmentCandidates =
+        closeFitAlignmentCandidates;
+    strongFitAlignmentCandidates[1].residual = 0.75;
+    const std::optional<std::size_t> strongFitAlignmentSelection =
+        CandidateSelector::selectAlignmentCandidate(strongFitAlignmentCandidates);
+    assert(strongFitAlignmentSelection.has_value());
+    assert(*strongFitAlignmentSelection == 1U);
+
+    std::vector<AlignmentResult> missingInitialEvidenceCandidates =
+        closeFitAlignmentCandidates;
+    missingInitialEvidenceCandidates[0].residual = 0.0;
+    missingInitialEvidenceCandidates[0].overlap = 0.0;
+    missingInitialEvidenceCandidates[0].correspondenceCount = 0;
+    const std::optional<std::size_t> missingInitialEvidenceSelection =
+        CandidateSelector::selectAlignmentCandidate(missingInitialEvidenceCandidates);
+    assert(missingInitialEvidenceSelection.has_value());
+    assert(*missingInitialEvidenceSelection == 1U);
+
     TrackingPoseAttempt recoverableProjectiveAttempt = currentAttempt;
     recoverableProjectiveAttempt.validationResult.value.type =
         TrackingDecisionType::RejectedRecoverable;

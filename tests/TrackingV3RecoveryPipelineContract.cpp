@@ -20,6 +20,7 @@
 #include "TrackingV3/TrackingResult.h"
 #include "TrackingV3/TrackingTypes.h"
 #include "TrackingV3/Validate/PoseValidator.h"
+#include "TrackingV3/Workflow/RecoveryAttemptWorkflow.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -593,6 +594,12 @@ void runTrackingV3RecoveryPipelineContract()
         promotedBranchMetrics.frameSummaries().back();
     assert(promotedBranchStartSummary.finalAttemptKind == 2);
     assert(promotedBranchStartSummary.statePromotionDeferred);
+    assert(!promotedBranchStartSummary.pendingRecoveryActiveAtFrameStart);
+    assert(!promotedBranchStartSummary.pendingRecoveryWasContiguous);
+    assert(promotedBranchStartSummary.pendingRecoveryFrameId ==
+           branchFrame1.frame.frameId());
+    assert(promotedBranchStartSummary.currentFrameStartsPendingRecovery);
+    assert(!promotedBranchStartSummary.currentFrameConfirmsPendingRecovery);
     assert(!promotedBranchPublisher.records().back().committed);
     assert(promotedBranchPrior.acceptedFrameIds.size() == 1);
     branchInput.frame = &branchFrame2.frame;
@@ -603,6 +610,12 @@ void runTrackingV3RecoveryPipelineContract()
         promotedBranchMetrics.frameSummaries().back();
     assert(promotedBranchConfirmSummary.finalAttemptKind == 5);
     assert(!promotedBranchConfirmSummary.statePromotionDeferred);
+    assert(promotedBranchConfirmSummary.pendingRecoveryActiveAtFrameStart);
+    assert(promotedBranchConfirmSummary.pendingRecoveryWasContiguous);
+    assert(promotedBranchConfirmSummary.pendingRecoveryFrameId ==
+           branchFrame1.frame.frameId());
+    assert(!promotedBranchConfirmSummary.currentFrameStartsPendingRecovery);
+    assert(promotedBranchConfirmSummary.currentFrameConfirmsPendingRecovery);
     assert(promotedBranchPublisher.records().back().committed);
     assert(promotedBranchPipeline.runtimeSummary()
                .pendingRecoveryConfirmationPrioritizedCount > 0);
@@ -794,6 +807,15 @@ void runTrackingV3RecoveryPipelineContract()
                        }));
     assert(lostLightweightPipeline.runtimeSummary()
                .lostRecoveryLightweightLegacyIcpSkippedCount > 0);
+    assert(lostLightweightPipeline.runtimeSummary()
+               .lostRecoveryEscalationDeferredCount > 0);
+    assert(std::any_of(
+        lostLightweightMetrics.frameSummaries().begin(),
+        lostLightweightMetrics.frameSummaries().end(),
+        [](const TrackingFrameSummary& summary) {
+            return summary.recoveryNoWorkReason == static_cast<int>(
+                       RecoveryNoWorkReason::LostRecoveryEscalationDeferred);
+        }));
     assert(std::any_of(lostLightweightAligner.requests.begin(),
                        lostLightweightAligner.requests.end(),
                        [&](const AlignmentRequest& request) {

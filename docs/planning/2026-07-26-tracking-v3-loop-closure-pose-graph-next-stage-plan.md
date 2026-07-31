@@ -598,6 +598,15 @@ shadow 发布规则：
 - 通过 `baseEpoch`、mesh/residual sanity gate 和 changed-set 校验后，原子发布 global pose/mesh version。
 - 首版只发布 global pose/mesh version，不自动 rebase 前端 reference；rebase 作为后续独立 gate，不能在任意前端帧中途切换 reference。
 
+GO-4 前收尾判定：
+
+- GO-3 字母子阶段到 GO-3U 截止；后续不再创建 GO-3V/GO-3W 或新的 preflight 子阶段。
+- GO-4 的目的不是继续修 loop candidate 或 pose graph 小问题，而是验证能否安全消费已稳定的 `OptimizedPoseOverlay`，生成独立的 versioned global mesh。
+- 打开 GO-4 implementation 前，必须满足：`graphAdmissibility=Ready`、`backend=InternalPoseGraph`、`externalSolverInputReady=true`；no-edge 明确返回 `NoUsableSurfaceRevisitEdges` 并跳过 refusion；delta/rotation 不触发 `ExcessivePoseDelta`；changed pose 有优化前/后 RT 可审计；坏边有 rejected/switched 解释。
+- 新数据到手后的统一验证入口是 `docs/planning/2026-07-29-go4-new-data-validation-runbook.md`；先按该 runbook 记录 RT 近邻、surface edge、shadow summary 和 blocked/pass 原因，再决定是否打开 GO-4 implementation。
+- GO-4 第一版只能读取 immutable snapshot batch 和 global pose overlay，输出独立 `globalVersion`；不得读取 live `AcceptedFrameStore`，不得持有 tracking/runtime mutex，不得把 `SurfaceMapIntegrationRequest` 裸指针带入后台，不得回写 front-end tracking truth、motion prior、accepted truth 或 live TSDF。
+- 如果上述目的打不成，优先怀疑 surface revisit 边不足或跨面 6DoF 约束不稳定、edge quality 跨数据集不一致、shadow correction 尚未证明 mesh 改善、refusion ownership 无法隔离、后台实时性不足或固定数据证据不代表真实长扫。此时结论应是 GO-4 blocked，而不是继续新增 GO-3 子阶段。
+
 实现切片：
 
 - `RefusionWorker` 从 immutable snapshot batch 和 `Ready` overlay 创建独立 output map；输入只允许 retained `SurfaceFrame` 和 scalar integration fact。

@@ -87,6 +87,11 @@ struct SurfaceMapReferenceRequest {
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
     const SurfaceFrame* lastAcceptedFrame = nullptr;
+    ReferenceRequestAnchorSource lastAcceptedAnchorSource =
+        ReferenceRequestAnchorSource::Unknown;
+    int acceptedStateFrameId = -1;
+    int referenceAnchorFrameId = -1;
+    int committedAcceptedFrameId = -1;
     bool guideFrameAvailable = false;
     bool forceUnguidedRaycast = false;
     bool allowReferenceRescue = true;

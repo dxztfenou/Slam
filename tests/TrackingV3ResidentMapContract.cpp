@@ -548,6 +548,43 @@ void runTrackingV3ResidentMapContract()
     assert(residentFinalMeshService.stats().trackingMapUpdateAttemptCount == 1);
     assert(residentFinalMeshService.stats().trackingMapUpdateSuccessCount == 1);
 
+    PointCloudSurfaceMap provisionalReferencePointMap;
+    CountingSurfaceMap provisionalReferenceTrackingMap;
+    FusionEligibilityOptions provisionalReferenceEligibility =
+        residentFusionEligibilityOptions;
+    provisionalReferenceEligibility.minOverlap = 0.20;
+    TrackingReferenceSurfaceMapService provisionalReferenceService(
+        provisionalReferencePointMap,
+        provisionalReferenceTrackingMap,
+        provisionalReferenceEligibility);
+    TrackingReferenceUpdateRequest provisionalBootstrapUpdate;
+    provisionalBootstrapUpdate.mapRequest = mapIntegrationRequest;
+    provisionalBootstrapUpdate.mapRequest.frameValidPointCount = 1;
+    provisionalBootstrapUpdate.mapRequest.frameTotalPointCount = 1;
+    provisionalBootstrapUpdate.mapRequest.frameValidRatio = 1.0;
+    provisionalBootstrapUpdate.mapRequest.alignmentOverlap = 1.0;
+    provisionalBootstrapUpdate.mapRequest.bootstrapFrame = true;
+    auto provisionalBootstrapUpdated =
+        provisionalReferenceService.updateAcceptedFrame(
+            provisionalBootstrapUpdate);
+    assert(provisionalBootstrapUpdated);
+    assert(provisionalReferenceTrackingMap.integrateCount == 1);
+
+    TrackingReferenceUpdateRequest lowOverlapAcceptedUpdate =
+        provisionalBootstrapUpdate;
+    lowOverlapAcceptedUpdate.mapRequest.bootstrapFrame = false;
+    lowOverlapAcceptedUpdate.mapRequest.alignmentOverlap = 0.01;
+    lowOverlapAcceptedUpdate.mapRequest.frameToMapPose(0, 3) = 11.0F;
+    auto lowOverlapAcceptedUpdated =
+        provisionalReferenceService.updateAcceptedFrame(
+            lowOverlapAcceptedUpdate);
+    assert(lowOverlapAcceptedUpdated);
+    assert(provisionalReferenceTrackingMap.integrateCount == 2);
+    assert(provisionalReferenceService.stats().trackingMapUpdateAttemptCount == 2);
+    assert(provisionalReferenceService.stats().trackingMapUpdateSkippedCount == 0);
+    assert(provisionalReferenceService.fusionEligibilitySummary()
+               .lowOverlapCount == 1);
+
     CountingSurfaceMap residentOutputReferenceMap;
     CountingSurfaceMap residentOutputFusionMap;
     TrackingFusionSurfaceMap residentOutputSurfaceMap(

@@ -86,13 +86,23 @@ bool isMotionWithinBounds(const Eigen::Matrix4f& currentToPrevious,
 std::string motionBoundsFailureReason(const char* prefix,
                                       const Eigen::Matrix4f& currentToPrevious,
                                       double maxTranslationMm,
-                                      double maxRotationRad)
+                                      double maxRotationRad,
+                                      int currentFrameId,
+                                      int previousFrameId,
+                                      double residual,
+                                      int fixedValidPointCount,
+                                      int movingValidPointCount)
 {
     const double translationMm = static_cast<double>(
         currentToPrevious.block<3, 1>(0, 3).norm());
     const double rotationRad =
         rotationAngleRad(currentToPrevious.block<3, 3>(0, 0));
-    return std::string(prefix) + " translationMm=" +
+    return std::string(prefix) + " currentFrameId=" +
+           std::to_string(currentFrameId) + " previousFrameId=" +
+           std::to_string(previousFrameId) + " residual=" +
+           std::to_string(residual) + " fixedValid=" +
+           std::to_string(fixedValidPointCount) + " movingValid=" +
+           std::to_string(movingValidPointCount) + " translationMm=" +
            std::to_string(translationMm) + " maxTranslationMm=" +
            std::to_string(maxTranslationMm) + " rotationRad=" +
            std::to_string(rotationRad) + " maxRotationRad=" +
@@ -227,7 +237,12 @@ TrackingResult<SurfacePoseResult> LegacyParticlePoseAdapter::estimate(
             motionBoundsFailureReason(failurePrefix,
                                       currentToPrevious,
                                       maxTranslationMm,
-                                      maxRotationRad));
+                                      maxRotationRad,
+                                      request.frameId,
+                                      request.previousFrame->frameId(),
+                                      residual,
+                                      fixedPointImage.validPointCount,
+                                      movingPointImage.validPointCount));
         ++summary_.failedCount;
         return failure;
     }

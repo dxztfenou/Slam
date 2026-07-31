@@ -2286,7 +2286,28 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         }
         {
             ScopedBackendSeconds timer(stats_.raycastNativeTransformSeconds);
+            std::vector<std::uint8_t> validMask;
+            validMask.resize(static_cast<std::size_t>(localRaycastFrame.get_vn()),
+                             0U);
+            for (int pointId = 0; pointId < localRaycastFrame.get_vn();
+                ++pointId) {
+                validMask[static_cast<std::size_t>(pointId)] =
+                    isCoordinateValidLegacyPoint(localRaycastFrame, pointId) ? 1U
+                                                                             : 0U;
+            }
             localRaycastFrame.to_ori_coor();
+            const Eigen::Vector3f zero = Eigen::Vector3f::Zero();
+            for (int pointId = 0; pointId < localRaycastFrame.get_vn();
+                 ++pointId) {
+                if (validMask[static_cast<std::size_t>(pointId)] != 0U) {
+                    continue;
+                }
+                localRaycastFrame.set_vCoord(pointId, zero);
+                localRaycastFrame.set_vNrv(pointId, zero);
+                if (localRaycastFrame.is_enable_vWeight()) {
+                    localRaycastFrame.set_vWeight(pointId, 0.0F);
+                }
+            }
         }
         {
             ScopedBackendSeconds timer(stats_.raycastNativeValidCountSeconds);

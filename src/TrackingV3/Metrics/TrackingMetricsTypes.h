@@ -146,6 +146,11 @@ struct TrackingFrameSummary {
     MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
     bool statePromotionDeferred = false;
+    bool pendingRecoveryActiveAtFrameStart = false;
+    bool pendingRecoveryWasContiguous = false;
+    int pendingRecoveryFrameId = -1;
+    bool currentFrameStartsPendingRecovery = false;
+    bool currentFrameConfirmsPendingRecovery = false;
     int finalAttemptKind = 0;
     bool primaryCoarseArbiterBypassed = false;
     MotionPriorSource primaryCoarseArbiterComparablePriorSource =
@@ -158,6 +163,15 @@ struct TrackingFrameSummary {
     bool nativePrimaryInitializerRejectedLargeUpdate = false;
     TrackingDecisionType primaryAttemptDecisionType = TrackingDecisionType::Dropped;
     TrackingRiskReason primaryAttemptDecisionReason = TrackingRiskReason::None;
+    bool recoveryInitialAttemptRecoverable = false;
+    bool recoveryWorkAvailable = false;
+    int recoveryNoWorkReason = 0;
+    bool recoveryInitialNeedsAlternativeHypothesis = false;
+    bool recoveryInitialLegacyIcpReferenceRescueAllowed = false;
+    bool recoveryInitialTsdfRetryAllowed = false;
+    bool recoveryInitialNativeTsdfRetryRequired = false;
+    bool recoveryInitialParticlePriorRetryAllowed = false;
+    bool recoveryInitialSelectedDirectParticlePrior = false;
     bool tsdfRetryAttempted = false;
     bool tsdfRetryAccepted = false;
     TrackingDecisionType tsdfRetryDecisionType = TrackingDecisionType::Dropped;
@@ -176,6 +190,12 @@ struct TrackingFrameSummary {
     double particlePriorRetryResidual = 0.0;
     double particlePriorRetryOverlap = 0.0;
     int particlePriorRetryCorrespondenceCount = 0;
+    int alignmentCandidateCount = 0;
+    int selectedAlignmentCandidateSource = 0;
+    double selectedAlignmentCandidateFitScore = -1.0;
+    double selectedAlignmentCandidateUpdateMm = 0.0;
+    double selectedAlignmentCandidateUpdateRad = 0.0;
+    std::string alignmentCandidateSummary;
 };
 
 struct TrackingFrameDecisionSummary {

@@ -86,8 +86,9 @@ public:
         result.status = TrackingStatusCode::Ok;
         result.reference.frameId = request.frameId;
         result.reference.source = request.referenceSource;
-        result.reference.quality.validCount = 128;
-        result.reference.quality.overlap = 0.82;
+        result.reference.quality.validCount = referenceValidCount;
+        result.reference.quality.sourceValidCount = referenceSourceValidCount;
+        result.reference.quality.overlap = referenceOverlap;
         return TrackingResult<SurfaceMapReferenceResult>::success(result);
     }
 
@@ -110,6 +111,9 @@ public:
     int buildReferenceCount = 0;
     ReferenceSource lastReferenceSource = ReferenceSource::None;
     bool lastRequireNativeLegacyReference = false;
+    int referenceValidCount = 128;
+    int referenceSourceValidCount = 128;
+    double referenceOverlap = 0.82;
     SurfaceMapBackendKind backendKindValue = SurfaceMapBackendKind::PointCloud;
     std::vector<int> integratedFrameIds;
     std::vector<SurfaceMapIntegrationMode> integrationModes;
@@ -333,6 +337,61 @@ void runTrackingV3ProjectionContract()
         nativeProjectionOptions,
         nullptr,
         &nativeRecoveryProjection);
+
+    PointCloudSurfaceMap weakTsdfFallbackPointMap;
+    CountingSurfaceMap weakTsdfTrackingMap;
+    weakTsdfTrackingMap.backendKindValue =
+        SurfaceMapBackendKind::LegacyOctreeTsdf;
+    weakTsdfTrackingMap.referenceValidCount = 0;
+    weakTsdfTrackingMap.referenceSourceValidCount = 5273;
+    weakTsdfTrackingMap.referenceOverlap = 0.0;
+    TrackingReferenceSurfaceMapServiceOptions weakTsdfFallbackOptions;
+    weakTsdfFallbackOptions.allowPointMapReferenceFallback = true;
+    TrackingReferenceSurfaceMapService weakTsdfFallbackService(
+        weakTsdfFallbackPointMap,
+        weakTsdfTrackingMap,
+        nativeProjectionEligibility,
+        weakTsdfFallbackOptions);
+    TestOrderedSurfaceFrame weakTsdfFallbackFrame;
+    buildShiftedLkSurfaceFrame(weakTsdfFallbackFrame,
+                               650,
+                               8,
+                               8,
+                               0,
+                               Eigen::Vector3f::Zero());
+    SurfaceMapIntegrationRequest weakTsdfSeed;
+    weakTsdfSeed.frame = &weakTsdfFallbackFrame.frame;
+    weakTsdfSeed.frameToMapPose = Eigen::Matrix4f::Identity();
+    weakTsdfSeed.poseValid = true;
+    auto weakTsdfSeedUpdate =
+        weakTsdfFallbackPointMap.integrate(weakTsdfSeed);
+    assert(weakTsdfSeedUpdate);
+    SurfaceMapReferenceRequest weakTsdfRequest;
+    weakTsdfRequest.frameId = 651;
+    weakTsdfRequest.frame = &weakTsdfFallbackFrame.frame;
+    weakTsdfRequest.referenceSource = ReferenceSource::TsdfRaycast;
+    weakTsdfRequest.predictedPose = Eigen::Matrix4f::Identity();
+    weakTsdfRequest.predictedPoseValid = true;
+    auto weakTsdfReference =
+        weakTsdfFallbackService.acquireReference(weakTsdfRequest);
+    assert(weakTsdfReference);
+    assert(weakTsdfReference.value.source ==
+           ReferenceSource::ProjectiveMapAssociation);
+    assert(weakTsdfReference.value.provenance.requestedSource ==
+           ReferenceSource::TsdfRaycast);
+    assert(weakTsdfReference.value.provenance.selectionKind ==
+           ReferenceSelectionKind::Fallback);
+    assert(weakTsdfFallbackService.stats()
+               .pointMapFallbackAcquireSuccessCount == 1);
+    const auto& weakTsdfDiagnostic =
+        weakTsdfFallbackService.referenceFrameDiagnostics().back();
+    assert(weakTsdfDiagnostic.tsdfRaycastDecision ==
+           TrackingFusionReferenceDecision::QualityRejected);
+    assert(weakTsdfDiagnostic.pointMapDecision ==
+           TrackingFusionReferenceDecision::Fallback);
+    assert(weakTsdfDiagnostic.selectedCandidate ==
+           TrackingFusionReferenceCandidate::PointMap);
+
     std::vector<TestOrderedSurfaceFrame> nativeCacheFrames(6);
     const auto commitNativeProjectionFrame = [](
                                                  AcceptedFrameStore& store,

@@ -275,6 +275,12 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         committedAccepted.referenceSource;
     const bool pendingRecoveryWasContiguous =
         frameMode.pendingRecoveryWasContiguous;
+    const bool pendingRecoveryActiveAtFrameStart =
+        modeState_.state().pendingRecovery.has_value();
+    const int pendingRecoveryFrameIdAtFrameStart =
+        pendingRecoveryActiveAtFrameStart
+            ? modeState_.state().pendingRecovery->frameId
+            : -1;
 
     PreprocessInput preprocessInput;
     preprocessInput.frame = input.frame;
@@ -494,6 +500,9 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         recoveryTransition.currentFrameConfirmsPendingRecovery;
     primaryAttemptTrace.statePromotionDeferred =
         statePromotionDeferred || currentFrameStartsPendingRecovery;
+    const int pendingRecoveryFrameIdForSummary =
+        currentFrameStartsPendingRecovery ? input.frame->frameId()
+                                          : pendingRecoveryFrameIdAtFrameStart;
 
     uint64_t acceptedCommitOrdinal = 0U;
     uint64_t acceptedTrackingMapProjectionOrdinal = 0U;
@@ -636,18 +645,23 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
               acceptedFrameOrdinalBeforeFrame(),
               contextLastAcceptedPriorSource,
               contextLastAcceptedReferenceSource},
-             {acceptedCommitOrdinal,
-              acceptedTrackingMapProjectionOrdinal,
-              acceptedMotionHistoryProjectionOrdinal,
+              {acceptedCommitOrdinal,
+               acceptedTrackingMapProjectionOrdinal,
+               acceptedMotionHistoryProjectionOrdinal,
               acceptedMapProjectionFrameId,
               acceptedMotionHistoryProjectionFrameId,
               acceptedMotionHistorySize,
               acceptedMapProjectionStatus,
-              acceptedMotionHistoryProjectionStatus,
-              acceptedMapProjectionUsesAcceptedHandle,
-              acceptedInputHandleMatchesRecord,
-              acceptedRecordCommitted},
-             committed},
+               acceptedMotionHistoryProjectionStatus,
+               acceptedMapProjectionUsesAcceptedHandle,
+               acceptedInputHandleMatchesRecord,
+               acceptedRecordCommitted},
+              {pendingRecoveryActiveAtFrameStart,
+               pendingRecoveryWasContiguous,
+               pendingRecoveryFrameIdForSummary,
+               currentFrameStartsPendingRecovery,
+               currentFrameConfirmsPendingRecovery},
+              committed},
             result,
             firstFailure);
     runtimeSummary_.metricsSeconds += publicationResult.metricsSeconds +

@@ -40,6 +40,11 @@ struct TrackingFusionReferenceFrameDiagnostic {
     double predictedPoseConfidence = 0.0;
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
+    ReferenceRequestAnchorSource lastAcceptedAnchorSource =
+        ReferenceRequestAnchorSource::Unknown;
+    int acceptedStateFrameId = -1;
+    int referenceAnchorFrameId = -1;
+    int committedAcceptedFrameId = -1;
     bool allowReferenceRescue = true;
     TrackingFusionReferenceCandidate selectedCandidate =
         TrackingFusionReferenceCandidate::None;

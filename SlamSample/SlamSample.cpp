@@ -1029,6 +1029,22 @@ const char *ReferenceCandidateName(
   return "unknown";
 }
 
+const char *ReferenceRequestAnchorSourceName(
+    aidite::slam::tracking_v3::ReferenceRequestAnchorSource source) {
+  using aidite::slam::tracking_v3::ReferenceRequestAnchorSource;
+  switch (source) {
+  case ReferenceRequestAnchorSource::Unknown:
+    return "unknown";
+  case ReferenceRequestAnchorSource::AcceptedState:
+    return "acceptedState";
+  case ReferenceRequestAnchorSource::ReferenceAnchor:
+    return "referenceAnchor";
+  case ReferenceRequestAnchorSource::CommittedAcceptedRecord:
+    return "committedAcceptedRecord";
+  }
+  return "unknown";
+}
+
 const char *ReferenceDecisionName(
     aidite::slam::tracking_v3::TrackingFusionReferenceDecision decision) {
   using aidite::slam::tracking_v3::TrackingFusionReferenceDecision;
@@ -1077,6 +1093,29 @@ const char *TrackingV3AttemptKindName(int attemptKind) {
     if (attemptKind >= 10) {
       return "priorHypothesis";
     }
+    return "unknown";
+  }
+}
+
+const char *RecoveryNoWorkReasonName(int reason) {
+  switch (reason) {
+  case 0:
+    return "none";
+  case 1:
+    return "noAlternativeHypothesis";
+  case 2:
+    return "selectedDirectParticlePrior";
+  case 3:
+    return "retryOptionsDisabled";
+  case 4:
+    return "legacyReferenceUnavailable";
+  case 5:
+    return "alreadyUsesTsdfRaycast";
+  case 6:
+    return "noRetryConditionMatched";
+  case 7:
+    return "lostRecoveryEscalationDeferred";
+  default:
     return "unknown";
   }
 }
@@ -1678,10 +1717,15 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryAcceptedMapProjectionUsesAcceptedHandle,"
          "frameSummaryAcceptedInputHandleMatchesRecord,"
          "frameSummaryAcceptedRecordCommitted,"
-         "frameSummaryLastAcceptedPriorSource,"
-         "frameSummaryLastAcceptedReferenceSource,"
-         "frameSummaryStatePromotionDeferred,"
-         "frameSummaryFinalAttemptKind,frameSummaryFinalAttemptKindName,"
+          "frameSummaryLastAcceptedPriorSource,"
+          "frameSummaryLastAcceptedReferenceSource,"
+          "frameSummaryStatePromotionDeferred,"
+          "frameSummaryPendingRecoveryActiveAtFrameStart,"
+          "frameSummaryPendingRecoveryWasContiguous,"
+          "frameSummaryPendingRecoveryFrameId,"
+          "frameSummaryCurrentFrameStartsPendingRecovery,"
+          "frameSummaryCurrentFrameConfirmsPendingRecovery,"
+          "frameSummaryFinalAttemptKind,frameSummaryFinalAttemptKindName,"
          "frameSummaryPrimaryCoarseArbiterBypassed,"
          "frameSummaryPrimaryCoarseArbiterComparablePriorSource,"
          "frameSummaryPrimaryCoarseArbiterPriorStepMm,"
@@ -1689,11 +1733,21 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryPrimaryCoarseArbiterReferenceCoverage,"
          "frameSummaryPrimaryCoarseArbiterReferenceLowObservable,"
          "frameSummaryNativePrimaryInitializerBypassed,"
-         "frameSummaryNativePrimaryInitializerRejectedLargeUpdate,"
-         "frameSummaryPrimaryAttemptDecisionType,"
-         "frameSummaryPrimaryAttemptDecisionReason,"
-         "frameSummaryTsdfRetryAttempted,"
-         "frameSummaryTsdfRetryAccepted,"
+          "frameSummaryNativePrimaryInitializerRejectedLargeUpdate,"
+          "frameSummaryPrimaryAttemptDecisionType,"
+           "frameSummaryPrimaryAttemptDecisionReason,"
+           "frameSummaryRecoveryInitialAttemptRecoverable,"
+           "frameSummaryRecoveryWorkAvailable,"
+           "frameSummaryRecoveryNoWorkReason,"
+           "frameSummaryRecoveryNoWorkReasonName,"
+           "frameSummaryRecoveryInitialNeedsAlternativeHypothesis,"
+          "frameSummaryRecoveryInitialLegacyIcpReferenceRescueAllowed,"
+          "frameSummaryRecoveryInitialTsdfRetryAllowed,"
+          "frameSummaryRecoveryInitialNativeTsdfRetryRequired,"
+          "frameSummaryRecoveryInitialParticlePriorRetryAllowed,"
+          "frameSummaryRecoveryInitialSelectedDirectParticlePrior,"
+          "frameSummaryTsdfRetryAttempted,"
+          "frameSummaryTsdfRetryAccepted,"
          "frameSummaryTsdfRetryDecisionType,"
          "frameSummaryTsdfRetryDecisionReason,"
          "frameSummaryParticlePriorRetryAttempted,"
@@ -1710,6 +1764,12 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryParticlePriorRetryResidual,"
          "frameSummaryParticlePriorRetryOverlap,"
          "frameSummaryParticlePriorRetryCorr,"
+         "frameSummaryAlignmentCandidateCount,"
+         "frameSummarySelectedAlignmentCandidateSource,"
+         "frameSummarySelectedAlignmentCandidateFitScore,"
+         "frameSummarySelectedAlignmentCandidateUpdateMm,"
+         "frameSummarySelectedAlignmentCandidateUpdateRad,"
+         "frameSummaryAlignmentCandidateSummary,"
          "frameSummaryCoarseAttempted,"
          "frameSummaryCoarseUsed,"
          "frameSummaryCoarseSource,"
@@ -1950,6 +2010,28 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << ','
         << ((frameSummary != nullptr && frameSummary->statePromotionDeferred) ? 1 : 0)
         << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->pendingRecoveryActiveAtFrameStart)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->pendingRecoveryWasContiguous)
+                ? 1
+                : 0)
+        << ','
+        << (frameSummary ? frameSummary->pendingRecoveryFrameId : -1)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->currentFrameStartsPendingRecovery)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->currentFrameConfirmsPendingRecovery)
+                ? 1
+                : 0)
+        << ','
         << finalAttemptKind
         << ','
         << TrackingV3AttemptKindName(finalAttemptKind)
@@ -1995,6 +2077,47 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << static_cast<int>(frameSummary ? frameSummary->primaryAttemptDecisionReason
                                          : aidite::slam::tracking_v3::TrackingRiskReason::None)
         << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->recoveryInitialAttemptRecoverable)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->recoveryWorkAvailable) ? 1 : 0)
+        << ','
+        << (frameSummary ? frameSummary->recoveryNoWorkReason : 0)
+        << ','
+        << RecoveryNoWorkReasonName(frameSummary ? frameSummary->recoveryNoWorkReason : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->recoveryInitialNeedsAlternativeHypothesis)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->recoveryInitialLegacyIcpReferenceRescueAllowed)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->recoveryInitialTsdfRetryAllowed)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->recoveryInitialNativeTsdfRetryRequired)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->recoveryInitialParticlePriorRetryAllowed)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->recoveryInitialSelectedDirectParticlePrior)
+                ? 1
+                : 0)
+        << ','
         << ((frameSummary != nullptr && frameSummary->tsdfRetryAttempted) ? 1 : 0)
         << ','
         << ((frameSummary != nullptr && frameSummary->tsdfRetryAccepted) ? 1 : 0)
@@ -2038,6 +2161,22 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << (frameSummary ? frameSummary->particlePriorRetryOverlap : 0.0)
         << ','
         << (frameSummary ? frameSummary->particlePriorRetryCorrespondenceCount : 0)
+        << ','
+        << (frameSummary ? frameSummary->alignmentCandidateCount : 0)
+        << ','
+        << (frameSummary ? frameSummary->selectedAlignmentCandidateSource : 0)
+        << ','
+        << (frameSummary ? frameSummary->selectedAlignmentCandidateFitScore
+                         : -1.0)
+        << ','
+        << (frameSummary ? frameSummary->selectedAlignmentCandidateUpdateMm
+                         : 0.0)
+        << ','
+        << (frameSummary ? frameSummary->selectedAlignmentCandidateUpdateRad
+                         : 0.0)
+        << ','
+        << CsvEscape(frameSummary ? frameSummary->alignmentCandidateSummary
+                                  : std::string{})
         << ','
         << ((frameSummary != nullptr && frameSummary->coarseAttempted) ? 1 : 0)
         << ','
@@ -2312,7 +2451,9 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
 
   csv << "frameId,sourceIndex,sourceFolder,requestedSource,requestedSourceName,predictedPoseValid,"
          "predictedPoseSource,predictedPoseSourceName,predictedPoseConfidence,"
-         "lastAcceptedPoseValid,lastAcceptedFrameId,allowReferenceRescue,selectedCandidate,"
+         "lastAcceptedPoseValid,lastAcceptedFrameId,lastAcceptedAnchorSource,"
+         "lastAcceptedAnchorSourceName,acceptedStateFrameId,referenceAnchorFrameId,"
+         "committedAcceptedFrameId,allowReferenceRescue,selectedCandidate,"
          "selectedCandidateName,selectedSource,selectedSourceName,"
          "selectedStatus,pointMapEvaluated,pointMapStatus,pointMapValid,"
          "pointMapOverlap,pointMapDecision,pointMapDecisionName,"
@@ -2354,6 +2495,12 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
         << diagnostic.predictedPoseConfidence << ','
         << (diagnostic.lastAcceptedPoseValid ? 1 : 0) << ','
         << diagnostic.lastAcceptedFrameId << ','
+        << static_cast<int>(diagnostic.lastAcceptedAnchorSource) << ','
+        << ReferenceRequestAnchorSourceName(
+               diagnostic.lastAcceptedAnchorSource) << ','
+        << diagnostic.acceptedStateFrameId << ','
+        << diagnostic.referenceAnchorFrameId << ','
+        << diagnostic.committedAcceptedFrameId << ','
         << (diagnostic.allowReferenceRescue ? 1 : 0) << ','
         << static_cast<int>(diagnostic.selectedCandidate) << ','
         << ReferenceCandidateName(diagnostic.selectedCandidate) << ','
@@ -3956,6 +4103,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto &fusionEligibility = surfaceMap.fusionEligibilitySummary();
   const auto &fusionEligibilityConfigOptions = surfaceMap.fusionEligibilityOptions();
   const auto &fusionReference = surfaceMap.referenceSummary();
+  const auto &referenceServiceStats = componentGraph.trackingReferenceService().stats();
+  const auto &referenceServiceFusionEligibility =
+      componentGraph.trackingReferenceService().fusionEligibilitySummary();
   LogInfo("TRACKING_V3_REFERENCE_SUMMARY requested={} meshCandidate={} meshPatch={} pointMapFallback={} meshRejectMissingPose={} meshRejectQuality={} meshRejectPointMapBetter={} tsdfRaycastCandidate={} tsdfRaycastReference={} tsdfRaycastRejectMissingContext={} tsdfRaycastRejectLowSource={} tsdfRaycastRejectQuality={} tsdfRaycastRejectPointMapBetter={} tsdfRaycastBuildRequests={} tsdfRaycastRepeatedFrameRequests={} tsdfRaycastEquivalentRepeatRequests={} tsdfRaycastLastRequestFrameId={} tsdfRaycastLastRequestLastAcceptedFrameId={} tsdfRaycastLastRequestPredictedPoseSource={} tsdfRaycastLastRequestPredictedStepMm={:.3f} tsdfRaycastLastRequestPredictedStepRad={:.6f} mapProjectiveCandidate={} mapProjectiveReference={} mapProjectiveRejectMissingContext={} mapProjectiveRejectFusionContext={} mapProjectiveRejectQuality={} mapProjectiveRejectPointMapBetter={} mapProjectiveRejectPoseStep={} guideCandidate={} guideFrameReference={} guideRejectMissingContext={} guideRejectQuality={} guideRejectPointMapBetter={} guidePointMapRescue={} guideStaleRestartBypass={} guideStaleRestartRecovery={} guideRejectPoseStep={} guideRejectFusionRisk={} guideRejectConsecutive={} meshRefresh={} meshRefreshSkipped={} meshRefreshFailed={} lastMeshFrames={} lastMeshVertices={} lastMeshFaces={} lastMeshStatus={} lastMeshValid={} lastMeshOverlap={:.3f} lastTsdfRaycastValid={} lastTsdfRaycastSourceValid={} lastTsdfRaycastOverlap={:.3f} lastMapProjectiveValid={} lastMapProjectiveOverlap={:.3f} lastMapProjectiveFrames={} lastMapProjectiveFusionEligibleFrames={} lastMapProjectiveGroundedFrames={} lastMapProjectiveProvisionalFrames={} lastMapProjectivePoints={} lastMapProjectiveStepMm={:.3f} lastMapProjectiveStepRad={:.6f} lastGuideValid={} lastGuideOverlap={:.3f} lastGuideStepMm={:.3f} lastGuideStepRad={:.6f} lastGuideConsecutive={} lastPointMapValid={} lastPointMapOverlap={:.3f} meshMinValid={} meshMinOverlap={:.3f} meshMaxOverlapDrop={:.3f} tsdfRaycastMinValid={} tsdfRaycastMinOverlap={:.3f} tsdfRaycastWeakPointMapRescueMinOverlap={:.3f} tsdfRaycastMaxOverlapDrop={:.3f} mapProjectiveMinFrames={} mapProjectiveMaxFrames={} mapProjectiveMinEligibleFrames={} mapProjectiveMinValid={} mapProjectiveMinOverlap={:.3f} mapProjectiveMaxOverlapDrop={:.3f} mapProjectiveMaxStepMm={:.3f} mapProjectiveMaxStepRad={:.6f} guideMinValid={} guideMinOverlap={:.3f} guideMaxOverlapDrop={:.3f} guideMaxStepMm={:.3f} guideMaxStepRad={:.6f} guideRequireLastFusionEligible={} guideMaxConsecutive={} guideAllowStaleRestart={} guideStaleRestartMaxStepMm={:.3f} guideStaleRestartMaxStepRad={:.6f} guideStaleRestartMinFrameGap={} refTotalSec={:.3f} refPointMapSec={:.3f} refMeshRefreshSec={:.3f} refMeshSec={:.3f} refTsdfRaycastSec={:.3f} refMapProjectiveSec={:.3f} refGuideSec={:.3f} integrateTotalSec={:.3f} integrateReferenceMapSec={:.3f} integrateFusionMapSec={:.3f} integrateTrackingReferenceMapSec={:.3f} integrateFinalFusionMapSec={:.3f} integrateFusionGuideUpdateSec={:.3f} asyncFusionEnqueueSec={:.3f} asyncFusionWorkerSec={:.3f} trackingReferenceMapUpdates={} trackingReferenceSupplementalUpdates={} trackingReferenceFusionAlignedUpdates={} trackingReferenceRoutineCadenceUpdates={} trackingReferenceLowOverlapUpdates={} trackingReferenceBootstrapUpdates={} trackingReferenceOtherUpdates={} trackingReferenceSkippedUpdates={} asyncFusionQueued={} asyncFusionIntegrated={} asyncFusionFailed={} skippedReferenceMapUpdates={} skippedGuideUpdates={} skippedRoutineGuideUpdates={}",
           fusionReference.requestedCount,
           fusionReference.meshCandidateCount,
@@ -4079,6 +4229,52 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fusionReference.skippedReferenceMapIntegrateCount,
           fusionReference.skippedFusionGuideUpdateCount,
           fusionReference.skippedFusionGuideUpdateRoutineCadenceCount);
+  LogInfo("TRACKING_V3_REFERENCE_SERVICE_SUMMARY backend={} updates={} refOnly={} pointMapAttempt={} pointMapSuccess={} pointMapSkipped={} trackingMapAttempt={} trackingMapSuccess={} trackingMapSkipped={} acquire={} trackingAcquireSuccess={} pointMapFallbackSuccess={} bootstrap={} residentAttempt={} residentSuccess={} residentFallback={} residentValid={} updateSec={:.3f} pointMapSec={:.3f} trackingMapSec={:.3f} acquireSec={:.3f} trackingAcquireSec={:.3f} pointMapFallbackSec={:.3f}",
+          static_cast<int>(referenceServiceStats.backendKind),
+          referenceServiceStats.updateAcceptedFrameCount,
+          referenceServiceStats.trackingReferenceOnlyUpdateCount,
+          referenceServiceStats.pointMapUpdateAttemptCount,
+          referenceServiceStats.pointMapUpdateSuccessCount,
+          referenceServiceStats.pointMapUpdateSkippedCount,
+          referenceServiceStats.trackingMapUpdateAttemptCount,
+          referenceServiceStats.trackingMapUpdateSuccessCount,
+          referenceServiceStats.trackingMapUpdateSkippedCount,
+          referenceServiceStats.acquireReferenceCount,
+          referenceServiceStats.trackingReferenceAcquireSuccessCount,
+          referenceServiceStats.pointMapFallbackAcquireSuccessCount,
+          referenceServiceStats.bootstrapReferenceAcquireCount,
+          referenceServiceStats.residentReferenceAttemptCount,
+          referenceServiceStats.residentReferenceSuccessCount,
+          referenceServiceStats.residentReferenceFallbackCount,
+          referenceServiceStats.residentReferenceValidCount,
+          referenceServiceStats.updateAcceptedFrameSeconds,
+          referenceServiceStats.pointMapUpdateSeconds,
+          referenceServiceStats.trackingMapUpdateSeconds,
+          referenceServiceStats.acquireReferenceSeconds,
+          referenceServiceStats.trackingReferenceAcquireSeconds,
+          referenceServiceStats.pointMapFallbackAcquireSeconds);
+  LogInfo("TRACKING_V3_REFERENCE_SERVICE_FUSION_ELIGIBILITY_SUMMARY evaluated={} eligible={} skipped={} integrated={} bootstrapAccepted={} insufficientPoints={} lowValidRatio={} initialOnly={} unstable={} lowOverlap={} lowCorr={} highResidual={} largePoseUpdate={} largePoseUpdateRecovery={} largeStep={} routineCadence={} lastFrameId={} lastReason={} lastStepMm={:.3f} eligibleFrames={} skippedFrames={}",
+          referenceServiceFusionEligibility.evaluatedCount,
+          referenceServiceFusionEligibility.eligibleCount,
+          referenceServiceFusionEligibility.skippedCount,
+          referenceServiceFusionEligibility.integratedFrameCount,
+          referenceServiceFusionEligibility.bootstrapAcceptedCount,
+          referenceServiceFusionEligibility.insufficientPointsCount,
+          referenceServiceFusionEligibility.lowValidRatioCount,
+          referenceServiceFusionEligibility.initialOnlyAfterBootstrapCount,
+          referenceServiceFusionEligibility.unstableAlignmentCount,
+          referenceServiceFusionEligibility.lowOverlapCount,
+          referenceServiceFusionEligibility.lowCorrespondenceCount,
+          referenceServiceFusionEligibility.highResidualCount,
+          referenceServiceFusionEligibility.largePoseUpdateCount,
+          referenceServiceFusionEligibility.largePoseUpdateRecoveryCount,
+          referenceServiceFusionEligibility.largeStepFromLastFusionCount,
+          referenceServiceFusionEligibility.routineFusionCadenceCount,
+          referenceServiceFusionEligibility.lastFrameId,
+          fusionEligibilityReasonName(referenceServiceFusionEligibility.lastReason),
+          referenceServiceFusionEligibility.lastStepFromLastFusionMm,
+          FormatFrameIdsCompact(referenceServiceFusionEligibility.eligibleFrameIds),
+          FormatFrameIdsCompact(referenceServiceFusionEligibility.skippedFrameIds));
   LogInfo("TRACKING_V3_FINAL_FUSION_CONSISTENCY_SKIP_SUMMARY skipFinalFusionConsistencyAfterTrackingReferenceReady={}",
           referenceOptions.skipFinalFusionConsistencyAfterTrackingReferenceReady);
   LogInfo("TRACKING_V3_TRACKING_REFERENCE_UPDATE_REASON_SUMMARY updates={} supplemental={} fusionAligned={} routineCadence={} lowOverlap={} bootstrap={} other={} skipped={}",

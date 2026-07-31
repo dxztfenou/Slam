@@ -72,6 +72,21 @@ public:
     }
 };
 
+class ContractTestRecoverableInvalidInputPipeline final : public TrackingPipeline {
+public:
+    TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override
+    {
+        auto failure = TrackingResult<TrackingPipelineResult>::failure(
+            TrackingStatusCode::InvalidInput,
+            "ContractTestRecoverableInvalidInputPipeline",
+            "test pipeline reports an in-band recoverable rejected frame");
+        failure.value = makeContractTestPipelineResult(input, TrackingStatusCode::InvalidInput);
+        failure.value.decision.type = TrackingDecisionType::RejectedRecoverable;
+        failure.value.decision.reason = TrackingRiskReason::LowCorrespondence;
+        return failure;
+    }
+};
+
 bool hasStageStatus(const std::vector<TrackingPipelineStageStatus>& statuses,
                     TrackingPipelineStage stage,
                     TrackingStatusCode status)
@@ -255,6 +270,33 @@ void runTrackingV3RuntimeRunnerContract()
     assert(runtimeRunResult.value.facadeSummary.frameSourceSummaryCount == 1);
     assert(runtimeRunResult.value.facadeSummary.publishCount == 0);
     assert(runtimeFacade.lifecycleState() == ScanLifecycleState::Idle);
+
+    TrackingFacade recoverableInvalidRuntimeFacade;
+    StreamingTrackingMetricsSink recoverableInvalidRuntimeMetrics;
+    StreamingResultPublisher recoverableInvalidRuntimePublisher;
+    OptimizationScheduler recoverableInvalidRuntimeScheduler;
+    assert(recoverableInvalidRuntimeFacade.installSessionServices(
+               recoverableInvalidRuntimeMetrics,
+               recoverableInvalidRuntimePublisher,
+               recoverableInvalidRuntimeScheduler,
+               &recoverableInvalidRuntimeMetrics,
+               &recoverableInvalidRuntimePublisher) == TrackingStatusCode::Ok);
+    assert(recoverableInvalidRuntimeFacade.installPipeline(
+               std::make_unique<ContractTestRecoverableInvalidInputPipeline>()) ==
+           TrackingStatusCode::Ok);
+    SyntheticSurfaceFrameSource recoverableInvalidRuntimeSource({{431, 431000000, 8, 6},
+                                                                 {432, 432000000, 9, 7}});
+    auto recoverableInvalidRuntimeResult =
+        runtime.run(recoverableInvalidRuntimeFacade, recoverableInvalidRuntimeSource, context);
+    assert(recoverableInvalidRuntimeResult);
+    assert(recoverableInvalidRuntimeResult.value.frameStatus ==
+           TrackingStatusCode::InvalidInput);
+    assert(!recoverableInvalidRuntimeResult.value.frameCompleted);
+    assert(recoverableInvalidRuntimeResult.value.frameId == 432);
+    assert(recoverableInvalidRuntimeResult.value.sourceDiagnostics.frameCount == 2);
+    assert(recoverableInvalidRuntimeResult.value.sourceDiagnostics.failureCount == 0);
+    assert(recoverableInvalidRuntimeFacade.lifecycleState() == ScanLifecycleState::Idle);
+    assert(recoverableInvalidRuntimeFacade.session().processedFrameCount() == 2);
 
     TrackingFacade payloadFreeInvalidRuntimeFacade;
     StreamingTrackingMetricsSink payloadFreeInvalidRuntimeMetrics;

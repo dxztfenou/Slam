@@ -6,6 +6,18 @@ namespace {
 
 constexpr const char* kRuntimeModule = "SourceDrivenTrackingRuntime";
 
+bool isFatalFrameResult(const TrackingResult<TrackingPipelineResult>& result,
+                        int sourceFrameId) noexcept
+{
+    if (result.code != TrackingStatusCode::InvalidInput) {
+        return false;
+    }
+    if (result.value.frameId != sourceFrameId) {
+        return true;
+    }
+    return result.value.decision.type == TrackingDecisionType::Accepted;
+}
+
 } // namespace
 
 TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::run(
@@ -76,7 +88,7 @@ TrackingResult<SourceDrivenTrackingRuntimeSummary> SourceDrivenTrackingRuntime::
         summary.frameId = sourceFrame.value.frameId;
 
         frameResult = facade.processFrame(*sourceFrame.value.frame, context);
-        if (frameResult.code == TrackingStatusCode::InvalidInput) {
+        if (isFatalFrameResult(frameResult, summary.frameId)) {
             summary.frameStatus = frameResult.code;
             summary.frameCompleted = false;
             summary.sourceDiagnostics.recordFailure();

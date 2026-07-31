@@ -7,6 +7,7 @@
 #include "TrackingV3/Workflow/RecoveryAttemptEligibility.h"
 #include "TrackingV3/Workflow/TrackingReferenceRequestFactory.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -15,8 +16,28 @@ namespace aidite::slam::tracking_v3 {
 struct BasicTrackingPipelineOptions;
 struct BasicTrackingPipelineRuntimeSummary;
 
+enum class RecoveryNoWorkReason : uint8_t {
+    None,
+    NoAlternativeHypothesis,
+    SelectedDirectParticlePrior,
+    RetryOptionsDisabled,
+    LegacyReferenceUnavailable,
+    AlreadyUsesTsdfRaycast,
+    NoRetryConditionMatched,
+    LostRecoveryEscalationDeferred,
+};
+
 // Retry telemetry is an execution result, not state retained by the pipeline.
 struct RecoveryAttemptTelemetry {
+    bool initialAttemptRecoverable = false;
+    bool recoveryWorkAvailable = false;
+    RecoveryNoWorkReason noWorkReason = RecoveryNoWorkReason::None;
+    bool initialNeedsAlternativeHypothesis = false;
+    bool initialLegacyIcpReferenceRescueAllowed = false;
+    bool initialTsdfRetryAllowed = false;
+    bool initialNativeTsdfRetryRequired = false;
+    bool initialParticlePriorRetryAllowed = false;
+    bool initialSelectedDirectParticlePrior = false;
     bool tsdfRetryAttempted = false;
     bool tsdfRetryAccepted = false;
     TrackingDecision tsdfRetryDecision{};

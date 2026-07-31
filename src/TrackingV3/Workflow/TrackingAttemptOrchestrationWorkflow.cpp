@@ -286,6 +286,11 @@ TrackingAttemptOrchestrationWorkflow::execute(
         if (!modeState_.beginLostRecoveryEscalation(
                 input.preflight.lostRecoveryEpisodeAnchorFrameId)) {
             ++input.runtimeSummary.lostRecoveryEscalationDeferredCount;
+            outcome.retryTrace.initialAttemptRecoverable =
+                finalAttempt.validationReachedRecoverableDecision;
+            outcome.retryTrace.initialNeedsAlternativeHypothesis = true;
+            outcome.retryTrace.noWorkReason = static_cast<int>(
+                RecoveryNoWorkReason::LostRecoveryEscalationDeferred);
             return;
         }
         ++input.runtimeSummary.lostRecoveryEscalationAllowedCount;

@@ -419,8 +419,10 @@ TrackingV3ComponentGraph::makeTrackingReferenceServiceOptions(
     TrackingReferenceSurfaceMapServiceOptions serviceOptions;
     serviceOptions.pointMapUpdateFollowsTrackingMap =
         options.referenceOptions.pointMapUpdateFollowsFusionMap;
-    serviceOptions.updatePointMapInHotPath = false;
-    serviceOptions.allowPointMapReferenceFallback = false;
+    serviceOptions.updatePointMapInHotPath =
+        options.referenceOptions.useMapProjectiveReferenceCandidate;
+    serviceOptions.allowPointMapReferenceFallback =
+        options.referenceOptions.useMapProjectiveReferenceCandidate;
     serviceOptions.preferResidentCudaReference =
         gpuSessionSelected &&
         options.cudaTsdfSurfaceStateOptions.useResidentReferenceOutput;

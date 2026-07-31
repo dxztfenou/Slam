@@ -95,6 +95,115 @@ bool acceptedLowObservableLegacyIcpNeedsParticlePrior(
                kLowObservableOrderedReferenceIcpMaxCorrespondence;
 }
 
+struct RecoveryWorkDecision {
+    RecoveryAttemptEligibility eligibility{};
+    bool selectedDirectParticlePrior = false;
+    bool particlePriorRetryAllowed = false;
+    bool hasRecoveryWork = false;
+    RecoveryNoWorkReason noWorkReason = RecoveryNoWorkReason::None;
+};
+
+bool orderedLegacyReferenceAvailable(const TrackingPoseAttempt& attempt) noexcept
+{
+    return attempt.referenceResult &&
+           attempt.referenceResult.value.orderedReferencePoseValid &&
+           (attempt.referenceResult.value.orderedReferenceFrame != nullptr ||
+            (attempt.referenceResult.value.nativeReferenceViewKind ==
+                 ReferenceNativeViewKind::LegacyPointImage &&
+             attempt.referenceResult.value.nativeReferenceView != nullptr));
+}
+
+bool attemptUsesTsdfRaycast(const TrackingPoseAttempt& attempt) noexcept
+{
+    if (!attempt.referenceResult) {
+        return false;
+    }
+    const ReferenceResult& reference = attempt.referenceResult.value;
+    return reference.source == ReferenceSource::TsdfRaycast ||
+           reference.provenance.requestedSource == ReferenceSource::TsdfRaycast;
+}
+
+RecoveryNoWorkReason classifyNoRecoveryWork(
+    const TrackingPoseAttempt& attempt,
+    const RecoveryAttemptWorkflowContext& context,
+    const RecoveryWorkDecision& decision) noexcept
+{
+    if (decision.hasRecoveryWork) {
+        return RecoveryNoWorkReason::None;
+    }
+    if (!decision.eligibility.needsAlternativeHypothesis) {
+        return RecoveryNoWorkReason::NoAlternativeHypothesis;
+    }
+    if (decision.selectedDirectParticlePrior) {
+        return RecoveryNoWorkReason::SelectedDirectParticlePrior;
+    }
+    if (!context.options.retryRecoverableWithLegacyIcpReference &&
+        !context.options.retryRecoverableWithTsdfRaycastReference &&
+        !context.options.retryRecoverableWithParticlePrior) {
+        return RecoveryNoWorkReason::RetryOptionsDisabled;
+    }
+    if (context.options.retryRecoverableWithLegacyIcpReference &&
+        !orderedLegacyReferenceAvailable(attempt)) {
+        return RecoveryNoWorkReason::LegacyReferenceUnavailable;
+    }
+    if (context.options.retryRecoverableWithTsdfRaycastReference &&
+        attemptUsesTsdfRaycast(attempt)) {
+        return RecoveryNoWorkReason::AlreadyUsesTsdfRaycast;
+    }
+    return RecoveryNoWorkReason::NoRetryConditionMatched;
+}
+
+RecoveryWorkDecision makeRecoveryWorkDecision(
+    const TrackingPoseAttempt& attempt,
+    const RecoveryAttemptWorkflowContext& context,
+    const RecoveryAttemptEligibilityEvaluator& evaluator) noexcept
+{
+    RecoveryWorkDecision decision;
+    decision.eligibility = evaluator.evaluate({
+        attempt,
+        context.accepted,
+        context.options.arbitrateAcceptedUngroundedReference,
+        context.options.retryRecoverableWithLegacyIcpReference,
+        context.options.retryRecoverableWithTsdfRaycastReference});
+    decision.selectedDirectParticlePrior = selectedDirectParticlePrior(attempt);
+    decision.particlePriorRetryAllowed =
+        context.options.retryRecoverableWithParticlePrior &&
+        (decision.eligibility.needsAlternativeHypothesis ||
+         (context.options.validateAcceptedLowObservableLegacyIcpWithParticlePrior &&
+          acceptedLowObservableLegacyIcpNeedsParticlePrior(attempt,
+                                                          context.accepted))) &&
+        !decision.selectedDirectParticlePrior;
+    decision.hasRecoveryWork =
+        decision.eligibility.legacyIcpReferenceRescueAllowed ||
+        decision.eligibility.tsdfRetryAllowed ||
+        decision.eligibility.nativeTsdfRetryRequired ||
+        decision.particlePriorRetryAllowed;
+    decision.noWorkReason =
+        classifyNoRecoveryWork(attempt, context, decision);
+    return decision;
+}
+
+void recordInitialRecoveryTelemetry(RecoveryAttemptTelemetry& telemetry,
+                                    const TrackingPoseAttempt& attempt,
+                                    const RecoveryWorkDecision& decision) noexcept
+{
+    telemetry.initialAttemptRecoverable =
+        attempt.validationReachedRecoverableDecision;
+    telemetry.recoveryWorkAvailable = decision.hasRecoveryWork;
+    telemetry.noWorkReason = decision.noWorkReason;
+    telemetry.initialNeedsAlternativeHypothesis =
+        decision.eligibility.needsAlternativeHypothesis;
+    telemetry.initialLegacyIcpReferenceRescueAllowed =
+        decision.eligibility.legacyIcpReferenceRescueAllowed;
+    telemetry.initialTsdfRetryAllowed = decision.eligibility.tsdfRetryAllowed;
+    telemetry.initialNativeTsdfRetryRequired =
+        decision.eligibility.nativeTsdfRetryRequired;
+    telemetry.initialParticlePriorRetryAllowed =
+        decision.particlePriorRetryAllowed;
+    telemetry.initialSelectedDirectParticlePrior =
+        decision.selectedDirectParticlePrior;
+}
+
 } // namespace
 
 RecoveryAttemptWorkflow::RecoveryAttemptWorkflow(
@@ -115,22 +224,8 @@ bool RecoveryAttemptWorkflow::hasRecoveryWork(
     const TrackingPoseAttempt& attempt,
     const RecoveryAttemptWorkflowContext& context) const noexcept
 {
-    const RecoveryAttemptEligibility eligibility = eligibilityEvaluator_.evaluate({
-        attempt,
-        context.accepted,
-        context.options.arbitrateAcceptedUngroundedReference,
-        context.options.retryRecoverableWithLegacyIcpReference,
-        context.options.retryRecoverableWithTsdfRaycastReference});
-    const bool particleRetryAllowed =
-        context.options.retryRecoverableWithParticlePrior &&
-        (eligibility.needsAlternativeHypothesis ||
-          (context.options.validateAcceptedLowObservableLegacyIcpWithParticlePrior &&
-           acceptedLowObservableLegacyIcpNeedsParticlePrior(attempt,
-                                                             context.accepted))) &&
-        !selectedDirectParticlePrior(attempt);
-    return eligibility.legacyIcpReferenceRescueAllowed ||
-           eligibility.tsdfRetryAllowed || eligibility.nativeTsdfRetryRequired ||
-           particleRetryAllowed;
+    return makeRecoveryWorkDecision(attempt, context, eligibilityEvaluator_)
+        .hasRecoveryWork;
 }
 
 bool RecoveryAttemptWorkflow::needsLostRecoveryEscalation(
@@ -152,7 +247,14 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
 {
     RecoveryAttemptWorkflowOutcome outcome;
     outcome.selectedAttempt = std::move(initialAttempt);
-    if (!hasRecoveryWork(outcome.selectedAttempt, context)) {
+    const RecoveryWorkDecision initialDecision =
+        makeRecoveryWorkDecision(outcome.selectedAttempt,
+                                 context,
+                                 eligibilityEvaluator_);
+    recordInitialRecoveryTelemetry(outcome.telemetry,
+                                   outcome.selectedAttempt,
+                                   initialDecision);
+    if (!initialDecision.hasRecoveryWork) {
         return outcome;
     }
 
