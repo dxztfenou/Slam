@@ -19,12 +19,12 @@
 - HEAD：以 `git log --oneline -1` 为准；本文件不记录临时 hash。
 - 当前计划入口：docs/planning/task_plan.md。
 - 当前方案文档：docs/planning/2026-07-26-tracking-v3-loop-closure-pose-graph-next-stage-plan.md。
-- 当前 owner：GO-4-MVP shadow version 已收口；下一步为 GO-4A versioned diagnostic refusion dry-run。
+- 当前 owner：runbook 复验已完成；GO-4A 因缺少 usable overlay 暂缓，下一步回到 V3 前端可达性。
 - 新数据验证入口：docs/planning/2026-07-29-go4-new-data-validation-runbook.md。
 - 已关闭：GO-0、GO-1、GO-2A、GO-2B1、GO-2B2、GO-2C、GO-CFG、GO-3、GO-3B、GO-3C、GO-3D、GO-3E、GO-3F、GO-3G、GO-3H、GO-3I、GO-3J、GO-3K、GO-3L、GO-3M、GO-3N、GO-3O、GO-3P、GO-3Q、GO-3R、GO-3S、GO-3T、GO-3U。
 - GO-3：已完成 shadow overlay / diagnostics，不进入 refusion 或 optimized mesh。
 - GO-4-MVP：complete；当前版本只发布 shadow overlay/RT delta/gate 诊断。
-- GO-4A/GO-4B：versioned diagnostic refusion 与 optimized mesh publish gate 仍未实现，不能发布 optimized mesh。
+- GO-4A/GO-4B：versioned diagnostic refusion 与 optimized mesh publish gate 仍未实现；当前还缺 usable overlay，不能发布 optimized mesh。
 - 编号收敛：GO-3 字母子阶段到 GO-3U 截止；后续不再开 GO-3V/GO-3W，改用 `GO-4-preflight`、`GO-4` 这类里程碑命名。
 - .codegraph 已建立并更新到当前工作区；代码理解优先使用 CodeGraph。
 
@@ -36,6 +36,59 @@
 - 不把 SurfaceMapIntegrationRequest 的裸指针带到后台线程。
 - 不修改前端 tracking pose、accepted truth、motion prior 或 live TSDF map。
 - GlobalOptimization() 在 V3 当前语义仍是异步 request enqueue；true 不代表优化或 mesh 已完成。
+
+## 当前实施：最新数据 V3 前端 source 37+ 可达性
+
+target：
+
+- 使用最新数据 `D:\Data\output2607301352_castModel_01\Upper` 继续修 V3 前端 world pose 覆盖。
+- 当前直接 blocker：source 36 后，source 37 起 legacy ICP reference fine-align 失败后被当成最终候选，阻断后续 internal ICP/GICP competing refinement。
+- 最小补丁目标：legacy ICP 失败仍记录 telemetry / candidate provenance，但不再独占失败结果；允许 projective / internal competing refinement 继续参与选择。
+
+non-target：
+
+- 不放宽 validator 阈值。
+- 不修改 ReLOC internals。
+- 不进入 GO-4 refusion、不调 pose graph 权重、不发布 optimized mesh。
+
+exit criteria：
+
+1. Contract test 证明 failed legacy ICP telemetry 仍保留，且不会把失败候选当成 selected valid pose。
+2. Release `SlamSample` 构建通过。
+3. 最新数据 `0..120` 复跑后记录 visible world poses、source 37+ 的 selected candidate 变化；若无提升，下一 owner 转向 ordered reference / native raycast reference 质量。
+
+负试验记录（已回退）：
+
+- 尝试让 failed legacy ICP reference 不再独占失败结果，允许 internal ICP/GICP competing refinement 继续参与。
+- Contract / build 可通过，但最新数据 `0..120` 从上一轮 `35/121` world poses 退化为 `28/121`；source 37 的 internal candidate 被评估但仍为 `status=-8 / corr=0`，source 42-45 出现 valid internal candidate 但被最终 validator 拒绝。
+- 结论：blocker 不是“legacy failure 阻断 internal fallback”这一处；下一 owner 应转向 reference / tracking-map 质量与 stale recovery confirmation，而不是继续放宽 validator。
+
+当前可用基线（回退负试验后）：
+
+| Dataset / range | Run tag | Run status | world pose coverage | missing source indices | source 37+ 结论 |
+|---|---|---|---:|---|---|
+| `output2607301352_castModel_01 Upper 0..120` | `latest_2607301352_0_120_reverted_negative` | exit=0 | `108/121` | `5-6;21;37-40;48;73;80-83` | source 37-40 仍缺失，但 source 41 以 `v3-provisional-confirmed` 续回，source 42 后继续 committed |
+| `output2607301352_castModel_01 Upper 0..120` | `issue_37_40_off_check` | exit=0 | `107/121` | `5;21-23;37-40;49-50;73;81-82;107` | source 37-40 可稳定复现为局部缺口；source 41 仍能 confirmed 续回，source 42 后继续 committed |
+
+关键证据：
+
+- source 36：committed world pose，final `primaryReference`，selected `LegacyIcpReference`，residual `0.039040`，overlap `0.064061`，corr `3924`。
+- source 37-40：missing，final primary 多为 `LegacyFailure / RelocFailed`，legacy ICP failed；source 39 有 legacy corr `447` 但仍失败。
+- source 41：world pose 恢复为 `v3-provisional-confirmed`，step `9.321613mm`，final primary selected `LegacyIcpReference`，residual `0.019911`，overlap `0.088731`，corr `3640`。
+- source 42：confirmed 后 committed，final `provisionalRecoveryConfirmation` selected `LegacyIcpReference`，residual `0.015830`，overlap `0.044658`，corr `2230`。
+- 复核 run `issue_37_40_off_check` 中，source 36 committed，residual `0.037315`、overlap `0.061857`、corr `3789`；source 37-40 均 missing，selected source `0`、pose invalid，原因依次为 `LegacyFailure / LegacyFailure / RelocFailed / LegacyFailure`；source 41 以 confirmed provisional 续回，step `9.407779mm`，residual `0.019403`、overlap `0.088341`、corr `3624`。
+
+batchEnd gate 复跑：
+
+| Dataset / range | Run tag | world pose coverage | graphAdmissibility | backend | nodes / seq / surface | changed poses | delta avg / max | refusionGate | 判定 |
+|---|---|---:|---|---|---:|---:|---:|---|---|
+| `output2607301352_castModel_01 Upper 0..120` | `latest_2607301352_0_120_batchEnd_after_revert` | `20/121` | `Ready` | `InternalPoseGraph` | `21 / 17 / 9` | `18` | `1.223 / 1.756mm` | `Se3BackendNotValidated` | 只能说明早期 prefix 可优化，不能发布 refusion |
+
+batchEnd 诊断：
+
+- overlay 文件：`TrackingV3OptimizedPoseOverlay.csv` 21 rows；edge 文件：`TrackingV3PoseGraphEdgeDiagnostics.csv` 32 rows。
+- `externalSolverInputReady=true`，但 `refusionReady=false`、`maxPoseMismatchMm=10.190`，且 world poses 只覆盖 source `0..20` 附近。
+- 因此 GO-4A 仍不能进入 optimized mesh publish；下一步应先解决最新数据 smoke determinism / mode 切换后前端覆盖差异，再扩大到全量或 refusion。
 
 ## 已关闭：V3 前端可达性修复（GO-4-data-reachability）
 
@@ -1823,3 +1876,577 @@ touched files：
 - `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
 - `dist\\bin\\Release\\TrackingV3ContractTest.exe --group all`：通过。
 - `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+
+2026-07-31 DSSI 续扫实时预览裂缝试改：
+
+target：
+
+- 解释并验证 DSSI UI 点击停止/开始续扫后，新旧点云之间出现固定小裂缝、最终导出 PLY 裂缝消失的问题。
+- 最小改动 DSSI 显示路径：续扫开始时保留已加载/暂停后的整颌 `jawActor` 可见，让新实时 chunk 叠加显示，避免退回旧 chunk actor 缓存作为原始段预览。
+
+non-target：
+
+- 不修改 SLAM TSDF 保存/加载、resume pose、跟踪、融合或 ReLOC 逻辑。
+- 不添加 DSSI mirror/flip/PLY/export 后处理补偿。
+- 不改导出 PLY 路径；导出仍使用 `GetFusionData(..., true, true)` 后的完整整颌 mesh。
+
+当前判断：
+
+- DSSI 停止/加载后显示整颌 mesh；再次开始扫描时原逻辑会隐藏整颌 `jawActor`，改显示实时 `actors`。
+- 实时 `actors` 是局部 chunk marching-cubes 缓存，和最终 `GetFusionData` 的全场 TSDF mesh 不是同一显示面；固定小裂缝更像预览 chunk 边界/缓存切换，不是 TSDF 或位姿持续漂移。
+- 试改边界限定在 `D:\code\_worktrees\dssi-adapt-res1f\ServiceInterface\src\ScanService.cpp` 的 `StartScanner()` 显示模式选择。
+
+试改结果：
+
+- `StartScanner()` 对 Upper/Lower 且已有 `scanMesh` 的续扫场景保留整颌 `Jaw` 显示；无整颌数据或咬合仍走原 `Actors` 实时显示。
+- `ServiceInterface` Release 构建通过；仅保留既有 `ServiceInterface.h` typedef C4091 与 fmt/spdlog LNK4286 warning。
+- 已将新 `ServiceInterface.dll` 从 `build\ServiceInterface\Release` 同步到 DSSI 运行目录 `build\Release`；运行态 SHA256 为 `D0275FD6DE6482ACA18A14B659B6DD63435E59B0F75C45BF7BDC0BB2F887A79E`。
+
+2026-07-31 日志复查后的补充修正：
+
+- 实测日志 `260731-110239/110741/111232` 均证明补丁 DLL 已加载，`[StartScanner] Keeping whole-jaw preview...` 被触发。
+- 但日志同时显示续扫开始时 `actors` 仍保留旧实时 chunk 数量，例如 `actors=194/167/224`；这些 actor 已被 `HideAllActor()` 隐藏，后续新回调若命中旧 `chunkId` 会复用隐藏 actor，导致该 chunk 更新后仍不可见，仍可能留下固定预览边界。
+- 第二个最小补丁：在保留整颌 `jawActor` 的续扫场景下，先从 renderer 移除并清空旧 `actors/polys/actorColors`，让续扫实时 chunk 从空缓存重建为可见 actor；仍不改 SLAM TSDF、resume 或导出路径。
+- `ServiceInterface` Release 重新构建通过，并同步到运行目录；新运行态 `ServiceInterface.dll` SHA256 为 `31EEFC9CA82F2E4629F9E599A0EBF290FDB7DA9EC1853E9FC1321563DA69DF6E`。
+
+2026-07-31 runbook 复验：260729 新数据 GO-4 gate
+
+target：
+
+- 按 `docs/planning/2026-07-29-go4-new-data-validation-runbook.md` 复验两组 260729 新数据。
+- 只跑 V3 batch-end shadow pose graph，不开 mesh/export，不发布 optimized mesh。
+- 检查 RT 非相邻近邻、pre/post global-opt 修正量和 V3 shadow graph gate 是否支持进入 GO-4A。
+
+non-target：
+
+- 不修改前端 tracking truth / accepted truth / motion prior / live TSDF。
+- 不启用自动后端全局优化，不发布诊断 mesh。
+- 不放宽 validator，不扩大 same-anchor retry，不改 ReLOC internals。
+
+runbook 修正：
+
+- 运行日志实际生成名为 `log_<tag>_....lo`，原 runbook 只按 `.log` 过滤会漏掉日志；已改为按 `log_${tag}_*` 查找，并 fallback 到 `<tag>.stdout.log`。
+
+RT 证据：
+
+| Dataset | pose rows | pre→post delta mean / p50 / p95 / max mm | pre→post rot mean / p50 / p95 / max deg | non-adj pairs <=20mm / gap>=30 | closest examples |
+|---|---:|---:|---:|---:|---|
+| `output2607291521_castModel_01` | 618 | 5.242 / 6.184 / 8.368 / 9.108 | 2.891 / 2.799 / 5.770 / 5.980 | 5957 | `53->267/270` 3.670mm, `53->268/271` 3.742mm, `54->267/270` 4.032mm |
+| `output2607291530_castModel_02` | 691 | 3.771 / 3.571 / 9.608 / 12.064 | 2.912 / 3.310 / 6.159 / 13.607 | 6722 | `177/194->207/225` 0.997mm, `176/193->207/225` 1.700mm, `113/124->157/174` 1.762mm |
+
+V3 shadow 结果：
+
+| Dataset / range | loaded / processed | world poses | graphAdmissibility | backend / fallback | externalSolverInputReady | refusionGate | used surface edges | changed poses | 判定 |
+|---|---:|---:|---|---|---|---|---:|---:|---|
+| `output2607291521_castModel_01/Upper 0..420` | 421 / 421 | 3 / 421 | `NoUsableSurfaceRevisitEdges` | `ShadowLocal` / `fallbackUsed=true` | false | `NoUsableSurfaceRevisitEdges` | 0 | 0 | GO-4 blocked |
+| `output2607291530_castModel_02/Upper 0..120` | 121 / 121 | 9 / 121 | `NoUsableSurfaceRevisitEdges` | `ShadowLocal` / `fallbackUsed=true` | false | `NoUsableSurfaceRevisitEdges` | 0 | 0 | GO-4 blocked |
+
+诊断：
+
+- 两组数据的 legacy/global-opt RT 明确存在大量非相邻近邻和 9–12mm 级优化修正，数据本身有后端优化救场价值。
+- 当前 V3 batch-end shadow graph 仍没有 usable surface revisit edge，`externalSolverInputReady=false`，`changedPoses=0`。
+- `01 0..420` 只输出 `3/421` world poses；`02 0..120` 输出 `9/121` world poses。问题仍是 V3 前端/graph node 可达性，不是 GO-4A refusion dry-run 可以解决的阶段。
+- `02 0..120` 的 `TrackingV3PoseDiagnostics.csv` 显示 `lostRecoveryEscalationDeferred=210`、`primaryReference=237`；首个明显断点在 source `11/12`，随后大量候选出现 20–65mm 级 update 或 0 corr/low support，符合“早期桥接/污染判断失败后同 anchor gate defer”的模式。
+
+生成物：
+
+- `dist/tracking-v3-smoke40/current_v3/runbook_2607291521_01_0_420_20260731.stdout.log`
+- `dist/tracking-v3-smoke40/current_v3/log_runbook_2607291521_01_0_420_20260731_2026-07-31_11-42-05.lo`
+- `dist/tracking-v3-smoke40/current_v3/runbook_2607291530_02_0_120_20260731.stdout.log`
+- `dist/tracking-v3-smoke40/current_v3/log_runbook_2607291530_02_0_120_20260731_2026-07-31_11-43-12.lo`
+
+下一步：
+
+- 不进入 GO-4A refusion dry-run，除非先给它可消费的 usable overlay。
+- 更小的后续切片应回到 V3 前端可达性：为什么 260729 新数据长段只剩 3/421、9/121 world poses；优先看早期 low-overlap bridge / pollution 区分，而不是 mesh 发布路径。
+
+2026-07-31 当前续做 owner：260729 early bridge / pollution arbitration diagnosis
+
+target：
+
+- 聚焦 `output2607291530_castModel_02/Upper 0..120` 的早期断点，先解释 source `11/12` 附近为什么从可 provisional recovery 变成后续大量 `lostRecoveryEscalationDeferred`。
+- 判断问题是在 candidate selector、surface pose validator、selected attempt publication，还是 accepted-record commit/state promotion 之间丢失。
+- 如现有 CSV 不足，优先补最小诊断字段；只有证据明确后才做行为改动。
+
+non-target：
+
+- 不进入 GO-4A refusion dry-run，不发布 optimized mesh。
+- 不放宽 validator 阈值，不增加 same-anchor dense/recovery retry。
+- 不修改 ReLOC internals，不调 pose graph / GO 权重。
+- 不改变 accepted truth、motion prior 或 live TSDF 语义。
+
+touched files 预期：
+
+- `src/TrackingV3/Workflow/CandidateSelector.cpp`
+- `src/TrackingV3/Validate/SurfacePoseValidator.*`
+- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.*`
+- `src/TrackingV3/Metrics/TrackingMetricsTypes.*`
+- `docs/planning/progress.md`
+
+exit criteria：
+
+- 找到 source `11/12` 第一处具体 gate：validator reject、candidate 被替换、publication 未提交，或 state promotion 被 defer。
+- 如果补诊断，CSV 至少能显示最终 selected candidate 的 residual/overlap/corr、step、stable legacy ICP overlap bypass、last accepted gap/step。
+- 复跑 `output2607291530_castModel_02/Upper 0..40` 或 `0..120`，用日志/CSV 证明下一步行为改动应该落在哪里。
+
+本轮结果：
+
+- 已补 `TrackingV3PoseDiagnostics.csv` 的 frameSummary 诊断列：`frameSummarySelectedAlignmentCandidateStatus`、`frameSummarySelectedAlignmentCandidatePoseValid`、`frameSummarySelectedAlignmentCandidateStepFromLastAcceptedMm`、`frameSummarySelectedAlignmentCandidateStepFromLastAcceptedRad`。
+- 代码只改 metrics/export 汇总，不改变 candidate selector、validator、ReLOC、state machine、GO/refusion 行为。
+- `TrackingV3ContractTest --group all` 通过；`SlamSample` Release 构建通过；`git diff --check` 通过，仅有既有 CRLF warning。
+- 复跑命令：`SlamSample.exe D:\Data\output2607291530_castModel_02\Upper 0 40 <current_v3\algPara_go3r_weight015_batchEnd.json> v3-smoke early_bridge_2607291530_02_0_40_20260731 120000`。
+- 复跑输出：`TrackingV3PoseDiagnostics.csv` 103 rows，`TrackingV3WorldPoseDiagnostics.csv` 41 rows；world pose 仅 `7/41`，missing source `3;6;8;10-40`。
+
+早期断点证据：
+
+| source | frame | accepted / commit | reason | primary reason | recovery work | no-work reason | selected src/status/valid | selected update mm | selected step-from-last-accepted mm/rad | residual / overlap / corr |
+|---:|---:|---|---:|---:|---|---|---|---:|---:|---:|
+| 10 | 11 | 1 / 1 | 0 | 2 | 1 | none | `2 / 0 / 1` | 2.459929 | 4.273340 / 0.050925 | 0.131164 / 0.849501 / 937 |
+| 11 | 12 | 0 / 0 | 4 | 4 | 1 | none | `2 / 0 / 1` | 13.389914 | 8.696416 / 0.139780 | 2.052976 / 0.695079 / 791 |
+| 12 | 13 | 0 / 0 | 3 | 3 | 1 | none | `2 / 0 / 1` | 8.912748 | 4.550095 / 0.192123 | 0.716127 / 0.652830 / 692 |
+| 13 | 14 | 0 / 0 | 9 | 2 | 0 | `lostRecoveryEscalationDeferred` | `2 / 0 / 1` | 26.787689 | 30.299253 / 0.337442 | 0.671441 / 0.697175 / 617 |
+| 16 | 17 | 0 / 0 | 10 | 10 | 0 | `lostRecoveryEscalationDeferred` | `1 / -1 / 1` | 0.000000 | 0.000000 / 0.000000 | 12.038280 / 0.000000 / 0 |
+
+当前判断：
+
+- source `11` 的第一处 gate 是 validator `LargeJump`：selected candidate 本身有效，但 fine update `13.389914mm` 超过当前 `maxPoseUpdateMm=8.000`，且 from-anchor step `8.696416mm / 0.139780rad` 已越过 large-step 观测风险边界。
+- source `12` 不是 selector 误选，而是 validator `HighResidual`；随后 source `13+` 因同 accepted anchor 下 lost-recovery 已启动过，进入 `lostRecoveryEscalationDeferred`。
+- source `16/17` 一类 `selected src=1 status=-1 fit=-1` 是“无可用 candidate 时保留失败候选作为诊断载荷”，不是 selector 选中了可发布的好候选；新增 status/poseValid 列用于避免误判。
+- 下一步不应放宽 validator；应考虑一个更小的行为 owner：在 source `11/12` 这种“有效但大 update / 高 residual”的桥接候选上，是否需要更严格的 provisional confirmation 或 delayed promotion 策略，而不是直接纳入 accepted truth，也不是无限 lost-recovery retry。
+
+2026-07-31 当前续做 owner：bridge candidate delayed confirmation retention
+
+target：
+
+- 处理 source `11/12` 这类 pending recovery confirmation 已优先尝试、但首帧确认失败后很快掉入 same-anchor lost recovery defer 的路径。
+- 先复用现有 pending recovery / provisional confirmation 机制，避免新增独立模块。
+- 最小行为目标：确认失败不应立即把系统带入不可恢复的同 anchor defer；如果 pending recovery 与当前帧仍相邻或仅隔一帧，应保留一次延迟确认机会。
+
+non-target：
+
+- 不放宽 `maxPoseUpdateMm`、`maxResidualMm`、`minOverlap`、`minCorr` 等 validator 阈值。
+- 不增加 dense same-anchor retry，不改 ReLOC internals，不调 GO/pose-graph 权重。
+- 不发布 optimized mesh，不改变 GO-4 blocked 判定。
+
+touched files 预期：
+
+- `src/TrackingV3/Workflow/TrackingModeStateMachine.cpp`
+- `tests/TrackingV3WorkflowContract.cpp` 或现有 pending recovery contract
+- `docs/planning/progress.md`
+
+exit criteria：
+
+- pending recovery 在首个 contiguous confirmation 失败后，至多保留到下一帧再确认；不会无限延伸。
+- contract 覆盖“gap=2 仍可 confirmation、gap=3 自动丢弃”。
+- 复跑 `output2607291530_castModel_02/Upper 0..40`，比较 world pose count、missing ranges、source `11/12/13` 的 pending / finalAttempt / noWorkReason。
+
+本轮实现：
+
+- `TrackingModeStateMachine::beginFrame()` 改为 pending recovery 到 `gap=3` 才自动丢弃；`provisionalRecoveryWorkflow()` 允许 `gap=1/2` 的 pending recovery confirmation。
+- `RejectedFrameWorkflow::recordRejectedTransition()` 不再因为首个 contiguous confirmation 被拒就立即 abandon pending recovery。
+- `TrackingRecoveryTransitionWorkflow::classify()` 允许 active pending recovery 在非 contiguous 的 delayed confirmation 帧被确认；不再要求 `pendingRecoveryWasContiguous=true`。
+- contract 覆盖：`gap=2` 仍可 provisional confirmation，`gap=3` 自动清 pending；非 contiguous 但 pending active 的 accepted provisional confirmation 会触发 `currentFrameConfirmsPendingRecovery`。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `output2607291530_castModel_02/Upper 0..40` 复跑 tag：`delayed_pending_retained_2607291530_02_0_40_20260731`。
+- `output2607291530_castModel_02/Upper 0..120` 复跑 tag：`delayed_pending_retained_2607291530_02_0_120_20260731`。
+
+实测结果：
+
+| range | delayed-retention 前 | delayed-retention 后 | missing source | GO/graph 判定 |
+|---|---:|---:|---|---|
+| `0..40` | `7/41` world poses | `9/41` world poses | `3;6;8;10-11;13-33;35-40` | 仍 `NoUsableSurfaceRevisitEdges`，changed poses `0` |
+| `0..120` | `9/121` world poses | `9/121` world poses | `3;6;8;10-11;13-33;35-120` | 仍 `NoUsableSurfaceRevisitEdges`，changed poses `0` |
+
+关键帧证据：
+
+- source `12` / frame `13` 现在可 accepted + committed，`finalAttemptKind=provisionalRecoveryConfirmation`，`pendingActive=1`、`pendingContig=0`、`confirms=1`；selected candidate `status=0`、`poseValid=1`、`fit=0.005204`、`update=5.960602mm`、`step-from-last=3.677929mm / 0.267548rad`、`residual/overlap/corr=0.132781 / 0.850000 / 901`。
+- source `18` / frame `19` 只是 starts pending recovery，`statePromotionDeferred=1`，不产生 world pose；其 selected candidate `fit=0.006816`、`update=7.518577mm`、`step-from-last=5.383840mm / 0.131669rad`、`residual/overlap/corr=0.119259 / 0.849699 / 424`。
+- source `34` / frame `35` 是另一次 pending recovery 的确认，`finalAttemptKind=provisionalRecoveryConfirmation`，`statePromotionDeferred=0`，selected candidate `fit=0.006204`、`update=1.694152mm`、`step-from-last=1.310115mm`、`residual/overlap/corr=0.165963 / 0.849315 / 992`，这是 `0..40` 第 9 个可见 world pose。
+- source `13` / frame `14` 仍失败，`reason=10`、`primaryReason=10`，selected diagnostic step `39.971962mm / 0.731333rad`，`residual/overlap/corr=4.743930 / 0.442938 / 392`。
+
+当前判断：
+
+- 该补丁值得保留：它复用现有 pending recovery 机制，有限增加一次 delayed confirmation 机会，改善 `0..40` world pose 覆盖，且不改 validator、ReLOC、GO、motion prior 或 TSDF。
+- 该补丁不是 GO-4A 的入口：`0..120` 仍只有 `9/121` world poses，没有 usable surface revisit edge，`changedPoses=0`。
+- 下一 owner 应转为 post-confirmation reference / aligner continuity：source `12` 延迟确认成功后，source `13/14+` 为什么重新产生大 step / invalid candidates；不要继续放宽 validator 或增加 same-anchor retry。
+
+2026-07-31 当前续做 owner：post-confirmation reference / aligner continuity diagnosis
+
+target：
+
+- 解释 source `12` delayed confirmation 成功后，source `13/14+` 为什么没有形成连续 world poses。
+- 区分三类事实：已确认 world pose、pending recovery provisional-deferred、以及 rejected 大 step / low support candidate。
+- 先使用现有 `TrackingV3PoseDiagnostics.csv` / `TrackingV3ReferenceDiagnostics.csv`，不先加字段。
+
+non-target：
+
+- 不放宽 validator，不新增 same-anchor retry，不改 ReLOC internals。
+- 不进入 GO-4A refusion dry-run，不发布 optimized mesh。
+- 不把 `acceptedRecordCommitted=1` 且 `statePromotionDeferred=1` 的帧计入 GO graph node。
+
+本轮诊断：
+
+- source `12` / frame `13` delayed confirmation 后已经产生可见 world pose：`statePromotionDeferred=0`，`TrackingV3WorldPoseDiagnostics.csv` 记录为 `v3-committed`。
+- source `13` / frame `14` 的 reference request 已经使用新 committed anchor：`lastAcceptedFrameId=13`、`referenceAnchorFrameId=13`、`committedAcceptedFrameId=13`；问题不是 commit/anchor 没更新。
+- source `13` 的 reference 选择为 `projectiveMapAssociation` fallback，`tsdfRaycastDecision=qualityRejected`、`tsdfRaycastOverlap=0.000000`、`pointMapOverlap=0.942661`；fine-aligner 输出 `reason=LegacyFailure`，selected diagnostic step `39.971962mm / 0.731333rad`。
+- source `18` / frame `19` 虽然 `acceptedRecordCommitted=1`，但 `statePromotionDeferred=1` 且 `currentFrameStartsPendingRecovery=1`；它只是 pending recovery，不是 world pose。后续 source `19/20` 的 confirmation 失败，主要为 `LowCorrespondence`，selected candidate step 分别约 `41.984608mm` 与 `6.056067mm`。
+- 因此当前 blocker 是“confirmed anchor 后，raycast reference 不可用，projective fallback / fine-aligner 只能产生大 step 或低支持候选”，不是 pending recovery 没保留，也不是 GO/refusion gate。
+
+下一步：
+
+- 最小代码 owner 候选：只在 diagnostics / selector 侧进一步暴露 projective fallback 的 selected source、status、statePromotionDeferred 与 world-pose eligibility，或直接比较 source `13..21` 的 legacy ICP 初始化路径。
+- 暂不做行为放宽；若要改行为，必须证明某个被拒候选在 legacy 同段也能稳定过，而不是只因 residual/overlap 单项好看。
+
+2026-07-31 DSSI 实时输出口径复核：
+
+背景：
+
+- 用户指出 DSSI 实时窗口没有表现为前端跟踪丢失，因此 `0..120` 只有 `9/121` 可见 world poses 的结论过于反常。
+
+复核结果：
+
+- `9/121` 只对应离线数据 `D:\Data\output2607291530_castModel_02\Upper 0..120` 的 V3 smoke/runbook 结果，不能泛化为 DSSI 当前实时扫描链路。
+- DSSI Release 目录当前 `Slam.dll` 与本仓库最新 `dist\bin\Release\Slam.dll` 哈希不同；DSSI 窗口观测不是在跑本轮最新 DLL。
+- DSSI Release 配置 `D:\code\_worktrees\dssi-adapt-res1f\build\Release\algPara.json` 中 `trackingV3.globalOptimization.mode=off`；本轮 GO smoke 使用的配置为 `batchEnd`，但 tracking/fusion 大部分阈值一致。
+- DSSI 当前导出目录 `D:\code\_worktrees\dssi-adapt-res1f\build\Release\output\Upper\texture` 有 `915` 个 RT txt，范围 `0..1071`，说明产品链路确实连续输出了大量姿态；存在若干源 index gap，但不是 `9/121` 级别丢失。
+
+当前 DSSI 输出复跑：
+
+- 命令：`SlamSample.exe D:\code\_worktrees\dssi-adapt-res1f\build\Release\output\Upper 0 120 D:\code\_worktrees\dssi-adapt-res1f\build\Release\algPara.json v3-smoke dssi_release_output_upper_0_120_20260731 120000`。
+- 结果：`TrackingV3WorldPoseDiagnostics.csv` 为 `96/121` world poses，missing source 为 `7-8;22-23;31-32;42-43;49-50;56-58;92-94;98-102;104-105;109-110`。
+- `TrackingV3PoseDiagnostics.csv` 末帧汇总：`accepted=106/121`，`statePromotionDeferred=10`，graph-visible `96`。
+- runtime summary：`historySize=106`、`mapFrames=106`、`mapVertices=793462`、`trackingMapUpdateSuccess=106`。
+
+修正判断：
+
+- 用户观察是对的：DSSI 当前实时扫描不是“前端只剩 9 帧”的状态。
+- 需要把 `world poses` 明确称为 GO graph-visible / non-provisional world poses；它不能单独代表 DSSI UI 是否连续跟踪。
+- 真正的问题分两类：`output2607291530` 离线数据确实前缀严重不可达；DSSI 当前输出则已经有 `96/121` graph-visible poses，更接近可做 GO-readiness 检查。
+
+下一步：
+
+- 不再用 `9/121` 描述 DSSI 实时窗口状态。
+- 若继续推进 GO-4 readiness，应基于 DSSI 当前输出目录或用户指定的新导出目录重新跑 graph gate，而不是沿用 `output2607291530` 的阻断结论。
+
+2026-07-31 DSSI 当前输出 batchEnd graph gate：
+
+run：
+
+- 数据：`D:\code\_worktrees\dssi-adapt-res1f\build\Release\output\Upper 0..120`。
+- 配置：`dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json`。
+- tag：`dssi_release_output_upper_0_120_batchEnd_20260731`。
+
+结果：
+
+- `TrackingV3WorldPoseDiagnostics.csv`：`81/121` graph-visible world poses；`v3-provisional-deferred=9`，missing `31`。
+- surface revisit diagnostics：total `89`，accepted `78`，rejected `11`。
+- pose graph：`graphAdmissibility=Ready`，`backend=InternalPoseGraph`，`fallbackUsed=false`，`externalSolverInputReady=true`。
+- overlay：`resultNodes=90`，`resultSequentialEdges=71`，`resultSurfaceEdges=21`，`resultChangedPoses=42`。
+- optimization delta：avg `0.726144mm`，max `1.716264mm`；rotation avg `0.010598294rad`，max `0.019094694rad`。
+- refusion gate：`refusionReady=false`，`refusionGate=Se3BackendNotValidated`。
+- 质量风险：`maxPoseMismatchMm=88.203`；surface revisit 中 `used=21`、`switched=57`、`rejected=68`。最大 mismatch 的 switched-out 边包括 `82->1` `88.203mm`、`80->1` `79.602mm`、`91->1` `68.464mm`。
+
+修正判断：
+
+- 对 DSSI 当前输出，已经可以进入 GO-readiness / quality-gate 诊断：有可用 graph、有内部后端、有 before/after RT delta。
+- 仍不能进入 optimized mesh publish：refusion gate 未过，且高 mismatch loop 候选很多，需要先解释 switched/rejected 质量。
+- 下一步应转为 GO-4A diagnostic refusion dry-run 的前置质量切片：使用当前 DSSI 输出，保留 versioned/diagnostic，不回写前端 truth，不替代实时 mesh。
+
+2026-07-31 最新备份数据全量 GO gate 复核：
+
+数据：
+
+- 路径：`D:\Data\output2607301352_castModel_01\Upper`，用户要求改用这组最新备份数据。
+- 数字帧目录：`924` 个，范围 `0..923`。
+- `Upper\texture\*.txt` RT：`799` 个，范围 `1..923`；说明产品导出链路后段仍有大量 RT，不能把 V3 smoke 的 graph-visible world pose 缺口直接等同于 DSSI UI 断跟踪。
+
+run：
+
+- 命令：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 923 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_01_upper_0_923_batchEnd_20260731 300000`。
+- 输出目录：`dist\tracking-v3-smoke40\current_v3`。
+
+结果：
+
+- `TrackingV3WorldPoseDiagnostics.csv`：`rows=924`，`fedFrames=924`，graph-visible world poses `28/924`，missing `896`。
+- missing 范围：frameIds `6-7;22-27;36;38-924`，sourceIndices `5-6;21-26;35;37-923`。
+- shadow pose graph 只覆盖早期 prefix：`graphAdmissibility=Ready`、`backend=InternalPoseGraph`、`externalSolverInputReady=true`，但 `resultNodes=31`、`resultSequentialEdges=25`、`resultSurfaceEdges=9`、`resultChangedPoses=18`。
+- refusion 仍不可发布：`refusionReady=false`、`refusionGate=Se3BackendNotValidated`，`maxPoseMismatchMm=11.495`。
+- runtime：`mapUpdates=31`、`lostRecoveryFrames=892`、`lostRecoveryEscalationsAllowed=2`、`featureRelocAttemptsAllowed=2`。
+- reference eligibility：`evaluated=31`、`eligible=1`、`skipped=30`、`lowOverlap=30`，最后 committed/update 只到 frame `37`。
+
+早期断点：
+
+- source `35` / frame `36`：`accepted=0`，`DecisionReason=LegacyFailure`，`recoveryWorkAvailable=1`，selected candidate 为失败诊断载荷 `source=1/status=-1/fit=-1`，`residual/overlap/corr=0.033033/0.014301/583`。
+- source `36` / frame `37`：短暂恢复为可见 world pose，selected `source=5/status=0/fit=0.003051`，`update=1.095464mm`，`residual/overlap/corr=0.015210/0.074036/4535`。
+- source `37..40`：再次 `LegacyFailure` 或 `RelocFailed`，overlap / correspondence 基本为 `0`，随后进入 same-anchor recovery deferred。
+- source `41+`：能看到 `source=2/status=0/poseValid=1` 的候选，但多数以 `LowCorrespondence` 被拒，update 约 `10..22mm`、step-from-last 可到 `21.168966mm`，这类候选不应通过放宽 validator 发布。
+
+修正判断：
+
+- 最新备份全量 `0..923` 当前不 GO-ready；虽然 early prefix 的 pose graph 能跑，但它只覆盖前 `31` 个 committed/update 记录，不代表全量 924 帧可做 GO-4A refusion。
+- 用户的 DSSI 实时连续观察仍可能成立：`texture` RT 有 `799` 个，而当前 repo smoke graph-visible world poses 只有 `28` 个；下一 owner 应比较产品 RT 导出路径与 V3 smoke world-pose 发布路径，而不是直接调 GO / validator。
+- GO-4A optimized mesh publish 继续 blocked。下一步固定为 `output2607301352` source `35..45` 附近的产品 RT vs smoke world-pose 差异诊断，并先核对 DSSI Release DLL / config / 集成路径是否与本仓库 run 一致。
+
+2026-07-31 最新数据优先后的复现性修正：
+
+目的：
+
+- 不再用旧 `260729` 数据或单次 `batchEnd 0..923` 结果主导判断；先以 `D:\Data\output2607301352_castModel_01\Upper` 为当前基准。
+- 区分三件事：最新数据本身的 RT 连续性、产品/DSSI 导出 RT 连续性、当前 repo smoke world-pose 发布稳定性。
+
+证据：
+
+- `texture` RT 连续性支持用户观察：`799` 个 RT，范围 `1..923`；相邻 step 统计 mean/p50/p95/max 为 `1.922 / 1.422 / 5.190 / 33.443mm`。
+- source `35..45` 附近 RT 文件连续存在，邻帧 step 大多为 `0.5..3.4mm`，没有 `37` 后整段断裂的 RT 证据。
+- DSSI Release `Slam.dll` 与当前 repo `dist\bin\Release\Slam.dll` 哈希不同：`CC924D4BC4DB6B8F7BA11B0D48E153994C6A73BF5BD906EDB9A1A0198E1E8964` vs `3E1B9F5B9D43A65288E0C9B25EB64770E9A1A5A40051FA64EE13384EE92AFFCD`。
+- `DSSI Release algPara.json` 与 `current_v3\algPara_go3r_weight015_batchEnd.json` 的 JSON 内容差异只有 `trackingV3.globalOptimization.mode`：`off` vs `batchEnd`；但后续多次 run 证明结果不是稳定地由该字段决定。
+
+复跑结果：
+
+| 输入模式 / 配置 | representative result | 说明 |
+|---|---:|---|
+| prefetch + DSSI config `mode=off` | 曾得到 `104/121`、`105/121`，后续同配置又得到 `19/121` | 同配置不稳定 |
+| prefetch + batchEnd config | 曾得到 `30/121`、`19/121`、`29/121` | 同配置不稳定 |
+| retained input + DSSI config `mode=off` | `31/121` | 排除 prefetch 后仍可能低覆盖 |
+| retained input + batchEnd config | `102/121` | retained 下 batchEnd 也可能高覆盖 |
+
+修正判断：
+
+- 最新数据本身不能被判为坏数据；RT 证据反而说明它适合继续作为当前基准。
+- 不能再用单次 smoke world-pose count 判定 GO-ready / blocked；当前 smoke 前端路径存在强复现性问题，尤其在 source `21..30` / `35..45` 附近会走不同 recovery 分支。
+- `trackingV3.globalOptimization.mode=batchEnd` 不是单独根因：唯一 JSON diff 是 mode，但 retained/off 与 retained/batch 的结果可互换好坏。
+- 下一 owner 应改为 `latest-data smoke determinism`：固定输入读取、固定 legacy particle / recovery 随机性或至少记录 seed/branch，使 `0..120` 重复 run 的 world-pose 覆盖可复现；在此前，不进入 GO-4A，也不再调 validator / GO 权重。
+
+2026-07-31 当前续做 owner：latest-data smoke determinism / stale particle residual
+
+target：
+
+- 先解决最新数据 `0..120` smoke 中同段 world-pose count 强摆动的问题。
+- 聚焦 shared legacy particle path：`ParticleTrack::partical_track_teeth()`、coarse particle alignment、motion-prior particle fallback。
+- 最小行为目标：粒子搜索失败时必须输出明确失败状态，不能复用上一轮 residual 让 identity pose 被上层误判为有效结果。
+
+non-target：
+
+- 不调 validator 阈值，不增加 recovery retry，不改 ReLOC internals。
+- 不改 GO/pose-graph 权重，不进入 GO-4A refusion，不发布 optimized mesh。
+- 不重写 particle tracker；只修复失败状态清理。
+
+touched files 预期：
+
+- `src/Tracking/ParticalTrack.cpp`
+- `docs/planning/progress.md`
+
+exit criteria：
+
+- `partical_track_teeth()` 每次调用开头清空 `_theBestPosResidual`；所有 early-return failure 不再继承上一轮 residual。
+- `SlamSample` Release 构建通过。
+- 用最新数据 `D:\Data\output2607301352_castModel_01\Upper 0..120` 至少复跑两次，确认结果不再因 stale particle residual 产生大幅分支摆动；若仍摆动，下一 owner 再查其他未初始化/并发状态。
+
+2026-07-31 latest-data smoke determinism 复跑后的收敛修正：
+
+已做：
+
+- `ParticleTrack::partical_track_teeth()` 入口清空 `_theBestPosResidual`，Release `SlamSample` 构建通过。
+- 最新数据 `0..120` 使用 DSSI Release `algPara.json` 复跑两次后仍只有 `29/121` 与 `34/121` graph-visible world poses；stale residual 不是充分根因。
+
+新证据：
+
+- repeat2 中 source `40`、`42` 的 `TrackingV3PoseDiagnostics.csv` 显示 `frameSummaryAccepted=1` 且 `frameSummaryStatePromotionDeferred=1`，source `41`、`43` 后续 `currentFrameConfirmsPendingRecovery=1`。
+- `TrackingV3WorldPoseDiagnostics.csv` 仍把这些 deferred committed records 过滤成 `v3-provisional-deferred` missing，因此 “visible world pose count” 会低估已被后一帧确认的 provisional recovery pose。
+
+当前边界：
+
+- 先修 smoke 诊断/GO 前置门槛的 confirmed provisional 可见性；不要把未确认 provisional 也算成可用 world pose。
+- 不调 validator，不改 GO 权重，不改 ReLOC，不扩展 recovery retry。
+
+exit criteria：
+
+- `WriteTrackingV3WorldPoseDiagnosticsCsv()` 只把被后续 `currentFrameConfirmsPendingRecovery` 确认过的 provisional committed record 计为可见 pose，并标记为 `v3-provisional-confirmed`。
+- 未确认 provisional 继续保持 missing，避免污染 GO-ready 判断。
+- 复跑最新数据 `0..120`，确认 world-pose 计数能反映 confirmed provisional，而不是把确认过的恢复帧继续误报为缺失。
+
+2026-07-31 confirmed provisional world-pose 诊断修正结果：
+
+实现：
+
+- `SlamSample::WriteTrackingV3WorldPoseDiagnosticsCsv()` 增加 frame summary 输入，用 `currentFrameConfirmsPendingRecovery` / `pendingRecoveryFrameId` 建立 confirmed provisional 集合。
+- 被后一帧确认的 `ReferenceOnlyProvisional` committed record 现在输出为 `poseSource=v3-provisional-confirmed` 并计入 smoke 可见 world pose。
+- 未确认 provisional 仍输出 `v3-provisional-deferred` / missing，不进入 GO graph-ready 判断。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- 最新数据 `D:\Data\output2607301352_castModel_01\Upper 0..120` + DSSI Release `algPara.json` 复跑 1：`34/121` poses，`provisionalConfirmed=2`，missing source `5;21;36-120`。
+- 同配置复跑 2：`35/121` poses，`provisionalConfirmed=2`，missing source `5;21;37-120`。
+- `git diff --check`：通过，仅有既有 CRLF warning。
+
+当前判断：
+
+- confirmed provisional 误报 missing 的诊断问题已修；这解释一部分 world-pose 低估，但不是最新数据 `0..120` 的主 blocker。
+- stale particle residual 修复后，同配置结果已从此前 `19/121..105/121` 的大摆动收敛到 `34/121` / `35/121`，但 source `36/37` 后仍无法连续恢复。
+- GO-4A / optimized mesh publish 继续 blocked；下一步仍应查 source `36/37+` 的 reference / aligner continuity 和 recovery 分支，不应放宽 validator 或调 GO 权重。
+
+2026-07-31 source 36/37+ candidate selector 收尾：
+
+target：
+
+- 修正 `CandidateSelector::selectAlignmentCandidate()` 在所有 alignment candidate 都失败时回退选择第 0 个的问题。
+- 修正 `AttemptExecutor` 在没有可用 selected alignment candidate 时，把失败候选 pose 继续作为 fallback alignment 交给 validator 的诊断/决策污染。
+- 在 executor 边界防御 `Accepted + poseValid=false` 的非法 validator 输出，避免 pipeline 对外暴露伪 accepted。
+
+non-target：
+
+- 不调 validator 阈值，不调整 GO/pose graph 权重，不改 ReLOC internals。
+- 不重写 fine aligner / candidate generation；只修“无有效候选却仍像选中了候选”的状态传播。
+
+exit criteria：
+
+- 无有效 alignment candidate 时 selector 返回 `nullopt`。
+- executor 保留 candidate list 供诊断，但 fallback alignment 不再携带失败候选的 pose/candidateSource。
+- validator 若返回 `Accepted` 但 pose 无效，executor 将其归一为 `Dropped / AlignmentUnstable`。
+- `TrackingV3ContractTest --group all` 与 `SlamSample` Release build 通过。
+- 最新数据 `D:\Data\output2607301352_castModel_01\Upper 0..120` 复跑后，source `35..40` 的诊断不再显示失败 candidate 被误标为 selected pose；若仍断在 `36/37+`，下一 owner 转向 reference/aligner 本身为什么没有生成可用候选。
+
+2026-07-31 candidate selector 修正验证：
+
+实现：
+
+- `CandidateSelector::selectAlignmentCandidate()` 不再在所有候选失败时回退第 0 个。
+- `AttemptExecutor` 在无可用 selected alignment candidate 时保留失败 provenance（例如 `legacyIcpFailed`），但清除 selected pose/source，避免 validator 或诊断把失败候选当作有效 selected pose。
+- `AttemptExecutor` 将 `Accepted + poseValid=false` 归一为 `Dropped / AlignmentUnstable`。
+- 合约测试覆盖无可用 alignment candidate 的 executor 路径。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- 最新数据 `D:\Data\output2607301352_castModel_01\Upper 0..120` + DSSI Release `algPara.json`：`35/121` visible poses，`provisionalConfirmed=2`。
+- source `37..41` 现在显示 `selSrc=0 / selValid=0`，不再把失败 candidate 标成 selected pose；source `42..44` 有 valid internal candidate，但仍被 validator 拒绝为 `LowCorrespondence`；source `45` 可重新接受。
+
+当前判断：
+
+- 之前更高的 `96/121` 覆盖包含一部分由失败 candidate/fallback pose 造成的伪 accepted；该修正让诊断回到真实前端状态，但没有解决连续性本身。
+- source `36` 已能 accepted；source `37..41` 的主 blocker 是 reference/fine-aligner 没产出可用候选，不是 selector 误选。
+- GO-4A 继续 blocked。下一 owner 应转向 `source 37+ reference/aligner candidate generation`：为什么 TsdfRaycast/LegacyIcp/OrderedReference 在有 RT 连续性的情况下变成无有效 correspondence/overlap，而不是继续改 selector、validator 阈值或 GO 权重。
+
+2026-07-31 当前续做 owner：latest-data smoke determinism / legacy random source
+
+背景：
+
+- 用户已确认 source `37-40` 局部缺失先作为后续单独问题处理，不继续在本轮阻塞。
+- 当前推进目标改为 GO-4 前置条件：同一最新数据、同一配置、同一 range 的 smoke/front-end 分支必须可复现，否则 batchEnd graph gate 与 overlay 质量判断没有稳定依据。
+
+目标：
+
+- 聚焦 legacy registration / feature finder 中的随机采样源，确认是否会让 V3 smoke / batchEnd 复跑走不同分支。
+- 最小修正方向：优先让现有 legacy 随机工具在单进程内可确定复现，不新增 GO 权重、不新增 validator 阈值、不改 ReLOC internals。
+
+non-target：
+
+- 不追 source `37-40` 局部缺口。
+- 不进入 GO-4A refusion publish，不发布 optimized mesh。
+- 不放宽 validator，不扩大 recovery retry，不调 pose graph / GO 权重。
+
+exit criteria：
+
+- 找到实际随机调用路径，补最小 deterministic 控制或证明它不在当前路径上。
+- Release `SlamSample` 构建通过；必要时补一个最小 contract / smoke check。
+- 最新数据 `D:\Data\output2607301352_castModel_01\Upper 0..120` 至少复跑两次，记录 visible world poses、missing ranges、graph nodes 是否稳定。
+
+2026-07-31 latest-data determinism 续推边界：
+
+用户决策：
+
+- source `37-40` 局部 world-pose 缺口先不在本轮修，后续单独处理。
+
+本轮目标：
+
+- 继续推进 GO-4 前置稳定性：同一最新数据、同一配置、同一 range 必须能稳定复现前端分支。
+- 优先查 remaining nondeterminism / hidden parallelism / reference-branch fingerprint。
+
+non-target：
+
+- 不围绕 `37-40` 继续加 retry 或放宽 validator。
+- 不改 ReLOC internals。
+- 不发布 optimized mesh，不进入 GO-4A refusion publish。
+
+2026-07-31 latest-data determinism 后续推进：
+
+用户决策：
+
+- source `37-40` 缺失问题后续单独修；本轮不再围绕该局部 gap 做策略延伸。
+
+本轮推进边界：
+
+- 先保证最新数据 `D:\Data\output2607301352_castModel_01\Upper 0..120` 的 Tracking V3 前端分支可复现。
+- 已确认 serial raycast 让同配置三次复跑稳定到 `20/121` visible world poses；这说明 nondeterministic branch 已收敛，但收敛到了坏分支。
+- 当前 owner 转向“未确认 provisional recovery 是否写入 tracking/reference map 并污染后续参考图”。
+
+non-target：
+
+- 不改 validator 阈值，不改 ReLOC internals，不调 GO/pose graph 权重。
+- 不发布 optimized mesh，不进入 GO-4A refusion publish。
+
+exit criteria：
+
+- `ReferenceOnlyProvisional` 的 pending recovery start 不再进入 tracking/reference map。
+- 合约测试覆盖该跳过路径，且 Release contract / SlamSample build 通过。
+- 最新数据复跑至少两次，确认分支仍可复现，并记录 visible poses / missing ranges 变化。
+
+2026-07-31 provisional-only reference map skip 验证：
+
+实现：
+
+- `TrackingReferenceSurfaceMapService::updateAcceptedFrame()` 对 `SurfaceMapIntegrationMode::ReferenceOnlyProvisional` 直接返回 `integrated=false`，不再进入 point map、resident map、tracking reference TSDF。
+- `TrackingV3ResidentMapContract` 补充 contract：provisional-only update 成功返回，但 tracking map `integrateCount=0`，point/tracking map attempt 均为 0。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- 最新数据 `D:\Data\output2607301352_castModel_01\Upper 0..120` + `algPara_go3r_weight015_batchEnd.json`：
+  - `latest_2607301352_0_120_provskip_r1`：`34/121` visible world poses，`provisionalConfirmed=2`，missing source `5;21;35;37-120`。
+  - `latest_2607301352_0_120_provskip_r2`：`34/121` visible world poses，`provisionalConfirmed=2`，missing source `5;21;35;37-120`。
+  - `primaryReference` key fields for source `0..45` 两次完全一致。
+
+当前判断：
+
+- serial raycast + provisional-only skip 后，同数据同配置分支已经稳定；这满足继续做 graph gate / overlay 诊断的可复现前提。
+- 该修复把 deterministic branch 从 `20/121` 拉回 `34/121`，但并未解除 GO-4A blocker。
+- 当前主要 blocker 不是 GO solver / refusion，也不是 37-40 的单点漏帧；前端从 source `37+` 仍缺少可持续的有效世界位姿，下一步应查 reference/acquire/aligner 在 source `37` 后为何无法重新生成可用候选或确认 recovery。
+
+2026-08-01 GO-4 后续长路径规划落盘：
+
+用户请求：
+
+- 总结后续一段长路径的方案设计和任务规划，形成 docs 下的 `.md` 文档；若有近期文档，则优先基于近期文档更新。
+
+执行：
+
+- 选定近期入口文档 `docs/planning/2026-07-29-go4-new-data-validation-runbook.md`，不另建分散文档。
+- 追加章节 `后续长路径方案设计与任务规划（2026-08-01）`。
+- 章节内容覆盖：
+  - 当前稳定基线：latest data `0..120` 两次复跑稳定 `34/121`，GO-4A 仍 blocked。
+  - 总体路线图：LP1 前端可达性 → LP2 surface revisit / loop cue → LP3 pose graph / overlay gate → LP4 diagnostic refusion → LP5 新数据矩阵 → LP6 publish gate / DSSI runtime integration。
+  - 每阶段目标、任务、退出条件、禁止项和近期执行顺序。
+
+边界：
+
+- 不把 source `37-40` 局部问题重新变成本轮 blocker。
+- 不建议放宽 validator / ReLOC / GO 权重。
+- 不提前发布 optimized mesh；必须先证明 front-end graph-visible nodes 和 usable loop edge。
+
+2026-08-01 GO-4 长路径文档可实施性审计完成：
+
+- 审计并修改 `docs/planning/2026-07-29-go4-new-data-validation-runbook.md`；未改算法代码。
+- 补充数据完整性检查、texture RT 非相邻近邻临时脚本，以及 smoke 标准 CSV/log 的每次运行归档要求。
+- 将 GO-4 单一 pass 拆为 G0 repeatability、G1 usable overlay、G2 diagnostic refusion、G3 product publish；明确当前 `37-40` 可延后，但 `37-120` 长缺口仍是 LP1 blocker。
+- 将现有 `LoopCueDetector` / `SurfaceRevisitVerifier` 标注为复用边界；新增 LP3.5，要求把当前固定的 `Se3BackendNotValidated` 变成可审计的显式 validation gate，未通过不得进入 LP4。
+- `trackingV3.globalOptimization.mode` 已实现 JSON 配置和合同覆盖，本次只要求 repo/DSSI Release 的读取、hash、运行日志核对；默认 `off` 不变。
