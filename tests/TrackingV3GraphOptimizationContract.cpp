@@ -573,6 +573,7 @@ void runTrackingV3GraphOptimizationContract()
     assert(rejectedOptimization.value->graphAdmissibility ==
            OptimizationGraphAdmissibility::NoUsableSurfaceRevisitEdges);
     assert(!rejectedOptimization.value->externalSolverInputReady);
+    assert(!rejectedOptimization.value->se3BackendValidationPassed);
     assert(!rejectedOptimization.value->refusionReady);
     assert(rejectedOptimization.value->refusionGate ==
            OptimizationRefusionGate::NoUsableSurfaceRevisitEdges);
@@ -633,9 +634,10 @@ void runTrackingV3GraphOptimizationContract()
     assert(shadowSolve.value->graphAdmissibility ==
            OptimizationGraphAdmissibility::Ready);
     assert(shadowSolve.value->externalSolverInputReady);
-    assert(!shadowSolve.value->refusionReady);
+    assert(shadowSolve.value->se3BackendValidationPassed);
+    assert(shadowSolve.value->refusionReady);
     assert(shadowSolve.value->refusionGate ==
-           OptimizationRefusionGate::Se3BackendNotValidated);
+           OptimizationRefusionGate::Ready);
     assert(shadowSolve.value->poseDeltaMaxMm > 0.0);
     assert(shadowSolve.value->poseRotationDeltaAverageRad >= 0.0);
     assert(shadowSolve.value->poseRotationDeltaMaxRad > 0.0);
@@ -678,6 +680,48 @@ void runTrackingV3GraphOptimizationContract()
     assert(sawChangedDriftPose);
     assert(sawChangedTailPose);
     assert(sawCorrectionDiagnostic);
+
+    OptimizationScheduler invalidSe3Scheduler;
+    const AcceptedFrameRecord invalidAnchor = makeRecord(1U, 321, 0.0F);
+    assert(invalidSe3Scheduler.publishSnapshot(
+               makeGraphFrameSnapshot(invalidAnchor, nullptr)) ==
+           TrackingStatusCode::Ok);
+    AcceptedFrameRecord invalidDrift = makeRecord(2U, 322, 4.0F);
+    invalidDrift.pose(0, 0) = 2.0F;
+    invalidDrift.decision.pose = invalidDrift.pose;
+    assert(invalidSe3Scheduler.publishSnapshot(
+               makeGraphFrameSnapshot(invalidDrift,
+                                      &invalidSe3Scheduler.snapshots().back())) ==
+           TrackingStatusCode::Ok);
+    const AcceptedFrameRecord invalidTail = makeRecord(3U, 323, 5.0F);
+    assert(invalidSe3Scheduler.publishSnapshot(
+               makeGraphFrameSnapshot(invalidTail,
+                                      &invalidSe3Scheduler.snapshots().back())) ==
+           TrackingStatusCode::Ok);
+    SurfaceRevisitEdgeFact invalidSe3Edge;
+    invalidSe3Edge.from = GraphNodeRef{2U, 322};
+    invalidSe3Edge.to = GraphNodeRef{1U, 321};
+    invalidSe3Edge.relativePose = Eigen::Matrix4f::Identity();
+    invalidSe3Edge.relativePoseValid = true;
+    invalidSe3Edge.status = SurfaceRevisitEdgeStatus::Accepted;
+    invalidSe3Edge.residual = 0.1;
+    invalidSe3Edge.overlap = 0.9;
+    invalidSe3Edge.correspondenceCount = 10;
+    assert(invalidSe3Scheduler.publishSurfaceRevisitEdgeFact(invalidSe3Edge) ==
+           TrackingStatusCode::Ok);
+    assert(invalidSe3Scheduler.requestOptimization(
+               OptimizationRequestKind::BatchEnd) == TrackingStatusCode::Ok);
+    const auto invalidSe3Solve = invalidSe3Scheduler.runNextOptimizationCycle();
+    assert(invalidSe3Solve);
+    assert(invalidSe3Solve.value.has_value());
+    assert(invalidSe3Solve.value->status == TrackingStatusCode::Ok);
+    assert(invalidSe3Solve.value->backend ==
+           OptimizationBackendKind::InternalPoseGraph);
+    assert(invalidSe3Solve.value->externalSolverInputReady);
+    assert(!invalidSe3Solve.value->se3BackendValidationPassed);
+    assert(!invalidSe3Solve.value->refusionReady);
+    assert(invalidSe3Solve.value->refusionGate ==
+           OptimizationRefusionGate::Se3BackendNotValidated);
     assert(shadowSolveScheduler.snapshots()[1].trackingPose(0, 3) ==
            4.0F);
 
@@ -874,9 +918,10 @@ void runTrackingV3GraphOptimizationContract()
     assert(optimization.value->graphAdmissibility ==
            OptimizationGraphAdmissibility::Ready);
     assert(optimization.value->externalSolverInputReady);
-    assert(!optimization.value->refusionReady);
+    assert(optimization.value->se3BackendValidationPassed);
+    assert(optimization.value->refusionReady);
     assert(optimization.value->refusionGate ==
-           OptimizationRefusionGate::Se3BackendNotValidated);
+           OptimizationRefusionGate::Ready);
     assert(optimization.value->poseDeltaAverageMm >= 0.0);
     assert(optimization.value->poseDeltaMaxMm >=
            optimization.value->poseDeltaAverageMm);

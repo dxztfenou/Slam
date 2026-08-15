@@ -462,12 +462,36 @@ public:
         result.mapMeshFaceCount = 500;
         result.frameMeshVertexCount = 320;
         result.frameMeshFaceCount = 240;
+        result.frameMeshDiagnostics.inputPointSlotCount = 169600;
+        result.frameMeshDiagnostics.inputPositionFingerprint = 101U;
+        result.frameMeshDiagnostics.tsdfLeafCount = 4096;
+        result.frameMeshDiagnostics.tsdfLeafDataSetFingerprint = 202U;
+        result.frameMeshDiagnostics.rawMeshTriangleSetFingerprint = 303U;
+        result.frameMeshDiagnostics.canonicalMeshTriangleOrderFingerprint =
+            404U;
+        result.rawFeature.mapMeshVertexOrderFingerprint = 505U;
+        result.rawFeature.mapFeaturePositionOrderHash = 606U;
+        result.rawFeature.frameFeatureReferenceFrameOrderHash = 707U;
+        result.rawFeature.mapDescriptorValueOrderHash = 808U;
+        result.rawFeature.frameDescriptorValueOrderHash = 909U;
         result.referenceValidCount = 640;
         result.referenceOverlap = 0.75;
         result.coarseResidual = 0.05;
         result.coarseCorrespondenceCount = 320;
         result.fineCandidateValid = true;
         result.fineRetVal = 0;
+        result.featurePoseFine.attempted = true;
+        result.featurePoseFine.candidateValid = true;
+        result.featurePoseFine.firstCorrespondenceCount = 777;
+        result.featurePoseFine.finalCorrespondenceCount = 666;
+        result.featurePoseFine.coreRetVal = 0;
+        result.featurePoseFine.postCheckRetVal = 0;
+        result.featurePoseFine.retVal = 0;
+        result.featurePoseFine.exitCause =
+            ReLOCFineIcpExitCause::CandidateFacts;
+        result.featurePoseFine.worldPose = Eigen::Matrix4f::Identity();
+        result.featurePoseFine.worldPose(0, 3) = 37.0F;
+        result.featurePoseFine.worldPoseValid = true;
         ReLOCCandidate fineCandidate;
         fineCandidate.frameId = request.frameId;
         fineCandidate.source = ReLOCCandidateSource::FineAlignment;
@@ -599,6 +623,42 @@ public:
     std::vector<ReLOCRequest> requests;
 };
 
+class StageFailingReLOCAdapter final : public ReLOCAdapter {
+public:
+    StageFailingReLOCAdapter(TrackingStatusCode statusCode,
+                             ReLOCFailureStage failureStage)
+        : statusCode_(statusCode)
+        , failureStage_(failureStage)
+    {
+    }
+
+    TrackingResult<ReLOCResult> tryRecover(const ReLOCRequest& request) override
+    {
+        requests.push_back(request);
+        ReLOCResult result;
+        result.frameId = request.frameId;
+        result.status = statusCode_;
+        result.accepted = false;
+        result.failureStage = failureStage_;
+        result.log.event = ReLOCLogEvent::RecoveryRejected;
+        result.log.frameId = request.frameId;
+        result.log.triggerReason = request.triggerReason;
+        result.log.status = statusCode_;
+        auto failure = TrackingResult<ReLOCResult>::failure(
+            statusCode_,
+            "StageFailingReLOCAdapter",
+            "injected ReLOC failure");
+        failure.value = result;
+        return failure;
+    }
+
+    std::vector<ReLOCRequest> requests;
+
+private:
+    TrackingStatusCode statusCode_ = TrackingStatusCode::NotImplemented;
+    ReLOCFailureStage failureStage_ = ReLOCFailureStage::None;
+};
+
 class AcceptingPoseValidator final : public PoseValidator {
 public:
     TrackingResult<TrackingDecision> decide(const ValidationInput& input) override
@@ -635,6 +695,41 @@ public:
 
 void runTrackingV3RelocPipelineContract()
 {
+    const auto makeTranslationPose = [](float x) {
+        Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+        pose(0, 3) = x;
+        return pose;
+    };
+    const Eigen::Matrix4f featureWorldPose = makeTranslationPose(10.0F);
+    const Eigen::Matrix4f raycastReferenceWorldPose =
+        makeTranslationPose(20.0F);
+    const Eigen::Matrix4f particleCurrentToReferencePose =
+        makeTranslationPose(3.0F);
+    const Eigen::Matrix4f particleWorldPose =
+        raycastReferenceWorldPose * particleCurrentToReferencePose;
+    const Eigen::Matrix4f fineCurrentToReferencePose =
+        makeTranslationPose(4.0F);
+    const Eigen::Matrix4f finalWorldPose =
+        raycastReferenceWorldPose * fineCurrentToReferencePose;
+    assert(std::abs(reLOCPoseDelta(featureWorldPose,
+                                   raycastReferenceWorldPose)
+                        .translationMm -
+                    10.0) <
+           0.001);
+    assert(std::abs(reLOCPoseDelta(featureWorldPose, particleWorldPose)
+                        .translationMm -
+                    13.0) <
+           0.001);
+    assert(std::abs(reLOCPoseDelta(particleWorldPose, finalWorldPose)
+                        .translationMm -
+                    1.0) <
+           0.001);
+    assert(reLOCPoseDelta(
+               fineCurrentToReferencePose,
+               raycastReferenceWorldPose.inverse() * finalWorldPose)
+               .translationMm <
+           0.001);
+
     ComputeContext context;
     ContractRejectingCoarseAligner rejectingCoarseAligner;
 
@@ -708,6 +803,18 @@ void runTrackingV3RelocPipelineContract()
            0.001);
     assert(relocPoseMetrics.frameSummaries().front().correspondenceCount ==
            2400);
+    assert(relocPoseMetrics.frameSummaries().front().relocFeaturePoseFine
+               .attempted);
+    assert(relocPoseMetrics.frameSummaries().front().relocFeaturePoseFine
+               .candidateValid);
+    assert(relocPoseMetrics.frameSummaries().front().relocFeaturePoseFine
+               .firstCorrespondenceCount == 777);
+    assert(relocPoseMetrics.frameSummaries().front().relocFeaturePoseFine
+               .worldPoseValid);
+    assert(std::abs(relocPoseMetrics.frameSummaries()
+                        .front()
+                        .relocFeaturePoseFine.worldPose(0, 3) -
+                    37.0F) < 0.001F);
 
     SourceEchoReferenceProvider candidateRelocReference;
     AcceptingMotionPriorEstimator candidateRelocPrior;
@@ -847,6 +954,220 @@ void runTrackingV3RelocPipelineContract()
     assert(deferredRelocPipeline.runtimeSummary()
                .featureRelocAttemptAllowedCount == 0);
 
+    const auto makeRecoverableRelocDecision = [] {
+        TrackingPipelineResult result;
+        result.frameId = 211;
+        result.status = TrackingStatusCode::Ok;
+        result.completed = true;
+        result.decision.frameId = 211;
+        result.decision.type = TrackingDecisionType::RejectedRecoverable;
+        result.decision.reason = TrackingRiskReason::HighResidual;
+        result.decision.pose = Eigen::Matrix4f::Identity();
+        result.decision.poseValid = true;
+        return result;
+    };
+    const auto makeRelocQuality = [](std::size_t validPointCount) {
+        FrameQuality quality;
+        quality.frameId = 211;
+        quality.status = TrackingStatusCode::Ok;
+        quality.reason = FrameQualityReason::None;
+        quality.validPointCount = validPointCount;
+        quality.totalPointCount = validPointCount;
+        quality.validRatio = 1.0;
+        quality.depthCoverage = 1.0;
+        quality.normalCoverage = 1.0;
+        return quality;
+    };
+    const auto makeRelocAlignmentRequest = [] {
+        AlignmentRequest request;
+        request.frameId = 211;
+        request.referenceSource = ReferenceSource::TsdfRaycast;
+        request.priorSource = MotionPriorSource::ParticleFallback;
+        return request;
+    };
+    const auto makeRelocAlignmentResult = [] {
+        AlignmentResult result;
+        result.frameId = 211;
+        result.status = TrackingStatusCode::Ok;
+        result.pose = Eigen::Matrix4f::Identity();
+        result.poseValid = true;
+        return result;
+    };
+
+    ReLOCRecoveryWorkflowOptions episodeOptions;
+    episodeOptions.boundFeatureRelocToLostRecoveryEpisode = true;
+    episodeOptions.legacyIcpFailureRelocThreshold = 2;
+    episodeOptions.legacyIcpFailureRelocMinValidPoints = 10000U;
+    TrackingAcceptedState episodeAccepted;
+    episodeAccepted.frameId = 207;
+    episodeAccepted.poseValid = true;
+
+    const auto runEpisodeReloc =
+        [&](ReLOCRecoveryWorkflow& workflow,
+            TrackingModeStateMachine& modeState,
+            const FrameQuality& quality,
+            BasicTrackingPipelineRuntimeSummary& runtimeSummary,
+            TrackingPipelineResult& pipelineResult,
+            AlignmentRequest& alignmentRequest,
+            AlignmentResult& alignmentResult) {
+            TrackingStatusCode firstFailure = TrackingStatusCode::Ok;
+            return workflow.execute({
+                211,
+                nullptr,
+                nullptr,
+                quality,
+                episodeOptions,
+                episodeAccepted,
+                modeState,
+                pipelineResult,
+                firstFailure,
+                runtimeSummary,
+                nullptr,
+                alignmentRequest,
+                alignmentResult});
+        };
+
+    StageFailingReLOCAdapter meshFailingReloc(
+        TrackingStatusCode::InvalidInput,
+        ReLOCFailureStage::FrameMesh);
+    ReLOCRecoveryWorkflow meshFailureWorkflow(meshFailingReloc);
+    TrackingModeStateMachine meshFailureModeState;
+    meshFailureModeState.recordFeatureRelocFailure(207);
+    meshFailureModeState.recordFeatureRelocFailure(207);
+    BasicTrackingPipelineRuntimeSummary meshFailureRuntime;
+
+    const FrameQuality lowRelocQuality = makeRelocQuality(3000U);
+    TrackingPipelineResult lowQualityResult = makeRecoverableRelocDecision();
+    AlignmentRequest lowQualityRequest = makeRelocAlignmentRequest();
+    AlignmentResult lowQualityAlignment = makeRelocAlignmentResult();
+    const auto lowQualityOutcome = runEpisodeReloc(meshFailureWorkflow,
+                                                   meshFailureModeState,
+                                                   lowRelocQuality,
+                                                   meshFailureRuntime,
+                                                   lowQualityResult,
+                                                   lowQualityRequest,
+                                                   lowQualityAlignment);
+    assert(!lowQualityOutcome.attempted);
+    assert(meshFailingReloc.requests.empty());
+    assert(!meshFailureModeState.featureRelocAttemptedFor(207));
+    assert(meshFailureRuntime.featureRelocAttemptDeferredCount == 1);
+
+    const FrameQuality denseRelocQuality = makeRelocQuality(20000U);
+    TrackingPipelineResult firstMeshFailureResult =
+        makeRecoverableRelocDecision();
+    AlignmentRequest firstMeshFailureRequest = makeRelocAlignmentRequest();
+    AlignmentResult firstMeshFailureAlignment = makeRelocAlignmentResult();
+    const auto firstMeshFailureOutcome =
+        runEpisodeReloc(meshFailureWorkflow,
+                        meshFailureModeState,
+                        denseRelocQuality,
+                        meshFailureRuntime,
+                        firstMeshFailureResult,
+                        firstMeshFailureRequest,
+                        firstMeshFailureAlignment);
+    assert(firstMeshFailureOutcome.attempted);
+    assert(meshFailingReloc.requests.size() == 1);
+    assert(!meshFailureModeState.featureRelocAttemptedFor(207));
+
+    TrackingPipelineResult secondMeshFailureResult =
+        makeRecoverableRelocDecision();
+    AlignmentRequest secondMeshFailureRequest = makeRelocAlignmentRequest();
+    AlignmentResult secondMeshFailureAlignment = makeRelocAlignmentResult();
+    const auto secondMeshFailureOutcome =
+        runEpisodeReloc(meshFailureWorkflow,
+                        meshFailureModeState,
+                        denseRelocQuality,
+                        meshFailureRuntime,
+                        secondMeshFailureResult,
+                        secondMeshFailureRequest,
+                        secondMeshFailureAlignment);
+    assert(secondMeshFailureOutcome.attempted);
+    assert(meshFailingReloc.requests.size() == 2);
+    assert(!meshFailureModeState.featureRelocAttemptedFor(207));
+
+    StageFailingReLOCAdapter referenceFailingReloc(
+        TrackingStatusCode::InvalidInput,
+        ReLOCFailureStage::RaycastReference);
+    ReLOCRecoveryWorkflow referenceFailureWorkflow(referenceFailingReloc);
+    TrackingModeStateMachine referenceFailureModeState;
+    referenceFailureModeState.recordFeatureRelocFailure(207);
+    referenceFailureModeState.recordFeatureRelocFailure(207);
+    BasicTrackingPipelineRuntimeSummary referenceFailureRuntime;
+
+    TrackingPipelineResult firstReferenceFailureResult =
+        makeRecoverableRelocDecision();
+    AlignmentRequest firstReferenceFailureRequest = makeRelocAlignmentRequest();
+    AlignmentResult firstReferenceFailureAlignment = makeRelocAlignmentResult();
+    const auto firstReferenceFailureOutcome =
+        runEpisodeReloc(referenceFailureWorkflow,
+                        referenceFailureModeState,
+                        denseRelocQuality,
+                        referenceFailureRuntime,
+                        firstReferenceFailureResult,
+                        firstReferenceFailureRequest,
+                        firstReferenceFailureAlignment);
+    assert(firstReferenceFailureOutcome.attempted);
+    assert(referenceFailingReloc.requests.size() == 1);
+    assert(!referenceFailureModeState.featureRelocAttemptedFor(207));
+
+    TrackingPipelineResult secondReferenceFailureResult =
+        makeRecoverableRelocDecision();
+    AlignmentRequest secondReferenceFailureRequest = makeRelocAlignmentRequest();
+    AlignmentResult secondReferenceFailureAlignment = makeRelocAlignmentResult();
+    const auto secondReferenceFailureOutcome =
+        runEpisodeReloc(referenceFailureWorkflow,
+                        referenceFailureModeState,
+                        denseRelocQuality,
+                        referenceFailureRuntime,
+                        secondReferenceFailureResult,
+                        secondReferenceFailureRequest,
+                        secondReferenceFailureAlignment);
+    assert(secondReferenceFailureOutcome.attempted);
+    assert(referenceFailingReloc.requests.size() == 2);
+    assert(!referenceFailureModeState.featureRelocAttemptedFor(207));
+
+    StageFailingReLOCAdapter fineFailingReloc(
+        TrackingStatusCode::ComputeFailed,
+        ReLOCFailureStage::FineAlignment);
+    ReLOCRecoveryWorkflow fineFailureWorkflow(fineFailingReloc);
+    TrackingModeStateMachine fineFailureModeState;
+    fineFailureModeState.recordFeatureRelocFailure(207);
+    fineFailureModeState.recordFeatureRelocFailure(207);
+    BasicTrackingPipelineRuntimeSummary fineFailureRuntime;
+
+    TrackingPipelineResult firstFineFailureResult =
+        makeRecoverableRelocDecision();
+    AlignmentRequest firstFineFailureRequest = makeRelocAlignmentRequest();
+    AlignmentResult firstFineFailureAlignment = makeRelocAlignmentResult();
+    const auto firstFineFailureOutcome =
+        runEpisodeReloc(fineFailureWorkflow,
+                        fineFailureModeState,
+                        denseRelocQuality,
+                        fineFailureRuntime,
+                        firstFineFailureResult,
+                        firstFineFailureRequest,
+                        firstFineFailureAlignment);
+    assert(firstFineFailureOutcome.attempted);
+    assert(fineFailingReloc.requests.size() == 1);
+    assert(!fineFailureModeState.featureRelocAttemptedFor(207));
+
+    TrackingPipelineResult secondFineFailureResult =
+        makeRecoverableRelocDecision();
+    AlignmentRequest secondFineFailureRequest = makeRelocAlignmentRequest();
+    AlignmentResult secondFineFailureAlignment = makeRelocAlignmentResult();
+    const auto secondFineFailureOutcome =
+        runEpisodeReloc(fineFailureWorkflow,
+                        fineFailureModeState,
+                        denseRelocQuality,
+                        fineFailureRuntime,
+                        secondFineFailureResult,
+                        secondFineFailureRequest,
+                        secondFineFailureAlignment);
+    assert(secondFineFailureOutcome.attempted);
+    assert(secondFineFailureOutcome.featureRelocAttemptSkippedCount == 0);
+    assert(fineFailingReloc.requests.size() == 2);
+    assert(!fineFailureModeState.featureRelocAttemptedFor(207));
+
     AcceptingFrameQualityEvaluator legacyIcpRelocQuality;
     legacyIcpRelocQuality.validPointCount = 20000U;
     legacyIcpRelocQuality.totalPointCount = 20000U;
@@ -921,6 +1242,35 @@ void runTrackingV3RelocPipelineContract()
            1000);
     assert(legacyIcpRelocMetrics.frameSummaries().back().relocFrameMeshFaceCount ==
            240);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocFrameMeshDiagnostics.inputPointSlotCount == 169600);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocFrameMeshDiagnostics.tsdfLeafCount == 4096);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocFrameMeshDiagnostics.tsdfLeafDataSetFingerprint ==
+           202U);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocFrameMeshDiagnostics
+               .canonicalMeshTriangleOrderFingerprint == 404U);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocRawFeature.mapMeshVertexOrderFingerprint == 505U);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocRawFeature.mapFeaturePositionOrderHash == 606U);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocRawFeature.frameFeatureReferenceFrameOrderHash == 707U);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocRawFeature.mapDescriptorValueOrderHash == 808U);
+    assert(legacyIcpRelocMetrics.frameSummaries()
+               .back()
+               .relocRawFeature.frameDescriptorValueOrderHash == 909U);
     assert(std::abs(legacyIcpRelocMetrics.frameSummaries().back()
                         .relocReferenceOverlap -
                     0.75) < 0.001);

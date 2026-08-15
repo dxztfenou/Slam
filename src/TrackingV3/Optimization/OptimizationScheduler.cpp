@@ -185,6 +185,39 @@ double poseRotationDeltaRad(const Eigen::Matrix4f& before,
     return rotationLogVector(beforeRotation.transpose() * afterRotation).norm();
 }
 
+bool isSe3Pose(const Eigen::Matrix4f& pose) noexcept
+{
+    if (!pose.allFinite()) {
+        return false;
+    }
+    const Eigen::Matrix3d rotation = pose.block<3, 3>(0, 0).cast<double>();
+    const Eigen::Matrix3d orthogonality =
+        rotation.transpose() * rotation;
+    if (!orthogonality.isApprox(Eigen::Matrix3d::Identity(), 1.0e-3)) {
+        return false;
+    }
+    if (std::abs(rotation.determinant() - 1.0) > 1.0e-3) {
+        return false;
+    }
+    return std::abs(pose(3, 0)) <= 1.0e-4F &&
+           std::abs(pose(3, 1)) <= 1.0e-4F &&
+           std::abs(pose(3, 2)) <= 1.0e-4F &&
+           std::abs(pose(3, 3) - 1.0F) <= 1.0e-4F;
+}
+
+bool validateSe3BackendOverlay(const OptimizedPoseOverlay& overlay) noexcept
+{
+    if (!overlay.ready || overlay.poses.empty()) {
+        return false;
+    }
+    for (const OptimizedPosePatch& patch : overlay.poses) {
+        if (!patch.poseValid || !isSe3Pose(patch.globalPose)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::optional<std::size_t> findPatchIndex(const OptimizedPoseOverlay& overlay,
                                           GraphNodeRef node) noexcept
 {
@@ -474,6 +507,7 @@ void updateOptimizationQuality(const OptimizedPoseOverlay& overlay,
     result.poseRotationDeltaMaxRad = rotationDeltaMaxRad;
     result.refusionReady = false;
     result.refusionGate = OptimizationRefusionGate::NotReady;
+    result.se3BackendValidationPassed = false;
 
     if (result.graphAdmissibility ==
         OptimizationGraphAdmissibility::NoUsableSurfaceRevisitEdges) {
@@ -489,7 +523,13 @@ void updateOptimizationQuality(const OptimizedPoseOverlay& overlay,
         result.refusionGate = OptimizationRefusionGate::ExcessivePoseDelta;
         return;
     }
-    result.refusionGate = OptimizationRefusionGate::Se3BackendNotValidated;
+    result.se3BackendValidationPassed = validateSe3BackendOverlay(overlay);
+    if (!result.se3BackendValidationPassed) {
+        result.refusionGate = OptimizationRefusionGate::Se3BackendNotValidated;
+        return;
+    }
+    result.refusionGate = OptimizationRefusionGate::Ready;
+    result.refusionReady = true;
 }
 
 } // namespace

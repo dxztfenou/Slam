@@ -13,6 +13,12 @@ struct AcceptedFrameStoreProjectionStats {
     int integrationAttemptCount = 0;
     int integrationSuccessCount = 0;
     int lastConsumedFrameId = -1;
+    uint64_t lastConsumedRecoveryEpisodeId = 0;
+    uint64_t lastConsumedPoseFingerprint = 0;
+    uint64_t lastConsumedSequenceFingerprint = 0;
+    TrackingStatusCode lastUpdateStatus = TrackingStatusCode::NotImplemented;
+    bool lastUpdateIntegrated = false;
+    std::size_t lastUpdateIntegratedPointCount = 0;
     double catchUpSeconds = 0.0;
 };
 
@@ -59,6 +65,7 @@ public:
     TrackingResult<SurfaceMapReferenceResult> buildReference(
         const SurfaceMapReferenceRequest& request) override;
     TrackingResult<SurfaceMapMeshResult> extractMesh() override;
+    const SurfaceMap& projectedMap() const noexcept;
 };
 
 // Final-mesh producer. It catches the output projection up to the committed

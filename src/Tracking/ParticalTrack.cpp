@@ -704,6 +704,7 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed,
 
 	_fixCloudCopy = &cloudFixed;
 	_timingSummary = ParticleTrackTimingSummary{};
+	_theBestPosResidual = 0.0F;
 	{
 		ScopedParticleSeconds timer(_timingSummary.dataPrepareSeconds);
 		data_prepare(cloudFixed, cloudMove);

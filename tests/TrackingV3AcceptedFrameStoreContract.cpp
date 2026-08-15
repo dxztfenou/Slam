@@ -108,6 +108,8 @@ void runTrackingV3AcceptedFrameStoreContract()
     assert(firstPrepared);
     assert(firstPrepared.value.commitOrdinal == 1U);
     assert(firstPrepared.value.state == AcceptedFrameRecordState::Prepared);
+    assert(firstPrepared.value.poseFingerprint != 0U);
+    assert(firstPrepared.value.sequenceFingerprint != 0U);
     const auto unpublished = acceptedFrameStore.lastCommitted();
     assert(unpublished && !unpublished.value.has_value());
     assert(acceptedFrameStore.markProjectionApplied(
@@ -123,6 +125,8 @@ void runTrackingV3AcceptedFrameStoreContract()
     assert(firstCommitted);
     assert(firstCommitted.value.state == AcceptedFrameRecordState::Committed);
     assert(acceptedFrameStore.summary().committedOrdinal == 1U);
+    assert(acceptedFrameStore.summary().acceptedSequenceFingerprint ==
+           firstCommitted.value.sequenceFingerprint);
 
     const SurfaceFrame secondFrame =
         makeCapturedSinglePointFrame(882, 10.0F, 11.0F, 12.0F);
@@ -145,9 +149,16 @@ void runTrackingV3AcceptedFrameStoreContract()
     assert(acceptedFrameStore.markProjectionApplied(
                secondPrepared.value.commitOrdinal,
                AcceptedFrameProjection::MotionHistory) == TrackingStatusCode::Ok);
-    assert(acceptedFrameStore.commit(secondPrepared.value.commitOrdinal));
+    const auto secondCommitted =
+        acceptedFrameStore.commit(secondPrepared.value.commitOrdinal);
+    assert(secondCommitted);
     assert(acceptedFrameStore.summary().committedOrdinal == 2U);
     assert(acceptedFrameStore.summary().degradedCount == 1U);
+    assert(secondCommitted.value.poseFingerprint != 0U);
+    assert(secondCommitted.value.sequenceFingerprint !=
+           firstCommitted.value.sequenceFingerprint);
+    assert(acceptedFrameStore.summary().acceptedSequenceFingerprint ==
+           secondCommitted.value.sequenceFingerprint);
     const auto committedStoreRecords = acceptedFrameStore.committedRecords();
     assert(committedStoreRecords.size() == 2U);
     assert(committedStoreRecords[0].commitOrdinal == 1U);

@@ -15,6 +15,8 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <tuple>
@@ -262,6 +264,44 @@ void assertLegacyRaycastReferenceEquivalent(
            1.0e-5F);
     assert((std::get<2>(lhsNative) - std::get<2>(rhsNative)).norm() <
            1.0e-5F);
+}
+
+std::uint32_t exactFloatBits(float value) noexcept
+{
+    std::uint32_t bits = 0;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+void assertMeshExactlyEquivalent(const SurfaceMapMeshResult& lhs,
+                                 const SurfaceMapMeshResult& rhs)
+{
+    assert(lhs.backendKind == rhs.backendKind);
+    assert(lhs.status == rhs.status);
+    assert(lhs.integratedFrameCount == rhs.integratedFrameCount);
+    assert(lhs.vertices.size() == rhs.vertices.size());
+    assert(lhs.colors.size() == rhs.colors.size());
+    assert(lhs.normals.size() == rhs.normals.size());
+    assert(lhs.faces.size() == rhs.faces.size());
+
+    const auto assertFloatVectorExactlyEquivalent = [](const auto& lhsValues,
+                                                       const auto& rhsValues) {
+        for (std::size_t index = 0; index < lhsValues.size(); ++index) {
+            for (int axis = 0; axis < 3; ++axis) {
+                assert(exactFloatBits(lhsValues[index][axis]) ==
+                       exactFloatBits(rhsValues[index][axis]));
+            }
+        }
+    };
+    assertFloatVectorExactlyEquivalent(lhs.vertices, rhs.vertices);
+    assertFloatVectorExactlyEquivalent(lhs.colors, rhs.colors);
+    assertFloatVectorExactlyEquivalent(lhs.normals, rhs.normals);
+    for (std::size_t index = 0; index < lhs.faces.size(); ++index) {
+        assert(lhs.faces[index][0] == rhs.faces[index][0]);
+        assert(lhs.faces[index][1] == rhs.faces[index][1]);
+        assert(lhs.faces[index][2] == rhs.faces[index][2]);
+    }
 }
 
 
@@ -649,11 +689,28 @@ void runTrackingV3LegacyTsdfContract()
     assert(pointMapFallbackSourceFusionMap.referenceFrameDiagnostics().back().selectedCandidate ==
            TrackingFusionReferenceCandidate::TsdfRaycast);
 
+    SurfaceMapIntegrationRequest meshExtractionSeedRequest = legacyFusionRequest;
+    meshExtractionSeedRequest.skipFrameConsistencyFilter = true;
+    for (int integration = 0; integration < 64; ++integration) {
+        auto meshExtractionSeedUpdate =
+            legacyFusionBackend.integrate(meshExtractionSeedRequest);
+        assert(meshExtractionSeedUpdate);
+        assert(meshExtractionSeedUpdate.value.integrated);
+    }
+
     auto legacyFusionMesh = legacyFusionBackend.extractMesh();
     assert(legacyFusionMesh);
     assert(legacyFusionMesh.value.backendKind == SurfaceMapBackendKind::LegacyOctreeTsdf);
     assert(legacyFusionMesh.value.integratedFrameCount ==
            legacyFusionBackend.stats().integratedFrameCount);
+    assert(!legacyFusionMesh.value.vertices.empty());
+    assert(!legacyFusionMesh.value.faces.empty());
+    for (int extraction = 0; extraction < 3; ++extraction) {
+        auto repeatedLegacyFusionMesh = legacyFusionBackend.extractMesh();
+        assert(repeatedLegacyFusionMesh);
+        assertMeshExactlyEquivalent(legacyFusionMesh.value,
+                                    repeatedLegacyFusionMesh.value);
+    }
 
     LegacyOctreeTsdfBackendOptions consistencyOptions;
     consistencyOptions.treeDepth = 10;

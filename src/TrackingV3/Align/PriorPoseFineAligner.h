@@ -2,6 +2,7 @@
 
 #include "TrackingV3/Align/FineAligner.h"
 
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -50,6 +51,7 @@ struct PriorPoseFineAlignerOptions {
     bool selectLegacyIcpReferenceAlignment = true;
     int legacyIcpIterations = 15;
     int legacyIcpFixedIterations = 1;
+    int legacyIcpCodeNum = 1;
     Eigen::Vector2f legacyIcpDistanceMm = Eigen::Vector2f(5.0F, 5.0F);
     float legacyIcpResidualThresholdMm = 0.6F;
     float legacyIcpResidualThresholdMaxMm = 0.06F;
@@ -188,6 +190,16 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     bool alternatePriorHypothesis = false;
     TrackingStatusCode status = TrackingStatusCode::NotImplemented;
     MotionPriorSource priorSource = MotionPriorSource::None;
+    ReferenceSource referenceSource = ReferenceSource::None;
+    int referenceValidCount = 0;
+    int referenceSourceValidCount = 0;
+    ReferenceNativeViewKind referenceNativeViewKind =
+        ReferenceNativeViewKind::None;
+    bool referenceNativeViewAvailable = false;
+    bool referenceOrderedFrameAvailable = false;
+    bool referenceOrderedPoseValid = false;
+    bool referenceSupportsLargeUpdateRecovery = false;
+    std::size_t referencePointCount = 0;
     Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
     bool initialPoseValid = false;
     Eigen::Matrix4f refinedPose = Eigen::Matrix4f::Identity();
@@ -205,6 +217,9 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     int initialCoarseReferenceFrameId = -1;
     double initialCoarseResidual = 0.0;
     int initialCoarseCorrespondenceCount = 0;
+    bool initialCoarseFineReferenceStepValid = false;
+    double initialCoarseFineReferenceStepTranslationMm = 0.0;
+    double initialCoarseFineReferenceStepRotationRad = 0.0;
     bool pointToPlaneUsed = false;
     bool pointToPointFallbackUsed = false;
     bool orderedReferenceIcpAttempted = false;
@@ -245,6 +260,7 @@ struct PriorPoseFineAlignerFrameDiagnostic {
     double legacyIcpInitialStepRotationRad = 0.0;
     int legacyIcpRetVal = 0;
     bool legacyIcpStable = false;
+    bool legacyIcpUsedNativeReference = false;
     double legacyIcpPoseUpdateTranslationMm = 0.0;
     double legacyIcpPoseUpdateRotationRad = 0.0;
     bool legacyParticleReferenceAttempted = false;

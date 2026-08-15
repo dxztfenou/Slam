@@ -28,6 +28,64 @@
 - 编号收敛：GO-3 字母子阶段到 GO-3U 截止；后续不再开 GO-3V/GO-3W，改用 `GO-4-preflight`、`GO-4` 这类里程碑命名。
 - .codegraph 已建立并更新到当前工作区；代码理解优先使用 CodeGraph。
 
+## 当前实施：2026-08-05 新数据 0..120 G0 / legacy 对照
+
+target：
+
+- 用户提供两组新数据：`D:\Data\output2608041734_castModel_01`、`D:\Data\output2608041746_castModel_02`。
+- 两组数据均使用 `Upper` 数字帧目录，标定文件位于数据根目录：`calibParams.yml` / `calibResult.json`。
+- 本轮只做前端可达性、batchEnd shadow gate 和 legacy 同段对照；不改源码、不调 validator / ReLOC gate / GO 权重、不发布 optimized mesh。
+
+验证命令：
+
+- V3：`SlamSample.exe <dataset>\Upper 0 120 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke <tag> 120000`，`SLAM_SAMPLE_EXPORT_MESH=0`，两组各跑 r1/r2。
+- legacy：`SlamSample.exe <dataset>\Upper 0 120 SlamSample\algPara.json finish <tag> 120000`，`SLAM_SAMPLE_EXPORT_MESH=1`。
+- RT 对比：`tools\plot_world_pose_rt_comparison.py --v3-csv <V3 world csv> --legacy-csv <legacy world csv> --out-dir dist\tracking-v3-smoke40\analysis_260804_0_120_20260805\<tag> --label <tag> --top-n 20`。
+
+G0 结果：
+
+| Dataset / range | V3 r1 | V3 r2 | missing source indices | G0 判定 |
+|---|---:|---:|---|---|
+| `output2608041734_castModel_01 Upper 0..120` | `33/121` | `33/121` | `5-8;14;38-120` | 稳定 |
+| `output2608041746_castModel_02 Upper 0..120` | `6/121` | `6/121` | `4;7-120` | 稳定 |
+
+legacy 对照：
+
+| Dataset / range | legacy world pose | legacy missing source indices | legacy mesh |
+|---|---:|---|---|
+| `output2608041734_castModel_01 Upper 0..120` | `62/121` | `0-12;14-15;40-44;52;58-63;65;74-75;85-120` | `FinalFusionFront_legacy_new2608041734_01_upper_0_120_20260805.ply`，`30394` vertices / `56200` faces |
+| `output2608041746_castModel_02 Upper 0..120` | `61/121` | `4;7-21;23-24;26-27;38-39;41;43;46;62;69-99;109-112` | `FinalFusionFront_legacy_new2608041746_02_upper_0_120_20260805.ply`，`37931` vertices / `70909` faces |
+
+RT 对比：
+
+| Dataset | common valid frames | source range | direct avg / p95 / max | adjacent relative avg / p95 / max | 判定 |
+|---|---:|---|---|---|---|
+| `2608041734_01` | `23` | `13..37` | `6.527 / 7.475 / 7.969mm` | `0.425 / 0.920 / 1.831mm` | 共同帧相邻 RT 不超 `2mm / 2deg`，但 V3 在 source `38` 后掉线 |
+| `2608041746_02` | `6` | `0..6` | `0.277 / 0.545 / 0.554mm` | `0.193 / 0.320 / 0.327mm` | 共同帧过少，早段姿态一致；V3 在 source `7` 后掉线 |
+
+batchEnd / graph gate：
+
+- `2608041734_01` r2：`TRACKING_V3_POSE_GRAPH_SHADOW_SUMMARY` 为 `graphAdmissibility=Ready`、`backend=InternalPoseGraph`、`fallbackUsed=false`、`externalSolverInputReady=true`、`validationPassed=true`、`refusionGate=Ready`、`resultNodes=33`、`resultSequentialEdges=28`、`resultSurfaceEdges=4`、`resultChangedPoses=30`、`deltaAvg/Max=0.526797/2.503554mm`。但 graph 只覆盖短 prefix，不能作为产品 publish 证据。
+- `2608041746_02` r2：overlay 仅 `6` rows，`changed=3`、`maxDelta=0.403455mm`；共同帧只到 source `6`，不能支持 GO-4。
+- 本轮出现 diagnostic shadow PLY：`FinalFusionFront_go4_shadow_new2608041734_01_upper_0_120_r2_20260805.ply`、`FinalFusionFront_go4_shadow_new2608041746_02_upper_0_120_r2_20260805.ply`。它们只是 batchEnd diagnostic 输出，不代表可发布 mesh。
+
+断点观察：
+
+- `2608041734_01`：source `33..37` 正常 accepted，selected candidate 多为 source `5`、residual `~0.012-0.018`、corr `~1900-5000`；source `38` world pose 丢失，最后诊断行 `LegacyFailure`，虽然有一条 legacy ICP `ret=0 / corr=2641 / residual=0.014378 / overlap=0.040149`，最终未发布；source `39` 出现 `LowCorrespondence`，source `40+` 进入 `lostRecoveryEscalationDeferred`。
+- `2608041746_02`：source `0..3` accepted，source `4` `LegacyFailure`；source `5` 作为 pending/provisional start、source `6` confirmed；source `7` 后再次 `LegacyFailure`，source `9+` 进入 `lostRecoveryEscalationDeferred`。source `17/20` 可见 selected valid candidate，但仍未形成 world pose，需区分 validator / publication gate。
+
+当前结论：
+
+- 两组新数据 G0 稳定，但都不是 GO-4 publish candidate；V3 前端可达性仍是 blocker。
+- `2608041734_01` 比 `2608041746_02` 更适合作为下一步 owner：它覆盖到 source `37`，且 source `38/39` 附近有可读的 legacy ICP / candidate 诊断。
+- 下一步单 owner：查 `2608041734_01` source `38/39` 的 candidate publication / validator 路径，尤其是“有低 residual/corr 的 legacy ICP 行但最终 world pose 未发布”的分支；不要转向阈值、ReLOC internals 或 GO/refusion。
+
+产物：
+
+- V3 r2 CSV/log：`dist/tracking-v3-smoke40/current_v3/*new2608041734_01_upper_0_120_r2_20260805*`、`dist/tracking-v3-smoke40/current_v3/*new2608041746_02_upper_0_120_r2_20260805*`。
+- legacy CSV/log/PLY：`dist/tracking-v3-smoke40/legacy_compare/*260804*`。
+- RT plots / summaries：`dist/tracking-v3-smoke40/analysis_260804_0_120_20260805\new2608041734_01_upper_0_120_r2_20260805\`、`dist/tracking-v3-smoke40/analysis_260804_0_120_20260805\new2608041746_02_upper_0_120_r2_20260805\`。
+
 ## 当前边界
 
 - 不直接 merge D:\code\slam-refactor-global-opt。
@@ -2450,3 +2508,2428 @@ exit criteria：
 - 将 GO-4 单一 pass 拆为 G0 repeatability、G1 usable overlay、G2 diagnostic refusion、G3 product publish；明确当前 `37-40` 可延后，但 `37-120` 长缺口仍是 LP1 blocker。
 - 将现有 `LoopCueDetector` / `SurfaceRevisitVerifier` 标注为复用边界；新增 LP3.5，要求把当前固定的 `Se3BackendNotValidated` 变成可审计的显式 validation gate，未通过不得进入 LP4。
 - `trackingV3.globalOptimization.mode` 已实现 JSON 配置和合同覆盖，本次只要求 repo/DSSI Release 的读取、hash、运行日志核对；默认 `off` 不变。
+
+2026-08-01 LP1.1/LP1.2 source 35..50 诊断与当前 owner：
+
+目标：
+
+- 用归档 `latest_2607301352_0_120_provskip_r1/r2` CSV 固定 source `35..50` 的状态机、reference acquire 和 alignment candidate 分类。
+- 只打开一个 owner：`TrackingReferenceSurfaceMapService` / `PriorPoseFineAligner` 的 reference fallback 与 candidate generation 质量，不再改 selector、pending 生命周期、validator、ReLOC 或 GO 权重。
+
+事实：
+
+- 两次 provskip run 在 source `35..50` 的 accepted/deferred/start/confirm/reason/selected candidate 字段完全一致。
+- V3 source `36` 是唯一 normal accepted；source `35/37-40` 为 candidate invalid / no usable selected pose；source `41-50` 有 `ProjectiveMapAssociation` candidate，但被 validator 以 `LowCorrespondence` / `HighResidual` 拒绝。
+- source `41-50` 的 reference fallback 来自 point-map/projective path，reference valid count 约 `1880 -> 756`、overlap `0.899 -> 0.392`，但 fine candidate corr 只有 `852 -> 352`、residual 约 `0.94 -> 1.35`，不足以发布 world pose。
+- legacy 同段不是 ReLOC 救回：source `41-46/48/49` 为 `initSource=particle` + normal ICP 成功，corr `2474..4424`；source `39/40` 的 ReLOC 触发但失败。
+
+非目标：
+
+- 不放宽 validator / ReLOC gate。
+- 不把 unconfirmed provisional 或 invalid fallback 当 accepted / graph node。
+- 不进入 GO-4A refusion、不发布 optimized mesh、不调 pose graph 权重。
+
+预计 touched files：
+
+- `src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp` 或 `src/TrackingV3/Align/PriorPoseFineAligner.cpp`
+- 对应 focused contract test
+- `docs/planning/progress.md`
+
+退出标准：
+
+1. 合约测试锁住：weak TSDF/raycast reference 不应过早被 point-map fallback 隐式改写为可选择的 final candidate，或 aligner 必须保留更高质量 reference-based candidate 参与选择。
+2. `TrackingV3ContractTest --group all` 和 Release `SlamSample` build 通过。
+3. 最新数据 `0..120` 用唯一 tag 至少复跑两次并立即归档 CSV/stdout/log，报告 source `35..50` 分类、visible world poses、missing ranges、graph summary。
+
+2026-08-01 LP1.2 continuation / explicit TSDF fallback owner：
+
+目标：
+
+- 继续只处理 LP1 前端可达性；本轮 owner 收窄到 `TrackingFusionSurfaceMap` 的 explicit `TsdfRaycast` reference 失败后 fallback 顺序。
+- 不修改 validator / ReLOC / GO 权重，不把 rejected pose 发布成 world pose，不发布 optimized mesh。
+
+新增事实：
+
+- 当前补丁状态下 `TrackingV3ContractTest --group all` 通过，`SlamSample` Release build 通过。
+- 最新数据 `0..120` 复跑两次 `latest_2607301352_0_120_lp1_candidate_r1/r2_20260801`：均为 `34/121` visible world poses，`provisionalConfirmed=2`，missing source `5;21;35;37-120`，source `35..50` 分类与 provskip 基线完全一致。
+- source `41..50` 的 `TrackingV3ReferenceDiagnostics` 显示 `requestedSource=tsdfRaycast`、`allowReferenceRescue=0`、`tsdfRaycastDecision=qualityRejected` 后直接 `selectedCandidate=pointMap` / `pointMapDecision=fallback`；`mapProjective` 和 `guide` 均 `notEvaluated`。
+- 试验性放开 `LegacyRaycastParticleCoarseAligner` 接受 `ProjectiveMapAssociation` 无效：复跑 `latest_2607301352_0_120_coarse_projective_r1/r2_20260801` 仍为 `34/121`，source `41..50` 的 `coarseAttempted=0`，因为裸 pointMap fallback 没有 `orderedReferenceFrame` / native ordered reference；该代码改动已撤回。
+- PowerShell 读源码时出现一次字符串插值 `"$p:$s"` 解析错误，已改用 `-f` 格式化重跑。
+
+当前判断：
+
+- 阻断不在 coarse source 枚举，也不在 validator 阈值；根因是 explicit TSDF request 在 raycast quality rejected 后立即返回裸 pointMap fallback，绕过 `TrackingFusionSurfaceMap` 已有的 map-projective / guide-frame candidate 逻辑。
+- 下一步最小实现：explicit TSDF raycast 低质时不要立即 `returnPointMapFallback()`；先进入现有 projective/guide fallback 候选，只有这些候选失败后再退回裸 pointMap。
+
+退出标准：
+
+1. 合同测试覆盖 explicit TSDF 低质时仍会给 guide/map-projective fallback 机会，而不是直接裸 pointMap。
+2. `TrackingV3ContractTest --group all` 和 Release `SlamSample` build 通过。
+3. 最新数据 `0..120` 用唯一 tag 复跑两次并归档，报告 visible poses、missing ranges、source `35..50` 分类和 graph gate；若仍 blocked，记录下一个单 owner，不调阈值。
+
+2026-08-01 LP1.2 owner 修正：TrackingReferenceSurfaceMapService hot path：
+
+事实：
+
+- 当前构建补跑 `latest_2607301352_0_120_lp1_explicit_tsdf_fallback_current_r1_20260801` 后仍为 `34/121`，missing `5;21;35;37-120`。
+- `TrackingV3ReferenceDiagnostics` 的 source `41/42/49` 仍显示 `selectedCandidate=pointMap`、`tsdfRaycastDecision=qualityRejected`、`mapProjective/guide=notEvaluated`。
+- 同次 stdout 中 `TRACKING_V3_REFERENCE_SUMMARY requested=0`，而 `TRACKING_V3_REFERENCE_SERVICE_SUMMARY acquire=125`，证明实际 hot path 是 `TrackingReferenceSurfaceMapService::acquireReference()`，不是 `TrackingFusionSurfaceMap::buildReference()`。
+
+目标：
+
+- 只修 `TrackingReferenceSurfaceMapService` 的 explicit `TsdfRaycast` 弱参考 fallback：当 TSDF/raycast 返回有 native ordered reference 但质量评估为 weak 时，不再立即用裸 pointMap 覆盖掉 reference candidate。
+
+非目标：
+
+- 不调 validator / ReLOC / GO 权重。
+- 不新增 retry 或新 fallback 框架。
+- 不发布 optimized mesh，不把 rejected pose 当 accepted。
+
+预计 touched files：
+
+- `src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp`
+- focused contract test
+- `docs/planning/progress.md`
+
+退出标准：
+
+1. 合同锁住 weak-but-native TSDF reference 不被 pointMap fallback 覆盖。
+2. `TrackingV3ContractTest --group all` 与 Release `SlamSample` build 通过。
+3. 最新数据 `0..120` 复跑两次归档，报告 source `35..50` 和 gate 状态。
+
+2026-08-01 LP1.2 service-native-reference 修复验证：
+
+实现：
+
+- `TrackingReferenceSurfaceMapService::acquireReference()` 对 weak `TsdfRaycast` reference 增加 native-reference 保留条件：若 TSDF/raycast quality weak 但仍带 `orderedReferenceFrame` 或 legacy native reference view + valid pose，则保留 `TsdfRaycast` reference，不立即落到裸 pointMap fallback。
+- `TrackingV3ProjectionContract` 覆盖两条路径：
+  - weak TSDF 且无 native reference：仍允许 pointMap fallback。
+  - weak TSDF 但有 `LegacyPointImage` native reference view：保留 `TsdfRaycast`，pointMap 未评估。
+- 清理掉本轮无效方向：`TrackingFusionSurfaceMap` explicit fallback 改动不在最新 smoke hot path；最终未保留该文件内容 diff。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `git diff --check`：通过，仅既有 CRLF/LF warning。
+
+最新数据两次复跑：
+
+- 配置：`dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json`。
+- 数据：`D:\Data\output2607301352_castModel_01\Upper 0..120`。
+- `latest_2607301352_0_120_lp1_service_native_view_r1_20260801`：`109/121` world poses，`provisionalConfirmed=7`，missing `5;21;35;37-40;49;73;81-82;107`。
+- `latest_2607301352_0_120_lp1_service_native_view_r2_20260801`：`109/121` world poses，`provisionalConfirmed=7`，missing `5;21;35;37-40;49;73;81-82;107`。
+- source `41..48` 与 `50` 从裸 pointMap fallback 改为 `selectedCandidate=tsdfRaycast`，source `41` 为 qualityRejected/native reference retained + pending start，source `42` confirmed pending，source `43..48/50` normal accepted。
+- graph gate 两次一致：`graphAdmissibility=Ready`、`backend=InternalPoseGraph`、`fallbackUsed=false`、`externalSolverInputReady=true`、`usedSurfaceEdges=25`、`changedPoses=75`、`deltaMax=2.461994mm`、`rotationMax=0.065rad`，但 `refusionGate=Se3BackendNotValidated`，仍不得进入 LP4/refusion publish。
+
+当前判断：
+
+- LP1 主阻断从 `37-120` 长缺口收敛为离散缺口 `37-40/49/73/81-82/107`，G0 repeatability 满足。
+- G1 usable overlay 的图侧条件已满足，但 G2 仍 blocked 在显式 SE(3) backend validation gate；不能发布 optimized mesh。
+- 下一步不再修 service fallback；应按 runbook 进入 LP3.5：把 `Se3BackendNotValidated` 从固定保护态变成可审计 validation pass/fail，或先专门处理 source `37-40` 局部缺口（按用户优先级决定）。
+
+2026-08-01 LP3.5 explicit SE(3) backend validation gate：
+
+目标：
+
+- 只打开 `OptimizationScheduler` 结果质量 gate owner，把固定 `Se3BackendNotValidated` 保护态改成显式 SE(3) validation pass/fail 证据。
+- 合同与 smoke summary 必须打印 `validationPassed`；只有 validation 通过时才允许 `refusionGate=Ready` / `refusionReady=true`。
+
+非目标：
+
+- 不进入 LP4 diagnostic refusion，不生成或发布 optimized mesh。
+- 不修改 GO/pose-graph 权重、validator、ReLOC、motion prior、live TSDF 或 accepted truth。
+- 不继续 service fallback / source `37-40` 局部缺口 owner。
+
+预计 touched files：
+
+- `src/TrackingV3/Optimization/OptimizationTypes.h`
+- `src/TrackingV3/Optimization/OptimizationScheduler.cpp`
+- `SlamSample/SlamSample.cpp`
+- `tests/TrackingV3GraphOptimizationContract.cpp`
+- `docs/planning/progress.md`
+
+退出标准：
+
+1. 合同覆盖 validation pass 与 validation fail：未验证或非法 SE(3) 输出保持 `Se3BackendNotValidated`；通过后才 `Ready`。
+2. `TrackingV3ContractTest --group all` 与 Release `SlamSample` build 通过。
+3. 最新数据 `0..120` 用唯一 tag 复跑并归档，报告 `validationPassed`、`refusionGate`、world poses 和 graph summary；仍不发布 mesh。
+
+2026-08-01 LP3.5 explicit SE(3) backend validation gate 验证：
+
+实现：
+
+- `OptimizationResult` 增加 `se3BackendValidationPassed`，`SlamSample` summary 以 `validationPassed` 打印。
+- `OptimizationScheduler::updateOptimizationQuality()` 在 graph ready、InternalPoseGraph、delta/rotation gate 均通过后，显式校验 overlay 输出 pose 是否为有限、正交、`det≈1`、bottom row `[0,0,0,1]` 的 SE(3)；通过才设置 `refusionGate=Ready` / `refusionReady=true`。
+- `TrackingV3GraphOptimizationContract` 覆盖正常 InternalPoseGraph validation pass，以及有限但非 SE(3) pose 的 fail 路径；fail 仍保持 `Se3BackendNotValidated`。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `git diff --check`：通过；仅既有 CRLF/LF warning。
+
+最新数据两次复跑：
+
+- 配置：`dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json`。
+- 数据：`D:\Data\output2607301352_castModel_01\Upper 0..120`。
+- `latest_2607301352_0_120_lp35_se3_validation_r1_20260801`：exit `0`；`109/121` world poses；missing `5;21;35;37-40;49;73;81-82;107`；`provisionalConfirmed=7`；edge rows `242`；used surface edges `25`；`validationPassed=true`；`refusionReady=true`；`refusionGate=Ready`；`changedPoses=75`；delta avg/max `1.695329/2.461994mm`；rotation avg/max `0.050946155/0.065000000rad`。
+- `latest_2607301352_0_120_lp35_se3_validation_r2_20260801`：exit `0`；`109/121` world poses；missing `5;21;35;37-40;49;73;81-82;107`；`provisionalConfirmed=7`；edge rows `242`；used surface edges `25`；`validationPassed=true`；`refusionReady=true`；`refusionGate=Ready`；`changedPoses=75`；delta avg/max `1.695329/2.461994mm`；rotation avg/max `0.050946155/0.065000000rad`。
+
+当前判断：
+
+- LP3.5 的固定 `Se3BackendNotValidated` blocker 已转为显式 validation pass/fail；最新数据 `0..120` 上 G2 validation gate 通过。
+- 本轮未进入 LP4，也未生成/发布 optimized mesh；下一 owner 应是 LP4 versioned diagnostic refusion dry-run，仍需版本隔离和回滚证据后才能讨论 publish。
+
+2026-08-01 LP4.1/LP4.2 versioned diagnostic refusion dry-run：
+
+目标：
+
+- 只打开 `SlamSample` diagnostic export owner：从 `OptimizedPoseOverlay` + `AcceptedFrameStore` committed immutable frame 构建独立 refusion input。
+- 生成带 `go4_shadow`、global version、base generation 的诊断 mesh PLY；不替换 `FinalFusionFront.ply`，不触碰 `GetFusionData()` 产品输出。
+
+非目标：
+
+- 不发布 optimized mesh，不写回 `AcceptedFrameStore` / tracking truth / motion prior / live TSDF。
+- 不复用 `OutputFusionProjection` cursor，不读取 live TSDF / tracking reference map 作为 refusion 输入。
+- 不修改 GO 权重、validator、ReLOC 或前端可达性 owner。
+
+预计 touched files：
+
+- `SlamSample/SlamSample.cpp`
+- `docs/planning/progress.md`
+
+退出标准：
+
+1. no-edge / excessive / validation-fail / stale overlay 不生成 diagnostic refusion mesh，并打印 gate reason。
+2. validation pass 时生成 `FinalFusionFront_go4_shadow_v<version>_g<generation>.ply`，日志打印 version、base generation、integrated frames、vertices/faces、PCA bbox 和 output fusion cursor before/after，证明不污染 live output projection。
+3. `SlamSample` Release build 通过；最新数据 `0..120` smoke 生成并归档 diagnostic shadow mesh，仍不替代 `FinalFusionFront.ply`。
+
+2026-08-01 LP4.1/LP4.2 versioned diagnostic refusion dry-run 验证：
+
+实现：
+
+- `SlamSample` 新增 `ExportTrackingV3Go4ShadowRefusionMesh()`，只在已有 shadow optimization result + overlay + `refusionGate=Ready` + `se3BackendValidationPassed=true` 时运行。
+- refusion input 来自 `AcceptedFrameStore::record(commitOrdinal)` 的 committed immutable frame，pose 使用 overlay `globalPose`；临时 `LegacyOctreeTsdfBackend` 独立构建 mesh。
+- 不复用 `OutputFusionProjection`，不调用 `componentGraph.extractFinalMesh()`，不写回 `AcceptedFrameStore`，不替换 `FinalFusionFront.ply`。
+- 输出文件名为 `FinalFusionFront_go4_shadow_v<globalVersion>_g<baseGeneration>.ply`，归档时额外复制为带 smoke tag 的 PLY。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `git diff --check`：通过；仅既有 CRLF/LF warning。
+- mode `off` gate smoke：`latest_2607301352_0_20_lp4_gate_mode_off_20260801`，`attempted=false`、`exported=false`、`gate=NoOptimizationResult`、output projection cursor `0 -> 0`。
+
+最新数据两次 refusion dry-run：
+
+- 数据 / 配置：`D:\Data\output2607301352_castModel_01\Upper 0..120` + `dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json`。
+- `latest_2607301352_0_120_lp4_shadow_refusion_r1_20260801`：exit `0`；`validationPassed=true`；`refusionGate=Ready`；`attempted=true`；`exported=true`；file `FinalFusionFront_go4_shadow_v1_g109.ply`，归档 `FinalFusionFront_go4_shadow_latest_2607301352_0_120_lp4_shadow_refusion_r1_20260801.ply`；integrated frames `109`；vertices/faces `81473 / 147203`；PCA bbox `46.872 x 29.020 x 22.630mm`；output projection cursor `0 -> 0`。
+- `latest_2607301352_0_120_lp4_shadow_refusion_r2_20260801`：exit `0`；同样 `validationPassed=true`、`refusionGate=Ready`、`attempted=true`、`exported=true`；integrated frames `109`；vertices/faces `81473 / 147203`；PCA bbox `46.872 x 29.020 x 22.630mm`；output projection cursor `0 -> 0`。
+
+当前判断：
+
+- LP4.1/LP4.2 的 versioned diagnostic mesh 已实现并通过最新数据重复性验证；它仍是 diagnostic-only，不进入产品输出路径。
+- 下一步按 LP4.4 做 pre/post PLY 与 overlay RT 对照：同段生成当前 live `FinalFusionFront.ply` 与 `go4_shadow` mesh，比较 vertex/face/PCA 和 changed-pose 分布；不能用 PLY 非空当成功。
+
+2026-08-01 LP4.4 pre/post PLY 与 overlay RT 对照：
+
+目标：
+
+- 用同一段 `output2607301352_castModel_01 Upper 0..120` 同时输出当前 live mesh 与 GO-4 shadow diagnostic mesh。
+- 只做诊断对照，不发布、不替换 `FinalFusionFront.ply`，不把 PLY 非空当成功。
+
+验证：
+
+- command：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 120 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_120_lp44_prepost_mesh_20260801 120000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- graph：`validationPassed=true`、`refusionReady=true`、`refusionGate=Ready`、`changedPoses=75`、delta avg/max `1.695329/2.461994mm`、rotation avg/max `0.050946155/0.065000000rad`。
+- live pre mesh：`FinalFusionFront_pre_latest_2607301352_0_120_lp44_prepost_mesh_20260801.ply`，vertices/faces `46593 / 87829`，PCA bbox `47.876 x 25.168 x 22.350mm`。
+- shadow post mesh：`FinalFusionFront_go4_shadow_latest_2607301352_0_120_lp44_prepost_mesh_20260801.ply`，vertices/faces `81473 / 147203`，PCA bbox `46.872 x 29.020 x 22.630mm`。
+- shadow refusion summary：attempted/exported `true/true`，file `FinalFusionFront_go4_shadow_v1_g109.ply`，integrated frames `109`，output projection cursor `0 -> 0`。
+- overlay top translation deltas：commit/frame `65/73` `2.461994mm`, `64/72` `2.456823mm`, `63/71` `2.344669mm`, `16/17` `2.319157mm`, `17/18` `2.318229mm`；rotation max stays bounded at `0.065rad`.
+
+当前判断：
+
+- LP4 diagnostic refusion 已具备版本隔离、重复性、pre/post mesh 产物和 RT delta 证据。
+- 仍不能宣布产品 publish：尚未做局部裂缝视觉/退化判读、DSSI Release 验证、版本 publish API/回滚策略；下一 owner 应进入 LP5 新数据矩阵或 LP6 publish gate 设计，而不是直接替换实时输出。
+
+2026-08-01 LP5 new-data matrix / 260729 前缀复验：
+
+目标：
+
+- 用统一 `0..120` 前缀复验 `output2607291521_castModel_01/Upper` 与 `output2607291530_castModel_02/Upper`，对齐当前 `2607301352 0..120` 基准。
+- 记录 world poses、missing、graph gate、validation/refusion gate、pre/post mesh 或 blocked reason。
+
+非目标：
+
+- 不扩大到全量 `0..654/760`，除非前缀证明 gate 进入条件稳定。
+- 不调 validator / ReLOC / GO 权重，不修改前端 tracking truth，不发布 optimized mesh。
+- 不把 legacy/global-opt RT 混成 V3 truth；本轮只做 V3 shadow + diagnostic refusion 前缀矩阵。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+
+退出标准：
+
+1. 两组 260729 数据均有唯一 tag 的 stdout/log、TrackingV3 CSV、overlay/edge CSV；若 gate ready，则归档 pre/live mesh 与 go4_shadow mesh。
+2. 对每组记录 world-pose 覆盖、missing ranges、provisional confirmed、graph summary、refusion summary 和 mesh PCA。
+3. 明确是否可进入更长范围验证；blocked 时记录第一个仍然阻断的 gate。
+
+2026-08-01 LP5 new-data matrix / 260729 前缀复验结果：
+
+输入概况：
+
+- `D:\Data\output2607291521_castModel_01\Upper`：frame dirs `655`，first/last `0/654`，texture RT `617`，texture RT 非相邻近邻候选 top3 为 `270->53 gap=217 trans=3.669mm rot=9.834deg`、`271->53 gap=218 trans=3.742mm rot=10.156deg`、`270->54 gap=216 trans=4.032mm rot=8.410deg`。
+- `D:\Data\output2607291530_castModel_02\Upper`：frame dirs `761`，first/last `0/760`，texture RT `690`，texture RT 非相邻近邻候选 top3 为 `174->124 gap=50 trans=1.762mm rot=3.849deg`、`173->124 gap=49 trans=1.857mm rot=3.610deg`、`274->227 gap=47 trans=2.722mm rot=6.081deg`。
+- 对照 `D:\Data\output2607301352_castModel_01\Upper`：frame dirs `924`，first/last `0/923`，texture RT `799`，texture RT 非相邻近邻候选 top3 为 `229->167 gap=62 trans=0.377mm rot=2.754deg`、`229->168 gap=61 trans=0.799mm rot=2.725deg`、`164->117 gap=47 trans=0.971mm rot=10.058deg`。
+
+V3 prefix matrix：
+
+- `matrix_2607291521_01_upper_0_120_lp5_20260801`：exit `0`；`28/121` world poses；missing source `9-18;24;26;40-120`；`provisionalConfirmed=3`；`statePromotionDeferred=6`；graph `backend=ShadowLocal`、`fallbackUsed=true`、`fallbackReason=ExternalBackendUnavailable`、`graphAdmissibility=NoUsableSurfaceRevisitEdges`、`externalSolverInputReady=false`、`validationPassed=false`、`refusionReady=false`、`refusionGate=NoUsableSurfaceRevisitEdges`、nodes `29`、sequential edges `21`、surface edges `0`、rejected/switched surface edges `8/13`、changed poses `0`；shadow refusion `attempted=false exported=false gate=RefusionGateNotReady`；pre/live mesh `FinalFusionFront_pre_matrix_2607291521_01_upper_0_120_lp5_20260801.ply` vertices/faces `31400 / 60515`，PCA `41.311 x 19.217 x 10.083mm`。
+- `matrix_2607291530_02_upper_0_120_lp5_20260801`：exit `0`；`8/121` world poses；missing source `2-7;11-12;16-120`；`provisionalConfirmed=2`；`statePromotionDeferred=4`；graph `backend=ShadowLocal`、`fallbackUsed=true`、`fallbackReason=ExternalBackendUnavailable`、`graphAdmissibility=NoUsableSurfaceRevisitEdges`、`externalSolverInputReady=false`、`validationPassed=false`、`refusionReady=false`、`refusionGate=NoUsableSurfaceRevisitEdges`、nodes `9`、sequential edges `3`、surface edges `0`、rejected/switched surface edges `1/1`、changed poses `0`；shadow refusion `attempted=false exported=false gate=RefusionGateNotReady`；pre/live mesh `FinalFusionFront_pre_matrix_2607291530_02_upper_0_120_lp5_20260801.ply` vertices/faces `9567 / 17697`，PCA `25.170 x 19.940 x 7.418mm`。
+- 注意：`dist\tracking-v3-smoke40\current_v3\FinalFusionFront_go4_shadow_matrix_2607291521_01_upper_0_120_lp5_20260801.ply` 是一次归档脚本误复制的 stale shadow PLY；对应日志明确 `exported=false`，该文件不得作为 LP5 证据引用。
+
+Legacy prefix comparison：
+
+- `legacy_2607291521_01_upper_0_120_lp5_20260801`：exit `0`；`5/121` world poses；missing source `1-2;4;7;9-120`；`ICP_SUMMARY success=4/210`；`RELOC_METRIC success=0/100`；legacy mesh `FinalFusionFront_legacy_2607291521_01_upper_0_120_lp5_20260801.ply` vertices/faces `21837 / 41648`，PCA `24.718 x 17.757 x 6.101mm`。
+- `legacy_2607291530_02_upper_0_120_lp5_20260801`：exit `0`；`11/121` world poses；missing source `3;7;9-16;18-24;26-28;30-35;37-120`；`ICP_SUMMARY success=19/215`；`RELOC_METRIC success=1/97`；legacy mesh `FinalFusionFront_legacy_2607291530_02_upper_0_120_lp5_20260801.ply` vertices/faces `19139 / 35073`，PCA `45.398 x 25.805 x 11.106mm`。
+
+当前判断：
+
+- 两组 260729 prefix 均没有 usable surface revisit loop edge，V3 blocked 在前端 graph-visible reachability / `NoUsableSurfaceRevisitEdges`，不应进入 LP4 diagnostic refusion，也不应归档或引用 shadow mesh。
+- Legacy 也没有稳定救回 260729 prefix：`2607291530` 有 1 次 ReLOC success，但两组 legacy 都存在长 missing tail；该证据不能用来绕过 V3 front-end gate。
+- LP5 下一步不继续扩大 260729；短路径是只把 `2607301352` 作为 latest-good 继续做更长段 `0..260` 验证，检查原始 loop 证据区 `167->229` 是否在当前 LP4 pipeline 下可进入 G1/G2/diagnostic refusion。
+
+2026-08-01 LP5 latest-good `2607301352 0..260` 延伸验证：
+
+运行与归档：
+
+- command：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp5_extend_r1_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：`latest_2607301352_0_260_lp5_extend_r1_20260801.stdout.log`、runtime log `log_latest_2607301352_0_260_lp5_extend_r1_20260801_*`、`TrackingV3WorldPoseDiagnostics_*.csv`、`TrackingV3WorldPoses_*.txt`、`TrackingV3PoseDiagnostics_*.csv`、`TrackingV3ReferenceDiagnostics_*.csv`、`TrackingV3OptimizedPoseOverlay_*.csv`、`TrackingV3PoseGraphEdgeDiagnostics_*.csv`、`FinalFusionFront_pre_latest_2607301352_0_260_lp5_extend_r1_20260801.ply`、`FinalFusionFront_go4_shadow_latest_2607301352_0_260_lp5_extend_r1_20260801.ply`。
+
+结果：
+
+- world poses `161/261`；missing source `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`；目标 texture RT 重访区 `167->229` 落在缺失段内。
+- graph summary：`graphAdmissibility=Ready`、`backend=InternalPoseGraph`、`fallbackUsed=false`、`externalSolverInputReady=true`、`validationPassed=true`、`refusionReady=true`、`refusionGate=Ready`、nodes `161`、sequential edges `132`、surface edges `27`、rejected/switched surface edges `132/135`、changed poses `81`、delta avg/max `1.624643/2.459628mm`、rotation avg/max `0.044630676/0.065000007rad`。
+- surface revisit summary：total `294`、accepted `162`、rejected `132`，reject reasons `LowCorrespondence=113; GeometryMismatch=19`。
+- used surface edges 没有触及 `149..230`；最大 frame gap 的 used edge 是 `120->68 gap=52 residual=0.766 overlap=0.695 corr=89 mismatch=3.636 weight=0.818`，其次为 `124->101 gap=23`、`122->101 gap=21`。因此日志级 Ready 不能解释为原始 loop 区 `167->229` 已可用于 GO-4。
+- diagnostic refusion：`attempted=true exported=true gate=Ready`，file `FinalFusionFront_go4_shadow_v1_g161.ply`，integrated frames `161`，vertices/faces `100856 / 183391`，PCA `59.706 x 29.180 x 28.507mm`，output projection cursor `0 -> 0`。
+- live pre mesh：`FinalFusionFront_pre_latest_2607301352_0_260_lp5_extend_r1_20260801.ply`，vertices/faces `60405 / 113813`，PCA `59.771 x 27.849 x 26.209mm`。
+
+缺失段诊断：
+
+- source `145..148` 正常 accepted；source `149` 开始 missing，`decisionReason=10`、`recoveryWorkAvailable=1`、reference valid/overlap `64 / 0.640`，但 selected candidate invalid。
+- source `151` 触发 ReLOC，`frameSummaryRelocAttempted=1`、`RelocAccepted=0`、`RelocFailureStage=7`；source `152..230` 主要为 `recoveryNoWorkReasonName=lostRecoveryEscalationDeferred`，没有新的 accepted world pose。
+- source `231/232/233` 才重新 accepted，其中 `231` starts pending recovery，`232` confirms pending recovery；source `234..236` 再次 missing，source `237/238` 再次 pending/confirmation。
+
+当前判断：
+
+- `2607301352 0..260` 相比旧 `117/261` reachability 有改善到 `161/261`，但 GO-4 原始 loop 区仍不是 graph-visible；本 run 的 `Ready + exported` 只说明早段/中段已有 surface revisit edge 和版本化 refusion能运行，不能作为 `167->229` loop edge 或 publish 证据。
+- 下一 owner 仍应落在 front-end recovery/state-machine：重点看 `lostRecoveryEscalationDeferred` 之后是否存在安全的 alternative hypothesis / provisional confirmation 路径；不得用“增加同 anchor 重试频率”或放宽 validator 来硬穿 `149..230`。
+
+2026-08-01 LP5.1 lost-recovery lightweight reacquisition A/B：
+
+目标：
+
+- 不写新 recovery 逻辑，先用已有 `useLostRecoveryLightweightReacquisition` 机制验证 `lostRecoveryEscalationDeferred` 之后是否能安全提供额外 reacquisition work。
+- 对照 latest-good `2607301352 0..260`，只看 `149..230` 是否有更多 graph-visible world poses / usable surface edge；若没有，确认此 owner 不是短路径。
+
+非目标：
+
+- 不放宽 validator、ReLOC gate、GO 权重。
+- 不恢复 dense same-anchor lost-recovery bypass。
+- 不发布 optimized mesh；diagnostic refusion 仍只作为 gate 证据。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- generated config under `dist\tracking-v3-smoke40\current_v3\`
+
+退出标准：
+
+1. 生成独立 JSON config，明确 `useLostRecoveryLightweightReacquisition=true`，保留 batchEnd GO 配置。
+2. `2607301352 0..260` 用唯一 tag 运行并归档 stdout/log/CSV/edge/overlay/pre/shadow PLY。
+3. 对比 baseline `161/261`、missing `149-230`、used surface edges 是否触及 `149..230`；若未改善，停止此配置方向。
+
+2026-08-01 LP5.1 lost-recovery lightweight reacquisition A/B 结果：
+
+配置：
+
+- 生成 `dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd_lwreacq.json`，相对 baseline 只显式增加 `trackingV3.pipeline.useLostRecoveryLightweightReacquisition=true`、`lostRecoveryLightweightReacquisitionStride=8`、`lostRecoveryLightweightReacquisitionMinDeferredFrames=0`，`globalOptimization.mode=batchEnd` 保持不变。
+
+运行与归档：
+
+- command：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd_lwreacq.json v3-smoke latest_2607301352_0_260_lp51_lwreacq_r1_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：stdout/runtime log、`TrackingV3WorldPoseDiagnostics_*.csv`、`TrackingV3WorldPoses_*.txt`、`TrackingV3PoseDiagnostics_*.csv`、`TrackingV3ReferenceDiagnostics_*.csv`、`TrackingV3OptimizedPoseOverlay_*.csv`、`TrackingV3PoseGraphEdgeDiagnostics_*.csv`、`FinalFusionFront_pre_*.ply`、`FinalFusionFront_go4_shadow_*.ply`。
+
+结果：
+
+- 明显回退：world poses 从 baseline `161/261` 降为 `34/261`；missing source 变为 `5;21;35;37-260`，目标 `149..230` 完全不可见。
+- runtime summary：`lostRecoveryFrames=226`、`lostRecoveryEscalationsAllowed=1`、`lostRecoveryLightweightSkipped=193`、`lostRecoveryLightweightReacquisitionAllowed=28`；coarse attempts 仅 `45`，provisionalRecovery `2/2`。
+- graph 虽仍 `Ready`，但只有 nodes `34`、surface edges `9`、changed poses `18`；diagnostic shadow mesh 只集成 `34` frames，vertices/faces `22889 / 42317`，PCA `23.419 x 22.763 x 14.472mm`。
+- live pre mesh vertices/faces `18539 / 34814`，PCA `24.829 x 22.301 x 13.964mm`。
+
+当前判断：
+
+- 直接打开现有 lightweight reacquisition 不是短路径；它通过 stride skip 让长 lost-recovery 段更早冻结，回退到 `37-260`。
+- 不继续试 `stride=1` 或 dense same-anchor retry；这会重新进入已验证的坏方向。下一步应回到 baseline，聚焦为什么 source `149/150` 在 reference valid/overlap 仍可观时 selected alignment candidate invalid，以及为什么 source `151` 后只有 deferred 而没有安全 alternative hypothesis。
+
+2026-08-01 LP5.1 current legacy `2607301352 0..260` 对照：
+
+运行与归档：
+
+- command：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 SlamSample\algPara.json finish legacy_2607301352_01_upper_0_260_lp51_current_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：stdout/runtime log、`LegacyWorldPoseDiagnostics_legacy_2607301352_01_upper_0_260_lp51_current_20260801.csv`、`LegacyWorldPoses_*.txt`、`LegacyWorldPoseSummary_*.json`、`FinalFusionFront_legacy_2607301352_01_upper_0_260_lp51_current_20260801.ply`。
+
+结果：
+
+- legacy 当前构建 `169/261` world poses；missing source `1-2;21;28;31;34-35;38-39;46;49;51;57-58;66-67;72-73;79;81-82;92;97;104;107-108;114-115;120;122;127;133;136;146;149-152;154;157;162;166-167;178-179;192;194-205;207-238;243;246`。
+- legacy mesh vertices/faces `66615 / 123255`，PCA `61.907 x 30.545 x 28.158mm`。
+- legacy `ICP_SUMMARY success=168/279`，`relocTriggered=33`，`relocSuccess=5`；ReLOC success source `3;36;109;180;239`。
+- 在 `140..245`，legacy valid ranges 为 `140-145;147-148;153;155-156;158-161;163-165;168-177;180-191;193;206;239-242;244-245`，missing ranges 为 `146;149-152;154;157;162;166-167;178-179;192;194-205;207-238;243`。
+- 关键：legacy 的 `153..206` 多数成功是 `initSource=particle` + normal ICP，非 ReLOC；`239` 是一次 `reloc_particle` ReLOC success 后接 `240..242/244..245` particle ICP。
+
+当前判断：
+
+- source `149..152` 同时困住 V3 与 legacy，不是 V3-only；但 legacy 随后能用普通 particle ICP 间歇承接 `153..206`，V3 baseline 却持续 missing 到 `231`。
+- 下一 owner 不应修改 ReLOC internals；应查 V3 lost-recovery deferred 状态下 primary/particle rough + legacy ICP rescue 为什么没有像 legacy 一样承接 `153..206` 的普通 particle ICP 成功。
+
+2026-08-01 LP5.2 guide stale-restart reference A/B：
+
+目标：
+
+- 不改代码，测试已有 `allowGuideFrameStaleRestartRecovery` 是否能在现有限制下提供更稳定 reference，而不是使用裸 pointMap 或 dense retry。
+- 对照 baseline `2607301352 0..260`，检查 `153..206` 是否能出现 V3 accepted world poses，并检查是否触及目标 loop 区 `167->229`。
+
+非目标：
+
+- 不放宽 `maxGuideFrameStaleRestartStepMm=8.0`、`maxGuideFrameStaleRestartRotationRad=0.15`、`minGuideFrameStaleRestartFrameGap=8`。
+- 不修改 ReLOC、validator、GO 权重、motion prior 或 publish path。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- generated config under `dist\tracking-v3-smoke40\current_v3\`
+
+退出标准：
+
+1. 生成独立 JSON config，只打开 `trackingV3.reference.allowGuideFrameStaleRestartRecovery=true`。
+2. `2607301352 0..260` 用唯一 tag 运行并归档 stdout/log/CSV/edge/overlay/pre/shadow PLY。
+3. 对比 baseline `161/261`、V3 missing `149-230`、legacy valid `153..206` 是否有改善；无改善则停止此方向。
+
+2026-08-01 LP5.2 guide stale-restart reference A/B 结果：
+
+配置：
+
+- 生成 `dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd_guide_stale.json`，相对 baseline 只改 `trackingV3.reference.allowGuideFrameStaleRestartRecovery=true`；`maxGuideFrameStaleRestartStepMm=8.0`、`maxGuideFrameStaleRestartRotationRad=0.15`、`minGuideFrameStaleRestartFrameGap=8` 未改。
+
+运行与归档：
+
+- command：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd_guide_stale.json v3-smoke latest_2607301352_0_260_lp52_guide_stale_r1_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：stdout/runtime log、`TrackingV3WorldPoseDiagnostics_*.csv`、`TrackingV3WorldPoses_*.txt`、`TrackingV3PoseDiagnostics_*.csv`、`TrackingV3ReferenceDiagnostics_*.csv`、`TrackingV3OptimizedPoseOverlay_*.csv`、`TrackingV3PoseGraphEdgeDiagnostics_*.csv`、`FinalFusionFront_pre_*.ply`、`FinalFusionFront_go4_shadow_*.ply`。
+
+结果：
+
+- 与 baseline 完全一致：world poses `161/261`，missing source `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`。
+- graph summary 与 baseline 一致：nodes `161`、surface edges `27`、changed poses `81`、`validationPassed=true`、`refusionGate=Ready`。
+- reference summary 确认配置生效：`guideAllowStaleRestart=true`，但 `guideStaleRestartBypass=0`、`guideStaleRestartRecovery=0`；`TrackingV3ReferenceDiagnostics` 中 `guideStaleRestartRecovery` rows `0`。
+- diagnostic shadow mesh 与 baseline 一致：integrated frames `161`，vertices/faces `100856 / 183391`，PCA `59.706 x 29.180 x 28.507mm`；live pre mesh vertices/faces `60405 / 113813`，PCA `59.771 x 27.849 x 26.209mm`。
+
+当前判断：
+
+- guide stale-restart gate 没有触发，不是短路径。
+- 当前更具体的差异：V3 在 `153..206` 的 `LegacyIcpReference` candidate 大多固定参考只有 `4745/8202` 点或 corr/overlap 为 0，legacy 当前构建在同区间多次用 `initSource=particle` + normal ICP 成功，reference 为 full `169600` 点。下一 owner 应查 V3 lost-recovery reference request 是否在长缺口里错误绑定了过小 tracking-reference map，而不是继续增加 retry 次数或打开 stale-restart。
+
+2026-08-01 LP5.3 lost-recovery deferred native-reference owner：
+
+目标：
+
+- 只打开 `TrackingAttemptOrchestrationWorkflow` / reference request owner，处理 source `149` 后同一 accepted anchor 的 lost-recovery escalation 已使用但后续帧只走小 tracking reference 的问题。
+- baseline 证据：`2607301352 0..260` 中 legacy 在 `145..206` 有 `37` 个有效 world pose，V3 只有 `145..148`；V3 `153..206` 多数 `legacyIcpFixedValid=4745` 或 `8202`，legacy 同段普通 particle ICP 使用 `referValid=169600`。
+
+非目标：
+
+- 不放宽 validator、ReLOC gate、GO/pose-graph 权重或 ICP 阈值。
+- 不重新打开 lightweight reacquisition、dense same-anchor bypass、ReLOC internals、motion prior 或 publish/refusion path。
+- 不把 deferred frame 写入 accepted truth / `AcceptedFrameStore` / live TSDF。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp`
+- focused contract under `tests/TrackingV3WorkflowContract.cpp` or nearest existing workflow/pipeline retry contract。
+
+退出标准：
+
+1. lost-recovery escalation 已使用且同 anchor 已出现 deferred frame 后，后续 TsdfRaycast reference request 走现有 native recovery reference path。
+2. `TrackingV3ContractTest --group all` 通过，`SlamSample` Release 构建通过。
+3. 用唯一 tag 复跑 `D:\Data\output2607301352_castModel_01\Upper 0..260` 并归档 stdout/runtime log/CSV/edge/overlay/pre/shadow PLY；若 `153..206`、world pose count 或 `167->229` graph-visible 不改善，停止该 owner 并记录失败。
+
+2026-08-01 LP5.3 lost-recovery deferred native-reference owner 结果：
+
+实现尝试：
+
+- 临时把 `TrackingAttemptOrchestrationWorkflow::prepareFrame()` 的 `sustainedLostRecoveryNeedsDenseLegacyIcp` 判定从 `deferred >= legacyIcpFailureRelocThreshold` 改为 `deferred > 0`，使同 anchor 已 deferred 后的 TsdfRaycast 请求更早走 existing native recovery reference path。
+- 临时补充 `TrackingV3RecoveryPipelineContract` 断言 deferred 后的 TsdfRaycast request 需要 `requireNativeLegacyReference`。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- 首次 `TrackingV3ContractTest --group all` 暴露旧断言仍要求 `lostRecoveryLightweightLegacyIcpSkippedCount > 0`；按尝试语义调整后，全组通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp53_native_deferred_r1_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：`latest_2607301352_0_260_lp53_native_deferred_r1_20260801.stdout.log`、runtime log、`TrackingV3WorldPoseDiagnostics_*.csv`、`TrackingV3WorldPoses_*.txt`、`TrackingV3PoseDiagnostics_*.csv`、`TrackingV3ReferenceDiagnostics_*.csv`、`TrackingV3OptimizedPoseOverlay_*.csv`、`TrackingV3PoseGraphEdgeDiagnostics_*.csv`、`FinalFusionFront_pre_*.ply`、`FinalFusionFront_go4_shadow_*.ply`。
+
+结果：
+
+- 不合格并已撤回源码/测试改动：world poses 从 baseline `161/261` 回退到 `138/261`；missing source 变为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-260`。
+- 目标 loop 区 `167->229` 仍完全不 graph-visible；`145..260` 只有 `145-148;231-233` 有 world pose。
+- graph 仍显示 `Ready` / `validationPassed=true` / `refusionGate=Ready`，但 nodes 只有 `138`，diagnostic mesh `FinalFusionFront_go4_shadow_v1_g138.ply` 只集成 `138` frames，vertices/faces `98453 / 178589`，PCA `59.512 x 28.834 x 28.302mm`。
+- native recovery projection 确实被更多使用：`recoveryOrdinal=138`，ReLOC summaries 出现 `refNativeValid=116430/128094`；但 primary path 的 `153..206` 仍主要 `legacyIcpFixedValid=4745`、corr/overlap 低，不能承接 legacy 的 `153..206` 普通 particle ICP 成功段。
+- 额外副作用：尾段 `234..260` 从 baseline 只缺 `234-236;243` 回退为全缺，说明“更早 dense/native”会污染后续候选选择/状态，不是安全短路径。
+
+当前判断：
+
+- 不保留 LP5.3 代码；该 owner 证明 “提前 sustained/native flag” 不是解法。
+- 下一 owner 应更低一层：比较 legacy `initSource=particle` 成功时的 rough particle pose 与 V3 `MotionPriorSource::ParticleFallback`/coarse result 在 `153..206` 的初始位姿差异，重点查 V3 particle rough search / search center / accepted-anchor reference，而不是继续改 lost-recovery gate 或 reference flag。
+
+2026-08-01 LP5.4 low-observable raycast legacy-ICP reference owner：
+
+目标：
+
+- 只打开 `PriorPoseFineAligner` / legacy ICP reference owner，处理 `2607301352 0..260` 长缺口中 TSDF raycast reference 极低可观测（`reference.validCount` 常为 `0/6/8/64`、`sourceValidCount=4745/8202`）时仍把 legacy ICP 固定参考限制在小 raycast frame 的问题。
+- baseline 对齐证据：V3 `153..206` 多数 `legacyIcpFixedValid=4745` 且 corr/overlap 为 0；legacy 同段多次用 full previous-frame reference（`referValid=169600`）+ `initSource=particle` + normal ICP 成功，如 `153/155/158/181/206`。
+
+非目标：
+
+- 不放宽 validator、ReLOC gate、GO/pose-graph 权重或 ICP 阈值。
+- 不修改 ReLOC internals、motion-prior fallback、AcceptedFrameStore、live TSDF、publish/refusion path。
+- 不保留 LP5.3 “更早 sustained/native flag” 尝试。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Align/PriorPoseFineAligner.cpp`
+- focused contract under `tests/TrackingV3PoseAlignContract.cpp`。
+
+退出标准：
+
+1. legacy ICP candidate 在 low-observable TsdfRaycast reference 且存在 `lastAcceptedFrame/lastAcceptedPose` 时，使用 last accepted full frame/pose 作为固定参考；普通 ordered/native reference 路径不变。
+2. `TrackingV3ContractTest --group all` 通过，`SlamSample` Release 构建通过。
+3. 用唯一 tag 复跑 `D:\Data\output2607301352_castModel_01\Upper 0..260` 并归档 stdout/runtime log/CSV/edge/overlay/pre/shadow PLY；若 `153..206`、world pose count 或 `167->229` graph-visible 不改善，停止该 owner 并记录失败。
+
+2026-08-01 LP5.4 low-observable raycast legacy-ICP reference owner 结果：
+
+实现尝试：
+
+- 临时在 `PriorPoseFineAligner` 中加入 low-observable TsdfRaycast 判定：当 `reference.quality.validCount < 512` 且有 `lastAcceptedFrame/lastAcceptedPose` 时，仅 legacy ICP candidate 使用 last accepted frame/pose 作为 fixed reference。
+- 临时补充 `TrackingV3PoseAlignContract` 断言 low-observable raycast 会让 legacy ICP fixed reference 使用 last accepted full frame。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke command：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp54_lowobs_legacyicp_r1_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 注意：该 smoke 从 repo 根目录运行，标准输出文件先写到 `D:\code\slam-refactor\`，随后已按 tag 复制归档到 `dist\tracking-v3-smoke40\current_v3\`；stdout 归档为 `latest_2607301352_0_260_lp54_lowobs_legacyicp_r1_20260801.stdout.log`，runtime log 为 `log_latest_2607301352_0_260_lp54_lowobs_legacyicp_r1_20260801_2`。
+- `FinalFusionFront_go4_shadow_latest_2607301352_0_260_lp54_lowobs_legacyicp_r1_20260801_stale_do_not_use.ply` 是第一次错误归档时从旧 `current_v3` 标准文件复制出的 stale 文件；本次 LP5.4 run 的 refusion `attempted=false/exported=false`，不要引用该 shadow PLY。
+
+结果：
+
+- 不合格并已撤回源码/测试改动：world poses 从 baseline `161/261` 退化到 `1/261`，missing source `1-260`。
+- pose graph 退化：`graphAdmissibility=NoUsableSurfaceRevisitEdges`、`backend=ShadowLocal`、`fallbackUsed=true`、`externalSolverInputReady=false`、`validationPassed=false`、`refusionGate=NoUsableSurfaceRevisitEdges`、nodes `1`、surface edges `0`、changed poses `0`。
+- diagnostic refusion 未执行：`attempted=false`、`exported=false`、gate `RefusionGateNotReady`。
+- failure signature：source `1/2/4/5/149/153/181/206/231/234` 的 legacy ICP fixed reference 均变为 early single-frame reference `fixedValid=12611`，corr 多为 `0`、ret `7`；该改法把所有后续帧绑定到过早 last accepted anchor，污染了全程 tracking。
+- live mesh 只剩 bootstrap reference：`FinalFusionFront.ply` vertices/faces `1880 / 2766`，PCA `15.866 x 12.724 x 5.852mm`。
+
+当前判断：
+
+- 不保留 LP5.4 代码；“low raycast -> last accepted full frame” 范围过宽，会把 early anchor 固定参考强行用于全程。
+- 下一 owner 不应再改 fine aligner reference fallback。更短的方向是诊断/约束 motion-prior particle rough 的 anchor 选择：只允许接近 legacy 的 contiguous particle rough search center，而不是把 non-contiguous lastAcceptedFrame 当通用 ICP fixed reference。
+
+2026-08-01 LP5.5 existing pipeline reference preference A/B：
+
+目标：
+
+- 不写 C++，先用现有 `trackingV3.pipeline.preferTsdfRaycastReference=false` 验证 recovery particle retry 是否需要绕开长缺口中的小 TSDF raycast reference。
+- baseline 证据：`2607301352 0..260` source `149..206` 中只有 `149/150` 尝试 particle retry；`151..206` 均为 `lostRecoveryEscalationDeferred`，主路径仍请求 TsdfRaycast，`153..206` 多数 `tsdfRaycastSourceValid=4745`、`legacyIcpRetVal=7`。
+
+非目标：
+
+- 不修改 C++、validator、ReLOC、GO/pose-graph 权重、AcceptedFrameStore、motion prior state、live TSDF 或 refusion publish path。
+- 不保留任何生成标准 CSV/PLY 的未归档状态。
+
+退出标准：
+
+1. 用唯一 tag 跑 `D:\Data\output2607301352_castModel_01\Upper 0..260` 并归档 stdout/runtime log/CSV/edge/overlay/pre/shadow PLY。
+2. 若 world pose count 低于 baseline `161/261` 或 `149..230` 无改善，停止该配置方向；若改善，再决定是否需要 C++ owner。
+
+2026-08-01 LP5.5 existing pipeline reference preference A/B 结果：
+
+验证：
+
+- 首次 config `algPara_go3r_weight015_batchEnd_prefer_projective.json` 仅写 `pipeline.preferTsdfRaycastReference=false`，但 runtime 仍打印 `preferTsdfRaycastReference=true`；原因是 `fallbackPolicy=legacyRaycastParticleReferenceRescue` 在 `readPipelineOptions()` 后覆盖 pipeline options。已归档 tag `latest_2607301352_0_260_lp55_prefer_projective_r1_20260801`。
+- 有效 config `algPara_go3r_weight015_batchEnd_prefer_projective_effective.json` 改为 `fallbackPolicy=default`，显式保留 legacyRaycastParticleReferenceRescue 等价 reference/motion/pipeline 选项，仅令 `preferTsdfRaycastReference=false`。runtime 确认 `policy=default`、`preferTsdfRaycastReference=false`。已归档 tag `latest_2607301352_0_260_lp55_prefer_projective_effective_r1_20260801`。
+
+结果：
+
+- 无效首次 A/B 与 baseline 一致：world poses `161/261`，missing source `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`；`149..230` 仍全缺；particle retry 仍只有 source `149/150`。
+- 有效 A/B 明显退化：world poses `34/261`，missing source `5;21;35;37-260`；live mesh vertices/faces `18539 / 34814`，PCA `24.829 x 22.301 x 13.964mm`。
+- 有效 A/B 在 source `35..50` 只保留 source `36` accepted，`37..50` 大多 `lostRecoveryEscalationDeferred`；reference diagnostics 显示 request 名义上为 `projectiveMapAssociation`，但 selected 仍为 `tsdfRaycast` 且 mapProjective `notEvaluated`，早段 tracking reference 更新只剩 `32` frames。
+
+当前判断：
+
+- 不保留 LP5.5 配置方向；全局关闭 `preferTsdfRaycastReference` 不是短路径。
+- 下一 owner 必须是 C++ 局部逻辑：只在 bounded lost-recovery deferred 后允许一个受限 particle-prior recovery attempt，不能全局切 reference preference，也不能再改 fine-aligner fixed reference fallback。
+
+2026-08-01 LP5.6 bounded deferred particle-prior recovery owner：
+
+目标：
+
+- 只打开 `TrackingAttemptOrchestrationWorkflow` 的 bounded lost-recovery deferred 分支。
+- 当同一 anchor 的 lost-recovery escalation 已用过、当前帧仍需要 alternative hypothesis 时，不再直接停止；只允许一个 particle-prior retry recovery path，禁用 legacy reference rescue / Tsdf retry 全套重试。
+- particle-only path 仅用于诊断/恢复当前帧候选，不回写 accepted truth、motion prior state、live TSDF 或 refusion publish。
+
+非目标：
+
+- 不修改 ReLOC internals、validator、GO/pose-graph 权重、fine-aligner fixed-reference fallback、TrackingReferenceSurfaceMapService 或 config fallbackPolicy。
+- 不放宽任何 residual/corr/overlap 阈值，不把 ReLOC continuation 当 loop edge。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp`
+- focused contract in `tests/TrackingV3RecoveryPipelineContract.cpp` 或最近现有 pipeline retry contract。
+
+退出标准：
+
+1. 合同覆盖 deferred 分支会继续发起 particle-prior retry，但不会打开 legacy reference rescue/Tsdf retry。
+2. `TrackingV3ContractTest --group all` 和 `SlamSample` Release build 通过。
+3. 用唯一 tag 复跑 `2607301352 0..260` 并归档；若 world poses 低于 `161/261` 或 `149..230` 无改善，撤回该 owner。
+
+2026-08-01 LP5.6 bounded deferred particle-prior recovery owner 结果：
+
+实现尝试：
+
+- 临时修改 `TrackingAttemptOrchestrationWorkflow`：同 anchor lost-recovery escalation 被 deferred 时，不再直接 return；用局部 `BasicTrackingPipelineOptions` 副本禁用 `retryRecoverableWithTsdfRaycastReference` / `retryRecoverableWithLegacyIcpReference`，只保留 particle-prior retry，并以 recovery context 的 `sustainedLostRecoveryNeedsDenseLegacyIcp=true` 允许 particle retry 走 legacy ICP/native reference。
+- 临时修改 `TrackingV3RecoveryPipelineContract`：旧 deferred no-work 断言改为 deferred 后有 particle-prior retry，且不跑 Tsdf retry。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp56_deferred_particle_r1_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：stdout、runtime log、`TrackingV3WorldPoseDiagnostics_*.csv`、`TrackingV3WorldPoses_*.txt`、`TrackingV3PoseDiagnostics_*.csv`、`TrackingV3ReferenceDiagnostics_*.csv`、`TrackingV3OptimizedPoseOverlay_*.csv`、`TrackingV3PoseGraphEdgeDiagnostics_*.csv`、`FinalFusionFront_pre_*.ply`、`FinalFusionFront_go4_shadow_*.ply`。
+
+结果：
+
+- 不合格并已撤回源码/测试改动：world poses 仍为 baseline `161/261`；missing source 仍为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`，`149..230` 仍全缺。
+- LP5.6 确实让 source `149..206` 的 primary summary 中 particle retry 从 baseline `149/150` 扩大到 `57` 个 source，但没有产生 accepted pose。
+- 关键失败签名未变：source `153/190/206` 等 particle retry 仍使用 `legacyIcpFixedValid=4745` 的小 TSDF reference，corr 多为 `0` 或低值，`legacyIcpRetVal=7`；`TrackingV3ReferenceDiagnostics` 中 source `153` 额外 particle row 仍为 `requestedSource=tsdfRaycast`、`tsdfRaycastNativeValid=0`、`tsdfRaycastSourceValid=4745`、`tsdfRaycastValid=0`。
+- graph/refusion 表面仍为 Ready，但只覆盖原早/中段：diagnostic mesh 与 baseline 等价，live pre mesh vertices/faces `60405 / 113813`，PCA `59.771 x 27.849 x 26.209mm`。
+
+当前判断：
+
+- 不保留 LP5.6 代码；“多跑 particle retry”不是解法。
+- 已排除三个短路径：全局 projective preference、deferred particle-only retry、fine-aligner last accepted full-frame fallback。
+- 下一 owner 应查 `TrackingReferenceSurfaceMapService` / tracking reference TSDF guide 更新为什么在 source `153..206` 仍只提供 `4745` 小 reference；目标是让 recovery reference 局部拿到 legacy 同段的 full `169600` 风格 ordered/native reference，但必须锚定当前/相邻 tracking chain，不能把 early lastAccepted 当全程 fixed reference。
+- 撤回后重新验证：`TrackingV3ContractTest --group all` 通过，`SlamSample` Release build 通过，`git diff --check` 仅剩既有 CRLF/LF warning。
+
+LP5.4 失败补充诊断：
+
+- 失败 run 从 source `1` 就满足 `frameSummaryRecoveryInitialLegacyIcpReferenceRescueAllowed=1`，临时 low-reference fallback 因此把 fixed reference 改成 source `0/1` 的 early anchor，导致 source `1/2/4/5/149/153` 等均用 `fixedValid=12611` 并 ret `7`。
+- baseline source `1/2/4` 原本是 normal accepted，legacy ICP fixed reference 分别约 `10818/11768/19836` 且 corr `1408..4097`、ret `0`；LP5.4 不是局部修复，而是破坏了 early normal tracking reference。
+- baseline source `149` 的 legacy ICP rescue allowed，source `153` 起变成 `lostRecoveryEscalationDeferred`；这说明下一步要在 `RecoveryAttemptWorkflow` / motion-prior candidate 侧约束“何时允许 full previous-frame particle/ICP”，不能在 `PriorPoseFineAligner` 里按 low reference 全局替换。
+
+2026-08-01 LP5.7 native recovery raycast view owner:
+
+目标：
+
+- 只打开 `LegacyOctreeTsdfBackend::buildReference` 的 native recovery raycast view 选择。
+- 当前证据：`2607301352 0..260` source `153..206` 的 recovery / particle rows 仍以 `lastAcceptedFrameId=149` 生成 `legacyIcpFixedValid=4745` 的小 raycast fixed reference；legacy 同段用 particle rough + normal ICP，对 `referValid=169600` 的完整参考成功。
+- 根因候选：`LegacyOctreeTsdfBackend` 在有 `lastAcceptedPose` 时总用 last accepted pose 做 raycast view，导致 require-native recovery 的 `predictedPose` / particle hypothesis 没有影响 fixed reference 视角。
+
+非目标：
+
+- 不修改 ReLOC internals、validator、GO/pose-graph 权重、fallbackPolicy、AcceptedFrameStore、motion prior state、live TSDF 或 refusion publish path。
+- 不增加 retry 次数，不使用 early lastAccepted full-frame 作为 fine-aligner fallback，不全局切 projective preference。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Map/LegacyOctreeTsdfBackend.cpp`
+- focused contract in `tests/TrackingV3LegacyTsdfContract.cpp` if an existing raycast-view contract can cover it cheaply.
+
+退出标准：
+
+1. 合同证明 native legacy reference request 使用 predicted pose 作为 raycast view，而普通 request 仍保留 lastAccepted pose 行为。
+2. `TrackingV3ContractTest --group all` 和 `SlamSample` Release build 通过。
+3. 用唯一 tag 复跑 `2607301352 0..260` 并归档；若 world poses 低于 baseline `161/261` 或 `149..230` 无改善，撤回该 owner。
+
+2026-08-01 LP5.7 native recovery raycast view owner 结果：
+
+实现尝试：
+
+- 临时修改 `LegacyOctreeTsdfBackend::buildReference()`：当 `SurfaceMapReferenceRequest.requireNativeLegacyReference=true` 且 `predictedPoseValid=true` 时，用 `predictedPose` 作为 raycast view pose；普通 request 仍优先 `lastAcceptedPose`。
+- 临时补充 `TrackingV3LegacyTsdfContract`：普通 request 保持 last-accepted view pose，native recovery request 使用 predicted view pose。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp57_native_recovery_view_r1_20260801 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：stdout、runtime log、world/pose/reference/overlay/edge CSV、`FinalFusionFront_latest_2607301352_0_260_lp57_native_recovery_view_r1_20260801.ply`、`FinalFusionFront_go4_shadow_latest_2607301352_0_260_lp57_native_recovery_view_r1_20260801.ply`。
+
+结果：
+
+- 不合格并已撤回源码/测试改动：world poses 从 baseline `161/261` 退化到 `34/261`；missing source `5;21;35;37-260`。
+- source `149/153/181/190/231` 多数退化为 `lostRecoveryEscalationDeferred` 且 `legacyIcpFixedValid=0`；source `206` 虽然 fixed reference 变为 `23696`，但 corr `0`、ret `7`，仍不可用。
+- graph 表面仍 `Ready` / `validationPassed=true` / `refusionGate=Ready`，但 nodes 只有 `34`，used surface edges `9`，changed poses `18`，不能覆盖目标 loop 区。
+- diagnostic refusion 只集成 `34` frames：`FinalFusionFront_go4_shadow_v1_g34.ply` vertices/faces `22889 / 42317`，PCA `23.419 x 22.763 x 14.472mm`；live pre mesh `18539 / 34814`，PCA `24.829 x 22.301 x 13.964mm`。
+- failure signature：把 native recovery raycast 视角切到 predicted pose 会破坏早段 tracking reference 更新，trackingReferenceFrames 仅 `32`，tracking reference TSDF 的 acceptedInputPoints 降到 `2219264`，从 source `37` 后基本不可达。
+
+当前判断：
+
+- 不保留 LP5.7；“native recovery raycast view = predictedPose” 不是安全短路径。
+- 这进一步说明卡点不是单一 raycast view pose，而是 lost-recovery / particle rough / reference guide 的 owner 组合问题；下一步应只做诊断字段，证明 `requireNativeLegacyReference` 分支的 guide source、raycast view pose、native fixed valid、particle rough center 与 legacy `initSource=particle` 成功段的差异，不再先改行为。
+
+2026-08-01 LP5.8 reference / particle handoff diagnostic-only owner：
+
+目标：
+
+- 只打开现有 diagnostics 链路，补齐 `2607301352 0..260` source `153..206` 需要的 reference / particle / fixed-reference handoff 字段。
+- 证明每帧是否请求 native legacy reference、reference service 是否走 dedicated native map、raycast view pose 来源是 lastAccepted 还是 predicted、fine aligner reference 是否携带 native view、legacy ICP 是否实际用 native fixed reference、particle rough 是否使用 predicted search center。
+
+非目标：
+
+- 不修改 tracking 行为、ReLOC internals、validator、GO/pose-graph 权重、fallbackPolicy、AcceptedFrameStore、motion prior state、live TSDF 或 refusion publish path。
+- 不增加 retry 次数，不改变 raycast view 选择，不把 ReLOC continuation 当 loop edge。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Reference/TrackingReferenceDiagnostics.h`
+- `src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp`
+- `src/TrackingV3/Coarse/CoarseAlignmentTypes.h`
+- `src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp`
+- `src/TrackingV3/Metrics/TrackingMetricsTypes.h`
+- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp`
+- `src/TrackingV3/Align/PriorPoseFineAligner.h`
+- `src/TrackingV3/Align/PriorPoseFineAligner.cpp`
+- `SlamSample/SlamSample.cpp`
+
+退出标准：
+
+1. `TrackingV3PoseDiagnostics.csv` 和 `TrackingV3ReferenceDiagnostics.csv` 包含上述诊断字段，便于直接对照 legacy `ICP_METRIC initSource=particle` 成功段。
+2. `TrackingV3ContractTest --group all` 和 `SlamSample` Release build 通过。
+3. 若代码构建通过，再用唯一 tag 复跑 `2607301352 0..260` 并立即归档；本轮不根据 diagnostics 直接改行为。
+
+2026-08-02 LP5.8 reference / particle handoff diagnostic-only owner 结果：
+
+实现：
+
+- 只补 diagnostics 字段，没有修改 tracking 行为、validator、ReLOC、GO 权重、AcceptedFrameStore、motion prior、live TSDF 或 refusion publish。
+- `TrackingV3ReferenceDiagnostics.csv` 新增：`requireNativeLegacyReference`、`raycastViewPoseSourceName`、`dedicatedNativeReferenceMapRequested`、`dedicatedNativeReferenceMapFallbackUsed`、selected native/ordered-reference 可用性。
+- `TrackingV3PoseDiagnostics.csv` 新增：aligner 实际 reference/native 状态、coarse fixed/moving valid、coarse predicted search center 状态、legacy ICP 是否实际使用 native fixed reference。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `git diff --check`：通过，仅既有 CRLF/LF warning。
+- smoke：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp58_refdiag_r1_20260802 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：stdout、runtime log、world/pose/reference/overlay/edge CSV、`FinalFusionFront_pre_latest_2607301352_0_260_lp58_refdiag_r1_20260802.ply`、`FinalFusionFront_go4_shadow_latest_2607301352_0_260_lp58_refdiag_r1_20260802.ply`。
+
+结果：
+
+- world poses 仍为 baseline `161/261`；missing source 仍为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`。
+- diagnostic refusion 仍为 Ready：`FinalFusionFront_go4_shadow_v1_g161.ply`，integrated `161`，vertices/faces `100856 / 183391`，PCA `59.706 x 29.180 x 28.507mm`；live pre mesh vertices/faces `60405 / 113813`，PCA `59.771 x 27.849 x 26.209mm`。
+- source `153/181/190/206/229` 均显示 `requireNativeLegacyReference=1`、`dedicatedNativeReferenceMapRequested=1`、`dedicatedNativeReferenceMapFallbackUsed=0`、`raycastViewPoseSourceName=lastAccepted`、selected native view available。
+- 同段 fine aligner 也确认实际用了 native fixed reference：`legacyIcpUsedNativeReference=1`，但 fixed reference 只有 `4745` 点；典型帧 source `153` corr `880` ret `7`，source `190/206/229` corr `0` ret `7`。
+- coarse particle reference 也用同一个小 native reference：`frameSummaryCoarseNativeReferenceUsed=1`、`frameSummaryCoarseFixedValid=4745`；`frameSummaryCoarsePredictedSearchCenterUsed=0`，因为当前配置 `usePredictedPoseSearchCenter=false`。
+- 对照 legacy 成功段 `153..206` 的 `referValid=169600`，当前差异已收窄到：V3 recovery native map 的 raycast/fixed reference 被 lastAccepted 视角和小可见面限制住，particle rough 与 legacy 的 full previous/current frame reference 机制不同；不是“没有请求 native map”或“没有走 native ICP”。
+
+当前判断：
+
+- 本轮诊断达标但 GO-4 仍 blocked：`167->229` texture RT loop 仍没有 graph-visible world poses。
+- 下一 owner 应只打开 `RecoveryAttemptWorkflow` / `AttemptExecutor` 的 recovery-specific particle rough reference 构造：在 sustained lost recovery 且 native TSDF fixed reference 退化为小 `4745` 面时，评估是否可局部使用相邻 accepted/current frame 的 full ordered PointImage 做 particle rough，然后仍用现有 validator/ICP 审核；不能复用 LP5.4 那种全局 fine-aligner early-anchor fallback。
+
+2026-08-02 LP5.9 sustained lost recovery accepted-frame coarse reference owner：
+
+目标：
+
+- 只打开 `AttemptExecutor` 到 `LegacyRaycastParticleCoarseAligner` 的 coarse reference handoff。
+- 当前证据：`2607301352 0..260` source `153..229` 仍在 primary attempt / sustained lost recovery 中使用 native TSDF raycast fixed reference，但 fixed reference 只有 `4745` 点；legacy 同段成功依赖 full reference frame particle rough + normal ICP。
+- 最小行为：仅当 sustained lost recovery 需要 dense legacy ICP、accepted state 持有 retained `SurfaceFrame`、且 native fixed reference 点数低于既有 `legacyIcpFailureRelocMinValidPoints` 时，coarse particle rough 改用 accepted full frame 构建 fixed PointImage；fine aligner、validator、reference result 和 graph/refusion gate 仍保持原语义。
+
+非目标：
+
+- 不修改 ReLOC internals、validator、GO/pose-graph 权重、fallbackPolicy、AcceptedFrameStore、motion prior state、live TSDF 或 refusion publish path。
+- 不增加 retry 次数，不改变 raycast view 选择，不把 full accepted frame 伪装成 TSDF/reference-map success，不发布 optimized mesh。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Coarse/CoarseAlignmentTypes.h`
+- `src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp`
+- `src/TrackingV3/Metrics/TrackingMetricsTypes.h`
+- `src/TrackingV3/Workflow/AttemptExecutor.cpp`
+- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp`
+- `SlamSample/SlamSample.cpp`
+- `tests/TrackingV3CoarseValidationContract.cpp`
+
+退出标准：
+
+1. 合同证明普通 native coarse request 仍使用 native PointImage；只有显式 recovery opt-in 且 native fixed reference 低于最小点数时才使用 accepted-frame fixed reference。
+2. `TrackingV3ContractTest --group all` 和 `SlamSample` Release build 通过。
+3. 用唯一 tag 复跑 `2607301352 0..260` 并归档；若 world poses 低于 baseline `161/261` 或 `149..230` 无改善，撤回本 owner。
+
+2026-08-02 LP5.9 sustained lost recovery accepted-frame coarse reference owner 结果：
+
+实现尝试：
+
+- 临时给 coarse request 增加 accepted retained frame fixed-reference 输入；`AttemptExecutor` 只在 `sustainedLostRecoveryNeedsDenseLegacyIcp` 且 accepted state 持有 retained `SurfaceFrame` 时传入。
+- `LegacyRaycastParticleCoarseAligner` 临时在 native fixed reference 点数低于既有 `legacyIcpFailureRelocMinValidPoints=10000` 时，用 accepted frame 构建 fixed PointImage，并使用 `lastAcceptedPose` 作为 fixed reference pose。
+- 临时补充 pose diagnostics 字段和 coarse validation contract，用于确认 fallback 是否触发。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp59_accepted_frame_coarse_r1_20260802 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，exit `0`。
+- 已归档：stdout、runtime log、world/pose/reference/overlay/edge CSV、`FinalFusionFront_pre_latest_2607301352_0_260_lp59_accepted_frame_coarse_r1_20260802.ply`、`FinalFusionFront_go4_shadow_latest_2607301352_0_260_lp59_accepted_frame_coarse_r1_20260802.ply`。
+
+结果：
+
+- 不合格并已撤回源码/测试/CSV 字段改动：world poses 从 baseline `161/261` 退化到 `135/261`；missing source 变为 `5;21;35;37-40;49;73;81-82;107;127;138;149-260`。
+- fallback 实际触发：`frameSummaryCoarseAcceptedFrameReferenceUsed=1` 共 `211` 行，source `153+` 开始触发；coarse fixed valid 从 `4745` 增至 `33356`，但 coarse residual 变差到约 `0.316..0.448`。
+- 目标段仍不能通过 fine/validator：source `153/181/190/206/229/231` 的 `legacyIcpCandidateCorr=0`、`legacyIcpRetVal=7`，并且 source `231` 从 LP5.8 可 accepted 退化为 `lostRecoveryEscalationDeferred`。
+- 说明“用 last accepted full frame 直接替换 coarse fixed reference”不是安全短路径；它扩大了 particle support，但没有给 fine aligner 提供一致 reference，反而破坏了原本 source `231` 的恢复。
+
+当前判断：
+
+- LP5.9 不保留；行为代码已撤回，仅保留失败证据和归档产物。
+- 下一步不要再做 accepted-frame coarse fixed reference 的直接替换。若继续此 owner，应先证明 fine aligner 的 native reference 与 coarse fixed reference 坐标系/几何来源一致，或改为独立 candidate 而不是覆盖 primary coarse。
+
+2026-08-02 LP5.10 coarse/fine reference-space diagnostic owner：
+
+目标：
+
+- 只补充诊断字段，把 coarse 输出的 initial pose 与 fine legacy ICP 实际使用的 reference pose/view 的相对 step 暴露到 pose diagnostics。
+- 用该字段确认 LP5.9 失败根因：coarse reference 与 fine native reference 坐标系/几何来源不一致时，`legacyIcpInitialStepMm` 会被放大，source `231` 这类 baseline 可恢复帧会被推离 native reference basin。
+
+非目标：
+
+- 不修改 tracking 行为，不新增 coarse/fine candidate，不替换 reference view，不调整 validator、ReLOC、GO/pose-graph 权重、AcceptedFrameStore、motion prior、live TSDF 或 publish/refusion path。
+- 不恢复 LP5.9 的 accepted-frame coarse fixed reference direct replacement。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Align/PriorPoseFineAligner.h`
+- `src/TrackingV3/Align/PriorPoseFineAligner.cpp`
+- `SlamSample/SlamSample.cpp`
+- 仅在既有测试覆盖不含 CSV/diagnostic 字段编译面时追加最小合同。
+
+退出标准：
+
+1. 新字段为诊断-only，不影响 alignment 结果选择。
+2. `TrackingV3ContractTest --group all` 和 `SlamSample` Release build 通过。
+3. 若字段编译接入成功，再用唯一 tag 复跑 `2607301352 0..260` 并归档 pose/world/reference/overlay/edge CSV、stdout/log；当前仍以 baseline `161/261` 为不能退化的最低线。
+
+2026-08-02 LP5.10 coarse/fine reference-space diagnostic owner 结果：
+
+实现：
+
+- `PriorPoseFineAlignerFrameDiagnostic` 新增 `initialCoarseFineReferenceStepValid`、`initialCoarseFineReferenceStepTranslationMm`、`initialCoarseFineReferenceStepRotationRad`。
+- `recordDiagnostic()` 仅在 `initialFromCoarseAlignment && initialPoseValid && orderedReferencePoseValid` 时计算 `orderedReferencePose.inverse() * initialPose`，不参与 candidate 选择、不改变 alignment/validation/map/publish 行为。
+- `TrackingV3PoseDiagnostics.csv` 输出上述 3 个字段，并在既有 pose-align 合同中断言该 diagnostic step 与 legacy ICP 实际 initial step 一致。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `git diff --check`：通过，仅既有 CRLF/LF warning。
+- smoke：`SlamSample.exe D:\Data\output2607301352_castModel_01\Upper 0 260 dist\tracking-v3-smoke40\current_v3\algPara_go3r_weight015_batchEnd.json v3-smoke latest_2607301352_0_260_lp510_refspace_diag_r1_20260802 300000`，`SLAM_SAMPLE_EXPORT_MESH=1`，stderr 为空。
+- 已归档：stdout、runtime log、world/pose/reference/overlay/edge CSV、`FinalFusionFront_pre_latest_2607301352_0_260_lp510_refspace_diag_r1_20260802.ply`、`FinalFusionFront_go4_shadow_latest_2607301352_0_260_lp510_refspace_diag_r1_20260802.ply`。
+
+结果：
+
+- world poses 未退化：`161/261`；missing source 仍为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`。
+- 新字段存在于 tag CSV：`TrackingV3PoseDiagnostics_latest_2607301352_0_260_lp510_refspace_diag_r1_20260802.csv`。
+- `source 153` coarse initial 到 fine reference step 为 `8.729653mm / 0.068955rad`，legacy ICP corr `880`、ret `7`、candidate invalid。
+- `source 206` coarse initial 到 fine reference step 为 `177.401459mm / 2.091259rad`，legacy ICP corr `0`、ret `7`、candidate invalid，说明 coarse 输出已远离 fine native reference basin。
+- `source 231` coarse initial 到 fine reference step 为 `6.767861mm / 0.024415rad`，legacy ICP corr `1017`、ret `0`、candidate valid、accepted；这解释了 LP5.8 baseline 在同一小 native fixed reference 下仍可恢复的边界。
+
+当前判断：
+
+- LP5.10 只增加了可审计诊断，未解开 GO-4 blocker：`167->229` texture RT loop 区仍没有 graph-visible world poses。
+- 下一行为 owner 不能再直接替换 coarse fixed reference；若继续，应做独立、reference-consistent recovery candidate：coarse 的 fixed reference pose/view 必须与后续 fine legacy ICP 使用的 reference pose/view 成对传递，或只作为候选诊断不覆盖 primary coarse。
+
+2026-08-02 LP5.11 reference-consistent accepted-frame recovery candidate owner：
+
+目标：
+
+- 只打开 `RecoveryAttemptWorkflow` / `AttemptExecutor` 的完整 recovery attempt seam。
+- 当 sustained lost recovery 需要 dense legacy ICP，且当前 TSDF/native legacy ICP fixed reference 低于既有 `legacyIcpFailureRelocMinValidPoints` 时，追加一个独立候选：使用 accepted retained `SurfaceFrame` + accepted pose 构造同一个 ordered reference，让 coarse particle rough 与 fine legacy ICP 消费同一 reference pose/view。
+- 该候选只参与现有 attempt selector；不覆盖 primary coarse，不改 validator / ReLOC / GO 权重。
+
+非目标：
+
+- 不修改 ReLOC internals、AcceptedFrameStore truth、motion prior state、live TSDF、publish/refusion path。
+- 不恢复 LP5.9 的 coarse-only accepted-frame replacement，不新增 retry 阈值，不把 `Cached` reference 伪装成 TSDF raycast success。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp`
+- `src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp`
+- `src/TrackingV3/Init/HighestConfidencePoseInitializer.cpp`
+- `tests/TrackingV3CoarseValidationContract.cpp`
+- `tests/TrackingV3RecoveryPipelineContract.cpp`
+
+退出标准：
+
+1. 合同证明 `Cached` ordered reference 可作为 coarse/fine 一致的 reference candidate，普通 TSDF coarse 行为不变。
+2. `TrackingV3ContractTest --group all` 和 `SlamSample` Release build 通过。
+3. 用唯一 tag 复跑 `2607301352 0..260` 并归档；若 world poses 低于 baseline `161/261` 或 `149..230` 无改善，撤回本 owner。
+
+2026-08-03 LP5.11 continuation / deferred escalation entry:
+
+目标：
+
+- 补完 `RecoveryAttemptWorkflow` 的 `Cached` accepted-frame candidate 对 orchestration 的入口：当 lost recovery escalation 已经对同一 anchor 用过、常规 plan 被 deferred，但当前 failed TSDF/native attempt 仍满足 reference-consistent accepted-frame rescue 条件时，允许这一个独立 candidate 执行。
+- 保持候选仍通过 coarse/fine/validator/selector，不写回 accepted truth，不绕过 ReLOC/GO gate。
+
+非目标：
+
+- 不扩大普通 retry 次数，不放宽 validator / ReLOC / GO 权重。
+- 不修改 ReLOC internals、AcceptedFrameStore truth、motion prior state、live TSDF、publish/refusion path。
+
+预计 touched files：
+
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.h`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp`
+- `src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp`
+- `tests/TrackingV3RecoveryPipelineContract.cpp`
+
+退出标准：
+
+1. header/implementation 编译一致；`lostRecoveryEscalationDeferred` 不再提前挡住唯一的 accepted-frame cached rescue。
+2. 合同覆盖 direct workflow 与 pipeline/orchestration deferred 两条路径。
+3. `TrackingV3ContractTest --group all`、`SlamSample` Release build 和唯一 tag latest-data smoke 通过后记录结果。
+
+2026-08-03 LP5.11 eligibility diagnostic follow-up:
+
+目标：
+
+- 只补充 `accepted-frame reference rescue` 的 eligibility 条件诊断，定位 real smoke 中 deferred rows 未进入 cached rescue 的实际 false 条件。
+- 诊断必须落在现有 frame summary / pose diagnostics CSV，不改变 recovery 策略、selector、validator、ReLOC、GO 或 publish 行为。
+
+非目标：
+
+- 不放宽任何阈值，不新增 rescue 入口，不修改 AcceptedFrameStore truth / motion prior / live TSDF / refusion path。
+- 不把这次诊断当作行为修复；若条件证据明确，再开下一个单 owner 修复。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.h`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp`
+- `src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp`
+- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.h`
+- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp`
+- `src/TrackingV3/Metrics/TrackingMetricsTypes.h`
+- `SlamSample/SlamSample.cpp`
+
+退出标准：
+
+1. latest-data smoke CSV 对 `153/181/190/206/229` 输出 sustained/rejected/tsdf/low-fixed/accepted-pose/accepted-frame/eligible 条件。
+2. `TrackingV3ContractTest --group all` 与 `SlamSample` Release build 通过。
+3. 用唯一 tag 复跑并归档 stdout/stderr/runtime log/pose diagnostics。
+
+2026-08-03 LP5.11 eligibility diagnostic r2 result:
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke tag：`latest_2607301352_0_260_lp511_eligdiag_r2_20260803`，exit 0，stderr 为空；stdout/runtime log/pose/world/reference/overlay/edge/world-poses/pre PLY/shadow PLY 已归档到 `dist/tracking-v3-smoke40/current_v3/`。
+
+结果：
+
+- world poses 仍为 `161/261`；missing source 仍为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`。
+- `153/181/190/206/229` 的 accepted-frame rescue eligibility 条件全部为 `1`，说明前一轮 blocker 不是 eligibility false。
+- `legacyIcpReferenceRescue` cached candidate 已执行，但未 accepted：cached reference frame 为 `149`，`legacyIcpRetVal=7`、`legacyIcpCandidateValid=0`；典型行 `181` 的 coarse-to-fine-reference step 为 `175.911682mm / 2.120237rad`，fine corr `0`。
+- 当前根因转为 candidate 质量失败：入口已打通，accepted-frame cached reference 与 long-gap frame 的 fine ICP basin 不稳定；下一步应检查 ret=7 质量门和 coarse/fine pose/reference 时序，而不是继续改 deferred gate。
+
+2026-08-03 LP5.11 predcenter A/B negative result:
+
+验证：
+
+- 新建运行配置 `dist/tracking-v3-smoke40/current_v3/algPara_go3r_weight015_batchEnd_predcenter.json`，仅打开 `legacyParticleReferenceUsePredictedPoseSearchCenter=true` 及两个 allow 开关。
+- smoke tag：`latest_2607301352_0_160_lp511_predcenter_r1_20260803`，exit 0，stderr 为空；stdout/runtime log/pose/world/reference/overlay/edge/world-poses/pre PLY 已归档到 `dist/tracking-v3-smoke40/current_v3/`。
+
+结果：
+
+- 0..160 短段退化到 `32/161` world poses，missing source 为 `5;21-24;37-160`。
+- predicted search center 被用于 primary coarse，且 source `149..160` 仍全部未 accepted；典型 `149` coarse-to-fine step 为 `83.381714mm / 1.003581rad`、`legacyIcpRetVal=7`。
+- 结论：不能把 coarse predicted search center 作为 LP5.11 修复方向；它扩大了 primary coarse 影响面且使 latest-data 前端可达性更差。
+
+2026-08-03 LP5.11 cached rescue withdrawal owner:
+
+目标：
+
+- 按 LP5.11 退出标准撤回无改善的 accepted-frame cached rescue 执行路径。
+- 保留 eligibility 诊断字段，让 deferred 行继续解释为什么“理论可触发”，但不再执行已证明无改善的 cached candidate。
+
+非目标：
+
+- 不删除 coarse/fine reference-consistency 基础设施，不改 validator / ReLOC / GO 权重。
+- 不扩大 PCL/GICP、predcenter 或新的 recovery 策略。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.h`
+- `src/TrackingV3/Workflow/RecoveryAttemptWorkflow.cpp`
+- `src/TrackingV3/Workflow/TrackingAttemptOrchestrationWorkflow.cpp`
+- `tests/TrackingV3RecoveryPipelineContract.cpp`
+
+退出标准：
+
+1. `lostRecoveryEscalationDeferred` 不再执行 `Cached` accepted-frame rescue candidate。
+2. 合同更新为证明 deferred 行只记录 eligibility diagnostics，而不是 accepted/cached rescue。
+3. `TrackingV3ContractTest --group all` 和 `SlamSample` Release build 通过；若需要 smoke，复跑唯一 tag 验证不低于 baseline。
+2026-08-03 LP5.11 cached rescue withdrawal result:
+
+实现：
+
+- 撤回 `RecoveryAttemptWorkflow` 的 accepted-frame `Cached` reference candidate 构造和执行路径。
+- `TrackingAttemptOrchestrationWorkflow` 在 `lostRecoveryEscalationDeferred` 分支只记录 accepted-frame rescue eligibility diagnostics，不再因 eligible 执行 recovery escalation。
+- 更新 recovery pipeline 合同：direct workflow 不再产生 `Cached` candidate；deferred 行保持 `lostRecoveryEscalationDeferred`，同时保留 eligibility/accepted-frame-available 诊断。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke r1/r2：`latest_2607301352_0_260_lp511_withdraw_cached_r1_20260803`、`latest_2607301352_0_260_lp511_withdraw_cached_r2_20260803` 均 exit 0，stderr 为空，产物已归档。
+
+结果：
+
+- r1/r2 均为 `161/261` world poses，missing source 均为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`。
+- r1/r2 `TrackingV3PoseDiagnostics` 均为 `Rows=526`、`CachedRows=0`，确认无改善 cached rescue 行为已撤回。
+- target rows `153/181/190/206/229` 仍显示 `acceptedFrameReferenceRescueEligible=1`、`recoveryNoWorkReasonName=lostRecoveryEscalationDeferred`，可解释但不执行。
+- LP5.11 结论：accepted-frame cached rescue 不是可交付修复；当前 blocker 回到 long-gap recovery candidate 质量/可达性，而不是 deferred gate。
+
+2026-08-03 LP5.12 dedicated native reference sparse fallback owner:
+
+目标：
+
+- 修复 latest-data `149..230` long-gap 中 V3 使用 dedicated native TSDF reference 时拿到稀疏 raycast native view 后仍当作成功 reference 的问题。
+- 仅让 dedicated native reference 在 source/overlap 质量不足时回到已有 tracking map reference fallback，不新增阈值、不放宽 validator。
+
+证据：
+
+- `latest_2607301352_0_260_lp511_withdraw_cached_r1_20260803` 中 source `149` 是第一个硬失败，primary decision 为 `RejectedRecoverable/LegacyFailure`，`legacyIcpRetVal=7` 即 `RetVal_MULTIPLY_REGIONS`。
+- V3 断点 reference 为 TSDF raycast native legacy view，但 source `149` fixed/reference support 只有 `8202` 点，source `153/181/190/229` 固定为 stale accepted frame 后只有 `4745` 点，overlap 多数为 `0`。
+- legacy same-data compare 在对应段使用 `referValid=169600` 的 reference，并能在 frame `154/156/157/159/160/161` 重新产出 tracking world pose；差异集中在 V3 reference acquisition / sparse native view，而不是 RetVal 放行。
+
+非目标：
+
+- 不放宽 ICP/validator/ReLOC gate，不修改 ReLOC internals。
+- 不恢复 accepted-frame cached rescue 执行，不改 motion prior、AcceptedFrameStore truth、live TSDF 或 refusion/publish path。
+
+预计 touched files：
+
+- `src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp`
+- `tests/TrackingV3RecoveryPipelineContract.cpp` 或现有最小 reference/contract 测试文件
+- `docs/planning/progress.md`
+
+退出标准：
+
+1. dedicated native reference map 返回低 source/overlap sparse raycast 时，服务层不再把仅有 native view 当作强成功，而会复用已有 tracking map fallback。
+2. 合同覆盖 sparse dedicated-native reference fallback 行为。
+3. `TrackingV3ContractTest --group all`、`SlamSample` Release build 通过；latest-data smoke 使用唯一 tag 复跑并归档，要求不低于 `161/261`，若不能提升则撤回行为改动、保留诊断结论。
+
+2026-08-03 LP5.12 sparse fallback negative result:
+
+验证：
+
+- 尝试在 `TrackingReferenceSurfaceMapService` 中让 dedicated native sparse TSDF reference fallback 到 tracking map reference，并补充 `TrackingV3ProjectionContract` 合同；`TrackingV3ContractTest --group all` 与 `SlamSample` Release build 在尝试期间通过。
+- smoke tag：`latest_2607301352_0_260_lp512_dednative_fallback_r1_20260803`，exit 0，stderr 为空；stdout/pose/world/reference/overlay/edge/world-poses/final PLY 已归档到 `dist/tracking-v3-smoke40/current_v3/`。
+
+结果：
+
+- 该行为改动退化到 `34/261` world poses，missing source 为 `5;21;35;37-260`，显著低于撤回前 `161/261` baseline。
+- reference diagnostics 显示 dedicated fallback 触发 `193` 次，但 source `149..156/181/190/229` 仍为 `lostRecoveryEscalationDeferred` + `LegacyFailure` / `RetVal_MULTIPLY_REGIONS`，且 last accepted 回退停在 frame `37`。
+- 结论：不能把 sparse dedicated-native reference fallback 作为 LP5.12 修复；它破坏了现有可达性。行为代码和合同已撤回，仅保留此负结果与归档产物。
+
+撤回后验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke tag：`latest_2607301352_0_260_lp512_withdraw_sparsefb_r1_20260803`，exit 0，stderr 为空；stdout/runtime log/pose/world/reference/overlay/edge/world-poses/final PLY 已归档。
+- 撤回后 world poses 回到 `161/261`，missing source 为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`；`dedicatedNativeReferenceMapFallbackUsed=0`，确认失败行为未残留。
+
+2026-08-03 LP5.13 lost-recovery predicted raycast-view diagnostic owner:
+
+目标：
+
+- 只验证一个假设：long-gap lost recovery 中 TSDF raycast 固定用 last accepted pose 作为 view，导致 primary native reference 在 source `149..230` 远离当前帧；尝试仅在 `sustainedLostRecoveryNeedsDenseLegacyIcp` 且有可用 predicted pose 时，让 TSDF raycast view 使用 predicted pose。
+- 不改变 coarse particle search center、不改 fine ICP/validator/ReLOC/GO 阈值；失败立即撤回。
+
+证据：
+
+- 撤回后 baseline `latest_2607301352_0_260_lp512_withdraw_sparsefb_r1_20260803` 仍为 `161/261`，source `149..230` 缺口未解。
+- ReLOC adapter 在 frame `152` 能从 recovery projection 得到 dense reference（`refNativeValid=116430`），但 primary TSDF reference 仍围绕 last accepted view 产生 source `149=8202`、`153/181/190/229=4745` 级别 sparse native view；说明“view pose / basin”比单纯 fallback 更可疑。
+
+非目标：
+
+- 不恢复 sparse dedicated fallback，不恢复 accepted-frame cached rescue 执行。
+- 不修改 ReLOC internals、AcceptedFrameStore truth、motion prior state、live TSDF、publish/refusion path。
+
+预计 touched files：
+
+- `src/TrackingV3/Workflow/TrackingReferenceRequestFactory.cpp`
+- focused contract test if current contract lacks this seam
+- `docs/planning/progress.md`
+
+退出标准：
+
+1. 诊断 CSV 能显示 target lost-recovery TSDF reference 的 `raycastViewPoseSource=predicted`，且不改变非 lost-recovery TSDF request。
+2. `TrackingV3ContractTest --group all` 与 `SlamSample` Release build 通过。
+3. `2607301352 0..260` 唯一 tag smoke 不低于 `161/261`；若 `149..230` 无改善或覆盖率退化，撤回代码、保留负结果。
+
+实施切片：
+
+- 最小 seam：只在 `TrackingReferenceRequestFactory` 生成 sustained lost-recovery TSDF request 且 predicted pose 可用时，让现有 request 走 predicted raycast view；不新增 backend 字段或阈值。
+
+2026-08-03 LP5.13 predicted raycast-view negative result:
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke tag：`latest_2607301352_0_260_lp513_predview_r1_20260803`，exit 0，stderr 为空；stdout/runtime log/pose/world/reference/overlay/edge/world-poses/pre PLY/shadow PLY 已归档。
+
+结果：
+
+- predicted raycast view 确认生效：target lost-recovery TSDF rows 中 `181/190/206/229/231` 的 `raycastViewPoseSourceName=predicted`、`lastAcceptedPoseValid=0`、`requireNativeLegacyReference=1`；非 lost-recovery `149/153` 仍为 `lastAccepted`。
+- 行为退化到 `143/261` world poses，低于撤回前 baseline `161/261`；missing source 为 `5;21;35;37-41;48-50;73;81-82;102;107;121;125;127;138;151;155;157;166-260`。
+- `149/153` 可 accepted，但 `181/190/206/229/231` 仍失败，典型为 `LegacyFailure` / `RetVal_MULTIPLY_REGIONS`，corr 多数为 `0`，说明仅把 raycast view 切到 predicted 没有解开 long-gap ICP basin。
+- 按退出标准撤回 `TrackingReferenceRequestFactory` 行为改动和对应合同断言；保留本负结果。下一 owner 不应继续改 raycast view，应转向 rough pose / fine ICP basin 诊断。
+
+撤回后验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke tag：`latest_2607301352_0_260_lp513_withdraw_predview_r1_20260803`，exit 0，stderr 为空；stdout/runtime log/pose/world/reference/overlay/edge/world-poses/pre PLY/shadow PLY 已归档。
+- 撤回后 world poses 回到 `161/261`，missing source 为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`；target TSDF rows `149/153/181/190/206/229` 均回到 `raycastViewPoseSourceName=lastAccepted`。
+
+后续诊断结论：
+
+- predview 行为只短暂补出 `149-150;152-154;156;158-165`，但丢失 `231-233;237-242;244-260` 等 baseline 已恢复尾段，覆盖率净退化。
+- baseline 尾段恢复点 `231` 的 legacy ICP 初始到 fine reference step 为 `6.767861mm`、corr `1017`、ret `0`；predview 下 `231` 变为 predicted view，legacy ICP ret `7`、corr `0`，说明 predicted view 会改变后续可恢复 basin。
+- V3 wrapper 已把 `LegacyIcpReferenceAligner` 失败结果完整传回 CSV：`retVal`、corr、residual、fixed/moving valid、initial step 都在 `PriorPoseFineAligner` / pose diagnostics 中可见；当前不需要新增 fallback 才能继续诊断。
+- 下一 owner 应只补 coarse/fine/legacy reference-pose 对照诊断：把 primary coarse reference pose/view、fine legacy ICP reference pose/view 与 legacy `_dataForTrack._referFrame` 同段成功路径对齐，确认 ret=7 是粗位姿 basin 错、reference view 错，还是两者组合错；不调阈值、不改 raycast view。
+
+2026-08-03 LP5.14 coarse/fine reference-pose basin diagnostic owner:
+
+目标：
+
+- 只补齐 latest-data long-gap 的 coarse/fine reference-pose 对照证据，定位 `RetVal_MULTIPLY_REGIONS` 是 coarse 初值 basin 错、fine legacy ICP reference view/pose 错，还是两者组合错。
+- 对比 baseline `latest_2607301352_0_260_lp513_withdraw_predview_r1_20260803` 与 negative predview `latest_2607301352_0_260_lp513_predview_r1_20260803`，优先看 `149..166` 短暂恢复段、`181/190/206/229` 持续失败段、`231+` baseline 尾段恢复点。
+
+非目标：
+
+- 不修改 validator / ReLOC / GO 权重，不恢复 predicted raycast view、sparse fallback 或 cached rescue。
+- 不改 `AcceptedFrameStore` truth、motion prior state、live TSDF、publish/refusion path。
+- 不把 ReLOC continuation 当 loop edge，不发布 optimized mesh。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- 若现有 CSV 不足，只补最小诊断字段到 `SlamSample/SlamSample.cpp` 或现有 diagnostics struct；不改行为策略。
+
+退出标准：
+
+1. 用现有或最小新增 CSV 字段列出 target sources 的 reference view source、coarse reference frame/source、fine legacy ICP initial-step/corr/retVal、selected candidate status。
+2. 若无需代码即可定位，记录证据闭环并不做 C++ 改动；若字段不足，补诊断后跑 `TrackingV3ContractTest --group all`、`SlamSample` Release build 和唯一 tag smoke。
+3. 明确下一 code owner：coarse rough pose、fine ICP reference acquisition，或 legacy 对照采样；不得用阈值放宽替代根因。
+
+2026-08-03 LP5.14 coarse/fine reference-pose basin diagnostic result:
+
+验证：
+
+- 使用现有归档 CSV / log，无 C++ 行为改动：`TrackingV3PoseDiagnostics_latest_2607301352_0_260_lp513_withdraw_predview_r1_20260803.csv`、`TrackingV3ReferenceDiagnostics_latest_2607301352_0_260_lp513_withdraw_predview_r1_20260803.csv`、negative predview 同名 CSV、legacy 对照 `log_legacy_2607301352_01_upper_0_260_lp51_current_20260801_2026`。
+- 现有字段已覆盖本 owner：`frameSummaryCoarseReferenceFrameId`、`frameSummaryCoarseReferenceSource`、`initialCoarseFineReferenceStepMm`、`legacyIcpRetVal`、`referenceNativeViewKindName`、`frameSummarySelectedAlignmentCandidateStatus` 均存在；无需新增诊断字段。
+
+结果：
+
+- V3 baseline target rows 全部使用 `legacyPointImage` native view；`181/190/206/229` 这类 long-gap 失败不是“没有 native view”，而是 native view + coarse/fine pose 组合仍落在 ret=7 basin。
+- V3 baseline 在 `181/190/206` 的 coarse reference frame 分别为 `182/191/207`，coarse corr 固定约 `4745`，fine legacy ICP 仍 ret `7`；legacy 同 source 可用 `referValid=169600`、particle rough + normal ICP 成功：`181` corr `41776` residual `0.010257`，`190` corr `4954` residual `0.008746`，`206` corr `3812` residual `0.012050`。
+- predicted raycast view 使 `181/190/206/229/231` 的 fine initial step 近似 `0`，但仍 ret `7`、corr 近零；这证明“把 view pose 改到 predicted”只是把 reference 坐标系跟 initial pose 对齐，并没有产生 legacy 所需的有效 referFrame/rough pose basin。
+- baseline 能在 `231` 恢复：fine initial step `6.767861mm`、corr `1017`、ret `0`；predview 下同 source 变为 ret `7`、corr `0`，说明当前 baseline 的 stale lastAccepted raycast 虽稀疏，但保留了后续恢复 basin，不能被粗暴替换。
+- legacy 对照同样不是全程成功：`229/231` 对齐 frame 仍 ret=7；可借鉴的是 `181/190/206` 的“dense referFrame + particle rough + normal ICP”成功路径，而不是放宽 ret=7 或 ReLOC gate。
+
+当前判断：
+
+- LP5.14 关闭为诊断结论：当前 blocker 更像 fine ICP reference acquisition / referFrame density-and-pose owner，而不是 coarse initial pose 单独错误。V3 coarse corr `4745` 与 legacy referValid `169600` 的数量级差异是最强证据。
+- 下一 code owner 应打开最小的 `TrackingReferenceSurfaceMapService` / native TSDF reference acquisition 诊断或修复：在不改 validator/RetVal/ReLOC/GO 的前提下，让 lost-recovery fine ICP 能获得与 legacy raycast referFrame 等价密度/pose 的 reference，或明确为何 V3 不能构造该 reference。
+
+2026-08-03 LP5.15 native TSDF reference acquisition owner:
+
+目标：
+
+- 只定位 latest-data long-gap 中 V3 native TSDF reference 为何只形成约 `4745` 支持、而 legacy raycast referFrame 可达 `169600` valid 的差异来源。
+- 优先检查 `TrackingReferenceSurfaceMapService` 与 legacy TSDF backend 的 native reference 构造、统计和 CSV 暴露路径。
+
+非目标：
+
+- 不修改 validator / RetVal / ReLOC / GO 权重，不恢复 predicted raycast view、sparse fallback 或 cached rescue。
+- 不写 invalid fallback / 未确认 provisional pose 到 accepted、graph node、motion prior、live TSDF 或 publish/refusion path。
+- 不把 ReLOC continuation 当 loop edge，不发布 optimized mesh。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- 若现有 CSV 不足，只补最小 reference acquisition 诊断字段到 `src/TrackingV3/Reference/*` / backend stats 映射；不改行为策略。
+
+退出标准：
+
+1. 明确 selected native reference 的 valid-count / source-count / raycast-template 或 guide 支持统计是否已经存在并可归档。
+2. 若字段不足，补最小诊断字段后跑 `TrackingV3ContractTest --group all`、`SlamSample` Release build 和唯一 tag smoke。
+3. 只在证据证明构造路径错误时做最小行为修复；若 coverage 低于 `161/261` 或未改善 `149..230`，撤回行为改动并保留负结果。
+
+2026-08-03 LP5.15 native TSDF reference acquisition result:
+
+实现：
+
+- 给 `TrackingReferenceSurfaceMapService` 补齐 direct backend stats 记录；当 `requireNativeLegacyReference` 走 `RecoveryMapProjection` 时，解包其只读 projected map 后读取 `LegacyOctreeTsdfBackendStats`。
+- 复用现有 CSV 列：`tsdfRaycastTemplateValid`、`tsdfRaycastNativeValid`、`tsdfRaycastGuidePoint`、`tsdfRaycastGuideSource`；未新增 CSV schema，未改 validator / RetVal / ReLOC / GO / accepted truth / refusion。
+- 中途尝试把 `raycastReferenceNativeValidPointCount` 从 `PointImage::count_vaildNum()` 改为坐标计数；smoke 后 native 仍为 0、coverage 不变，按退出标准撤回该行为改动。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- diagnostic smoke tag：`latest_2607301352_0_260_lp515_projectionstats_r1_20260803`，exit 0，stderr 为空；stdout/runtime log/pose/world/reference/overlay/edge/world-poses/pre PLY 已归档。
+
+结果：
+
+- 覆盖率保持 baseline：`161/261` world poses，missing source 仍为 `5;21;35;37-40;49;73;81-82;107;127;138;149-230;234-236;243`。
+- 普通 TSDF 行可见 stats：source `149/153` 的 `tsdfRaycastTemplateValid` 约 `32297/33219`、`tsdfRaycastNativeValid` 约 `9191/8202`、`tsdfRaycastGuidePoint` 约 `37238/36839`。
+- long-gap `requireNativeLegacyReference=1` 行现在可见 recovery backend stats：source `181/190/206/229/231` 均为 `templateValid=33219`、`guidePoint=33219`、`guideSource=1`，但 selected/fine native reference 的 `sourceValid/nativeValid` 仍只有 `4745`。
+- target fine ICP 仍失败：source `181/190/229/231` 为 `legacyIcpRetVal=7`；source `206` 的 reference overlap 为 `1.0` 且 ret `0`，但没有恢复 world-pose gap。
+
+当前判断：
+
+- LP5.15 关闭为 diagnostic-only 有效改动：原先 CSV 的 `nativeValid=0/guidePoint=0` 对 `RecoveryMapProjection` 是 stats 映射缺口，不是 backend 一定无 guide。
+- 真正差距仍在 raycast 输出给 fine ICP 的 native referFrame：V3 recovery map 可构造约 `33219` template/guide 点，但最终 native/source support 只有 `4745`，仍远小于 legacy 同 source 的 `referValid=169600`。
+- 下一 owner 不应继续补 CSV；应只打开 `LegacyOctreeTsdfBackend::buildReference` / `FusionAttach::raycast_teeth` native referFrame 密度 owner，确认为何 legacy old-chain raycast referFrame 保留整幅 ordered reference，而 V3 TSDF native raycast 只留下稀疏 surface hits。
+
+2026-08-03 LP5.16 legacy raycast referFrame density owner:
+
+目标：
+
+- 只比较 legacy old-chain `_dataForTrack._referFrame` raycast 与 V3 `LegacyOctreeTsdfBackend::buildReference` 调用 `FusionAttach::raycast_teeth` 后的 native referFrame 密度差异。
+- 明确 `referValid=169600` 与 V3 `native/sourceValid=4745` 的差异来自 raycast 输入模板、guide、coordinate transform、valid-count 口径，还是输出 frame 被稀疏化。
+
+非目标：
+
+- 不修改 validator / RetVal / ReLOC / GO 权重。
+- 不恢复 predicted raycast view、sparse fallback、cached rescue，不写 invalid/provisional pose 到 accepted/graph/motion prior/live TSDF。
+- 不重写 worker/manager ownership，不把 PointImage / RangeImage 放回 V3 core，不发布 optimized mesh。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- 若现有日志不足，只补最小 `LegacyOctreeTsdfBackend` raycast input/output 诊断；不改行为策略。
+
+退出标准：
+
+1. 找到 legacy old-chain raycast 调用和 V3 TSDF raycast 调用的具体参数差异。
+2. 若只需现有代码/CSV/log 即可定位，记录结论不改 C++；若字段不足，只补最小 diagnostic 并跑 `TrackingV3ContractTest --group all`、`SlamSample` Release build 和唯一 tag smoke。
+3. 若提出行为修复，必须保持 coverage 不低于 `161/261` 且改善 `149..230`；否则撤回行为改动。
+
+2026-08-03 LP5.16 legacy raycast referFrame density result:
+
+实现：
+
+- 在 `TrackingReferenceRequestFactory` 中仅对 `source=TsdfRaycast` 且 `sustainedLostRecoveryNeedsDenseLegacyIcp=true` 的 native legacy reference request 设置 `forceUnguidedRaycast=true`。
+- 补 `TrackingV3WorkflowContract` 断言：dense lost-recovery TSDF request 必须 force unguided；projective request 不受影响。
+- 未修改 validator / RetVal / ReLOC / GO 权重，未恢复 predicted raycast view / fallback rescue，未写 accepted/graph/motion prior/live TSDF truth。
+
+代码证据：
+
+- legacy old-chain `TeethSLAM::rayCast()` 使用 `_projectGuid` 作为 guide 调用 `FusionAttach::raycast_teeth(..., ifGuide, ...)`，正常 ICP log 中 `referValid=169600`。
+- V3 primary lost-recovery fine ICP 之前虽然 recovery backend 可构造 `template/guide≈33219`，但 selected native/source support 只有 `4745`。
+- V3 ReLOC adapter 走同类 recovery map 时显式设置 `forceUnguidedRaycast=true`，同段可得到 `refNativeValid=116430`；因此 force-unguided 是当前最小可测差异，不是阈值放宽。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe --group all`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- smoke r1：`latest_2607301352_0_260_lp516_forceunguided_r1_20260803`，exit 0，stderr 为空；标准产物已归档。
+- smoke r2：`latest_2607301352_0_260_lp516_forceunguided_r2_20260803`，exit 0，stderr 为空；标准产物已归档。
+
+结果：
+
+- r1/r2 稳定为 `164/261` world poses，missing source 均为 `5;21;35;37-40;48-49;73;81-82;102;107;127;133;138-140;151;156-157;166-168;178-180;192-260`。
+- 相比 baseline `161/261`、missing `149-230`，force-unguided 确认缩短并后移 long-gap：`153` 和 `190` 变为 ret `0`/accepted，`181` 仍 ret `7`，`206` reference/native 变为 dense `77205` 且 ret `0`，但 selected candidate status 为 `InvalidInput`，未形成 world pose。
+- 新问题是 tail 退化：baseline 的 `231+` 尾段恢复被打断，当前 `192-260` 连续缺失；因此 LP5.16 只是部分正向，不是 GO-4 前端可达性修复完成态。
+
+当前判断：
+
+- 保留 LP5.16 WIP 行为用于下一 owner，因为它稳定提升 coverage 且证明 dense native reference 可显著改变 `149..191` basin。
+- 仍 blocked：`206` 已出现 dense reference + `legacyIcpRetVal=0` 却被 `InvalidInput` candidate summary 拦截；下一单 owner 应检查 dense recovery candidate publication / selected candidate invalid path，不能调 validator 阈值。
+
+2026-08-05 2608051004 V3 ReLOC episode-bound retry owner:
+
+当前证据：
+
+- 产品日志第二次扫描确认走 V3：`260805-100311.log` 中 `backend=TrackingV3` / `TRACKING_V3_INTERFACE_FRAME`；session 处理 `0..298` 共 299 帧。
+- 产品基线为 accepted `207` / rejected `92`；last accepted `207`；frame `208..298` 无重新 accepted；Pause mesh `integratedFrames=207`。
+- 唯一 ReLOC attempt 在 frame `210`：`stage=frameMesh status=-2 reason=ReLOC current frame has no valid points frameV=0 frameF=0 candidates=0 projectionLastFrame=207`。
+- 保存帧采样显示 frame `210` 有效点/法线极少（约 `3130/18`），但 frame `211+` 多数重新变密；轻量 centroid/PCA/ORB 检索显示 `211/212/220/240/260/280/298` 均可找到旧帧 top-k 候选，支持“扫回旧区域”。
+
+单 owner：
+
+- 修复 V3 ReLOC workflow 的 episode-bound 尝试消耗：frame-mesh / input 类 InvalidInput 失败不得永久占用同 anchor 的唯一 feature ReLOC 尝试；后续 dense frame 仍可重新触发。
+
+非目标：
+
+- 不把旧链路作为产品默认输出；旧链路只作内部对照。
+- 不调 validator、ReLOC gate、GO 权重，不用阈值放宽制造成功。
+- 暂不修改 `candidateLimit=1` 或 ReLOC 内部候选生成；若 retry 到达 candidate/fine ICP 后仍失败，再用候选证据单独处理。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp`
+- `tests/TrackingV3RelocPipelineContract.cpp`
+
+退出标准：
+
+1. 合约测试覆盖：FrameMesh/Input InvalidInput 失败不消耗同 anchor feature ReLOC episode；FineAlignment 失败仍消耗，避免无限重试。
+2. 跑 `TrackingV3ContractTest` build + exe、`SlamSample` Release build。
+3. 复跑 `D:\Data\output2608051004_castModel_01\Upper 0..298` V3；报告修复后首次恢复帧或仍失败的层级，不把离线结果等同产品 DLL 结果。
+
+2026-08-05 2608051004 V3 ReLOC episode-bound retry result:
+
+实现：
+
+- `ReLOCRecoveryWorkflow` 对 bound feature ReLOC 增加当前帧质量门：同 lost-recovery episode 只有在当前帧 valid points 超过既有 `legacyIcpFailureRelocMinValidPoints` 后才允许进入 adapter，避免 frame `210` 这类低质量帧提前消耗机会。
+- `ReLOCRecoveryWorkflow` 将 `recordFeatureRelocAttempt()` 从 adapter 调用前移到 adapter 结果归一化后；`Input` / `FrameMesh` 的 `InvalidInput` 失败不再消耗同 anchor 的 feature ReLOC attempt，`FineAlignment` 等真实候选/精配准失败仍消耗。
+- 合约测试覆盖三件事：低质量帧只 defer、不调用 adapter；dense frame 的 FrameMesh InvalidInput 可对同 anchor 重试；FineAlignment 失败后同 anchor 后续请求会被 episode-bound skip。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `git diff --check -- src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp tests/TrackingV3RelocPipelineContract.cpp docs/planning/progress.md`：通过，仅 CRLF 提示。
+- 离线复跑 tag `new2608051004_01_upper_0_298_reloc_retry_r1_20260805`：exit 0。
+
+结果：
+
+- 产品日志基线仍是本轮真实现场证据：accepted `207/299`，last accepted `207`，post-206 accepted `0`，ReLOC attempt `1/0`，frame `210` 为 `FrameMesh InvalidInput` 且 `frameV=0/candidates=0`，mesh `integratedFrames=207`。
+- 保存帧几何检索支持用户描述：frame `211/212/220/240/260/280/298` 对 `0..207` 均有可解释 top-k 旧帧候选；frame `210` 仅 `3130` points / `18` normals，是差触发帧。
+- 离线当前仓库复跑仍提前在 source `84/88` 断开：world poses `84/299`，post-206 valid `0`；唯一 ReLOC attempt 在 source `87` / frame `88`，失败层是 `FineAlignment`，不是产品现场的 frame `210` `FrameMesh`。因此本轮代码合约验证了根因修复，但离线 `SlamSample` 不能证明产品 DLL 已恢复 frame `211+`。
+
+下一步：
+
+- 若需要产品级闭环，需把本次 `Slam.dll` 同步到 DSSI Release 运行目录，用同一现场配置重跑/实扫，再看 frame `211+` 是否重新进入 ReLOC 并恢复 accepted；当前仓库不提交、不推送。
+
+2026-08-05 2608051004 downstream product rerun r1:
+
+执行：
+
+- 同步目标改为现场实际目录 `D:\code\_worktrees\dssi-adapt-res1f\build\Release`，不是 `D:\code\dentalscanserviceinterface\build\Release`。
+- 已备份并替换 runtime `Slam.dll`，同步后 hash 与 `D:\code\slam-refactor\dist\bin\Release\Slam.dll` 一致：`C0AE17AB807BD8D75D6DB9832163E90733A00B4296B2E1FEE981F2447938DBD5`。
+- `[LocalFrame]` 指向 `D:/Data/output2608051004_castModel_01`，本轮由用户手动点击开始/停止。
+
+日志证据：
+
+- 最新日志：`C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260805-110223.log`。
+- 进入 V3：`SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start`。
+- 处理 `0..298` 共 299 帧，summary 为 `processed=299 accepted=149 rejected=150 mapFrames=148`。
+- mesh 输出 `integratedFrames=148`，导出 `Upper.ply` 成功，hash `8E184879B8670C9A022C4FC6064EF395780114253B141BC134EA3BE6EFC230F5`。
+
+结果：
+
+- 未恢复；当前同步构建比现场原始 `260805-100311.log` 更早断在 frame `149` 后，last accepted 为 `148`，post-206 accepted 仍为 `0`。
+- 唯一 ReLOC attempt 从原始 frame `210` / `FrameMesh InvalidInput` 前移到 frame `151` / `RaycastReference InvalidInput`：`legacy TSDF raycast reference produced too few valid points`，`candidates=1`，但 `refValid/refNativeValid/fineCorr=0`。
+- 这说明上一版只处理 `Input/FrameMesh InvalidInput` 不够；`RaycastReference InvalidInput` 仍属于 adapter 基础输入/参考构建失败，不应永久消耗同 anchor 的唯一 feature ReLOC episode 尝试。
+
+下一修复：
+
+- 扩展 `shouldConsumeFeatureRelocEpisodeAttempt()`：`RaycastReference + InvalidInput` 不消耗 episode；`FineAlignment` 仍消耗。
+- 补合同约测试覆盖 reference-build invalid retry，再重建、同步、产品复跑。
+
+2026-08-05 2608051004 downstream product rerun r2:
+
+当前证据：
+
+- 最新产品日志：`C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260805-111223.log`。
+- runtime `Slam.dll` 与仓库 Release 输出 hash 一致：`419381C806E27060A8CE5525C6168519D4965C696695778D00F487D4C56D2276`。
+- 产品仍确认走 V3：日志 line 49 为 `SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start`。
+- 处理 `0..298` 共 299 帧，accepted `149` / rejected `150`，last accepted `148`，post-206 accepted `0`，mesh `integratedFrames=148`。
+- ReLOC 已从一次尝试推进到两次尝试：frame `151` 为 `RaycastReference InvalidInput`，frame `152` 进入 `FineAlignment`，但 `fineRetVal=7/fineCorr=0/fineOverlap=0/fineCandidateValid=0`。
+
+单 owner：
+
+- 按 legacy 作为内部诊断参考的持续重定位原则，修正 V3 lost-recovery feature ReLOC episode-bound：一次 fine ICP 失败不能永久封锁同 anchor 后续 dense 帧继续 ReLOC；保留当前帧质量门和持续失败门，避免低质量帧/孤立失败刷 adapter。
+
+非目标：
+
+- 不把 legacy 作为产品默认输出。
+- 不放宽 validator、ReLOC gate、GO 权重、fine ICP 质量检查。
+- 不修改 ReLOC 内部候选生成或 `candidateLimit=1`，除非后续日志证明候选数量是阻断。
+
+预计 touched files：
+
+- `docs/planning/progress.md`
+- `src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp`
+- `tests/TrackingV3RelocPipelineContract.cpp`
+
+退出标准：
+
+1. 合约测试证明 FrameMesh/RaycastReference InvalidInput 可重试，FineAlignment 失败后也不会永久 skip 后续同 anchor eligible frames。
+2. 重新运行 `TrackingV3ContractTest` build + exe、`SlamSample` Release build。
+3. 同步到 `D:\code\_worktrees\dssi-adapt-res1f\build\Release` 后产品复跑同数据，报告 ReLOC attempted/accepted、首次恢复帧或当前失败层。
+
+2026-08-05 2608051004 continuous ReLOC retry + fine ICP evidence:
+
+实现：
+
+- `ReLOCRecoveryWorkflow` 去掉同 accepted anchor 的 feature ReLOC 一次性硬封锁；lost-recovery episode 内仍保留持续失败门和当前帧有效点门，但后续 eligible dense frame 可以持续进入 adapter。
+- `TrackingV3RelocPipelineContract` 更新：FrameMesh / RaycastReference / FineAlignment 失败后均不会永久 skip 后续同 anchor eligible frames；低质量帧仍 defer。
+- 追加只读诊断字段：`fineMovingBoxValid`，用于确认 legacy fine ICP 的 `90..115mm` box-depth 裁剪后 moving 点是否被误杀。
+
+验证：
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `dist\bin\Release\TrackingV3ContractTest.exe`：通过。
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`：通过。
+- `git diff --check -- src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp tests/TrackingV3RelocPipelineContract.cpp src/TrackingV3/Align/LegacyIcpReferenceAligner.cpp src/TrackingV3/Align/LegacyIcpReferenceAligner.h src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp src/TrackingV3/Recovery/ReLOCTypes.h docs/planning/progress.md`：通过，仅 CRLF warning。
+
+离线证据：
+
+- `new2608051004_01_upper_0_298_reloc_continuous_r1_20260805`：ReLOC attempts `204`，accepted `0`；world pose `81/299`，last valid source `84`，post-206 valid `0`。
+- 对比上一版离线只 1 次 ReLOC，说明 episode 硬封锁已解除。
+- `new2608051004_01_upper_0_100_reloc_boxdiag_r1_20260805`：`fineMovingBoxValid` 基本等于 `fineMovingValid`，证明当前阻断不是 box-depth 裁剪把 moving 点清零。
+
+产品复跑证据：
+
+- 同步目录：`D:\code\_worktrees\dssi-adapt-res1f\build\Release`。
+- 同步 `Slam.dll` hash：`E52BA7E8EAB52032F5073E4608ED0189921E99CB99E1E8743A686992A86846B2`，source/runtime 一致。
+- 产品日志：`C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260805-114331.log`。
+- 本次由用户手动开始/停止；日志实际处理 `0..247`，不是完整 `0..298`。
+- V3 confirmed：line 49 `SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start`。
+- accepted `149` / rejected `99`，last accepted `148`，post-206 accepted `0`，mesh `integratedFrames=148`。
+- ReLOC attempts `94`，accepted `0`；stage 分布：`RaycastReference=1`、`CoarseAlignment=5`、`FineAlignment=88`。
+- frame `151`：`RaycastReference InvalidInput`；frame `152..154` 多为 coarse pose invalid；frame `155+` 大量进入 `FineAlignment`。
+- 典型 fine 失败：frame `168` `coarseCorr=48130/coarseResidual=0.034637`，但 `fineCorr=1665/fineOverlap=0.032/fineRetVal=7/fineMovingBoxValid=51862`；frame `208` `fineCorr=654/fineOverlap=0.238/fineRetVal=7/fineMovingBoxValid=2743`。
+
+当前结论：
+
+- 已修复并验证 V3 “只尝试一次 ReLOC” 的 episode-bound 行为问题：现在会像 legacy 诊断原则一样持续尝试后续帧。
+- 仍未恢复 accepted；当前失败层已明确下沉到 ReLOC adapter 的 candidate/fine ICP 质量：coarse/reference 可产生候选，但 legacy fine ICP overlap/stability 检查 `RetVal_MULTIPLY_REGIONS(7)` 拒绝。
+- 下一单 owner 应查 `LegacyFeatureReLOCAdapter` 的 ReLOC pose / raycast reference / particle coarse pose 到 `LegacyIcpReferenceAligner` 的 pose 语义与支撑点一致性；不要放宽 fine ICP overlap/stability 检查来制造成功。
+
+2026-08-09 2608051004 ReLOC recovery current-status document:
+
+整理：
+
+- 新增集中状态页：`docs/planning/2026-08-09-tracking-v3-reloc-recovery-current-status.md`。
+- 文档固化当前结论：产品默认路径仍是 V3，原始现场基线 `260805-100311.log` 第二 session 是 accepted `207/299`、frame `208..298` 无恢复、唯一 ReLOC 在 line `2001` 因 `frameV=0/candidates=0` 失败、mesh `integratedFrames=207`。
+- 文档补充现存产品复跑状态：`260805-112506.log` 是完整 `0..298` 但无 Pause/mesh/export 的中间证据，ReLOC `140/0`；`260805-114331.log` 是当前 hash `E52BA7E8EAB52032F5073E4608ED0189921E99CB99E1E8743A686992A86846B2` 的 stop/export 证据，但实际只到 frame `247`，ReLOC `94/0`。
+- 最新现存 `260805-195322.log` 仅 V3 初始化，无 frame / ReLOC 标记，不能作为本问题验证日志。
+
+当前方案：
+
+- 下一单 owner 固定为 `LegacyFeatureReLOCAdapter` pose/reference/coarse-to-fine consistency。
+- 先补齐当前 hash 产品链 `0..298` 完整复现；若仍失败，只查 adapter handoff 事实与缺失诊断，不调 validator / ReLOC gate / GO 权重 / fine ICP 质量检查，不把 legacy 作为默认产品输出。
+
+验证：
+
+- `git diff --check -- docs/planning/progress.md`：通过，仅 `docs/planning/progress.md` 既有 CRLF warning。
+- `git diff --check --no-index -- NUL docs/planning/2026-08-09-tracking-v3-reloc-recovery-current-status.md`：通过；退出码 `1` 仅表示 NUL 与新文件存在 diff，无 whitespace error。
+
+2026-08-09 2608051004 ReLOC adapter pose-chain diagnostics: pre-edit boundary
+
+Target:
+
+- 在 `LegacyFeatureReLOCAdapter` / `LegacyIcpReferenceAligner` 记录 feature
+  world pose、raycast reference pose、particle coarse pose、fine input/result
+  relative pose、final world pose 和组合不变量；澄清 `RetVal_MULTIPLY_REGIONS`
+  的可观测退出事实。
+- 为被拒绝 ReLOC candidate 加 known-transform 与 rejection-isolation 合约。
+
+Non-target:
+
+- 不改 Tracking V3 对外默认路径；legacy 只作内部诊断参考。
+- 不改 ReLOC candidateLimit、内部 Hough/RANSAC、trigger gate、validator、GO
+  权重、fine ICP quality checks 或任何 accepted/map mutation 策略。
+
+Touched files planned:
+
+- `docs/planning/2026-08-09-tracking-v3-reloc-recovery-current-status.md`
+- `docs/planning/task_plan.md`
+- `docs/planning/findings.md`
+- `docs/planning/progress.md`
+- `src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.*`
+- `src/TrackingV3/Recovery/ReLOCTypes.h`
+- `src/TrackingV3/Align/LegacyIcpReferenceAligner.*`
+- `src/Tracking/IcpBaseOnCam.*` (仅增加 fine ICP core/check/first-iteration
+  只读诊断快照)
+- `src/TrackingV3/Metrics/TrackingMetricsTypes.h`
+- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp`
+- `SlamSample/SlamSample.cpp`（仅离线 CSV）
+- `tests/TrackingV3RelocPipelineContract.cpp`
+
+Exit criteria:
+
+1. 代码只增加 observability，pose/candidate acceptance 行为与阈值保持不变。
+2. `TrackingV3ContractTest` build + exe、`SlamSample` Release build、
+   `git diff --check` 通过。
+3. source/runtime Slam.dll hash 一致后，以
+   `D:\code\_worktrees\dssi-adapt-res1f\build\Release` 完成
+   `output2608051004_castModel_01\\Upper` frame `0..298` 产品 local-frame
+   重跑，记录新 summary、accepted/rejected、mesh、PLY hash；若仍失败据事实选择
+   下一 owner。
+
+Pre-edit evidence:
+
+- `260805-112506.log`：ReLOC `140/0`，其中 FineAlignment `131`；故持续 retry
+  不是当前主阻断。
+- `260805-112506.log` FineAlignment 重解析：`fineRetVal=7` 为 `131/131`，
+  `fineCorr=0` 为 `127/131`；需要检查 pose/reference handoff，不放宽 ICP。
+- `LegacyIcpReferenceAligner.cpp:221-276` 以 `referencePose.inverse() *
+  initialPose` 作为 legacy fine ICP 初值；`LegacyFeatureReLOCAdapter.cpp:536-617`
+  提供该两端的世界位姿。
+
+2026-08-09 2608051004 ReLOC adapter pose-chain diagnostics: implementation and build
+
+Implemented, without changing ReLOC candidate count, trigger/validator/fine-ICP
+thresholds, or workflow acceptance:
+
+- `ReLOCTypes.h` now carries a structured feature/raycast/particle/fine/final
+  pose chain plus unambiguous delta fields and composition errors. Existing
+  `selectedDelta` remains compatibility-only.
+- `IcpBaseOnCam` now snapshots first-iteration correspondence, the underlying
+  teeth-ICP core return, and the post-check return. The existing public return
+  path remains unchanged: a core failure still maps to
+  `RetVal_MULTIPLY_REGIONS`; the new fields disclose that mapping rather than
+  changing it.
+- `LegacyIcpReferenceAligner` copies those snapshots and both relative poses.
+  `LegacyFeatureReLOCAdapter` publishes them in
+  `TRACKING_V3_RELOC_POSE_CHAIN`; its existing fine candidate construction and
+  acceptance eligibility are unchanged. `coarseCorr` is explicitly exported
+  as a support proxy, because it remains `min(fixedValid,movingValid)`.
+- `TrackingFrameSummary` and `SlamSample` now write the complete matrices to
+  `TrackingV3ReLOCPoseChainDiagnostics.csv` for offline V3 replay.
+- `TrackingV3RelocPipelineContract` now locks known feature/raycast/particle/
+  fine pose composition deltas.
+
+Build/contract evidence:
+
+- First `TrackingV3ContractTest` link attempt failed once because the new
+  inline `Matrix4f::inverse()` helper lacked `<Eigen/LU>`. Added that header;
+  no algorithmic code changed in the retry.
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest --parallel 1 -- /p:CL_MPCount=1`: passed.
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe`: passed.
+- `cmake --build dist/build/x64 --config Release --target SlamSample --parallel 1 -- /p:CL_MPCount=1`: passed.
+- Both builds retain the pre-existing `src/DataStructures/CloudWithWeight.h:116`
+  C4172 warning. `git diff --check` for this slice passed with only CRLF
+  conversion warnings.
+
+Next active action:
+
+- Run `D:\\Data\\output2608051004_castModel_01\\Upper` through the current
+  V3 `SlamSample` with source folders `0..298` (the current harness step is
+  `1`, verified at `SlamSample.cpp:5603-5605`), then inspect the new pose-chain
+  CSV and runtime log before synchronizing the product DLL.
+
+2026-08-09 2608051004 pose-chain replay closure: pre-edit boundary
+
+Current replay evidence:
+
+- Standard `finish` replay archived to
+  `dist/tracking-v3-smoke40/current_v3/reloc_pose_chain_2608051004_0_298_20260809.stdout.log`
+  and `log_reloc_pose_chain_2608051004_0_298_20260809_2026-08-09_15-20`.
+  It processed `299`, accepted `82`, rejected `217`, last accepted frame `85`,
+  and attempted ReLOC `204` times with `0` accepted. This is offline adapter
+  diagnostics only, not a substitute for the product-chain baseline.
+- The replay confirmed pose composition is self-consistent: all observed
+  fine/final composition errors are below `0.01mm`. It also showed that the
+  current first-correspondence snapshot remains `-1` for every fine attempt;
+  the snapshot was not assigned in the actual `realTime_icp_teeth()` loop.
+- `TrackingV3ReLOCPoseChainDiagnostics.csv` is intentionally emitted by
+  `RunTrackingV3Smoke`, not the normal `SlamInterface` `finish` harness. The
+  standard replay therefore correctly did not emit that CSV. The next offline
+  diagnostic replay must use the explicit `v3-smoke` mode; it remains an
+  internal diagnostic and does not replace downstream product reproduction.
+
+Target before the next replay:
+
+- Assign the already-existing read-only first-iteration snapshot immediately
+  after the first `get_correspond_and_disAvg()` call in
+  `IcpBaseOnCam::realTime_icp_teeth()`.
+- Run the same data in `v3-smoke` mode to create the complete pose-chain CSV
+  and classify core exits using actual first-iteration correspondence.
+
+Non-target:
+
+- No candidate-count, trigger, validator, fine-ICP quality, or accepted-map
+  behavior change. No legacy output becomes a product result.
+
+Exit criteria:
+
+1. First-correspondence remains a read-only metric and preserves every ICP
+   return path.
+2. Release `TrackingV3ContractTest` build/exe and `SlamSample` build pass.
+3. The `v3-smoke` CSV has one row per ReLOC attempt and provides a factual
+   next owner for the downstream `0..298` product replay.
+
+2026-08-09 2608051004 feature-seeded fine hypothesis: pre-edit boundary
+
+Evidence from `TrackingV3ReLOCPoseChainDiagnostics.csv`:
+
+- `194` ReLOC rows were emitted; `174` executed fine ICP. Of those, `156`
+  returned `fineCoreRet=7/finePostCheckRet=7`, while `147` still had positive
+  first-iteration correspondence (mean `377`). Another `17` reached core `0`
+  and were rejected by post-check `7`.
+- The core-rejected group has `particleDeltaFromFeature` median `46.630mm`,
+  mean `53.361mm`, and maximum `169.504mm`; pose composition errors remain
+  below `0.01mm`. This is a hypothesis-quality signal, not a proven coordinate
+  error.
+- Legacy preserves the same order, feature -> unguided raycast -> particle ->
+  fine (`TeethSlam.cpp:2257-2316`), and the current V3 particle values match
+  legacy (`interDistance=200`, `interNum=4`, `sample=1500`).
+
+Target: add a diagnostic-only fine ICP from the feature ReLOC world pose
+against the same raycast reference. The particle-seeded fine result remains the
+only behavior path; record both hypotheses in the existing compact log/CSV.
+
+Non-target: no candidate promotion, `candidateLimit`, ReLOC-internal,
+validator, threshold, accepted-history, or fusion change.
+
+Exit criteria: Release contract/SlamSample builds pass and an explicit
+`v3-smoke` replay establishes whether this direct hypothesis passes the
+unchanged quality checks on any post-loss frame.
+
+2026-08-09 2608051004 feature-seeded fine hypothesis: implementation and replay
+
+Implemented a diagnostic-only fine ICP hypothesis in
+`LegacyFeatureReLOCAdapter` after the raycast reference is validated and before
+particle coarse alignment. It uses the feature ReLOC world pose as `initialPose`
+against the same `referenceFrame/referencePose/nativeReferenceView` as the
+main fine call. The result is stored in `ReLOCResult::featurePoseFine`, emitted
+in the compact `TRACKING_V3_RELOC_POSE_CHAIN` log, copied to
+`TrackingFrameSummary`, and fully exported by
+`TrackingV3ReLOCPoseChainDiagnostics.csv`; it is not added to candidates or
+accepted/map output.
+
+Initially the probe shared `legacyIcp_`. This was replaced before final evidence
+with a separate same-option `featurePoseFineIcp_` member, so its internal ICP
+state cannot affect the main particle->fine invocation. The shared-instance
+replay is excluded from conclusions.
+
+Contract/build verification after isolation:
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest`: passed.
+- `dist\\bin\\Release\\TrackingV3ContractTest.exe`: passed.
+- `cmake --build dist/build/x64 --config Release --target SlamSample`: passed.
+
+Final isolated artifacts:
+
+- stdout: `dist/tracking-v3-smoke40/current_v3/reloc_feature_pose_fine_isolated_2608051004_0_298_20260809.stdout.log`.
+- runtime log: `dist/tracking-v3-smoke40/current_v3/log_reloc_feature_pose_fine_isolated_2608051004_0_298_20260809_` prefix; CSV write is line `459`, timing is line `479`.
+- CSV: `dist/tracking-v3-smoke40/current_v3/TrackingV3ReLOCPoseChainDiagnostics.csv`.
+- source `Slam.dll` SHA256 after this build:
+  `D7ACB8F87FBB2F0E7536DCE493D6B66E294906E934A3BF360B0749EBA44A67D6`.
+
+Final facts: source `0..298` processed `299` frames; ReLOC CSV has `204` rows
+with raw transform count `1` each and no ReLOC accepted. The feature-pose fine
+probe ran `203` times, passed unchanged checks `0` times (`200` core rejects,
+`3` post-check rejects). Internal frameId `>=208` has `84` probes and `0`
+passes, while all `84` have positive first correspondence. Feature initial pose
+relative to its raycast reference is identity within `1.71e-5mm` translation.
+
+Decision: do not promote feature pose, tune particle, relax fine/validator, or
+change `candidateLimit`. `ReLOCRecoveryWorkflow.cpp:232` sets that field but
+the adapter does not consume it; its raw transforms vector had one element on
+every attempt. Next owner is raw feature candidate provenance and recall.
+
+2026-08-09 downstream runtime synchronization
+
+Verified `DentalScanSystem` was not running, backed up
+`D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.dll` to
+`Slam.dll.before-reloc-feature-pose-fine-20260809-1612`, then copied the
+verified V3 source DLL from `dist\bin\Release`. Post-copy source/target SHA256
+both equal `D7ACB8F87FBB2F0E7536DCE493D6B66E294906E934A3BF360B0749EBA44A67D6`.
+No scan UI was started; the next product `0..298` local-frame run is user-driven
+and must be evaluated separately from offline smoke evidence.
+
+2026-08-09 flag-driven downstream product replay and ReLOC recovery
+
+Automation boundary:
+
+- Added an opt-in downstream test entry at
+  `D:\code\_worktrees\dssi-adapt-res1f\src\Widget.cpp:125-211`. It only runs
+  when `developer_auto_local_scan.flag` exists, reads the existing
+  `LocalFrame.start_frame/max_frames`, starts Upper after initialization,
+  waits for the exclusive target frame, calls the normal `StopScanner`, and
+  exits. No mouse, keyboard, screenshot, or window-control tool was used.
+- Built `cmake --build build --config Release --target DentalScanSystem`.
+  The build passed with existing C4091/fmt linker warnings. The generated
+  `ServiceInterface.dll` was backed up and copied from
+  `build\ServiceInterface\Release` into runtime `build\Release`; post-copy
+  SHA256 is
+  `E65E1EB343D0570BA3C85814839F0AA056E7B639DD2F3B2F28CF9A478040B48D`.
+- Source/runtime V3 `Slam.dll` remained hash-equal at
+  `D7ACB8F87FBB2F0E7536DCE493D6B66E294906E934A3BF360B0749EBA44A67D6`.
+  The one-shot flag was disabled after completion.
+
+Product evidence:
+
+- Log:
+  `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260809-163213.log`;
+  archived log SHA256
+  `C0CD5E009345A7ADF4749580F76D0854E1BB42A04AF1C032DB6EA4C3C9CB00D0`.
+- Lines `25/49/50` prove flag, exact Upper `0..298` setup, and Tracking V3.
+  Lines `663/665/671/675/676/677` prove max frame, auto target, PauseSlam,
+  new PLY export, completed Stop, and final summary.
+- Final frames: processed `299`, accepted `173`, rejected `126`, last accepted
+  `273`, accepted after frame `206` = `25` at the contiguous range
+  `249..273`. Mesh output has `integratedFrames=172`.
+- ReLOC attempts `117`: FineAlignment `110`, CoarseAlignment `7`. Frame `249`
+  is the sole workflow acceptance. Adapter line `559` records unchanged-gate
+  fine success (`ret=0`, residual `0.011049`, overlap `0.338`, corr `27413`);
+  interface line `561` records `accepted=true prior=6`, i.e. Reloc.
+- The adapter summary's `accepted=false` is pre-normalization candidate-facts,
+  not final workflow acceptance. Code evidence is
+  `ReLOCRecoveryWorkflow.cpp:107-128` and `280-290`.
+
+Mesh evidence:
+
+- Fresh `Upper.ply`: `58,023` vertices / `111,076` faces, SHA256
+  `CB9D627EBA3A5B65C02D67FF561B909C69B2041BA64D7B5797B43CCED128A6A8`.
+- One connected component; PCA bbox
+  `57.876 x 22.631 x 15.082mm`. Relative to the prior integrated-148 product
+  mesh, new-to-old surface distance has median `0.0030mm`, p95 `0.0166mm`,
+  `96.31% <= 0.2mm`, and `97.75% <= 1mm`.
+- Overlay artifact:
+  `dist/tracking-v3-smoke40/current_v3/product_reloc_recovery_249_overlay.png`.
+  No gross detached component, duplicate jaw, or bbox explosion is present;
+  local stitch accuracy remains outside this automated acceptance.
+
+Decision:
+
+- Continuous retry is now product-positive on the required saved data without
+  threshold or acceptance-gate changes. Do not proceed directly to raw
+  candidate tuning.
+- Next owner is workflow-level ReLOC result logging followed by a second
+  identical product run. The repeat run decides whether raw candidate
+  provenance/recall is still the next algorithm owner.
+
+2026-08-09 workflow summary validation and repeat product replay
+
+Implementation/build state:
+
+- `ReLOCRecoveryWorkflow` now emits one guarded
+  `TRACKING_V3_RELOC_WORKFLOW_SUMMARY` after candidate normalization. The log
+  distinguishes adapter facts from final workflow acceptance.
+- The initial log call crashed the logger-less contract path; the final code
+  guards it with `aftercure::Log::GetLog() != nullptr`.
+- `TrackingV3ContractTest` build/exe and `SlamSample` Release build passed.
+- Source/runtime `Slam.dll` SHA256 before the repeat run was
+  `13D36071A088E24AA5F69546D80FA6E4FD7693F6FA1E07D7974694C035DACA0D`.
+
+Repeat product evidence:
+
+- One-shot flag run, no mouse/keyboard/window control. Log:
+  `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260809-170722.log`,
+  SHA256
+  `6A8741CCAF53ED54B3D7998BBEB14EBDD705560CABACFE0E41A30620DE9E6332`.
+- Lines `25/50/837-851` prove flag, Tracking V3, frame `0..298`, Pause, mesh,
+  PLY export, automatic Stop, and final `processed=299 accepted=149
+  rejected=150 mapFrames=148`.
+- Last accepted is frame `148`; post-206 accepted count is `0`; mesh
+  `integratedFrames=148`. ReLOC workflow attempted `140`, accepted `0`;
+  stages: FineAlignment `134`, CoarseAlignment `5`, RaycastReference `1`.
+- Repeat output `Upper.ply` SHA256 is
+  `FD5A4ACC8D27B7968BBA0E31118F0BD945247EFE6B8C63ABF9501D4258FDC0A6`.
+- The prior successful run rejected frame `148`; this repeat accepted it.
+  Frame 249 changed from feature/particle delta `107.346/49.033mm` and core
+  pass to `100.474/58.210mm` and core reject. Recovery is therefore not
+  repeatable and raw candidate provenance/recall becomes the next owner.
+
+2026-08-09 raw ReLOC candidate provenance: pre-edit boundary
+
+Target:
+
+- Add read-only diagnostics for map/current feature and descriptor counts,
+  raw matches, Hough maxima/support, RANSAC consensus count/ratio, and raw
+  transform; carry them through the V3 adapter log and offline CSV.
+
+Non-target:
+
+- No legacy product output and no candidate generation, detector/Hough/RANSAC
+  parameter, particle, fine ICP, validator, trigger, candidate limit,
+  accepted-history, or map behavior change.
+
+Planned files:
+
+- `src/ReLoc/ReLOC.h`
+- `src/ReLoc/ReLOC.cpp`
+- `src/TrackingV3/Recovery/ReLOCTypes.h`
+- `src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp`
+- `src/TrackingV3/Metrics/TrackingMetricsTypes.h`
+- `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp`
+- `SlamSample/SlamSample.cpp`
+- focused ReLOC contract only if a stable public diagnostic contract can be
+  asserted without coupling tests to feature-extractor output.
+
+Exit criteria:
+
+1. Diagnostics are reset per `Align()` call and preserve every existing ReLOC
+   return and transform.
+2. Release `TrackingV3ContractTest` build/exe and `SlamSample` build pass.
+3. Source/runtime DLL hashes match before a flag-driven product `0..298` run;
+   the new log identifies the first raw stage where successful and failed
+   attempts differ.
+
+2026-08-10 raw ReLOC provenance implementation and repeated product evidence
+
+Implementation:
+
+- `ReLOC` now records per-view feature/descriptor counts, feature order/set
+  hashes, pair raw matches, Hough maxima/support, RANSAC consensus/ratio,
+  transform slot/valid counts, and the raw matrix.
+- V3 carries this as `ReLOCRawFeatureDiagnostics`, logs one
+  `TRACKING_V3_RELOC_RAW_SUMMARY` per attempt, and writes the fields plus raw
+  matrix to `TrackingV3ReLOCPoseChainDiagnostics.csv`.
+- No ReLOC candidate, threshold, acceptance, map, particle, fine ICP, or
+  validator behavior changed.
+
+Verification:
+
+- `TrackingV3ContractTest` build passed; executable passed.
+- `SlamSample` Release build passed.
+- Offline `v3-smoke 0..298` completed in `294.962s`; CSV has `204` rows,
+  `224` columns, raw stage `Transform` and valid raw transform on all rows.
+- Source/runtime diagnostic DLL SHA256:
+  `EE4CCEF9B73E655B45D6ACE7AE96904C0239BFD5FED8E8D87CAAC59E6E448FB3`.
+
+Repeated product runs:
+
+- `260810-152056.log`: `182/117`, last accepted `273`, post-206 accepted
+  `33` in `217..231;256..273`, workflow ReLOC `108/2` at `217/256`, mesh
+  `integratedFrames=180`, PLY SHA256
+  `44890F38971914EC786E6E520BCB4463CDD266F91217645E2520BE2974FBC05F`.
+- `260810-152549.log`: `150/149`, last accepted `230`, post-206 accepted `1`,
+  workflow ReLOC `138/1` at `230`, mesh `integratedFrames=149`, PLY SHA256
+  `CA8F9F3AABCEDEABD6F32B43A6219C5E3FF77C7FAD54EC770525CCCB932CD4FC`.
+- Both flags were disabled after completion; no product process remains.
+
+Cross-run raw comparison before first recovery:
+
+- Common attempts: `64`.
+- Frame feature count differs `58`, order hash `64`, set hash `62`.
+- Map feature count/order/set differ `64/64`.
+- Raw match differs `64`, Hough support `63`, RANSAC consensus `60`, raw
+  transform `64`.
+- Frame `151` line `270` in both logs is the compact proof: same saved frame,
+  different feature set and all downstream raw facts.
+
+2026-08-10 deterministic flat-point extraction: pre-edit boundary
+
+Target:
+
+- Canonicalize `ApplyFlatPointsDetector_tbb()` output by sorting point ids
+  inside each voxel, sorting voxels by key, and sorting the concurrent
+  best-point result before hierarchical reuse.
+
+Non-target:
+
+- No detector parameter, flatness score, matcher, Hough, RANSAC, particle,
+  fine ICP, validator, trigger, candidate, accepted-history, or map change.
+
+Planned file:
+
+- `src/ReLoc/ReLOC_LRF.cpp` only, plus planning evidence and existing tests.
+
+Exit criteria:
+
+1. Contract/SlamSample Release builds pass.
+2. Two identical offline runs have matching frame feature count/set/order hash
+   and raw transform for common attempts.
+3. Repeated product runs converge on accepted/rejected, ReLOC accepted frames,
+   integrated frames, and PLY hash or expose the next deterministic layer.
+
+2026-08-11 deterministic ReLOC input repair and full offline replay
+
+Implementation:
+
+- src/ReLoc/ReLOC_LRF.cpp:
+  - sorted voxel point ids and voxel keys before flatness reduction;
+  - changed parallel point reads to local coordinate buffers;
+  - changed flatness radius queries to thread-local ReLOC::KdTree;
+  - sorted neighbor ids before cosine accumulation;
+  - sorted final best-point ids before hierarchical reuse.
+- src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp:
+  - canonicalizes map/current mesh vertex order and remaps/sorts faces before
+    ConvertToVtkPolyData.
+
+Verification:
+
+- git diff --check for the two edited files passed.
+- cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest passed.
+- dist/bin/Release/TrackingV3ContractTest.exe passed.
+- cmake --build dist/build/x64 --config Release --target SlamSample passed.
+- Short double-run reloc_canon_short_r1/r2 0..100 passed the raw determinism
+  gate for feature counts/hashes, matches, Hough, RANSAC, and ratio on all 14
+  common attempts; only raw matrix frame 94 differed at last printed decimals.
+- Full run reloc_canon_full_20260811 0..298 completed in 402.527s. ReLOC
+  attempted 204, accepted 0; post-206 attempted 84, accepted 0; raw reached
+  transform on every attempt; map feature count/hash stayed fixed at
+  2576 / 7092653595140927367.
+
+Current status:
+
+- The repeatability bug in raw ReLOC input construction is fixed for offline
+  replay. The remaining failure is adapter refinement/selection after raw
+  ReLOC, not trigger coverage or current-frame mesh construction.
+- Full replay still has missing world poses 86-299 and no reacquisition.
+- Next owner: compare raw feature pose, raycast reference, particle/coarse
+  pose, feature-seeded fine, and final fine rejection for frames 209/287 and
+  internal controls 177/135; use legacy only as a diagnostic reference.
+
+2026-08-11 one-frame TSDF ReLOC frame-mesh repair
+
+Implementation:
+
+- `src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp` now builds the
+  current ReLOC frame mesh through a legacy-equivalent one-frame TSDF and
+  Marching Cubes path before falling back to the old direct ordered-pixel mesh.
+- `src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h` defaults this path on
+  with `useLegacyOneFrameTsdfFrameMesh=true` and records fallback state.
+- `src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp` passes the existing
+  legacy octree TSDF options into the adapter, so the repair stays inside the
+  V3 adapter boundary and does not add a second product configuration path.
+- Diagnostics now carry `frameMeshBuildMode` and
+  `frameMeshFallbackUsed` through ReLOC result, frame metrics, summary, and
+  `TrackingV3ReLOCPoseChainDiagnostics.csv`.
+
+Verification:
+
+- Release `TrackingV3ContractTest` build passed.
+- Release `dist/bin/Release/TrackingV3ContractTest.exe` passed.
+- Release `SlamSample` build passed.
+- Full offline V3 smoke on
+  `D:\Data\output2608051004_castModel_01\Upper` source `0..298`:
+  `193/299` unique accepted source frames, `106` rejected, last accepted
+  source `298`.
+- source `208..298` accepted `70` frames:
+  `211-230;234;237-268;271-272;284-298`; longest continuous post-206 span
+  is `237-268` (`32` frames).
+- ReLOC workflow `78/7`; accepted frames
+  `90;118;123;140;212;235;285`; post-206 accepted frames
+  `212;235;285`. The post-206 attempts all used
+  `frameMeshBuildMode=1`, `frameMeshFallbackUsed=0`.
+- Evidence artifacts:
+  `D:\code\slam-refactor\log_reloc_oneframe_full_20260811_2026-08-11_14-37-43.log`;
+  `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\log_reloc_oneframe_mesh_20260811_2026-08-11_14-44-07.log`;
+  `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3WorldPoseDiagnostics.csv`;
+  `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\TrackingV3ReLOCPoseChainDiagnostics.csv`.
+
+Mesh / risk state:
+
+- Exported
+  `D:\code\slam-refactor\dist\tracking-v3-smoke40\current_v3\FinalFusionFront.ply`
+  has `65805` vertices / `125252` faces, PCA bbox
+  `57.727 x 28.638 x 22.666mm`, and tracking-reference TSDF `frames=179`.
+- Face connectivity has one main component (`58362` vertices, `88.69%`) and
+  smaller components; sampled current-to-integrated148 distance has
+  `88.417% <=2mm`, while integrated148-to-current has `99.833% <=2mm`.
+- This is positive recovery evidence but not final mesh acceptance. The offline
+  replay loses at source `146`, earlier than the original online session, so
+  disconnected components can come from missing connecting frames. Product
+  flag replay with the corrected DLL is still required before a product
+  conclusion.
+
+Current status:
+
+- V3 ReLOC no longer fails because of trigger coverage, current-frame
+  `frameV=0`, raw feature nondeterminism, candidate absence, or direct
+  pixel-mesh semantics.
+- The next single owner is recovery publish/fusion safety plus downstream
+  product-path repeatability. Do not tune ReLOC/fine/validator thresholds,
+  `candidateLimit`, particle parameters, or GO weights.
+
+2026-08-12 downstream product repeatability checkpoint
+
+Boundary:
+
+- Default/product conclusion remains Tracking V3. Legacy is only a diagnostic
+  reference and is not reported as the external product result.
+- The downstream runtime used in this checkpoint is
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release`.
+- The active one-shot `developer_auto_local_scan.flag` was disabled after the
+  third run as
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release\developer_auto_local_scan.flag.disabled-after-260812-171534`.
+
+Implementation/code evidence for the currently tested V3 DLL:
+
+- `src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp:33` defines
+  `LegacyReLOCFrameMeshBuilder`.
+- `src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h:23` defaults
+  `useLegacyOneFrameTsdfFrameMesh=true`.
+- `src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp:701` selects the
+  one-frame TSDF current-frame mesh path; line `707` records build mode
+  `kFrameMeshBuildLegacyOneFrameTsdf`.
+- `src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp:60` passes the
+  legacy octree TSDF options into the V3 ReLOC adapter.
+- `src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp:315` emits the final
+  workflow-level `TRACKING_V3_RELOC_WORKFLOW_SUMMARY`, after adapter facts
+  are normalized into product recovery acceptance.
+- `src/TrackingV3/Recovery/ReLOCTypes.h:224`,
+  `src/TrackingV3/Workflow/TrackingFramePublicationWorkflow.cpp:175`, and
+  `SlamSample/SlamSample.cpp:2842` carry/export `frameMeshBuildMode` and
+  `frameMeshFallbackUsed`.
+
+Product path evidence, same saved Upper `0..298`:
+
+- Run 1 log
+  `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260812-165910.log`
+  SHA256 `367EC4E10B8D702D2B1951F727161106598E7B847924041DE80C8F1144C6C5E8`.
+  Lines `49/50` prove LocalScanner and Tracking V3 Start. Line `711`
+  proves max frame `299`; line `724` reports `processed=299 accepted=227
+  rejected=72 mapFrames=225`. Accepted frames after source `206`: `78`,
+  ranges `211-231;234-273;282-298`. Workflow ReLOC accepted frames:
+  `211@L564;234@L603;282@L685`. Final mesh line `717`:
+  `vertices=67505 faces=128599 integratedFrames=225`. Export line `722`.
+  PLY backup
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Upper.ply.before-oneframe-tsdf-r2-20260812-170629`
+  SHA256 `7529C3F8BD081E131B9E38065037B089EC7350200972C65D4A256A368697C1E4`.
+- Run 2 log
+  `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260812-170629.log`
+  SHA256 `07AC745070627BC7396B0EC431A2C827C1E4AD0A67E8173EC342D6A728DE53F6`.
+  Lines `49/50` prove LocalScanner and Tracking V3 Start. Line `720`
+  proves max frame `299`; line `734` reports `processed=299 accepted=224
+  rejected=75 mapFrames=222`. Accepted frames after source `206`: `75`,
+  ranges `211-231;235-273;284-298`. Workflow ReLOC accepted frames:
+  `211@L564;235@L608;284@L697`. Final mesh line `727`:
+  `vertices=67499 faces=128592 integratedFrames=222`. Export line `732`.
+  PLY backup
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Upper.ply.before-oneframe-tsdf-r3-20260812-171534`
+  SHA256 `154DEEF10B5CA0058EA4B918E86AAED692B7230452EE7ED9690570F4518D7CAB`.
+- Run 3 log
+  `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260812-171534.log`
+  SHA256 `611D1292D9BB294ED7F7EE6DB5507E6B8CD1A2214687D46D21E964043A40FB24`.
+  Lines `49/50` prove LocalScanner and Tracking V3 Start. Line `710`
+  proves max frame `299`; line `724` reports `processed=299 accepted=227
+  rejected=72 mapFrames=225`. Accepted frames after source `206`: `79`,
+  ranges `211-231;234-273;281-298`. Workflow ReLOC accepted frames:
+  `211@L568;234@L605;281@L682`. Final mesh line `717`:
+  `vertices=67269 faces=128163 integratedFrames=225`. Export line `722`.
+  Current PLY
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Upper.ply`
+  SHA256 `7EFB69F2386E16BB54CC3A9C6C64ED634F1440BE370D502018F10A3B54F8634B`.
+
+Run 3 accepted ReLOC detail:
+
+- `260812-171534.log:568`: frame `211`, `accepted=true`,
+  `selectedSource=fineAlignment`, `residual=0.010580`, `overlap=0.437`,
+  `corr=35518`, `selectedDeltaMm=6.891`.
+- `260812-171534.log:605`: frame `234`, `accepted=true`,
+  `selectedSource=fineAlignment`, `residual=0.016567`, `overlap=0.480`,
+  `corr=6020`, `selectedDeltaMm=1.072`.
+- `260812-171534.log:682`: frame `281`, `accepted=true`,
+  `selectedSource=fineAlignment`, `residual=0.014558`, `overlap=0.405`,
+  `corr=13159`, `selectedDeltaMm=4.425`.
+- `260812-171534.log:683` confirms the product interface accepted frame
+  `281` with `prior=6` (Reloc); `260812-171534.log:709` confirms frame
+  `298` remained accepted, so recovery continued to the end of the saved
+  segment.
+
+Current conclusion:
+
+- The original symptom, where V3 lost tracking after frame `208` and never
+  accepted again, is fixed on the required product path. Three downstream
+  Tracking V3 runs over the same saved `0..298` sequence all recovered after
+  frame `206`; the first recovery was consistently frame `211`.
+- The result is not bit/trajectory identical. Run-level totals and later ReLOC
+  recovery points differ: `227/72 @ 211,234,282`,
+  `224/75 @ 211,235,284`, and `227/72 @ 211,234,281`.
+- Therefore the next owner is not ReLOC trigger availability, current-frame
+  `frameV=0`, raw candidate recall, fine ICP gate relaxation, validator
+  relaxation, or `candidateLimit` tuning. The next owner is recovery
+  publish/fusion safety and residual product-path repeatability around the
+  second/third recovery episodes, especially frames `232..235` and
+  `279..284`.
+2026-08-12 recovery publish/fusion repeatability execution started
+
+- Synchronized the retrospective and next-phase owner into
+  `docs/planning/task_plan.md` and `docs/planning/findings.md`.
+- Current product fact remains: all three corrected Tracking V3 downstream
+  runs recover first at frame `211`; later ReLOC frames and integrated-frame
+  totals are not identical.
+- Excluded from this phase: ReLOC/fine/validator/GO threshold tuning,
+  `candidateLimit`, raw feature-pose publication, legacy product output, and
+  unbounded retry changes.
+- Active implementation phase: add read-only fingerprints through recovery
+  publication, accepted-frame commit, map projection, and fusion integration,
+  then run the existing Release contracts and a focused replay.
+
+2026-08-12 recovery projection fingerprint instrumentation implemented
+
+- Extended `AcceptedFrameStoreProjectionStats` with the last consumed
+  recovery episode ID, pose fingerprint, accepted-sequence fingerprint,
+  update status, integrated flag, and integrated point count.
+- Both normal projection integration and the explicitly skippable output
+  fusion no-valid-points path now retain the exact committed-record
+  fingerprints before advancing the projection cursor.
+- Extended `TRACKING_V3_STORE_PROJECTION_SUMMARY` and
+  `TRACKING_V3_FINAL_MESH_SOURCE_SUMMARY` with these read-only facts.
+- Extended `TrackingV3WorldPoseDiagnostics.csv` and
+  `TrackingV3PoseDiagnostics.csv` with lost-recovery anchor, context accepted
+  fingerprints, current accepted fingerprints, and tracking-map integration.
+- Added focused AcceptedFrameStore and recovery/output projection assertions,
+  including the skippable output-fusion path. No tracking, ReLOC, validation,
+  threshold, candidate, or fusion decision behavior was changed.
+- Verification is pending: Release contracts, `SlamSample`, then two identical
+  V3 replays over saved Upper `0..298`.
+
+2026-08-12 first fingerprint double replay completed
+
+- Release `TrackingV3ContractTest` build and executable passed; Release
+  `SlamSample` build passed; `git diff --check` reported only existing line
+  ending warnings.
+- Completed two identical Tracking V3 replays tagged
+  `reloc_recovery_fingerprint_r1_20260812` and
+  `reloc_recovery_fingerprint_r2_20260812`; both exited `0`.
+- Both runs are accepted-history identical: `193/299` world poses, last source
+  `298`, post-206 accepted `70`, ReLOC accepted
+  `90;118;123;140;212;235;285`, history `195`, tracking-reference map frames
+  `179`, mesh `65805/125252`, bbox `57.727x28.638x22.666mm`.
+- All accepted pose/sequence fingerprints match. Recovery projection ends at
+  ordinal `180`, frame `273`, sequence hash `2411507804563702729`, integrated
+  points `87294` in both runs.
+- Earliest substantive split is frame `179` inside rejected ReLOC
+  particle/coarse refinement under the same accepted context. This rules out
+  publication/accepted-store/fusion as the earliest owner for this pair.
+- Found and corrected a diagnostics-only missing-row CSV separator error;
+  rebuild/replay is required before treating the archived CSV pair as final.
+- Next action: inspect and remove particle/coarse nondeterministic state without
+  changing particle parameters or acceptance thresholds, then repeat the same
+  double replay.
+
+2026-08-12 ReLOC input determinism execution resumed
+
+- Re-read repository guidance, historical ReLOC diagnostics/design documents,
+  and the current planning files before changing the execution owner.
+- Updated the plan after the first fingerprint double replay: publication,
+  AcceptedFrameStore, map projection, and output fusion are no longer treated
+  as the earliest offline split.
+- Active owner is now frame `179` ReLOC refinement input determinism. The next
+  instrumentation will hash raycast positions/normals and the native/moving
+  PointImage inputs before particle refinement.
+- The repair decision is evidence-gated: input mismatch selects
+  raycast/PointImage construction; identical inputs with different particle
+  output select deterministic particle evaluation/ranking.
+- No product decision, threshold, candidate, retry, or legacy ownership change
+  is part of this phase.
+
+2026-08-12 executable baseline restored
+
+- `cmake --build dist/build/x64 --config Release --target TrackingV3ContractTest`
+  passed.
+- `dist/bin/Release/TrackingV3ContractTest.exe` passed with exit code `0`.
+- `cmake --build dist/build/x64 --config Release --target SlamSample` passed.
+- This validates the prior diagnostics-only CSV missing-row separator repair.
+- Started the read-only ReLOC refinement-input fingerprint phase.
+
+2026-08-12 ReLOC refinement-input fingerprints and focused replay
+
+- Added structured fixed/moving PointImage slot counts, particle-valid counts,
+  metadata/position/normal/weight/combined exact-bit hashes, plus ordered
+  raycast tensor hashes when available.
+- Propagated the fields through `CoarseAlignmentResult`, `ReLOCResult`, frame
+  metrics, `TRACKING_V3_RELOC_RAW_SUMMARY`, and
+  `TrackingV3ReLOCPoseChainDiagnostics.csv`.
+- Added a coarse contract proving identical inputs keep identical fingerprints
+  and a `0.001mm` native fixed-point change alters fixed position/combined
+  hashes while leaving the moving hash unchanged.
+- Release `TrackingV3ContractTest` build/executable passed after the change;
+  Release `SlamSample` build passed.
+- Completed focused replays `reloc_input_fingerprint_r1_20260812` and
+  `reloc_input_fingerprint_r2_20260812` over `0..190`, both exit `0`.
+- Preliminary frame `179` result: moving input and raw feature facts match,
+  native fixed raycast PointImage differs, followed by particle/fine drift.
+  Next action is to prove the earliest differing frame and inspect deterministic
+  TSDF raycast/native PointImage construction rather than particle ranking.
+
+2026-08-12 serial raycast root cause repaired
+
+- Cross-run comparison confirmed frame `179` is the first differing ReLOC row
+  through frame `190`; only native fixed PointImage hashes differ before
+  particle/fine output diverges.
+- Located undefined behavior in the active serial raycast path: the first
+  zero-crossing branch shadowed the result point and then published an
+  uninitialized vector.
+- Replaced the shadowing declaration with assignment to an initialized result
+  point. No threshold, retry, candidate, particle, fine ICP, validator, fusion,
+  or product-default change was made.
+- Next: rebuild contracts and `SlamSample`, then rerun the same focused pair.
+
+2026-08-12 serial raycast repair focused verification started
+
+- Post-fix Release `TrackingV3ContractTest` build passed and the executable
+  exited `0`; Release `SlamSample` build passed.
+- Completed focused replays `reloc_raycast_temp_fix_r1_20260812` and
+  `reloc_raycast_temp_fix_r2_20260812` over source `0..190` with VTK and mesh
+  export disabled and harness-only `feedSleepMs=0`.
+- Both runs exited `0`, used config digest `33f5a23e1cdd6a90`, and took
+  `88.941s` and `89.912s` runtime respectively.
+- Each archived ReLOC CSV has `45` data rows, `245` columns, and exactly one
+  row for frame `179`. Field-level comparison is the active verification gate;
+  no determinism conclusion has been made yet.
+
+2026-08-12 post-fix focused comparison result
+
+- Frame `179` is now fully identical across all `245` ReLOC diagnostic fields.
+  The serial raycast uninitialized hit-point defect is therefore closed for
+  its original reproducer.
+- The complete focused pair still has `210` differing cells, concentrated at
+  frames `172` and `190`, plus `rawMatchCount=8844/8845` at frame `191`.
+- The first remaining split is frame `172`. Raw feature counts/hashes, match
+  count `11853`, Hough support `57`, RANSAC consensus `20`, and one valid raw
+  transform agree, but four raw transform float elements differ before the
+  raycast reference is built.
+- Full `0..298` replay was correctly not started because the focused
+  determinism gate failed. Active owner moved upstream to raw feature-transform
+  estimation in the legacy ReLOC module used through the V3 adapter.
+- One PowerShell comparison command failed with an empty pipe element; it was
+  replaced by an explicit result array and did not affect generated evidence.
+
+2026-08-12 consensus/Horn input diagnostics
+
+- Added read-only RANSAC consensus index order/set hashes, consensus match
+  identity order/set hashes, score-only hash, and exact-bit target/reference
+  point-coordinate hashes consumed by Horn orientation.
+- The first short `0..172` probe pair had identical computed ReLOC outputs;
+  its only differences were combined match hashes whose identity and score
+  contributions had not yet been separated.
+- Confirmed current Hough invocation does not use `matchScore` as weight and
+  RANSAC/Horn consume feature point coordinates, not match scores.
+- A parallel build attempt against the same MSBuild tree caused a
+  `ZERO_CHECK.lastbuildstate` file-lock failure for `SlamSample`; the contract
+  target succeeded. Verification continues serially because this was a build
+  orchestration error, not a source failure.
+
+2026-08-12 Horn-input replay result
+
+- Rebuilt `TrackingV3ContractTest` and `SlamSample` serially; contract exe
+  passed. Two `0..190` replays with the expanded schema both exited `0` and
+  produced `45` rows with `254` columns.
+- The first calculation-affecting divergence is frame `161`. Consensus index
+  order and reference point hash are equal, while target/current point hash is
+  `6217057177865754995` vs `4303759930977827218`. Raw transform and fixed
+  raycast hashes diverge afterward.
+- Full `0..298` replay remains blocked. The active owner is now the current
+  frame one-frame TSDF/Marching-Cubes mesh geometry used as ReLOC target input.
+
+2026-08-12 canonical current-frame mesh focused replay
+
+- Added stable triangle ordering to the one-frame TSDF/Marching-Cubes current
+  frame mesh while preserving triangle winding and all algorithm parameters.
+- Release `TrackingV3ContractTest` build/executable and Release `SlamSample`
+  build passed before the focused replays.
+- Replays `reloc_mesh_canonical_r1_20260812` and
+  `reloc_mesh_canonical_r2_20260812` both exited `0` over source `0..190`,
+  used config digest `33f5a23e1cdd6a90`, and exported `45` rows with `254`
+  columns.
+- Cross-run comparison has `34` remaining diagnostic-cell differences: `30`
+  combined match/score hashes with unchanged identity and inactive score
+  weighting, consensus target-point hashes at frames `161/168`, and
+  `rawMatchCount` differences at frames `188/191`.
+- Corrected these frame assignments from a handoff-summary transcription after
+  direct comparison of the two archived CSV files; the total remains `34`.
+- There are no remaining cross-run differences in raw transform, fixed
+  PointImage, particle/coarse, fine alignment, selected delta, or final
+  pose-chain facts. Stable mesh ordering therefore removes the previous
+  downstream trajectory split and remains part of the current repair.
+- Current target: add read-only fingerprints at the frame PointImage ->
+  one-frame TSDF -> Marching-Cubes mesh boundary, repeat `0..190` twice, and
+  repair only the earliest layer proven to differ.
+- Current non-targets: no detector/Hough/RANSAC, Horn, particle, fine ICP,
+  validator, trigger, fusion, GO, `candidateLimit`, legacy-product, commit,
+  push, or UI-control change.
+
+2026-08-15 frame-mesh boundary fingerprint implementation
+
+- Added typed read-only diagnostics for the current-frame PointImage input,
+  one-frame TSDF tree/leaf facts, and raw/canonical Marching-Cubes mesh order
+  and set hashes.
+- Propagated the diagnostics through `ReLOCResult`, `TrackingFrameSummary`,
+  `TRACKING_V3_RELOC_FRAME_MESH`, and the existing ReLOC pose-chain CSV.
+- Added contract assertions proving representative diagnostics survive the
+  ReLOC publication path.
+- First Release contract build failed at
+  `LegacyFeatureReLOCAdapter.cpp:173`: `PointImage::get_vn()` is `size_t`, so
+  `std::max(get_vn(), 0)` had no common template type. The fix is an explicit
+  conversion to the existing frame-count `int` representation; no behavior or
+  algorithm gate changed.
+
+2026-08-15 frame-mesh boundary focused replay completed
+
+- Ran `reloc_mesh_boundary_r1_20260815` and
+  `reloc_mesh_boundary_r2_20260815` serially over saved Upper source `0..190`
+  with absolute config path, VTK off, mesh export off, and the harness-only
+  ninth argument set to `0`. Both exited `0` in `95.839s` and `95.587s`.
+- Each archived ReLOC CSV has `45` rows and `277` columns. SHA256 values are
+  `F5466FA4E69E73479B96946C50CAC2C2B1474BE830EEC8775A02CCBB8654AEB4` and
+  `6AC4CA0B14BC3F82E1066767B5A6280FC6B8DBC146734A47DB70E81D7E867E0D`.
+- Cross-run comparison found `84` differing cells on `28` frames. The earliest
+  split, frame `142`, is raw MC vertex/triangle order only. PointImage, TSDF
+  leaf/tree, raw geometry sets, and canonical mesh counts/order/sets are fully
+  identical.
+- Pair-direction inspection corrected the next owner: ReLOC pair `(0,1)` uses
+  full-map view `0` as target and current-frame view `1` as reference. The
+  differing target-point hashes are map-side; current-frame reference-point
+  hashes are stable.
+- The next instrumentation must hash the canonical full-map mesh plus exact
+  map/frame feature coordinates, RF axes, scores, and descriptor values before
+  matching.
+- Full `0..298` replay remains blocked until the focused feature/descriptor
+  path is classified and stable. No product threshold, candidate, trigger,
+  particle, fine ICP, validator, fusion, or legacy-default change was made.
+- One initial schema-comparison PowerShell expression used invalid
+  `ForEach-Object Count -eq 0` syntax. It was replaced by an explicit
+  `Compare-Object` result array; generated replay evidence was unaffected.
+
+2026-08-15 full-map feature-boundary replay completed
+
+- Added canonical full-map, per-view exact feature position/RF/scalar, and
+  descriptor value fingerprints. Release `TrackingV3ContractTest` build/exe
+  and Release `SlamSample` build passed.
+- Replays `reloc_feature_boundary_r1_20260815` and
+  `reloc_feature_boundary_r2_20260815` both exited `0` over source `0..190`,
+  took `87.078s` and `87.935s`, and emitted `45x293` ReLOC CSVs.
+- Comparison found `452` differing cells. Full-map canonical vertex/triangle
+  order and set hashes differ on all `45` rows although mesh counts match.
+  Current-frame canonical mesh remains stable.
+- Both stdout line `484` projection summaries have identical accepted-state
+  pose and sequence hashes. The earliest owner is therefore full-map mesh
+  extraction under identical accepted history.
+- Code inspection identified unordered chunk traversal followed by first-hit
+  quantized vertex deduplication in
+  `RealtimeMarchingCubes::GetShowDataFullOctreeMesh()` as the concrete owner.
+  The next edit will sort chunks by grid coordinate before deduplication.
+- A concise comparison command initially used invalid multi-property
+  `Sort-Object Count -Descending,Name` syntax. It was replaced with explicit
+  property descriptors; replay artifacts were unaffected.
+
+2026-08-15 full-map deterministic merge repair started
+
+- Implemented stable grid-coordinate ordering of full-map Marching-Cubes
+  chunks before quantized vertex deduplication.
+- Added repeated exact mesh extraction coverage to
+  `TrackingV3LegacyTsdfContract`.
+- An initial patch matched the earlier chunk merge helper in the same header;
+  `git diff` caught it immediately. That edit was removed and the change was
+  placed specifically in `GetShowDataFullOctreeMesh()`.
+- Next gate: Release contract build/executable and Release `SlamSample`, then
+  two identical source `0..190` focused replays.
+
+2026-08-15 deterministic mesh contract fixture correction
+
+- The first Release contract build passed, but the executable stopped at the
+  new non-empty mesh assertion. The existing `24x24` one-frame fixture supports
+  integration and raycast checks but does not reach the full-map MC leaf
+  weight threshold of `50`.
+- Kept the non-empty requirement and changed the fixture to repeat the same
+  small-frame integration with frame-consistency filtering explicitly skipped
+  before extraction. This exercises the real quantized merge path instead of
+  allowing an empty mesh to satisfy the determinism contract vacuously.
+
+2026-08-15 full-map merge focused verification passed
+
+- Release `TrackingV3ContractTest` build/executable passed after correcting
+  the non-empty mesh fixture; Release `SlamSample` build passed.
+- Focused replays `reloc_map_merge_fix_r1_20260815` and
+  `reloc_map_merge_fix_r2_20260815` both exited `0` over source `0..190` in
+  `87.324s` and `87.518s`.
+- Both archived ReLOC CSVs have `45` rows and `293` columns. Their SHA256
+  values are `E912396A88E2D1D771A7AA40BE17630F3B14BC7908AFB35F10C10629C3F1FB1F`
+  and `16BA90F2D911F969D76B4B2D19A34BF0278422235C9F479B5D3B6DC05D846215`.
+- Cross-run comparison found `54` differing cells on `27` frames, exclusively
+  the pre-canonical current-frame raw MC vertex/triangle order fingerprints.
+  The remaining `291` fields are identical, including full-map geometry,
+  feature/descriptor, transform, refinement, and pose-chain diagnostics.
+- Focused determinism is closed. Next: two complete Tracking V3 replays over
+  saved Upper source `0..298`.
+
+2026-08-15 complete Tracking V3 relocation verification passed
+
+- Ran `reloc_map_merge_full_r1_20260815` and
+  `reloc_map_merge_full_r2_20260815` over saved Upper source `0..298`, with VTK
+  off, mesh export on, and `feedSleepMs=0`. Both exited `0`; runtime was
+  `138.161s` and `135.572s`.
+- Both runs produced `216 accepted / 83 rejected`, last accepted source `298`,
+  and `77` accepted sources after `206`. First recovery is source `211`, then
+  `20` consecutive accepted sources. Later ReLOC accepts are source `234` and
+  `280`.
+- Each full ReLOC CSV has `67` rows and `293` columns. The pair has only `56`
+  differences, all in the two current-frame pre-canonical raw MC traversal
+  fingerprints. Every calculation and publication field is identical.
+- World pose, pose diagnostics, reference diagnostics, world-pose text, and
+  final PLY hashes are identical across the full pair. Final mesh source is the
+  Tracking V3 tracking-reference map with `207` integrated frames; PLY is
+  `66823/127289`, PCA `57.661x29.004x22.809mm`.
+- Of those `207` integrated sources, `75` are after source `206`, in ranges
+  `211-230;234;237-268;270-272;280-298`; the last integrated source is `298`.
+  Thus the total matching the original live `207` does not mean the late
+  recovery segment was omitted.
+- Added orthographic inspection artifacts
+  `reloc_map_merge_full_r1_20260815_orthographic.png` and
+  `reloc_map_merge_current_vs_prefix_fingerprint.png`. The current mesh has no
+  long bridge triangles (`max edge 0.345520mm`) and its detached-fragment
+  pattern is close to the pre-fix offline fingerprint output, so no new gross
+  wrong-stitch signature is attributed to this repair. Product mesh cleanup is
+  a separate output-stage concern.
+- Final repair locations are `src/Utils/RealtimeMarchingCubes.h:1231` for the
+  stable chunk ordering and `tests/TrackingV3LegacyTsdfContract.cpp:277/692`
+  for exact repeated non-empty mesh extraction coverage.
+- Verification complete:
+  `TrackingV3ContractTest` Release build passed, executable exited `0`,
+  `SlamSample` Release build passed, and `git diff --check` has no whitespace
+  errors (only existing CRLF/LF warnings).
+- Execution corrections recorded: an initial patch matched the earlier helper
+  in the same header and was removed; the first exact-mesh test used an empty
+  one-frame fixture and was corrected by seeding past weight `50`; bare
+  `python` was unavailable, so the bundled Codex Python runtime was used for
+  PLY inspection; one multi-file PowerShell comparison expression produced an
+  incomplete table and was replaced by direct per-artifact hash plus ReLOC
+  field comparison.
+- No thresholds, candidate limit, retry bounds, fine ICP, validator, fusion,
+  GO, product backend default, commit, push, or downstream UI control changed.

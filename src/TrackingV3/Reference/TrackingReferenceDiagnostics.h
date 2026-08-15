@@ -46,10 +46,19 @@ struct TrackingFusionReferenceFrameDiagnostic {
     int referenceAnchorFrameId = -1;
     int committedAcceptedFrameId = -1;
     bool allowReferenceRescue = true;
+    bool requireNativeLegacyReference = false;
+    int raycastViewPoseSource = 0;
+    bool dedicatedNativeReferenceMapRequested = false;
+    bool dedicatedNativeReferenceMapFallbackUsed = false;
     TrackingFusionReferenceCandidate selectedCandidate =
         TrackingFusionReferenceCandidate::None;
     ReferenceSource selectedSource = ReferenceSource::None;
     TrackingStatusCode selectedStatus = TrackingStatusCode::NotImplemented;
+    bool selectedNativeReferenceAvailable = false;
+    ReferenceNativeViewKind selectedNativeReferenceKind =
+        ReferenceNativeViewKind::None;
+    bool selectedOrderedReferenceFrameAvailable = false;
+    bool selectedOrderedReferencePoseValid = false;
 
     bool pointMapEvaluated = false;
     TrackingStatusCode pointMapStatus = TrackingStatusCode::NotImplemented;

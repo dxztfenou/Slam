@@ -147,6 +147,13 @@ AcceptedFrameStoreMapProjection::consumeRecord(const AcceptedFrameRecord& record
             skippedUpdate.status = update.code;
             skippedUpdate.integrated = false;
             skippedUpdate.integratedPointCount = 0;
+            stats_.lastConsumedRecoveryEpisodeId = record.recoveryEpisodeId;
+            stats_.lastConsumedPoseFingerprint = record.poseFingerprint;
+            stats_.lastConsumedSequenceFingerprint = record.sequenceFingerprint;
+            stats_.lastUpdateStatus = skippedUpdate.status;
+            stats_.lastUpdateIntegrated = skippedUpdate.integrated;
+            stats_.lastUpdateIntegratedPointCount =
+                skippedUpdate.integratedPointCount;
             return TrackingResult<SurfaceMapUpdateResult>::success(
                 std::move(skippedUpdate));
         }
@@ -163,6 +170,12 @@ AcceptedFrameStoreMapProjection::consumeRecord(const AcceptedFrameRecord& record
     ++stats_.integrationSuccessCount;
     stats_.consumedCommitOrdinal = record.commitOrdinal;
     stats_.lastConsumedFrameId = record.frameId;
+    stats_.lastConsumedRecoveryEpisodeId = record.recoveryEpisodeId;
+    stats_.lastConsumedPoseFingerprint = record.poseFingerprint;
+    stats_.lastConsumedSequenceFingerprint = record.sequenceFingerprint;
+    stats_.lastUpdateStatus = update.value.status;
+    stats_.lastUpdateIntegrated = update.value.integrated;
+    stats_.lastUpdateIntegratedPointCount = update.value.integratedPointCount;
     return update;
 }
 
@@ -223,6 +236,11 @@ TrackingResult<SurfaceMapMeshResult> RecoveryMapProjection::extractMesh()
             caughtUp.code, name(), caughtUp.error.reason);
     }
     return map().extractMesh();
+}
+
+const SurfaceMap& RecoveryMapProjection::projectedMap() const noexcept
+{
+    return map();
 }
 
 OutputFusionProjection::OutputFusionProjection(AcceptedFrameStore& store,

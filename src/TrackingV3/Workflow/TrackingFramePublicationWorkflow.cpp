@@ -172,17 +172,33 @@ TrackingFrameSummary makeFinalFrameSummary(
     summary.relocMapMeshFaceCount = reloc.mapMeshFaceCount;
     summary.relocFrameMeshVertexCount = reloc.frameMeshVertexCount;
     summary.relocFrameMeshFaceCount = reloc.frameMeshFaceCount;
+    summary.relocFrameMeshBuildMode = reloc.frameMeshBuildMode;
+    summary.relocFrameMeshFallbackUsed = reloc.frameMeshFallbackUsed;
+    summary.relocFrameMeshDiagnostics = reloc.frameMeshDiagnostics;
     summary.relocReferenceValidCount = reloc.referenceValidCount;
     summary.relocReferenceOverlap = reloc.referenceOverlap;
     summary.relocCoarseResidual = reloc.coarseResidual;
     summary.relocCoarseCorrespondenceCount =
         reloc.coarseCorrespondenceCount;
+    summary.relocCoarseCorrespondenceIsSupportProxy =
+        reloc.coarseCorrespondenceIsSupportProxy;
     summary.relocCoarsePoseValid = reloc.coarsePoseValid;
     summary.relocFineResidual = reloc.fineResidual;
     summary.relocFineOverlap = reloc.fineOverlap;
     summary.relocFineCorrespondenceCount = reloc.fineCorrespondenceCount;
+    summary.relocFineInitialCorrespondenceCount =
+        reloc.fineInitialCorrespondenceCount;
+    summary.relocFineFinalCorrespondenceCount =
+        reloc.fineFinalCorrespondenceCount;
     summary.relocFineCandidateValid = reloc.fineCandidateValid;
     summary.relocFineRetVal = reloc.fineRetVal;
+    summary.relocFineCoreRetVal = reloc.fineCoreRetVal;
+    summary.relocFinePostCheckRetVal = reloc.finePostCheckRetVal;
+    summary.relocFineExitCause = reloc.fineExitCause;
+    summary.relocRawFeature = reloc.rawFeature;
+    summary.relocRefinementInput = reloc.refinementInput;
+    summary.relocFeaturePoseFine = reloc.featurePoseFine;
+    summary.relocPoseChain = reloc.poseChain;
     summary.coarseAttempted = coarse.attempted;
     summary.coarseUsed = initializer.coarseAlignmentUsed;
     summary.coarseSource = coarse.source;
@@ -196,6 +212,17 @@ TrackingFrameSummary makeFinalFrameSummary(
         initializer.coarseReferenceFrameId >= 0
             ? initializer.coarseReferenceFrameId
             : coarse.referenceFrameId;
+    summary.coarseNativeReferenceUsed = coarse.nativeReferenceUsed;
+    summary.coarseFixedValidCount = coarse.fixedValidCount;
+    summary.coarseMovingValidCount = coarse.movingValidCount;
+    summary.coarsePredictedSearchCenterUsed =
+        coarse.predictedSearchCenterUsed;
+    summary.coarsePredictedSearchCenterSource =
+        coarse.predictedSearchCenterSource;
+    summary.coarsePredictedSearchCenterStepMm =
+        coarse.predictedSearchCenterStepMm;
+    summary.coarsePredictedSearchCenterStepRad =
+        coarse.predictedSearchCenterStepRad;
     if (initializer.coarseAlignmentUsed) {
         summary.coarseInitialToRefinedMm =
             alignment.poseUpdateTranslationMm;
@@ -257,6 +284,19 @@ TrackingFrameSummary makeFinalFrameSummary(
     summary.acceptedInputHandleMatchesRecord =
         input.acceptedInputHandleMatchesRecord;
     summary.acceptedRecordCommitted = input.acceptedRecordCommitted;
+    summary.lostRecoveryEpisodeAnchorFrameId =
+        input.lostRecoveryEpisodeAnchorFrameId;
+    summary.contextAcceptedRecoveryEpisodeId =
+        input.contextAcceptedRecoveryEpisodeId;
+    summary.contextAcceptedPoseFingerprint =
+        input.contextAcceptedPoseFingerprint;
+    summary.contextAcceptedSequenceFingerprint =
+        input.contextAcceptedSequenceFingerprint;
+    summary.acceptedRecoveryEpisodeId = input.acceptedRecoveryEpisodeId;
+    summary.acceptedPoseFingerprint = input.acceptedPoseFingerprint;
+    summary.acceptedSequenceFingerprint = input.acceptedSequenceFingerprint;
+    summary.acceptedTrackingMapIntegrated =
+        input.acceptedTrackingMapIntegrated;
     summary.statePromotionDeferred = postSelected.primaryAttempt.statePromotionDeferred;
     summary.pendingRecoveryActiveAtFrameStart =
         input.pendingRecovery.activeAtFrameStart;
@@ -301,6 +341,20 @@ TrackingFrameSummary makeFinalFrameSummary(
         postSelected.retry.initialParticlePriorRetryAllowed;
     summary.recoveryInitialSelectedDirectParticlePrior =
         postSelected.retry.initialSelectedDirectParticlePrior;
+    summary.acceptedFrameReferenceRescueSustainedLost =
+        postSelected.retry.acceptedFrameReferenceRescueSustainedLost;
+    summary.acceptedFrameReferenceRescueAttemptNotAccepted =
+        postSelected.retry.acceptedFrameReferenceRescueAttemptNotAccepted;
+    summary.acceptedFrameReferenceRescueUsesTsdfRaycast =
+        postSelected.retry.acceptedFrameReferenceRescueUsesTsdfRaycast;
+    summary.acceptedFrameReferenceRescueLowLegacyFixedReference =
+        postSelected.retry.acceptedFrameReferenceRescueLowLegacyFixedReference;
+    summary.acceptedFrameReferenceRescueAcceptedPoseValid =
+        postSelected.retry.acceptedFrameReferenceRescueAcceptedPoseValid;
+    summary.acceptedFrameReferenceRescueAcceptedFrameAvailable =
+        postSelected.retry.acceptedFrameReferenceRescueAcceptedFrameAvailable;
+    summary.acceptedFrameReferenceRescueEligible =
+        postSelected.retry.acceptedFrameReferenceRescueEligible;
     summary.tsdfRetryAttempted = postSelected.retry.tsdfRetryAttempted;
     summary.tsdfRetryAccepted = postSelected.retry.tsdfRetryAccepted;
     summary.tsdfRetryDecisionType = postSelected.retry.tsdfRetryDecision.type;
@@ -337,6 +391,8 @@ TrackingFrameSummary makeFinalFrameSummary(
         static_cast<int>(finalAttempt.alignmentCandidates.size());
     summary.selectedAlignmentCandidateSource =
         static_cast<int>(alignment.candidateSource);
+    summary.selectedAlignmentCandidateStatus = alignment.status;
+    summary.selectedAlignmentCandidatePoseValid = alignment.poseValid;
     const double selectedFit = alignmentCandidateFitScore(alignment);
     summary.selectedAlignmentCandidateFitScore =
         std::isfinite(selectedFit) ? selectedFit : -1.0;
@@ -344,6 +400,10 @@ TrackingFrameSummary makeFinalFrameSummary(
         alignment.poseUpdateTranslationMm;
     summary.selectedAlignmentCandidateUpdateRad =
         alignment.poseUpdateRotationRad;
+    summary.selectedAlignmentCandidateStepFromLastAcceptedMm =
+        alignment.competingCandidateStepFromLastAcceptedTranslationMm;
+    summary.selectedAlignmentCandidateStepFromLastAcceptedRad =
+        alignment.competingCandidateStepFromLastAcceptedRotationRad;
     summary.alignmentCandidateSummary =
         formatAlignmentCandidateSummary(finalAttempt.alignmentCandidates,
                                         alignment);
@@ -383,6 +443,14 @@ TrackingFinalFramePublicationInput makeFinalFramePublicationInput(
         input.acceptedContext.lastAcceptedPriorSource;
     output.contextLastAcceptedReferenceSource =
         input.acceptedContext.lastAcceptedReferenceSource;
+    output.lostRecoveryEpisodeAnchorFrameId =
+        input.acceptedContext.lostRecoveryEpisodeAnchorFrameId;
+    output.contextAcceptedRecoveryEpisodeId =
+        input.acceptedContext.acceptedRecoveryEpisodeId;
+    output.contextAcceptedPoseFingerprint =
+        input.acceptedContext.acceptedPoseFingerprint;
+    output.contextAcceptedSequenceFingerprint =
+        input.acceptedContext.acceptedSequenceFingerprint;
 
     output.acceptedCommitOrdinal =
         input.acceptedCommit.acceptedCommitOrdinal;
@@ -406,6 +474,14 @@ TrackingFinalFramePublicationInput makeFinalFramePublicationInput(
         input.acceptedCommit.acceptedInputHandleMatchesRecord;
     output.acceptedRecordCommitted =
         input.acceptedCommit.acceptedRecordCommitted;
+    output.acceptedRecoveryEpisodeId =
+        input.acceptedCommit.acceptedRecoveryEpisodeId;
+    output.acceptedPoseFingerprint =
+        input.acceptedCommit.acceptedPoseFingerprint;
+    output.acceptedSequenceFingerprint =
+        input.acceptedCommit.acceptedSequenceFingerprint;
+    output.acceptedTrackingMapIntegrated =
+        input.acceptedCommit.acceptedTrackingMapIntegrated;
     output.pendingRecovery = input.pendingRecovery;
 
     output.committed = input.committed;
@@ -442,6 +518,20 @@ TrackingFramePublicationWorkflow::makeRetryPublicationTrace(
         telemetry.initialParticlePriorRetryAllowed;
     trace.initialSelectedDirectParticlePrior =
         telemetry.initialSelectedDirectParticlePrior;
+    trace.acceptedFrameReferenceRescueSustainedLost =
+        telemetry.acceptedFrameReferenceRescueSustainedLost;
+    trace.acceptedFrameReferenceRescueAttemptNotAccepted =
+        telemetry.acceptedFrameReferenceRescueAttemptNotAccepted;
+    trace.acceptedFrameReferenceRescueUsesTsdfRaycast =
+        telemetry.acceptedFrameReferenceRescueUsesTsdfRaycast;
+    trace.acceptedFrameReferenceRescueLowLegacyFixedReference =
+        telemetry.acceptedFrameReferenceRescueLowLegacyFixedReference;
+    trace.acceptedFrameReferenceRescueAcceptedPoseValid =
+        telemetry.acceptedFrameReferenceRescueAcceptedPoseValid;
+    trace.acceptedFrameReferenceRescueAcceptedFrameAvailable =
+        telemetry.acceptedFrameReferenceRescueAcceptedFrameAvailable;
+    trace.acceptedFrameReferenceRescueEligible =
+        telemetry.acceptedFrameReferenceRescueEligible;
     trace.tsdfRetryAttempted = telemetry.tsdfRetryAttempted;
     trace.tsdfRetryAccepted = telemetry.tsdfRetryAccepted;
     trace.tsdfRetryDecision = telemetry.tsdfRetryDecision;

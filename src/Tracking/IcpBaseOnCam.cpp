@@ -1179,6 +1179,10 @@ RetVal IcpBaseOnCam::realTimeIcp(const PointImage& cloudFixed, const PointImage&
 		{///<查找对应点
 			find_correspond_parallel(iterId, residualLimit, disAvg);
 		}///<查找对应点
+		if (iterId == 0)
+		{
+			_firstIterationCorrespondenceCount = _correspondNum;
+		}
 
 		if (fabs(disAvg) < 1e-6)
 		{
@@ -2384,6 +2388,10 @@ RetVal IcpBaseOnCam::realTime_icp_teeth(const PointImage& cloudFixed, const Poin
 		{///<查找对应点
 			get_correspond_and_disAvg(iterId, _sampleRata, residualLimit, disAvg, isCheckAllPoint, isRigid);
 		}///<查找对应点
+		if (iterId == 0)
+		{
+			_firstIterationCorrespondenceCount = _correspondNum;
+		}
 
 		if (fabs(disAvg) < 1e-6)
 		{
@@ -2849,6 +2857,9 @@ float IcpBaseOnCam::computer_disAvg_with_weight(const int iterId, float& residua
 RetVal IcpBaseOnCam::realTime_icp_and_check_teeth(const PointImage& cloudFixed, const PointImage& cloudMove, RigidMatrix& rtReslut,
 	const RigidMatrix& oriTrack, const int picNum, const Eigen::Vector2f& boxDepth, const bool isCheckAllPoint, const bool isUseBoxDepth, const bool isFeatureAline)
 {
+	_firstIterationCorrespondenceCount = -1;
+	_lastTeethCoreRet = RetVal_ILLEGAL_INPUT;
+	_lastTeethPostCheckRet = RetVal_ILLEGAL_INPUT;
 	if (isUseBoxDepth)
 	{
 		if (boxDepth(1) < 0 || boxDepth(1) < boxDepth(0))
@@ -2870,16 +2881,26 @@ RetVal IcpBaseOnCam::realTime_icp_and_check_teeth(const PointImage& cloudFixed, 
 			}
 		}
 
-		if (realTime_icp_teeth(cloudFixed, isUseBoxCloudMove, rtReslut, oriTrack, picNum, isCheckAllPoint, false) != RetVal_OK)
+		_lastTeethCoreRet = realTime_icp_teeth(cloudFixed, isUseBoxCloudMove, rtReslut, oriTrack, picNum, isCheckAllPoint, false);
+		if (_lastTeethCoreRet != RetVal_OK)
+		{
+			_lastTeethPostCheckRet = RetVal_MULTIPLY_REGIONS;
 			return RetVal_MULTIPLY_REGIONS;
+		}
 	}
 	else
 	{
-		if (realTime_icp_teeth(cloudFixed, cloudMove, rtReslut, oriTrack, picNum, isCheckAllPoint, false) != RetVal_OK)
+		_lastTeethCoreRet = realTime_icp_teeth(cloudFixed, cloudMove, rtReslut, oriTrack, picNum, isCheckAllPoint, false);
+		if (_lastTeethCoreRet != RetVal_OK)
+		{
+			_lastTeethPostCheckRet = RetVal_MULTIPLY_REGIONS;
 			return RetVal_MULTIPLY_REGIONS;
+		}
 	}
 
-	return check_overlap_rate_and_Stable_after_icp_teeth(cloudFixed, cloudMove, rtReslut, isCheckAllPoint, isFeatureAline);
+	_lastTeethPostCheckRet = check_overlap_rate_and_Stable_after_icp_teeth(
+		cloudFixed, cloudMove, rtReslut, isCheckAllPoint, isFeatureAline);
+	return _lastTeethPostCheckRet;
 }
 
 RetVal IcpBaseOnCam::nonRigid_realTime_icp_and_check_teeth(const PointImage& cloudFixed, const PointImage& cloudMove, RigidMatrix& rtReslut, const RigidMatrix& oriTrack, const int picNum,

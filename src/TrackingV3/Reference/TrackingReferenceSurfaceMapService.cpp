@@ -1,5 +1,7 @@
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 
+#include "TrackingV3/Commit/AcceptedFrameMapProjections.h"
+#include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 #include "TrackingV3/Reference/TrackingResidentMapBackend.h"
 
 #include <algorithm>
@@ -65,6 +67,20 @@ ReferenceResult makeBootstrapReference(const SurfaceMap& surfaceMap,
     return bootstrapReference;
 }
 
+int raycastViewPoseSource(const SurfaceMapReferenceRequest& request) noexcept
+{
+    if (request.referenceSource != ReferenceSource::TsdfRaycast) {
+        return 0;
+    }
+    if (request.lastAcceptedPoseValid) {
+        return 1;
+    }
+    if (request.predictedPoseValid) {
+        return 2;
+    }
+    return 0;
+}
+
 TrackingFusionReferenceFrameDiagnostic
 makeReferenceDiagnostic(const SurfaceMapReferenceRequest& request) noexcept
 {
@@ -81,6 +97,9 @@ makeReferenceDiagnostic(const SurfaceMapReferenceRequest& request) noexcept
     diagnostic.referenceAnchorFrameId = request.referenceAnchorFrameId;
     diagnostic.committedAcceptedFrameId = request.committedAcceptedFrameId;
     diagnostic.allowReferenceRescue = request.allowReferenceRescue;
+    diagnostic.requireNativeLegacyReference =
+        request.requireNativeLegacyReference;
+    diagnostic.raycastViewPoseSource = raycastViewPoseSource(request);
     return diagnostic;
 }
 
@@ -155,6 +174,33 @@ void recordReferenceAttempt(
     }
 }
 
+void recordLegacyTsdfBackendStats(
+    TrackingFusionReferenceFrameDiagnostic& diagnostic,
+    const SurfaceMap& referenceMap) noexcept
+{
+    const SurfaceMap* statsMap = &referenceMap;
+    if (const auto* projection =
+            dynamic_cast<const RecoveryMapProjection*>(&referenceMap)) {
+        statsMap = &projection->projectedMap();
+    }
+
+    const auto* legacyTsdf =
+        dynamic_cast<const LegacyOctreeTsdfBackend*>(statsMap);
+    if (legacyTsdf == nullptr) {
+        return;
+    }
+
+    const LegacyOctreeTsdfBackendStats& stats = legacyTsdf->stats();
+    diagnostic.tsdfRaycastTemplateValidCount =
+        stats.raycastReferenceTemplateValidPointCount;
+    diagnostic.tsdfRaycastNativeValidCount =
+        stats.raycastReferenceNativeValidPointCount;
+    diagnostic.tsdfRaycastGuidePointCount =
+        stats.raycastReferenceGuidePointCount;
+    diagnostic.tsdfRaycastGuideSource =
+        stats.raycastReferenceGuideSource;
+}
+
 } // namespace
 
 TrackingReferenceSurfaceMapService::TrackingReferenceSurfaceMapService(
@@ -212,6 +258,11 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
 
     const SurfaceMapIntegrationRequest& mapRequest = request.mapRequest;
     if (mapRequest.frame == nullptr || !mapRequest.poseValid) {
+        return makeSkippedUpdate(mapRequest, trackingMap_.backendKind());
+    }
+    if (mapRequest.integrationMode ==
+        SurfaceMapIntegrationMode::ReferenceOnlyProvisional) {
+        ++stats_.trackingMapUpdateSkippedCount;
         return makeSkippedUpdate(mapRequest, trackingMap_.backendKind());
     }
 
@@ -333,6 +384,14 @@ TrackingReferenceSurfaceMapService::acquireReference(
         diagnostic.selectedCandidate = selectedCandidate;
         diagnostic.selectedStatus = result.code;
         diagnostic.selectedSource = result.value.source;
+        diagnostic.selectedNativeReferenceAvailable =
+            result.value.nativeReferenceView != nullptr;
+        diagnostic.selectedNativeReferenceKind =
+            result.value.nativeReferenceViewKind;
+        diagnostic.selectedOrderedReferenceFrameAvailable =
+            result.value.orderedReferenceFrame != nullptr;
+        diagnostic.selectedOrderedReferencePoseValid =
+            result.value.orderedReferencePoseValid;
         referenceFrameDiagnostics_.push_back(diagnostic);
         return result;
     };
@@ -363,6 +422,8 @@ TrackingReferenceSurfaceMapService::acquireReference(
         referenceMap = nativeReferenceMap_;
         usedDedicatedNativeReferenceMap = true;
     }
+    diagnostic.dedicatedNativeReferenceMapRequested =
+        usedDedicatedNativeReferenceMap;
 
     auto trackingReference = [&]() {
         ScopedServiceSeconds trackingReferenceTimer(
@@ -379,9 +440,11 @@ TrackingReferenceSurfaceMapService::acquireReference(
         trackingReference.code,
         trackingReference.value.reference,
         trackingReference
-            ? TrackingFusionReferenceDecision::Adopted
-            : TrackingFusionReferenceDecision::CandidateFailed);
+                ? TrackingFusionReferenceDecision::Adopted
+                : TrackingFusionReferenceDecision::CandidateFailed);
+    recordLegacyTsdfBackendStats(diagnostic, *referenceMap);
     if (!trackingReference && usedDedicatedNativeReferenceMap) {
+        diagnostic.dedicatedNativeReferenceMapFallbackUsed = true;
         trackingReference = [&]() {
             ScopedServiceSeconds trackingReferenceTimer(
                 stats_.trackingReferenceAcquireSeconds);
@@ -398,17 +461,27 @@ TrackingReferenceSurfaceMapService::acquireReference(
             trackingReference
                 ? TrackingFusionReferenceDecision::Adopted
                 : TrackingFusionReferenceDecision::CandidateFailed);
+        recordLegacyTsdfBackendStats(diagnostic, trackingMap_);
     }
     const bool weakTrackingReference =
         trackingReference && options_.allowPointMapReferenceFallback &&
         request.referenceSource == ReferenceSource::TsdfRaycast &&
         trackingReference.value.reference.quality.validCount <= 0 &&
         trackingReference.value.reference.quality.overlap <= 0.0;
+    const ReferenceResult& weakReference =
+        trackingReference.value.reference;
+    const bool weakTrackingReferenceHasNativeReference =
+        weakTrackingReference && weakReference.orderedReferencePoseValid &&
+        (weakReference.orderedReferenceFrame != nullptr ||
+         (weakReference.nativeReferenceViewKind ==
+              ReferenceNativeViewKind::LegacyPointImage &&
+          weakReference.nativeReferenceView != nullptr));
     if (weakTrackingReference) {
         diagnostic.tsdfRaycastDecision =
             TrackingFusionReferenceDecision::QualityRejected;
     }
-    if (trackingReference && !weakTrackingReference) {
+    if (trackingReference &&
+        (!weakTrackingReference || weakTrackingReferenceHasNativeReference)) {
         ++stats_.trackingReferenceAcquireSuccessCount;
         return finishWithDiagnostic(
             TrackingResult<ReferenceResult>::success(

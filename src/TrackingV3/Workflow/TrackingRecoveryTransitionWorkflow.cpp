@@ -67,7 +67,6 @@ TrackingRecoveryTransitionResult TrackingRecoveryTransitionWorkflow::classify(
         request.selectedAttemptWasAccepted &&
         request.selectedAttemptKind ==
             attempt_kind::kProvisionalRecoveryConfirmation &&
-        request.pendingRecoveryWasContiguous &&
         request.pendingRecoveryActive;
 
     return result;

@@ -16,6 +16,7 @@ class SurfaceFrame;
 struct LegacyIcpReferenceAlignerOptions {
     int iterations = 15;
     int fixedIterations = 1;
+    int codeNum = 1;
     Eigen::Vector2f distanceMm = Eigen::Vector2f(5.0F, 5.0F);
     float residualThresholdMm = 0.6F;
     float residualThresholdMaxMm = 0.06F;
@@ -42,15 +43,25 @@ struct LegacyIcpReferenceAlignmentRequest {
 
 struct LegacyIcpReferenceAlignmentResult {
     Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    Eigen::Matrix4f initialCurrentToReferencePose = Eigen::Matrix4f::Identity();
+    bool initialCurrentToReferencePoseValid = false;
+    Eigen::Matrix4f refinedCurrentToReferencePose = Eigen::Matrix4f::Identity();
+    bool refinedCurrentToReferencePoseValid = false;
     double residual = 0.0;
     double overlap = 0.0;
     int correspondenceCount = 0;
+    int firstIterationCorrespondenceCount = -1;
+    int finalCorrespondenceCount = 0;
     int iterationCount = 0;
     int fixedValidCount = 0;
     int movingValidCount = 0;
+    int movingBoxDepthValidCount = 0;
     double initialStepTranslationMm = 0.0;
     double initialStepRotationRad = 0.0;
     int retVal = 0;
+    int coreRetVal = -1;
+    int postCheckRetVal = -1;
+    bool coreInvoked = false;
     bool stable = false;
     bool candidateValid = false;
     double poseUpdateTranslationMm = 0.0;

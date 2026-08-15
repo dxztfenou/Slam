@@ -273,6 +273,18 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         committedAccepted.priorSource;
     const ReferenceSource contextLastAcceptedReferenceSource =
         committedAccepted.referenceSource;
+    const uint64_t contextAcceptedRecoveryEpisodeId =
+        lastCommittedAcceptedRecord.has_value()
+            ? lastCommittedAcceptedRecord->recoveryEpisodeId
+            : 0U;
+    const uint64_t contextAcceptedPoseFingerprint =
+        lastCommittedAcceptedRecord.has_value()
+            ? lastCommittedAcceptedRecord->poseFingerprint
+            : 0U;
+    const uint64_t contextAcceptedSequenceFingerprint =
+        lastCommittedAcceptedRecord.has_value()
+            ? lastCommittedAcceptedRecord->sequenceFingerprint
+            : 0U;
     const bool pendingRecoveryWasContiguous =
         frameMode.pendingRecoveryWasContiguous;
     const bool pendingRecoveryActiveAtFrameStart =
@@ -517,6 +529,10 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
     bool acceptedMapProjectionUsesAcceptedHandle = false;
     bool acceptedInputHandleMatchesRecord = false;
     bool acceptedRecordCommitted = false;
+    uint64_t acceptedRecoveryEpisodeId = 0U;
+    uint64_t acceptedPoseFingerprint = 0U;
+    uint64_t acceptedSequenceFingerprint = 0U;
+    bool acceptedTrackingMapIntegrated = false;
 
     if (result.decision.type == TrackingDecisionType::Accepted) {
         const bool hadAcceptedPoseBeforeCommit =
@@ -560,6 +576,12 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         acceptedRecordCommitted = transaction.acceptedRecordCommitted;
         acceptedInputHandleMatchesRecord =
             transaction.acceptedInputHandleMatchesRecord;
+        acceptedRecoveryEpisodeId = transaction.acceptedRecoveryEpisodeId;
+        acceptedPoseFingerprint = transaction.acceptedPoseFingerprint;
+        acceptedSequenceFingerprint =
+            transaction.acceptedSequenceFingerprint;
+        acceptedTrackingMapIntegrated =
+            transaction.acceptedTrackingMapIntegrated;
         committed = transaction.committed;
         commitResult = transaction.commitResult;
 
@@ -644,7 +666,11 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
               contextLastAcceptedFrameId,
               acceptedFrameOrdinalBeforeFrame(),
               contextLastAcceptedPriorSource,
-              contextLastAcceptedReferenceSource},
+              contextLastAcceptedReferenceSource,
+              frameMode.lostRecoveryAnchorFrameId,
+              contextAcceptedRecoveryEpisodeId,
+              contextAcceptedPoseFingerprint,
+              contextAcceptedSequenceFingerprint},
               {acceptedCommitOrdinal,
                acceptedTrackingMapProjectionOrdinal,
                acceptedMotionHistoryProjectionOrdinal,
@@ -655,7 +681,11 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                acceptedMotionHistoryProjectionStatus,
                acceptedMapProjectionUsesAcceptedHandle,
                acceptedInputHandleMatchesRecord,
-               acceptedRecordCommitted},
+               acceptedRecordCommitted,
+               acceptedRecoveryEpisodeId,
+               acceptedPoseFingerprint,
+               acceptedSequenceFingerprint,
+               acceptedTrackingMapIntegrated},
               {pendingRecoveryActiveAtFrameStart,
                pendingRecoveryWasContiguous,
                pendingRecoveryFrameIdForSummary,

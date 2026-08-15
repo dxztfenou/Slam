@@ -94,6 +94,9 @@ ReferenceRequest TrackingReferenceRequestFactory::make(
         source == ReferenceSource::TsdfRaycast &&
         (context.sustainedLostRecoveryNeedsDenseLegacyIcp ||
          requireNativeLegacyReference);
+    request.forceUnguidedRaycast =
+        request.requireNativeLegacyReference &&
+        context.sustainedLostRecoveryNeedsDenseLegacyIcp;
     if (const MotionPriorCandidate* predicted =
             bestUsablePriorCandidate(priorCandidates)) {
         request.predictedPose = predicted->pose;

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <thread>
@@ -35,6 +36,136 @@ struct ScopedSeconds {
     double& target;
     std::chrono::steady_clock::time_point start;
 };
+
+struct PointImageFingerprint {
+    int slotCount = 0;
+    int particleValidCount = 0;
+    uint64_t metadata = 0;
+    uint64_t positions = 0;
+    uint64_t normals = 0;
+    uint64_t weights = 0;
+    uint64_t combined = 0;
+};
+
+uint64_t appendFingerprint(uint64_t hash, uint64_t value) noexcept
+{
+    constexpr uint64_t kPrime = 1099511628211ULL;
+    for (int byte = 0; byte < 8; ++byte) {
+        hash ^= (value >> (byte * 8)) & 0xffULL;
+        hash *= kPrime;
+    }
+    return hash;
+}
+
+uint64_t floatBits(float value) noexcept
+{
+    uint32_t bits = 0U;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+uint64_t doubleBits(double value) noexcept
+{
+    uint64_t bits = 0U;
+    static_assert(sizeof(bits) == sizeof(value));
+    std::memcpy(&bits, &value, sizeof(bits));
+    return bits;
+}
+
+uint64_t appendVector3Fingerprint(uint64_t hash,
+                                  const Eigen::Vector3f& value) noexcept
+{
+    hash = appendFingerprint(hash, floatBits(value.x()));
+    hash = appendFingerprint(hash, floatBits(value.y()));
+    return appendFingerprint(hash, floatBits(value.z()));
+}
+
+PointImageFingerprint pointImageFingerprint(const PointImage& pointImage,
+                                            bool movingInput) noexcept
+{
+    constexpr uint64_t kOffset = 1469598103934665603ULL;
+    PointImageFingerprint result;
+    result.slotCount = static_cast<int>(pointImage.get_vn());
+
+    result.metadata = kOffset;
+    result.metadata = appendFingerprint(
+        result.metadata, static_cast<uint64_t>(pointImage.get_image_width()));
+    result.metadata = appendFingerprint(
+        result.metadata, static_cast<uint64_t>(pointImage.get_image_height()));
+    result.metadata = appendFingerprint(
+        result.metadata, static_cast<uint64_t>(pointImage.get_sampleX()));
+    result.metadata = appendFingerprint(
+        result.metadata, static_cast<uint64_t>(pointImage.get_sampleY()));
+    const Eigen::Vector2f& leftUp = pointImage.get_leftupcoor();
+    result.metadata = appendFingerprint(result.metadata, floatBits(leftUp.x()));
+    result.metadata = appendFingerprint(result.metadata, floatBits(leftUp.y()));
+    const CameraInParam& camera = pointImage.get_camPar();
+    result.metadata = appendFingerprint(result.metadata,
+                                        doubleBits(camera.get_fx()));
+    result.metadata = appendFingerprint(result.metadata,
+                                        doubleBits(camera.get_fy()));
+    result.metadata = appendFingerprint(result.metadata,
+                                        doubleBits(camera.get_cx()));
+    result.metadata = appendFingerprint(result.metadata,
+                                        doubleBits(camera.get_cy()));
+
+    result.positions = kOffset;
+    result.normals = kOffset;
+    result.weights = kOffset;
+    const auto& positions = pointImage.get_vCoords();
+    const auto& normals = pointImage.get_vNrvs();
+    const auto& weights = pointImage.get_vWeights();
+    for (int index = 0; index < result.slotCount; ++index) {
+        const std::size_t slot = static_cast<std::size_t>(index);
+        const Eigen::Vector3f& point = positions[slot];
+        const Eigen::Vector3f normal = slot < normals.size()
+            ? normals[slot]
+            : Eigen::Vector3f::Zero();
+        const float weight = slot < weights.size() ? weights[slot] : 0.0F;
+        result.positions = appendVector3Fingerprint(result.positions, point);
+        result.normals = appendVector3Fingerprint(result.normals, normal);
+        result.weights = appendFingerprint(result.weights, floatBits(weight));
+
+        const bool valid = std::abs(point.z()) >= 1.0e-5F &&
+            !std::isnan(point.z()) &&
+            std::abs(normal.z()) >= 1.0e-5F &&
+            !std::isnan(normal.z()) &&
+            (!movingInput || !std::isnan(weight));
+        if (valid) {
+            ++result.particleValidCount;
+        }
+    }
+
+    result.combined = kOffset;
+    result.combined = appendFingerprint(result.combined, result.metadata);
+    result.combined = appendFingerprint(result.combined, result.positions);
+    result.combined = appendFingerprint(result.combined, result.normals);
+    result.combined = appendFingerprint(result.combined, result.weights);
+    result.combined = appendFingerprint(
+        result.combined, static_cast<uint64_t>(result.particleValidCount));
+    return result;
+}
+
+void capturePointImageFingerprint(const PointImageFingerprint& fixed,
+                                  const PointImageFingerprint& moving,
+                                  CoarseAlignmentResult& result) noexcept
+{
+    result.fixedPointImageSlotCount = fixed.slotCount;
+    result.fixedParticleValidCount = fixed.particleValidCount;
+    result.fixedPointImageMetadataFingerprint = fixed.metadata;
+    result.fixedPointImagePositionFingerprint = fixed.positions;
+    result.fixedPointImageNormalFingerprint = fixed.normals;
+    result.fixedPointImageWeightFingerprint = fixed.weights;
+    result.fixedPointImageFingerprint = fixed.combined;
+    result.movingPointImageSlotCount = moving.slotCount;
+    result.movingParticleValidCount = moving.particleValidCount;
+    result.movingPointImageMetadataFingerprint = moving.metadata;
+    result.movingPointImagePositionFingerprint = moving.positions;
+    result.movingPointImageNormalFingerprint = moving.normals;
+    result.movingPointImageWeightFingerprint = moving.weights;
+    result.movingPointImageFingerprint = moving.combined;
+}
 
 LegacyPointImageTensorBuildOptions pointImageBuildOptions(
     const LegacyRaycastParticleCoarseAlignerOptions& options)
@@ -150,16 +281,19 @@ TrackingResult<CoarseAlignmentResult> LegacyRaycastParticleCoarseAligner::align(
         nativeFixedReference = nullptr;
     }
 
+    const bool orderedReferenceSource =
+        request.reference.source == ReferenceSource::TsdfRaycast ||
+        request.reference.source == ReferenceSource::Cached;
     if (request.frame == nullptr ||
         (nativeFixedReference == nullptr &&
          request.reference.orderedReferenceFrame == nullptr) ||
         !request.reference.orderedReferencePoseValid ||
-        request.reference.source != ReferenceSource::TsdfRaycast) {
+        !orderedReferenceSource) {
         ++summary_.skippedInputCount;
         return failWithValue(
             result,
             TrackingStatusCode::InvalidInput,
-            "coarse particle alignment requires a TSDF raycast ordered reference");
+            "coarse particle alignment requires an ordered reference");
     }
     result.attempted = true;
 
@@ -207,6 +341,12 @@ TrackingResult<CoarseAlignmentResult> LegacyRaycastParticleCoarseAligner::align(
     movingPointImage = std::move(builtMovingPointImage.value);
     movingFrame = &movingPointImage.pointImage;
     movingValidPointCount = movingPointImage.validPointCount;
+    result.nativeReferenceUsed = nativeFixedReference != nullptr;
+    result.fixedValidCount = fixedValidPointCount;
+    result.movingValidCount = movingValidPointCount;
+    capturePointImageFingerprint(pointImageFingerprint(*fixedReference, false),
+                                 pointImageFingerprint(*movingFrame, true),
+                                 result);
 
     if (!particleTrack_) {
         particleTrack_ = makeLegacyParticleTrack(options_);
@@ -244,6 +384,13 @@ TrackingResult<CoarseAlignmentResult> LegacyRaycastParticleCoarseAligner::align(
                     rotationAngleRad(currentToReference.block<3, 3>(0, 0));
                 predictedSearchCenter = rigidFromEigen(currentToReference);
                 predictedGuideParticles.push_back(*predictedSearchCenter);
+                result.predictedSearchCenterUsed = true;
+                result.predictedSearchCenterSource =
+                    request.predictedPoseSource;
+                result.predictedSearchCenterStepMm =
+                    summary_.lastPredictedPoseStepMm;
+                result.predictedSearchCenterStepRad =
+                    summary_.lastPredictedPoseStepRad;
                 ++summary_.predictedPoseSearchCenterCount;
             }
         }

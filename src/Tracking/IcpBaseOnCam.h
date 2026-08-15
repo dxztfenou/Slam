@@ -48,6 +48,9 @@ public:
 	inline Eigen::Vector2f& get_icpDis() { return _icpDis; }
 
 	const Eigen::Vector3f& get_corr_par() { return _corrPoint; }
+	int get_first_iteration_correspondence_count() const { return _firstIterationCorrespondenceCount; }
+	RetVal get_last_teeth_core_ret() const { return _lastTeethCoreRet; }
+	RetVal get_last_teeth_post_check_ret() const { return _lastTeethPostCheckRet; }
 
 	void reset_code_Num(const int codeNum)
 	{
@@ -236,6 +239,9 @@ public:
 	bool _isStable;///<当前拼接是否稳定
 	int _codeNumSet;///<运行时CPU核心数字
 	Eigen::Vector3f _corrPoint;///<记录icp拼接对应点个数以及判断是否成功对应点阈
+	int _firstIterationCorrespondenceCount = -1;///<本次 teeth ICP 第一次 correspondence search 后的数量
+	RetVal _lastTeethCoreRet = RetVal_ILLEGAL_INPUT;///<realTime_icp_teeth 原始返回码
+	RetVal _lastTeethPostCheckRet = RetVal_ILLEGAL_INPUT;///<overlap/stability post-check 返回码
 	double _scale;///<坐标系归一化尺度值缩
 	double _scaleInver;///<坐标系归一化尺度值放大为原始尺度
 	float _stableThreadhold;///<判断当前拼接是否足够稳定的阈

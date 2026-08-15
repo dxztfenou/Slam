@@ -1347,6 +1347,13 @@ void runTrackingV3PoseAlignContract()
     legacyIcpSelectionRequest.initialResidual = 0.05;
     legacyIcpSelectionRequest.initialOverlap = 0.10;
     legacyIcpSelectionRequest.initialCorrespondenceCount = 16;
+    legacyIcpSelectionRequest.initialFromCoarseAlignment = true;
+    legacyIcpSelectionRequest.initialCoarseSource =
+        CoarseAlignmentSource::ReferenceParticle;
+    legacyIcpSelectionRequest.initialCoarseReferenceSource =
+        ReferenceSource::TsdfRaycast;
+    legacyIcpSelectionRequest.initialCoarseReferenceFrameId =
+        legacyIcpReferenceFrame.frame.frameId();
     PriorPoseFineAlignerOptions legacyIcpSelectionOptions;
     legacyIcpSelectionOptions.useLegacyProjectiveGuideAlignment = false;
     legacyIcpSelectionOptions.selectLegacyProjectiveGuideAlignment = false;
@@ -1384,7 +1391,18 @@ void runTrackingV3PoseAlignContract()
                legacyIcpCurrentFrame.frame.extent().height);
     assert(legacyIcpSelectionAligner.summary().legacyIcpCandidateCount == 1);
     assert(legacyIcpSelectionAligner.summary().legacyIcpCount == 1);
-    assert(legacyIcpSelectionAligner.frameDiagnostics().back().legacyIcpUsed);
+    const auto& legacyIcpSelectionDiagnostic =
+        legacyIcpSelectionAligner.frameDiagnostics().back();
+    assert(legacyIcpSelectionDiagnostic.legacyIcpUsed);
+    assert(legacyIcpSelectionDiagnostic.initialCoarseFineReferenceStepValid);
+    assert(std::abs(legacyIcpSelectionDiagnostic
+                        .initialCoarseFineReferenceStepTranslationMm -
+                    legacyIcpSelectionDiagnostic
+                        .legacyIcpInitialStepTranslationMm) < 1.0e-5);
+    assert(std::abs(legacyIcpSelectionDiagnostic
+                        .initialCoarseFineReferenceStepRotationRad -
+                    legacyIcpSelectionDiagnostic
+                        .legacyIcpInitialStepRotationRad) < 1.0e-5);
     PriorPoseFineAligner legacyIcpCandidateAligner(
         legacyIcpSelectionOptions);
     auto legacyIcpCandidates =

@@ -211,18 +211,30 @@ RetVal FusionAttach<LeafData>::raycast_teeth(const Octree<LeafData>& octreeObjec
             });
 #endif
         {
-            int volumeLimit = (1 << octreeObject.get_tree_depth()) - 2;
-            float timeStep = octreeObject.get_pointDis() * 0.5;
-            Eigen::Vector3f rayStart = viewPoint.get_translation().cast<float>();
+            const int volumeLimit = (1 << octreeObject.get_tree_depth()) - 2;
+            const float timeStep = octreeObject.get_pointDis() * 0.5F;
+            const Eigen::Vector3f rayStart = viewPoint.get_translation().cast<float>();
 
-            tbb::global_control gc(tbb::global_control::max_allowed_parallelism, _codeNumSet);
-            std::vector<int> indices(guildFrameNum);
-            std::iota(indices.begin(), indices.end(), 0);
-            std::for_each(std::execution::par_unseq, indices.begin(), indices.end(),
-            [&](int pN) {
+            if (_codeNumSet <= 1)
+            {
+                // ponytail: serial path for deterministic smoke runs; keep par_unseq for normal throughput.
+                for (int pN = 0; pN < guildFrameNum; ++pN)
+                {
+                    this->raycast_exactPoint_teeth_foreach(pN, octreeObject, guideFrame, rtLocal,
+                        ifGuide, viewBox, guildDis, isStaticLineScan, volumeLimit, timeStep, rayStart, resultFrame);
+                }
+            }
+            else
+            {
+                tbb::global_control gc(tbb::global_control::max_allowed_parallelism, _codeNumSet);
+                std::vector<int> indices(guildFrameNum);
+                std::iota(indices.begin(), indices.end(), 0);
+                std::for_each(std::execution::par_unseq, indices.begin(), indices.end(),
+                [&](int pN) {
                 this->raycast_exactPoint_teeth_foreach(pN, octreeObject, guideFrame, rtLocal,
                         ifGuide, viewBox, guildDis, isStaticLineScan, volumeLimit, timeStep, rayStart, resultFrame);
-            });
+                });
+            }
         }
         resultFrame.set_rt(viewPoint);
     }
@@ -670,7 +682,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
 
     bool bFound(false);
     bool isLock(false);
-    Eigen::Vector3f temp;
+    Eigen::Vector3f temp = Eigen::Vector3f::Zero();
 
     float weightFar(0), weightNear(0);
     float tsdfFar = interpolate_trilineary_teeth(octreeObject, rayStart + (timeBegin + timestep) * rayDirectGlobal, volumeLimit, weightFar, isLock);
@@ -680,7 +692,7 @@ void FusionAttach<LeafData>::raycast_exactPoint_teeth_foreach(const int pN, cons
     {
         float iter = tsdfNear / (tsdfNear - tsdfFar);
         float iterValue = timeBegin + iter * timestep;
-        const Eigen::Vector3f& temp = rayStart + rayDirectGlobal * iterValue;
+        temp = rayStart + rayDirectGlobal * iterValue;
         if (!std::isnan(temp(0)))
         {
             bFound = true;
@@ -1505,11 +1517,18 @@ void FusionAttach<LeafData>::count_normal_cross_parallel(PointImage& resultFrame
     }
     pointNum = vaildPointId.size();
     RayCastNormal<LeafData> text(resultFrame, this, vaildPointId, disThres);
-    tbb::task_arena threadLimit(_codeNumSet);
-    threadLimit.execute([&]
+    if (_codeNumSet <= 1)
+    {
+        text(tbb::blocked_range<size_t>(0, static_cast<size_t>(pointNum)));
+    }
+    else
+    {
+        tbb::task_arena threadLimit(_codeNumSet);
+        threadLimit.execute([&]
         {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, pointNum), text, tbb::auto_partitioner());
         });
+    }
     //vector<int>vaildPointIdTemp;
     //vaildPointId.swap(vaildPointIdTemp);
 }

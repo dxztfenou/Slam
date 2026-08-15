@@ -668,6 +668,28 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
                 trace.recovery.legacyIcpRelocTriggered;
             result.relocAttempted = trace.recovery.relocAttempted;
             result.relocAccepted = trace.recovery.relocAccepted;
+            result.lostRecoveryEpisodeAnchorFrameId =
+                trace.recovery.lostRecoveryEpisodeAnchorFrameId;
+            result.contextAcceptedRecoveryEpisodeId =
+                trace.recovery.contextAcceptedRecoveryEpisodeId;
+            result.contextAcceptedPoseFingerprint =
+                trace.recovery.contextAcceptedPoseFingerprint;
+            result.contextAcceptedSequenceFingerprint =
+                trace.recovery.contextAcceptedSequenceFingerprint;
+            result.acceptedRecoveryEpisodeId =
+                trace.recovery.acceptedRecoveryEpisodeId;
+            result.acceptedPoseFingerprint =
+                trace.recovery.acceptedPoseFingerprint;
+            result.acceptedSequenceFingerprint =
+                trace.recovery.acceptedSequenceFingerprint;
+            result.acceptedCommitOrdinal =
+                trace.recovery.acceptedCommitOrdinal;
+            result.acceptedTrackingMapProjectionOrdinal =
+                trace.recovery.acceptedTrackingMapProjectionOrdinal;
+            result.acceptedMotionHistoryProjectionOrdinal =
+                trace.recovery.acceptedMotionHistoryProjectionOrdinal;
+            result.acceptedTrackingMapIntegrated =
+                trace.recovery.acceptedTrackingMapIntegrated;
             result.coarseAttempted = trace.coarse.coarseAttempted;
             result.coarseUsed = trace.coarse.coarseUsed;
             result.coarseSource =

@@ -6,7 +6,12 @@
 #include "TrackingV3/Recovery/ReLOCAdapter.h"
 #include "TrackingV3/Surface/LegacyPointImageTensorBuilder.h"
 
+#include <memory>
+
 namespace aidite::slam::tracking_v3 {
+
+struct LegacyOctreeTsdfBackendOptions;
+struct LegacyReLOCFrameMeshBuilder;
 
 struct LegacyFeatureReLOCAdapterOptions {
     LegacyRaycastParticleCoarseAlignerOptions coarseOptions{};
@@ -15,6 +20,11 @@ struct LegacyFeatureReLOCAdapterOptions {
     int minMapMeshVertices = 100;
     int minFrameMeshVertices = 100;
     int minFrameMeshFaces = 1;
+    bool useLegacyOneFrameTsdfFrameMesh = true;
+    bool allowDirectFrameMeshFallback = true;
+    int frameMeshTreeDepth = 13;
+    float frameMeshPointDisMm = 0.2F;
+    int frameMeshCodeNum = 1;
     double maxFineResidualMm = 0.020;
     float flareTangentRadiusInMeshResolution = 20.0F;
     bool verbose = false;
@@ -38,10 +48,13 @@ private:
     LegacyFeatureReLOCAdapterOptions options_{};
     LegacyRaycastParticleCoarseAligner coarseAligner_;
     LegacyIcpReferenceAligner legacyIcp_;
+    LegacyIcpReferenceAligner featurePoseFineIcp_;
+    std::unique_ptr<LegacyReLOCFrameMeshBuilder> frameMeshBuilder_;
 };
 
 LegacyFeatureReLOCAdapterOptions makeLegacyFeatureReLOCAdapterOptions(
     const LegacyRaycastParticleCoarseAlignerOptions& coarseOptions,
-    const PriorPoseFineAlignerOptions& fineOptions);
+    const PriorPoseFineAlignerOptions& fineOptions,
+    const LegacyOctreeTsdfBackendOptions& octreeOptions);
 
 } // namespace aidite::slam::tracking_v3

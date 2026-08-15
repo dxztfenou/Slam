@@ -43,6 +43,11 @@ double rotationAngleRad(const Eigen::Matrix3f& rotation)
     return static_cast<double>(std::abs(angleAxis.angle()));
 }
 
+bool finitePose(const Eigen::Matrix4f& pose) noexcept
+{
+    return pose.allFinite();
+}
+
 RigidMatrix rigidFromEigen(const Eigen::Matrix4f& pose)
 {
     RigidMatrix rt;
@@ -89,6 +94,30 @@ const PointImage* nativeLegacyPointImageReference(
         return nullptr;
     }
     return static_cast<const PointImage*>(request.nativeReferenceView);
+}
+
+int countBoxDepthValidPoints(const PointImage& pointImage,
+                             const Eigen::Vector2f& boxDepth,
+                             bool useBoxDepth)
+{
+    if (!useBoxDepth) {
+        return std::max(pointImage.count_vaildNum(), 0);
+    }
+    if (boxDepth(1) < 0.0F || boxDepth(1) < boxDepth(0)) {
+        return 0;
+    }
+
+    int count = 0;
+    const std::size_t pointCount = pointImage.get_vn();
+    for (std::size_t pointIndex = 0; pointIndex < pointCount; ++pointIndex) {
+        const Eigen::Vector3f& point = pointImage.get_vCoord(pointIndex);
+        if (point.z() > 1.0e-6F &&
+            point.z() >= boxDepth(0) &&
+            point.z() <= boxDepth(1)) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 } // namespace
@@ -181,8 +210,6 @@ LegacyIcpReferenceAligner::align(
     }
 
     if (!icp_) {
-        const int codeNum = static_cast<int>(
-            std::max(1U, std::thread::hardware_concurrency() / 2U));
         icp_ = std::make_unique<IcpBaseOnCam>(
             std::max(options_.iterations, 1),
             std::max(options_.fixedIterations, 0),
@@ -191,7 +218,7 @@ LegacyIcpReferenceAligner::align(
             options_.rataRay,
             std::string{},
             options_.corrDeleteRatio,
-            std::max(codeNum, 1),
+            std::max(options_.codeNum, 1),
             options_.residualThresholdMaxMm,
             options_.rataRayMax);
     }
@@ -200,8 +227,15 @@ LegacyIcpReferenceAligner::align(
         rigidFromEigen(request.referencePose.inverse() * request.initialPose);
     const Eigen::Matrix4f initialCurrentToReferencePose =
         initialCurrentToReference.matrixf();
+    result.initialCurrentToReferencePose = initialCurrentToReferencePose;
+    result.initialCurrentToReferencePoseValid = finitePose(
+        initialCurrentToReferencePose);
     result.fixedValidCount = fixedPointImage.validPointCount;
     result.movingValidCount = movingPointImage.validPointCount;
+    result.movingBoxDepthValidCount =
+        countBoxDepthValidPoints(movingPointImage.pointImage,
+                                 options_.viewBoxMm,
+                                 options_.useBoxDepth);
     result.initialStepTranslationMm =
         static_cast<double>(
             initialCurrentToReferencePose.block<3, 1>(0, 3).norm());
@@ -224,6 +258,16 @@ LegacyIcpReferenceAligner::align(
             options_.useBoxDepth,
             false);
     }
+    result.coreInvoked = true;
+    result.coreRetVal = static_cast<int>(icp_->get_last_teeth_core_ret());
+    result.postCheckRetVal =
+        static_cast<int>(icp_->get_last_teeth_post_check_ret());
+    result.firstIterationCorrespondenceCount =
+        icp_->get_first_iteration_correspondence_count();
+    result.refinedCurrentToReferencePose =
+        refinedCurrentToReference.matrixf();
+    result.refinedCurrentToReferencePoseValid = finitePose(
+        result.refinedCurrentToReferencePose);
 
     {
         ScopedSeconds timer(result.resultReadSeconds);
@@ -236,6 +280,7 @@ LegacyIcpReferenceAligner::align(
             request.referencePose * refinedCurrentToReference.matrixf();
         result.residual = std::isfinite(residual) ? residual : 1.0e6;
         result.correspondenceCount = corrCount;
+        result.finalCorrespondenceCount = corrCount;
         result.overlap = movingPointImage.validPointCount > 0
             ? static_cast<double>(corrCount) /
                   static_cast<double>(movingPointImage.validPointCount)

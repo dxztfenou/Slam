@@ -61,6 +61,10 @@ struct AcceptedFrameTransactionResult {
     bool acceptedMapProjectionUsesAcceptedHandle = false;
     bool acceptedInputHandleMatchesRecord = false;
     bool acceptedRecordCommitted = false;
+    uint64_t acceptedRecoveryEpisodeId = 0U;
+    uint64_t acceptedPoseFingerprint = 0U;
+    uint64_t acceptedSequenceFingerprint = 0U;
+    bool acceptedTrackingMapIntegrated = false;
     bool committed = false;
     bool promoteReferenceAnchor = false;
     bool retainedSnapshotAttempted = false;

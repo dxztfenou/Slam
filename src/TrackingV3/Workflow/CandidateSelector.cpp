@@ -153,9 +153,6 @@ std::optional<std::size_t> CandidateSelector::selectAlignmentCandidate(
     if (bestCandidate.has_value()) {
         return bestCandidate;
     }
-    if (!candidates.empty()) {
-        return 0U;
-    }
     return std::nullopt;
 }
 

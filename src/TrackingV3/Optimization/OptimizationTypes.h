@@ -102,6 +102,7 @@ struct OptimizationResult {
     OptimizationGraphAdmissibility graphAdmissibility =
         OptimizationGraphAdmissibility::Unknown;
     bool externalSolverInputReady = false;
+    bool se3BackendValidationPassed = false;
     double poseDeltaAverageMm = 0.0;
     double poseDeltaMaxMm = 0.0;
     double poseRotationDeltaAverageRad = 0.0;

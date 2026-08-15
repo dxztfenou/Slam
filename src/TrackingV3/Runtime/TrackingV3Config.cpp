@@ -591,6 +591,7 @@ PriorPoseFineAlignerOptions readFineAlignerOptions(const nlohmann::json& root)
     READ_FINE_BOOL(selectLegacyIcpReferenceAlignment);
     READ_FINE_INT(legacyIcpIterations, 1);
     READ_FINE_INT(legacyIcpFixedIterations, 0);
+    READ_FINE_INT(legacyIcpCodeNum, 1);
     READ_FINE_BOOL(legacyIcpUseBoxDepth);
     READ_FINE_INT(legacyParticleReferencePointSampleCount, 1);
     readFloat(*fine, "legacyParticleReferenceInterDistanceMm",

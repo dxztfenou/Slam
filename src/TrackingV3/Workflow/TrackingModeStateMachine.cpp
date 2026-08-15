@@ -12,7 +12,7 @@ TrackingModeSnapshot TrackingModeStateMachine::beginFrame(
     const TrackingAcceptedState& accepted)
 {
     if (state_.pendingRecovery.has_value() &&
-        state_.pendingRecovery->frameId + 1 < frameId) {
+        state_.pendingRecovery->frameId + 2 < frameId) {
         state_.pendingRecovery.reset();
     }
 
@@ -43,7 +43,8 @@ TrackingModeStateMachine::provisionalRecoveryWorkflow(int frameId) const
 {
     if (!state_.pendingRecovery.has_value() ||
         !state_.pendingRecovery->poseValid ||
-        state_.pendingRecovery->frameId + 1 != frameId) {
+        state_.pendingRecovery->frameId + 1 > frameId ||
+        state_.pendingRecovery->frameId + 2 < frameId) {
         return std::nullopt;
     }
 

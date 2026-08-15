@@ -52,6 +52,8 @@ struct AcceptedFrameRecord {
     TrackingMetrics metrics{};
     SurfaceMapIntegrationRequest mapRequest{};
     uint64_t recoveryEpisodeId = 0;
+    uint64_t poseFingerprint = 0;
+    uint64_t sequenceFingerprint = 0;
     AcceptedFrameRecordState state = AcceptedFrameRecordState::Prepared;
     AcceptedFrameProjectionCursor applied{};
 };
@@ -62,6 +64,7 @@ struct AcceptedFrameStoreSummary {
     std::size_t preparedCount = 0;
     std::size_t committedCount = 0;
     std::size_t degradedCount = 0;
+    uint64_t acceptedSequenceFingerprint = 0;
     AcceptedFrameProjectionCursor applied{};
 };
 

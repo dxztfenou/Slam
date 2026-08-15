@@ -33,6 +33,50 @@
 
 The next failure mode is not simply over-tight guide/reference risk gates. After long holes, V3 can still produce stationary or stale-pose commits where the final step from the stale accepted pose is near zero while the same-frame world RT is far from legacy. Stage 150 should diagnose this recovery-arbitration gap without relaxing Stage 148 guards, changing ReLOC internals, or re-enabling blind point-map GICP.
 
+## 2026-08-09 Tracking V3 ReLOC Adapter Handoff Facts
+
+- Tracking V3 is the only product-default conclusion for
+  `output2608051004_castModel_01`. Legacy is an internal diagnostic control
+  whose useful reference is sustained quality-gated retry and the pose-chain
+  principle in `src/Core/TeethSlam.cpp:2257-2354`, not a product fallback.
+- The original product baseline is the second session of
+  `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260805-100311.log`:
+  line `1268` starts V3; lines `1988/1991/1994/2267` show accepted
+  `206/207`, then rejected `208` through `298`; line `2001` is the sole
+  FrameMesh failure (`frameV=0`, `candidates=0`); line `2270` has
+  `integratedFrames=207`.
+- Saved-frame revisit retrieval is evidence for possible revisits but not an
+  acceptance proof. In
+  `dist/tracking-v3-smoke40/current_v3/geometry_revisit_candidates_2608051004_0_298_baseline.csv`,
+  frame `210` has only `3130` valid points and `18` normals, whereas frame
+  `211` has `121184` valid points, `81234` normals, geometric old-frame top-1
+  `49` at `0.643`, and ORB old-frame top-1 `86` with `154` good matches.
+- Continuous eligible V3 ReLOC retry is already present in
+  `src/TrackingV3/Workflow/ReLOCRecoveryWorkflow.cpp:192-214`; it changed
+  product behavior from one attempt to `140` attempts in complete log
+  `260805-112506.log`, but recovered zero frames. Therefore retry frequency is
+  no longer the primary unknown.
+- Parse of the `131` FineAlignment summaries in `260805-112506.log`: all have
+  `fineRetVal=7`; `127` have `fineCorr=0`; positive correspondence exists only
+  at frames `167`, `168`, `169`, and `205`, all with overlap `<0.1`. The next
+  fact needed is whether the pose chain provides a geometrically plausible
+  initial relative transform to fine ICP.
+- `LegacyFeatureReLOCAdapter.cpp:536-617` feeds the feature world pose into a
+  forced TSDF raycast, passes that reference and feature pose to particle
+  coarse alignment, then uses coarse world pose as fine initial pose.
+  `LegacyIcpReferenceAligner.cpp:221-276` converts world pose to
+  `referencePose.inverse() * initialPose`, runs legacy ICP, then reconstructs
+  `referencePose * refinedCurrentToReference`. Those composition boundaries
+  are the first diagnostic owner.
+- `LegacyRaycastParticleCoarseAligner.cpp:306-312` currently reports
+  `coarseCorr=min(fixedValid,movingValid)`, which is a support proxy rather
+  than a particle correspondence count. It must not be interpreted as proof
+  of coarse geometric alignment in future reports.
+- `ReLOCRequest.candidateLimit` is assigned `1` in
+  `ReLOCRecoveryWorkflow.cpp:229-233` but is not consumed by the adapter.
+  Current `candidateCount=1` is a pairwise adapter output rather than an
+  evidence-backed statement about internal Hough/RANSAC hypothesis recall.
+
 ## 2026-06-05 Global Optimization Porting Survey
 
 - Local context: the 2026-05 Tracking V3 overview explicitly says first-stage tracking may only record optimization events, but `OptimizationScheduler` must exist because later continuous / batch optimization backends must not pollute the tracking main path.
@@ -430,3 +474,601 @@ The next failure mode is not simply over-tight guide/reference risk gates. After
 - Downstream UI evidence after replacing the Release DLL: `developer_auto_scan.flag` produced realtime V3 mesh callbacks and `RenderMCChunkColorMeshVertex` calls; this confirms the first issue, realtime marching-cube mesh display, is connected through the downstream UI path.
 - Downstream lifecycle differs from `SlamSample`: it calls `Pause()` at `StopScanner`, then later calls `Finish()` during `SetScanType`. V3 must accept `Finish()` from `Paused`; otherwise downstream reports a false finish timeout.
 - Downstream also expects `SaveTsdfVolume/LoadTsdfVolume` across jaw switches and startup reload. V3 currently implements this as a mesh-cache compatibility layer, not a full legacy TSDF volume serializer. This is sufficient for `TryLoadAndRenderTsdf -> GetFusionData(true) -> RenderWholeJaw`, but it is not yet a true resume-from-volume implementation.
+
+## 2026-08-09 ReLOC Pose-Chain Replay Findings
+
+- The `finish` replay for `output2608051004_castModel_01\Upper` completed with
+  V3 summary `processed=299 accepted=82 rejected=217`, last accepted `85`, and
+  ReLOC `204/0`. It is explicitly an offline adapter diagnostic because it
+  diverges from the downstream V3 product run; it must not replace the product
+  result.
+- The pose-chain logs show `raycastPoseDeltaFromFeatureMm=0` and composition
+  errors under `0.01mm`, so this run does not support a feature/raycast/fine
+  coordinate-composition bug as the dominant cause.
+- `fineFirstCorr=-1` for every recorded fine attempt is not evidence of zero
+  correspondence. `IcpBaseOnCam::realTime_icp_teeth()` owns the live fine
+  loop but did not write the snapshot after its iteration-zero correspondence
+  search. Record it before classifying legacy-core failures.
+- The complete matrix CSV is a `RunTrackingV3Smoke` artifact. The ordinary
+  `SlamInterface` harness has no `TrackingFrameSummary` sink, so lack of a CSV
+  from the ordinary replay is expected rather than a product regression.
+
+## 2026-08-09 Feature-Seeded Fine Hypothesis Boundary
+
+- The explicit `v3-smoke` CSV contains `194` ReLOC rows and `174` fine-call
+  rows. `156` rows are `fineCoreRet=7/finePostCheckRet=7`, but `147` of them
+  have positive first correspondence; `17` other rows reach core `0` and are
+  rejected by post-check.
+- Feature and raycast poses remain self-consistent, while core-rejected
+  particle poses move `46.630mm` median from feature. Legacy has the same
+  particle order, so this is not evidence to change particle parameters.
+- The bounded next probe is a diagnostic-only fine call seeded directly by the
+  feature pose and checked by the same existing fine quality gates. It is not
+  an accepted candidate or a legacy product fallback.
+
+## 2026-08-09 Feature-Seeded Fine Replay Result
+
+- The probe is implemented in `LegacyFeatureReLOCAdapter` with an independent
+  `featurePoseFineIcp_` instance. It reads the exact raycast reference used by
+  the main ReLOC chain, but is excluded from `result.candidates`, workflow
+  selection, accepted history, and fusion.
+- Isolated `v3-smoke` evidence for `output2608051004_castModel_01\Upper`
+  source `0..298`: `TrackingV3ReLOCPoseChainDiagnostics.csv` has `204` ReLOC
+  rows and `203` feature-pose fine calls. No direct hypothesis passed unchanged
+  quality checks: legacy core reject `200`, post-check reject `3`, pass `0`.
+  For internal frameId `>=208`, all `84` direct calls failed (`83` core,
+  `1` post-check), despite positive first correspondence on all `84`.
+- Direct feature-to-reference initial translation has maximum `1.71e-5 mm`.
+  Combined with previous sub-`0.01mm` pose-composition errors, this rules out
+  the adapter world/reference composition as the evidence-backed repair target.
+- `candidateLimit=1` is not consumed by `LegacyFeatureReLOCAdapter`; the
+  adapter calls `ReLOC::Align()` and takes its transforms vector. The replay
+  reports raw transform count `1` on all `204` attempts, so increasing that
+  request field would be an unsupported tuning change.
+- Next evidence target is raw ReLOC candidate provenance/rank and recall. Do
+  not change particle parameters, validator, fine ICP checks, or candidate
+  limit on this evidence alone. The replay is offline-only and does not replace
+  the V3 product baseline.
+- Deployment readiness: `dist\bin\Release\Slam.dll` and
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release\Slam.dll` were hash
+  verified after copy as
+  `D7ACB8F87FBB2F0E7536DCE493D6B66E294906E934A3BF360B0749EBA44A67D6`. The
+  old downstream file is backed up as
+  `Slam.dll.before-reloc-feature-pose-fine-20260809-1612`; product execution is
+  user-driven and still required for a product conclusion.
+
+## 2026-08-09 Flag-Driven Product ReLOC Recovery
+
+- Product execution is no longer pending. A flag-only downstream harness in
+  `D:\code\_worktrees\dssi-adapt-res1f\src\Widget.cpp:125-211` ran
+  `output2608051004_castModel_01\Upper` frame `0..298`, stopped through the
+  existing product lifecycle, exported PLY, and exited without mouse, keyboard,
+  or window control.
+- Product log `260809-163213.log` confirms Tracking V3 at line `50` and final
+  `processed=299 accepted=173 rejected=126 mapFrames=172` at line `677`.
+  Local replay first loses at frame `148`, not the original live session's
+  frame `208`; preserve that comparability limit.
+- ReLOC adapter attempts total `117`: FineAlignment `110`, CoarseAlignment `7`.
+  Frame `249` is the only selectable fine candidate (`fineRetVal=0`, residual
+  `0.011049`, overlap `0.338`, corr `27413`) and is accepted by the workflow.
+  Interface `prior=6` proves `MotionPriorSource::Reloc`; frames `249..273` are
+  then accepted consecutively.
+- `TRACKING_V3_RELOC_ADAPTER_SUMMARY accepted=false` describes the adapter's
+  pre-normalization candidate-facts result. It is not the workflow acceptance
+  result. Final ReLOC accounting for this run is `117/1`; add an explicit
+  workflow summary before relying on automatic parsers.
+- The recovered PLY has `58,023` vertices / `111,076` faces in one connected
+  component and PCA bbox `57.876 x 22.631 x 15.082mm`. Compared with the prior
+  integrated-148 mesh, `96.31%` of new vertices are within `0.2mm` and
+  `97.75%` within `1mm` of the old surface. There is no gross detached or bbox-
+  explosion stitch signal, but this is not tooth-level visual/ground-truth
+  acceptance.
+- The retry repair is now product-positive without gate relaxation. Defer raw
+  candidate internals until workflow acceptance is directly logged and a
+  second identical product run establishes whether the recovery is repeatable.
+
+## 2026-08-09 Repeat Product Run: Recovery Is Not Stable
+
+- The repeat flag-driven product log is
+  `C:\Users\lenovo\AppData\Roaming\Aidite\DentalScanSystem_log\260809-170722.log`
+  (SHA256
+  `6A8741CCAF53ED54B3D7998BBEB14EBDD705560CABACFE0E41A30620DE9E6332`).
+  Lines `25/50/837-851` prove the opt-in flag, Tracking V3, full `0..298`,
+  Pause, fresh PLY export, and Stop.
+- Final result is `149/299` accepted, `150` rejected, last accepted `148`, no
+  accepted frame after `206`, and `integratedFrames=148`. Workflow ReLOC is
+  `140/0`; adapter stages are FineAlignment `134`, CoarseAlignment `5`, and
+  RaycastReference `1`.
+- The new workflow summary is operational and unambiguous. Lines `271/835`
+  bracket attempts from frame `151` through `298`; no attempt is accepted.
+- Recovery differs before the first ReLOC attempt: frame `148` is rejected in
+  successful run `260809-163213.log:265` but accepted in repeat run
+  `260809-170722.log:265`. That changes map/reference state before candidate
+  generation.
+- Frame `249` changes from feature/particle deltas `107.346/49.033mm` and
+  fine core `0` (`260809-163213.log:560`) to `100.474/58.210mm` and fine core
+  `7` (`260809-170722.log:653`). Composition errors remain negligible.
+- Therefore continuous retry and workflow logging are complete, but V3 ReLOC
+  recovery is not stable. The next single owner is read-only raw feature,
+  descriptor, match, Hough, and RANSAC provenance. Do not tune thresholds or
+  change `candidateLimit` on this evidence.
+
+## 2026-08-10 Raw Provenance Identifies Detector Nondeterminism
+
+- Diagnostic DLL SHA256 is
+  `EE4CCEF9B73E655B45D6ACE7AE96904C0239BFD5FED8E8D87CAAC59E6E448FB3` in
+  source and downstream runtime. Offline CSV has `204` rows and valid raw
+  feature/match/Hough/RANSAC/transform fields on every row.
+- Product run `260810-152056.log` recovered at frames `217` and `256`, ending
+  `182/299` accepted with `integratedFrames=180`. Identical run
+  `260810-152549.log` recovered only frame `230`, ending `150/299` with
+  `integratedFrames=149`.
+- The runs share `64` ReLOC attempts before the first recovery. Frame feature
+  order hash differs on all `64`; feature set hash differs on `62`; raw match
+  count differs on all `64`; Hough support differs on `63`; RANSAC consensus
+  differs on `60`; raw transform differs on all `64`.
+- Frame `151` is a direct line-level example: both logs line `270` process the
+  same saved frame but report feature counts `218/222`, matches
+  `15339/19159`, Hough support `84/78`, consensus `40/51`, and unrelated raw
+  transforms.
+- `ApplyFlatPointsDetector_tbb()` creates `voxelVectors` from unordered-map
+  iteration and copies concurrent-vector completion order directly to the
+  hierarchical detector. Point order also controls equal-flatness tie
+  selection. This is now the evidence-backed first repair layer.
+- Canonical ordering is allowed because it changes no thresholds or quality
+  gates. Top-k and fine/validator tuning remain unsupported.
+
+## 2026-08-11 Deterministic ReLOC Input Repair Result
+
+- The first canonicalization patch alone fixed output ordering but not feature
+  set drift. Full double-run evidence before the second patch still had common
+  attempts 204, with map feature count differing 187/204, frame feature count
+  178/204, raw matches 204/204, Hough support 170/204, RANSAC consensus
+  171/204, and raw matrix 185/204.
+- The second patch addresses the unstable sources: ApplyFlatPointsDetector_tbb
+  now uses thread-local KdTree queries, sorted neighbor ids, local coordinate
+  buffers for parallel point reads, sorted voxel keys, and sorted feature
+  output; LegacyFeatureReLOCAdapter canonicalizes mesh vertices/faces before
+  VTK conversion.
+- Short offline double-run reloc_canon_short_r1/r2 on
+  output2608051004_castModel_01\Upper 0..100 produced 14 common ReLOC
+  attempts (88..101) with 0/14 differences in map/current feature counts,
+  order hashes, set hashes, raw matches, Hough support, RANSAC consensus, and
+  RANSAC ratio. Raw matrix differed only for frame 94 at tiny float-print
+  precision (1.237830/1.237832, 98.609657/98.609665).
+- Full offline run log_reloc_canon_full_20260811_2026-08-11_13-47-25.log
+  reached raw transform on all 204 attempts (88..299). Map feature count
+  stayed 2576 and map feature hash stayed 7092653595140927367 on every
+  attempt, proving the raw input repeatability blocker is removed for the
+  offline replay.
+- Recovery still failed: workflow accepted 0/204, including 0/84 attempts for
+  frame >=208. The missing-pose summary is 86-299, so offline V3 still loses
+  at frame 86 and never reacquires.
+- Current failure layer is not trigger, current-frame mesh build, candidate=0,
+  or raw ReLOC transform. It is V3 adapter refinement/selection after raw
+  ReLOC: workflow stages FineAlignment 188, CoarseAlignment 16; fine exits
+  legacy core rejected 167, legacy quality-check rejected 21, and not-run 16.
+- Strongest post-206 evidence is frame 209: fine corr 685, overlap 0.250,
+  raw Hough 69, RANSAC 37, but residual sentinel 1000000 and
+  legacyQualityCheckRejected. Frame 287 also reaches quality-check reject with
+  residual 0.058451. These are the next adapter-boundary diagnostic targets;
+  do not relax gates on this evidence.
+
+## 2026-08-11 Current-Frame Mesh Semantics Fix Restores Offline ReLOC
+
+- The fine-stage failure above was caused by a V3 adapter input mismatch:
+  legacy ReLOC constructs the current frame as a one-frame TSDF mesh, while V3
+  was feeding a direct ordered-pixel triangle mesh. This is now fixed in
+  `LegacyFeatureReLOCAdapter` by using a cached one-frame
+  `FusionTsdf<LeafTSDFTeeth>` and Marching Cubes before invoking legacy
+  ReLOC.
+- Code locations: `LegacyFeatureReLOCAdapter.cpp:33` adds
+  `LegacyReLOCFrameMeshBuilder`; `:684-720` chooses
+  `legacyOneFrameTsdf` before direct fallback; `:956` uses the builder per
+  request; `:969` logs fallback. Options are in
+  `LegacyFeatureReLOCAdapter.h:23-25`; V3 component graph passes the legacy
+  octree TSDF options at `TrackingV3ComponentGraph.cpp:60-63`.
+- Full offline V3 replay on
+  `D:\Data\output2608051004_castModel_01\Upper` source `0..298`
+  now succeeds without gate relaxation: `193/299` unique accepted source
+  frames, source `208..298` accepted `70`, and last accepted source
+  `298`.
+- Workflow ReLOC is `78/7`; post-206 accepted ReLOC frames are
+  `212`, `235`, and `285`. CSV evidence is
+  `dist/tracking-v3-smoke40/current_v3/TrackingV3ReLOCPoseChainDiagnostics.csv:72`,
+  `:73`, and `:79`. The old `frameV=0/candidates=0` failure is gone:
+  post-206 attempts use `frameMeshBuildMode=1` and
+  `frameMeshFallbackUsed=0`.
+- Mesh export produced
+  `dist/tracking-v3-smoke40/current_v3/FinalFusionFront.ply` with
+  `65805` vertices / `125252` faces and PCA bbox
+  `57.727 x 28.638 x 22.666mm`. Tracking-reference TSDF reports
+  `frames=179`.
+- Automated mesh checks are mixed: no bbox explosion, and the old
+  integrated-148 surface is covered by current mesh (`99.833% <=2mm` in the
+  sampled reverse direction), but current-to-old has `11.583%` sampled
+  vertices over `2mm` and face connectivity has multiple components. Because
+  this offline run loses at source `146`, much earlier than the original live
+  session, these components can be missing-bridge artifacts; they are not
+  sufficient proof of wrong stitch, and also not sufficient proof of product
+  mesh quality.
+- Next finding target: recovery publish/fusion safety and product repeatability.
+  Legacy remains only an internal diagnostic reference for sustained retry and
+  one-frame mesh semantics; V3 remains the product-default path.
+## 2026-08-12 ReLOC recovery attempts retrospective and next owner
+
+### Attempts that did not close the problem
+
+1. Continuous ReLOC retry fixed the one-attempt episode bound, but identical
+   product replays still alternated between recovery and no recovery.
+2. A diagnostic fine ICP seeded directly from the feature ReLOC pose ran
+   `203` times and passed unchanged checks `0` times; direct feature-pose
+   publication is unsupported.
+3. Increasing `candidateLimit` was not justified: the V3 adapter did not
+   consume it as a real top-k source, and raw ReLOC exported one transform per
+   attempt.
+4. Relaxing fine ICP, validator, ReLOC, or GO gates was deliberately rejected
+   because historically bad hypotheses had low overlap, no correspondence, or
+   large pose deltas.
+5. Deterministic flat-point extraction and mesh canonicalization fixed raw
+   feature/hash drift, but the full offline replay still did not recover.
+6. The direct ordered-pixel current-frame mesh was semantically incompatible
+   with the legacy ReLOC input. Replacing it inside the V3 adapter with a
+   one-frame TSDF plus Marching Cubes mesh fixed `frameV=0` and restored
+   product-path recovery.
+
+### Current proven behavior
+
+- Three downstream runs in
+  `D:\code\_worktrees\dssi-adapt-res1f\build\Release` all used Tracking
+  V3 and recovered first at frame `211`.
+- Later recovery points vary by one to three frames and output PLY hashes
+  differ. The remaining issue is repeatability after recovery acceptance, not
+  the existence of a V3 ReLOC hypothesis.
+
+### Next diagnostic hypothesis
+
+The earliest remaining split is expected in one of four layers:
+
+1. accepted recovery result publication;
+2. accepted-frame store commit/ordinal advancement;
+3. tracking/recovery map projection catch-up and reference revision;
+4. output fusion integration order.
+
+The next implementation must add read-only fingerprints at these existing V3
+boundaries. A repair is allowed only at the earliest layer proven to diverge.
+Legacy may be inspected for ordering principles but must not regain product
+ownership.
+
+## 2026-08-12 Fingerprint replay locates the earliest remaining split
+
+- Two identical Tracking V3 `SlamSample` replays used
+  `D:\Data\output2608051004_castModel_01\Upper`, source `0..298`, the same
+  `SlamSample/algPara.json`, config digest `33f5a23e1cdd6a90`, GO off, and mesh
+  export enabled.
+- Both runs produced the same accepted result: world poses `193/299`, last
+  accepted source `298`, post-206 accepted `70`, history size `195`, tracking
+  reference integrated frames `179`, and ReLOC accepted frames
+  `90;118;123;140;212;235;285`.
+- `TrackingV3WorldPoseDiagnostics.csv` is byte-identical between the runs.
+  Every accepted pose fingerprint and the rolling accepted-sequence
+  fingerprint match; no accepted-history or publication split exists in this
+  offline pair.
+- Recovery projection summaries also match exactly except timing:
+  consumed ordinal `180`, last frame `273`, recovery episode `273`, pose hash
+  `2021197496449435461`, sequence hash `2411507804563702729`, integrated
+  points `87294`.
+- The earliest non-timing split is inside a rejected ReLOC attempt at frame
+  `179`. Raw feature/map counts and hashes still match, while the particle
+  current-to-reference pose, fine initial/result pose, correspondence count,
+  and selected delta diverge. The accepted context is unchanged.
+- Additional ReLOC input drift appears at frame `190` (`rawMatchCount`) and
+  frames `280..282` (recovery-map feature count/hash). The two PLY files have
+  identical vertex/face counts and bbox but different binary hashes.
+- Therefore the earliest proven owner is ReLOC particle/coarse refinement
+  determinism, not accepted publication, commit ordinal advancement, or
+  output fusion. Recovery-map mesh ordering/geometry remains a secondary
+  nondeterminism to classify after the frame-179 owner is repaired.
+- A CSV export defect was found during schema validation: missing-pose rows
+  temporarily had 44 fields against a 45-field header. This is an observability
+  bug only and is being corrected before the final replay evidence is archived.
+
+## 2026-08-12 ReLOC input determinism decision boundary
+
+- The previous publish/store/projection/fusion hypothesis is disproved as the
+  first offline divergence for the current replay pair: accepted pose hashes,
+  rolling accepted-sequence hashes, and recovery projection consumption are
+  identical.
+- Frame `179` is the earliest non-timing split currently known. Its accepted
+  context, raw map/current feature count/hash, and raw feature transform agree
+  to the available diagnostic precision, while particle current-to-reference
+  pose and subsequent fine facts diverge.
+- `ParticalTrack.cpp` uses fixed-index particle generation and currently runs
+  with `codeNum=1`, but rough/resample selection uses `std::nth_element`, a
+  floating cutoff, and an epsilon boundary filter. Those operations can
+  amplify an upstream last-bit input difference or produce unstable ordering
+  for equivalent scores. They are a suspect, not yet a proven owner.
+- The missing evidence is the exact geometry consumed by particle refinement:
+  ordered raycast reference positions/normals, native reference `PointImage`,
+  and moving-frame `PointImage`. Exact-bit hashes must be compared before any
+  selection code is changed.
+- Decision rule:
+  - different input hashes at frame `179` => repair recovery raycast/reference
+    or PointImage construction determinism;
+  - identical input hashes with different particle output => repair particle
+    evaluation/ranking with deterministic total ordering and tie-breaking;
+  - identical particle output with later divergence => move the same method to
+    fine ICP inputs/results rather than changing gates.
+- Frame `190` raw-match drift and frame `280..282` recovery-map feature drift
+  remain secondary observations. They should be re-evaluated only after the
+  frame-179 earliest owner is removed.
+
+## 2026-08-12 Focused ReLOC input double replay preliminary result
+
+- Added read-only exact-bit fingerprints for the actual ReLOC particle inputs:
+  native fixed raycast `PointImage`, moving `PointImage`, and ordered raycast
+  tensors when present. The current recovery path publishes no ordered raycast
+  `SurfaceFrame`; it supplies a native legacy `PointImage`, so `raycastSlots=0`
+  and `nativeFixedPointImageUsed=1` are expected on successful raycasts.
+- Two identical Tracking V3 replays over source `0..190` used config digest
+  `33f5a23e1cdd6a90`, VTK/mesh export off, and harness-only `feedSleepMs=0`.
+  Both exited `0`; each exported `52` ReLOC rows with a valid `245`-column CSV.
+- At frame `179`, raw feature counts/hashes/matches and the moving PointImage
+  are identical. Moving combined hash is
+  `14225011475785066172` in both runs.
+- The actual native fixed raycast PointImage differs at frame `179` despite the
+  same accepted context and moving input:
+  - run 1 combined hash `17428170038772578927`;
+  - run 2 combined hash `9426298484100739312`;
+  - position, normal, and weight fingerprints all differ;
+  - slot count `169600`, particle-valid count `44676`, and metadata hash
+    `15089712177083183014` remain equal.
+- Particle/fine results then diverge as a consequence: frame `179` fine first
+  correspondence count is `327` vs `344`, and selected delta is
+  `37.535701752mm` vs `31.469430923mm`.
+- This evidence rejects particle rank selection as the first owner for frame
+  `179`. The active owner is deterministic construction/publication of the
+  recovery TSDF raycast native PointImage. Particle selection must remain
+  unchanged until the fixed input is identical.
+
+## 2026-08-12 Serial raycast uninitialized hit-point root cause
+
+- The focused comparison found no differing ReLOC row before frame `179`.
+  Frame `179` is the first and only fixed/moving PointImage fingerprint split
+  through source `190`; frame `190` separately differs only in raw match count.
+- Runtime `codeNum=1` selects the serial
+  `FusionAttach::raycast_exactPoint_teeth_foreach()` path.
+- That function declared an outer hit point, then shadowed it in its first
+  zero-crossing branch. The branch set `bFound=true`, but the final result write
+  used the uninitialized outer vector. This explains different position bits
+  and the derived normal/weight drift at identical pixel slots and valid count.
+- The repair initializes the output vector and assigns the first branch hit to
+  it. It does not alter raycast search intervals, step size, zero-crossing
+  priority, weight interpolation, particle logic, or acceptance gates.
+
+## 2026-08-12 Post-fix focused replay moves the earliest remaining split
+
+- The serial raycast repair is valid and removes the previously observed
+  frame `179` split: both post-fix runs have identical values in all `245`
+  ReLOC CSV columns at frame `179`, including fixed PointImage combined hash
+  `13839167724049147909`, moving hash `14225011475785066172`,
+  `fineFirstCorr=1669`, and `selectedDeltaMm=8.335355759`.
+- The full focused pair is not yet deterministic. Both runs have the same
+  `45` ReLOC frame IDs, but the first remaining non-timing split is frame
+  `172`; another fixed PointImage split occurs at frame `190`, followed by a
+  raw match-count difference at frame `191`.
+- At frame `172`, map/current feature counts, order/set hashes, match count,
+  Hough maxima/support, RANSAC consensus, transform slot count, and valid
+  transform count are identical. Four raw transform elements differ at float
+  precision before raycast begins, for example `rawTransform02` is
+  `-0.275328815` vs `-0.275328845`, and `rawTransform03` is
+  `42.396720886` vs `42.396724701`.
+- The raycast reference pose inherits that raw transform difference. Fixed
+  raycast slot/valid counts remain equal, but exact-bit geometry hashes and
+  later particle/fine facts diverge. Therefore the fixed PointImage is no
+  longer the earliest owner at frame `172`.
+- The next owner is deterministic raw feature-transform estimation inside the
+  legacy ReLOC adapter/module under identical exported feature/match/consensus
+  facts. Particle ranking, raycast thresholds, and acceptance gates remain
+  excluded.
+
+## 2026-08-12 Horn-input replay moves owner to current-frame ReLOC mesh geometry
+
+- Added read-only RANSAC consensus identity, score, and exact-bit target/
+  reference point hashes. The archived CSV schema is now `254` columns.
+- Two post-diagnostic replays `reloc_horn_input_probe_r1_20260812` and
+  `reloc_horn_input_probe_r2_20260812` both exported `45` ReLOC rows over
+  source `0..190` with identical frame IDs.
+- Frames `156..160` differ only in the non-computational `matchScore` hash;
+  current Hough is called with `useMatchScoreAsWeight=false`, and RANSAC/Horn
+  consume point coordinates.
+- The first calculation-affecting split is frame `161`: map/frame feature
+  counts and index order/set hashes match (`3234/423`), raw match/Hough/RANSAC
+  counts match (`42607/107/27`), consensus index order matches, and the
+  consensus reference-point hash matches. The consensus target/current-point
+  hash differs (`6217057177865754995` vs `4303759930977827218`).
+- Raw transform then differs at float precision, followed by fixed raycast
+  geometry drift and downstream pose-chain drift. This proves the next owner
+  is current-frame ReLOC mesh/feature geometry construction, before RANSAC
+  selection and before Horn consumes the target points. It does not justify a
+  particle, fine ICP, validator, or threshold change.
+
+## 2026-08-12 Canonical current-frame mesh removes pose-chain divergence
+
+- `LegacyReLOCFrameMeshBuilder` now applies a stable triangle ordering after
+  the one-frame TSDF plus Marching-Cubes extraction. Triangle start vertices
+  are cyclically normalized while winding is preserved, so this changes
+  traversal order but not mesh geometry or ReLOC acceptance policy.
+- Focused replays `reloc_mesh_canonical_r1_20260812` and
+  `reloc_mesh_canonical_r2_20260812` both cover source `0..190`, exit `0`, use
+  config digest `33f5a23e1cdd6a90`, and contain `45` ReLOC rows with `254`
+  columns.
+- The two runs no longer differ in raw feature transform, fixed raycast
+  PointImage, particle/coarse pose, fine-alignment result, selected delta, or
+  final pose-chain facts. The previous calculation-path branches at frames
+  `161/172/190` are removed.
+- `34` diagnostic cells still differ. `30` are combined match/score hashes on
+  ten frames; match identity is unchanged and the active Hough call has
+  `useMatchScoreAsWeight=false`, so these are not calculation inputs in the
+  current path. The remaining calculation-adjacent facts are consensus target
+  point hashes at frames `161/168` and `rawMatchCount` differences of one at
+  frames `188/191`.
+- The evidence supports retaining canonicalization and moving observation one
+  layer earlier. The next diagnostic must distinguish identical frame
+  PointImage input with TSDF/MC drift from already-different frame input. It
+  must also separate mesh order hashes from set hashes so order-only noise is
+  not confused with geometry changes.
+- Full `0..298` repeatability verification remains blocked until this focused
+  boundary is classified. No threshold, candidate-count, Horn, particle, fine
+  ICP, validator, or legacy-product change is justified.
+
+## 2026-08-15 Frame-mesh boundary replay excludes mesh geometry
+
+- Focused replays `reloc_mesh_boundary_r1_20260815` and
+  `reloc_mesh_boundary_r2_20260815` both ran Tracking V3 source `0..190`,
+  exited `0`, and produced `45` ReLOC rows with the same `277`-column schema.
+  Runtime was `95.839s` and `95.587s`.
+- Archived CSVs are
+  `dist/tracking-v3-smoke40/current_v3/TrackingV3ReLOCPoseChainDiagnostics_reloc_mesh_boundary_r1_20260815.csv`
+  with SHA256 `F5466FA4E69E73479B96946C50CAC2C2B1474BE830EEC8775A02CCBB8654AEB4`,
+  and
+  `dist/tracking-v3-smoke40/current_v3/TrackingV3ReLOCPoseChainDiagnostics_reloc_mesh_boundary_r2_20260815.csv`
+  with SHA256 `6AC4CA0B14BC3F82E1066767B5A6280FC6B8DBC146734A47DB70E81D7E867E0D`.
+- The frame sequence and schema match exactly. There are `84` differing cells
+  on `28` frames. The earliest difference is frame `142`, but it is limited to
+  raw Marching-Cubes vertex/triangle order hashes.
+- All PointImage position/normal/weight hashes, TSDF tree shift, TSDF leaf
+  counts, leaf coordinate/data order and set hashes, raw mesh vertex/triangle
+  counts and set hashes, and every canonical mesh count/order/set hash match.
+  The current-frame mesh geometry is therefore not the remaining semantic
+  owner; unstable raw MC traversal is already neutralized by canonicalization.
+- Remaining downstream differences are score-bearing consensus match hashes,
+  consensus target-point hashes at frames `161/168/170/173`, and a one-match
+  count difference at frame `191`. Consensus match identity/index hashes and
+  reference-point hashes remain stable, and no raw transform, particle/fine,
+  selected-delta, or final pose-chain field differs in this focused pair.
+- Existing feature hashes cover only `Feature3D::index`, not exact feature
+  coordinates, RF axes, feature score, or descriptor values. Code inspection
+  also confirms pair `(0,1)` uses full-map view `0` as target and current-frame
+  view `1` as reference. The differing target-point hashes are therefore
+  map-side, while the current-frame reference-point hashes are stable.
+- The next diagnostic boundary is canonical full-map mesh -> map/frame feature
+  values -> descriptors. Current-frame canonical stability alone cannot rule
+  out map materialization. This does not justify threshold or candidate tuning.
+
+## 2026-08-15 Full-map extraction is the earliest remaining split
+
+- Replays `reloc_feature_boundary_r1_20260815` and
+  `reloc_feature_boundary_r2_20260815` both exited `0` over source `0..190` in
+  `87.078s` and `87.935s`, with `45` ReLOC rows and an identical `293`-column
+  schema. CSV SHA256 values are
+  `355E763C43C96B29E7C7C5E23C282CC040C3F1E8994C219CA22C11E05236DF5B`
+  and `56359B8E5A418928A0D214E83753FB00D2EEE91357A35B52C03B60860782E773`.
+- The pair has `452` differing cells on all `45` rows. Canonical full-map
+  vertex and triangle order/set hashes differ on every row, while map vertex
+  and face counts match exactly (`63201/120161` at frame `142`, then
+  `63495/120754`). Current-frame canonical mesh fields remain identical.
+- This is not an accepted-history split. Both stdout logs report at line `484`
+  the same recovery projection state: ordinal/attempts/success `140`, last
+  frame `145`, pose hash `13887063137328804969`, and sequence hash
+  `264649737527435468`.
+- `LegacyOctreeTsdfBackend::extractMesh()` delegates to
+  `RealtimeMarchingCubes::GetShowDataFullOctreeMesh()`. That method combines
+  TBB-local chunks into an `unordered_map`, iterates the unordered chunk map,
+  and deduplicates vertices by a `1e-5` quantized position/color key while
+  retaining the first exact position encountered. Different chunk traversal
+  order can therefore change exact representative vertices without changing
+  mesh counts or accepted history.
+- The evidence-backed repair is stable grid-coordinate chunk ordering before
+  deduplication. It is an extraction determinism repair, not a tracking,
+  ReLOC-threshold, candidate, fine ICP, validator, or fusion-policy change.
+
+## 2026-08-15 Full-map deterministic merge repair implemented
+
+- `RealtimeMarchingCubes::GetShowDataFullOctreeMesh()` now materializes a
+  lightweight `(GridCoord, ChunkMesh*)` view and sorts it by the existing
+  lexicographic `GridCoord::operator<` before quantized vertex deduplication.
+- The change preserves TSDF data, Marching-Cubes geometry, the `1e-5`
+  quantization scale, triangle winding, normal accumulation, and every ReLOC
+  acceptance parameter. It only makes the existing first-hit representative
+  choice deterministic.
+- `TrackingV3LegacyTsdfContract` now extracts the same integrated TSDF mesh
+  four times and requires exact float-bit equality for vertices, colors, and
+  normals plus exact face-index equality. Build and replay verification are
+  pending.
+
+## 2026-08-15 Stable full-map merge closes the focused split
+
+- Release `TrackingV3ContractTest` build and executable pass; Release
+  `SlamSample` build passes. The exact-mesh contract uses a non-empty TSDF
+  fixture seeded past the full-map MC weight threshold.
+- Replays `reloc_map_merge_fix_r1_20260815` and
+  `reloc_map_merge_fix_r2_20260815` both exited `0`, took `87.324s` and
+  `87.518s` runtime, and produced matching `45x293` CSV schemas. SHA256 values
+  are `E912396A88E2D1D771A7AA40BE17630F3B14BC7908AFB35F10C10629C3F1FB1F`
+  and `16BA90F2D911F969D76B4B2D19A34BF0278422235C9F479B5D3B6DC05D846215`.
+- The only `54` differing cells are
+  `frameMeshRawVertexOrderFingerprint` and
+  `frameMeshRawTriangleOrderFingerprint` on `27` frames. These are the known
+  pre-canonical current-frame MC traversal facts.
+- Every calculation-affecting field matches: canonical current-frame mesh,
+  canonical full-map mesh, map/frame feature positions and RFs, descriptors,
+  match/consensus identities, raw transform, fixed/moving PointImages,
+  particle/coarse, fine alignment, selected delta, and final pose chain.
+- Stable full-map chunk ordering therefore closes the earliest proven owner.
+  Complete `0..298` product-path repeatability is now the active gate.
+
+## 2026-08-15 Complete Tracking V3 relocation recovery verification
+
+- Both complete replays use config digest `33f5a23e1cdd6a90`, source
+  `D:\Data\output2608051004_castModel_01\Upper` indices `0..298`, Tracking V3
+  smoke mode, VTK off, mesh export on, and harness-only `feedSleepMs=0`.
+  Runtime was `138.161s` and `135.572s`; both exited `0`.
+- In both runs, `TrackingV3WorldPoseDiagnostics.csv` has `299` rows with
+  `216` poses and `83` missing. Source `298` remains accepted. Sources after
+  `206` contribute `77` accepted poses in ranges
+  `211-230;234;236-272;280-298`; the first recovered source is `211`, with a
+  first continuous accepted run of `20` sources.
+- ReLOC CSV has `67` attempted rows and `4` accepted rows. The accepted runtime
+  frameIds are `142`, `212`, `235`, and `281`, corresponding to source indices
+  `141`, `211`, `234`, and `280` in this one-based runtime frame numbering.
+  After the target loss, runtime frameId `212` accepts with residual
+  `0.010250`, overlap `0.721`, `58567` correspondences, and selected delta
+  `1.672mm`; frameId `235` accepts at `0.017066/0.856/10734/4.718mm`; frameId
+  `281` accepts at `0.013966/0.787/31168/15.275mm`.
+- Run 2 evidence is in
+  `reloc_map_merge_full_r2_20260815.stdout.log:652/663/684` for those three
+  recovery accepts, line `712` for `216/83`, line `713` for missing ranges,
+  line `721` for `trackingReferenceFrames=207`, and line `736` for final mesh
+  `66823/127289` with PCA `57.661x29.004x22.809mm`.
+- `trackingReferenceFrames=207` is not evidence of prefix-only integration.
+  The world CSV marks `75` post-206 sources as tracking-map integrated in
+  ranges `211-230;234;237-268;270-272;280-298`; source `298` is both accepted
+  and integrated. The unchanged total versus the original live run is
+  coincidental because the accepted source set changed.
+- Cross-run deterministic artifacts:
+  - world CSV SHA256
+    `618134F0798F10B0625C4C3E4C90460D35ED9F54C73D667ADE8DB9BA044807DA`;
+  - pose CSV SHA256
+    `50C038A3E5BA9D70137BA00AD9F7A179BB405C4787AD203CEC69D38E0CAB99A8`;
+  - reference CSV SHA256
+    `5F02D08E2E1DA4C94C190DB44D1C64830BBC6A52D34891C8A7AFE97A6A6C722A`;
+  - world-pose text SHA256
+    `F4E9E9F8BAEF6C6F2BCEA813CE2241FAC967E7EFA1286E78DF19334B5850ACB5`;
+  - final PLY SHA256
+    `CAB9B79C41D5024A9F021C252813C7B954E4490606A3D830E64740252C254DCC`.
+- The complete `67x293` ReLOC CSVs differ in `56` cells on `28` frames, only
+  `frameMeshRawVertexOrderFingerprint` and
+  `frameMeshRawTriangleOrderFingerprint`. All canonical mesh, full-map,
+  feature/descriptor, transform, PointImage, particle/fine, selected-delta,
+  and pose-chain values match.
+- Mesh inspection found `533` connected components, with the largest holding
+  `88.36%` of vertices; maximum triangle edge is `0.345520mm`. The same broad
+  disconnected-fragment layout exists in the pre-fix offline fingerprint mesh
+  (`520` components, largest `88.69%`, PCA
+  `57.727x28.638x22.666mm`). Therefore the stable-order repair did not create a
+  new gross wrong stitch, but disconnected-fragment cleanup remains distinct
+  from the ReLOC recovery fix.
+- Product ownership remains Tracking V3. The modified legacy MC code is used
+  only behind the V3 TSDF/ReLOC adapter boundary; no legacy product result or
+  legacy worker/manager ownership was restored.

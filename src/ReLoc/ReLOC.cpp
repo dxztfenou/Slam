@@ -3,9 +3,14 @@
 #include "ReLOC_utils.h"
 
 
+#include <algorithm>
+#include <cstring>
+#include <cstdint>
 #include <stdexcept>
+#include <vector>
 
 #include <vtkSmartPointer.h>
+#include <vtkMatrix4x4.h>
 #include <vtkPoints.h>
 #include <vtkPolyData.h>
 #include <vtkArrowSource.h>
@@ -21,6 +26,286 @@
 #include <vtkSphereSource.h> 
 
 using namespace::std;
+
+namespace
+{
+	std::uint64_t HashFeatureIndexes(const ReLOC::Feature3D* features,
+		int count, bool sortIndexes)
+	{
+		if(features == nullptr || count <= 0)
+			return 0;
+
+		std::vector<int> indexes;
+		indexes.reserve(static_cast<std::size_t>(count));
+		for(int i = 0; i < count; ++i)
+			indexes.push_back(features[i].index);
+		if(sortIndexes)
+			std::sort(indexes.begin(), indexes.end());
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(const int index : indexes)
+		{
+			hash ^= static_cast<std::uint32_t>(index);
+			hash *= 1099511628211ULL;
+		}
+		hash ^= static_cast<std::uint64_t>(indexes.size());
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t AppendFloatFingerprint(std::uint64_t hash, float value)
+	{
+		std::uint32_t bits = 0;
+		std::memcpy(&bits, &value, sizeof(bits));
+		hash ^= bits;
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t HashFeaturePositions(const ReLOC::Feature3D* features,
+		int count)
+	{
+		if(features == nullptr || count <= 0)
+			return 0;
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(int i = 0; i < count; ++i)
+		{
+			hash = AppendFloatFingerprint(hash, features[i].x);
+			hash = AppendFloatFingerprint(hash, features[i].y);
+			hash = AppendFloatFingerprint(hash, features[i].z);
+		}
+		hash ^= static_cast<std::uint64_t>(count);
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t HashFeatureReferenceFrames(
+		const ReLOC::Feature3D* features, int count)
+	{
+		if(features == nullptr || count <= 0)
+			return 0;
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(int i = 0; i < count; ++i)
+		{
+			for(float value : features[i].rf)
+				hash = AppendFloatFingerprint(hash, value);
+		}
+		hash ^= static_cast<std::uint64_t>(count);
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t HashFeatureScalars(const ReLOC::Feature3D* features,
+		int count)
+	{
+		if(features == nullptr || count <= 0)
+			return 0;
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(int i = 0; i < count; ++i)
+		{
+			hash = AppendFloatFingerprint(hash, features[i].scale);
+			hash = AppendFloatFingerprint(hash, features[i].score);
+		}
+		hash ^= static_cast<std::uint64_t>(count);
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t HashDescriptorValues(const ReLOC::Desc& descriptor)
+	{
+		const int count = descriptor.getNumDesc();
+		const int length = descriptor.getLength();
+		if(!descriptor.isFloat() || count <= 0 || length <= 0)
+			return 0;
+
+		float const * const * values = descriptor.getFloatReadOnly();
+		if(values == nullptr)
+			return 0;
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		hash ^= static_cast<std::uint64_t>(count);
+		hash *= 1099511628211ULL;
+		hash ^= static_cast<std::uint64_t>(length);
+		hash *= 1099511628211ULL;
+		for(int descriptorIndex = 0; descriptorIndex < count; ++descriptorIndex)
+		{
+			if(values[descriptorIndex] == nullptr)
+				return 0;
+			for(int component = 0; component < length; ++component)
+				hash = AppendFloatFingerprint(
+					hash, values[descriptorIndex][component]);
+		}
+		return hash;
+	}
+
+	std::uint64_t HashConsensusIndexes(const int* indexes, int count,
+		bool sortIndexes)
+	{
+		if(indexes == nullptr || count <= 0)
+			return 0;
+
+		std::vector<int> values(indexes, indexes + count);
+		if(sortIndexes)
+			std::sort(values.begin(), values.end());
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(const int value : values)
+		{
+			hash ^= static_cast<std::uint32_t>(value);
+			hash *= 1099511628211ULL;
+		}
+		hash ^= static_cast<std::uint64_t>(values.size());
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	struct FeatureMatchHashValue
+	{
+		int refIndex = -1;
+		int trgIndex = -1;
+		std::uint64_t scoreBits = 0;
+	};
+
+	std::uint64_t HashFeatureMatches(const std::vector<ReLOC::FeatureMatch>& matches,
+		bool sortMatches)
+	{
+		if(matches.empty())
+			return 0;
+
+		std::vector<FeatureMatchHashValue> values;
+		values.reserve(matches.size());
+		for(const ReLOC::FeatureMatch& match : matches)
+		{
+			FeatureMatchHashValue value;
+			value.refIndex = match.refIndex;
+			value.trgIndex = match.trgIndex;
+			static_assert(sizeof(value.scoreBits) == sizeof(match.matchScore),
+				"FeatureMatch score fingerprint requires 64-bit double");
+			std::memcpy(&value.scoreBits, &match.matchScore, sizeof(value.scoreBits));
+			values.push_back(value);
+		}
+		if(sortMatches)
+		{
+			std::sort(values.begin(), values.end(),
+				[](const FeatureMatchHashValue& lhs, const FeatureMatchHashValue& rhs)
+				{
+					if(lhs.refIndex != rhs.refIndex)
+						return lhs.refIndex < rhs.refIndex;
+					if(lhs.trgIndex != rhs.trgIndex)
+						return lhs.trgIndex < rhs.trgIndex;
+					return lhs.scoreBits < rhs.scoreBits;
+				});
+		}
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(const FeatureMatchHashValue& value : values)
+		{
+			hash ^= static_cast<std::uint32_t>(value.refIndex);
+			hash *= 1099511628211ULL;
+			hash ^= static_cast<std::uint32_t>(value.trgIndex);
+			hash *= 1099511628211ULL;
+			hash ^= value.scoreBits;
+			hash *= 1099511628211ULL;
+		}
+		hash ^= static_cast<std::uint64_t>(values.size());
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t HashFeatureMatchIdentities(
+		const std::vector<ReLOC::FeatureMatch>& matches, bool sortMatches)
+	{
+		if(matches.empty())
+			return 0;
+
+		std::vector<std::pair<int, int>> values;
+		values.reserve(matches.size());
+		for(const ReLOC::FeatureMatch& match : matches)
+			values.emplace_back(match.refIndex, match.trgIndex);
+		if(sortMatches)
+			std::sort(values.begin(), values.end());
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(const auto& value : values)
+		{
+			hash ^= static_cast<std::uint32_t>(value.first);
+			hash *= 1099511628211ULL;
+			hash ^= static_cast<std::uint32_t>(value.second);
+			hash *= 1099511628211ULL;
+		}
+		hash ^= static_cast<std::uint64_t>(values.size());
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t HashFeatureMatchScores(
+		const std::vector<ReLOC::FeatureMatch>& matches)
+	{
+		if(matches.empty())
+			return 0;
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(const ReLOC::FeatureMatch& match : matches)
+		{
+			std::uint64_t scoreBits = 0;
+			std::memcpy(&scoreBits, &match.matchScore, sizeof(scoreBits));
+			hash ^= scoreBits;
+			hash *= 1099511628211ULL;
+		}
+		hash ^= static_cast<std::uint64_t>(matches.size());
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	std::uint64_t HashConsensusPoints(
+		const std::vector<ReLOC::FeatureMatch>& matches,
+		const ReLOC::Feature3D* features, int featureCount, bool targetFeatures)
+	{
+		if(matches.empty() || features == nullptr || featureCount <= 0)
+			return 0;
+
+		std::uint64_t hash = 1469598103934665603ULL;
+		for(const ReLOC::FeatureMatch& match : matches)
+		{
+			const int index = targetFeatures ? match.trgIndex : match.refIndex;
+			if(index < 0 || index >= featureCount)
+				return 0;
+			const ReLOC::Feature3D& feature = features[index];
+			const float coordinates[3] = {feature.x, feature.y, feature.z};
+			for(const float coordinate : coordinates)
+			{
+				std::uint32_t coordinateBits = 0;
+				std::memcpy(&coordinateBits, &coordinate, sizeof(coordinateBits));
+				hash ^= coordinateBits;
+				hash *= 1099511628211ULL;
+			}
+		}
+		hash ^= static_cast<std::uint64_t>(matches.size());
+		hash *= 1099511628211ULL;
+		return hash;
+	}
+
+	void CaptureTransform(vtkTransform* transform,
+		ReLOC::RawPairDiagnostics& diagnostics)
+	{
+		if(transform == nullptr || transform->GetMatrix() == nullptr)
+			return;
+
+		diagnostics.transformValid = true;
+		vtkMatrix4x4* matrix = transform->GetMatrix();
+		for(int row = 0; row < 4; ++row)
+		{
+			for(int column = 0; column < 4; ++column)
+			{
+				diagnostics.transform[static_cast<std::size_t>(row * 4 + column)] =
+					matrix->GetElement(row, column);
+			}
+		}
+	}
+}
 
 
 ReLOC::ReLOC::ReLOC():
@@ -80,6 +365,7 @@ void ReLOC::ReLOC::deallocate()
 bool ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const double meanMeshRes, const std::vector< std::pair<int,int> > &vViewPairs)
 {
 	deallocate();
+	m_lastRawRunDiagnostics = RawRunDiagnostics{};
 
 	m_cMeshes = cMeshes;		
 	int nMeshes = m_cMeshes->GetNumberOfItems();
@@ -132,6 +418,17 @@ bool ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const dou
 
 		//push features of current mesh in FeaturesVect
 		m_ptrDetector->getNumFeaturesVect().push_back(numFeats);//getNumFeaturesVect()存每个视图下提取到的feature的数量
+		RawViewDiagnostics viewDiagnostics;
+		viewDiagnostics.featureCount = numFeats;
+		viewDiagnostics.featureOrderHash =
+			HashFeatureIndexes(m_ptrDetector->getFeatures(), numFeats, false);
+		viewDiagnostics.featureSetHash =
+			HashFeatureIndexes(m_ptrDetector->getFeatures(), numFeats, true);
+		viewDiagnostics.featurePositionOrderHash =
+			HashFeaturePositions(m_ptrDetector->getFeatures(), numFeats);
+		viewDiagnostics.featureScalarOrderHash =
+			HashFeatureScalars(m_ptrDetector->getFeatures(), numFeats);
+		m_lastRawRunDiagnostics.views.push_back(viewDiagnostics);
 
 
 		if(numFeats>0)
@@ -185,6 +482,13 @@ bool ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const dou
 		m_ptrDescriptor->describe(mesh, feat, desc, numFeats );
 
 		m_vDescs.push_back(desc);
+		RawViewDiagnostics& viewDiagnostics =
+			m_lastRawRunDiagnostics.views[static_cast<std::size_t>(fi)];
+		viewDiagnostics.descriptorCount = desc.getNumDesc();
+		viewDiagnostics.descriptorLength = desc.getLength();
+		viewDiagnostics.featureReferenceFrameOrderHash =
+			HashFeatureReferenceFrames(feat, numFeats);
+		viewDiagnostics.descriptorValueOrderHash = HashDescriptorValues(desc);
 	}
 
 		//int idx_trg = 0;
@@ -215,6 +519,7 @@ bool ReLOC::ReLOC::PrepareRegistration(vtkPolyDataCollection* cMeshes, const dou
 
 	//ransac
 	m_RANSAC.Allocate(m_meanMeshRes);
+	m_lastRawRunDiagnostics.preparationSucceeded = true;
 
     return true;
 }
@@ -236,6 +541,12 @@ std::vector<vtkTransform*> &ReLOC::ReLOC::Align(vtkPolyDataCollection* cMeshes, 
 
 			m_vPairwiseTransforms[pa] = Align(idx_trg, idx_ref, cMeshes);
 		}
+		m_lastRawRunDiagnostics.transformSlotCount =
+			static_cast<int>(m_vPairwiseTransforms.size());
+		m_lastRawRunDiagnostics.validTransformCount =
+			static_cast<int>(std::count_if(
+				m_vPairwiseTransforms.begin(), m_vPairwiseTransforms.end(),
+				[](vtkTransform* transform) { return transform != NULL; }));
 		DestroyHoughSpace(m_houghSpace);
 		return m_vPairwiseTransforms;
 	}
@@ -249,33 +560,45 @@ std::vector<vtkTransform*> &ReLOC::ReLOC::Align(vtkPolyDataCollection* cMeshes, 
 
 vtkTransform* ReLOC::ReLOC::Align(const int idx_trg, const int idx_ref, vtkPolyDataCollection* cMeshes)
 {
+	RawPairDiagnostics diagnostics;
+	diagnostics.targetViewIndex = idx_trg;
+	diagnostics.referenceViewIndex = idx_ref;
+	diagnostics.stage = RawAlignmentStage::Descriptor;
+	const auto finish = [this, &diagnostics](vtkTransform* transform)
+	{
+		CaptureTransform(transform, diagnostics);
+		m_lastRawRunDiagnostics.pairs.push_back(diagnostics);
+		return transform;
+	};
 
 
 	if(m_vDescs[idx_ref].getNumDesc() == 0)
 	{
 		if(m_verbose)
 			cout << "No ref Desc" << endl;
-		return NULL;
+		return finish(NULL);
 	}
 
 	if(m_vDescs[idx_trg].getNumDesc() == 0)
 	{
 		if(m_verbose)
 			cout << "No trg Desc" << endl;
-		return NULL;
+		return finish(NULL);
 	}
 
+	diagnostics.stage = RawAlignmentStage::Matching;
 	FeatureMatch* matches = NULL;
 	int nMatches = 0;
 	m_ptrMatcher->setReference(m_vDescs[idx_ref]);
 	nMatches = m_ptrMatcher->match(m_vDescs[idx_trg], matches);			
+	diagnostics.rawMatchCount = nMatches;
 	if(m_verbose)
 		cout << "Matches: " << nMatches << endl;
 	if(nMatches == 0)
 	{
 		if(m_verbose)
 			cout << "No matches" << endl;
-		return NULL;
+		return finish(NULL);
 	}
 
 	const Feature3D* feat3D_trg = m_ptrDetector->getFeaturesVect()[idx_trg];
@@ -322,11 +645,14 @@ vtkTransform* ReLOC::ReLOC::Align(const int idx_trg, const int idx_ref, vtkPolyD
 	CreateTransformedCentroidSpace(matches, nMatches, feat3D_trg, m_vvCentroidsWrtLRF[idx_ref], transformedCentroidSpace, vWeights, false );
 	//CreateTransformedCentroidSpace_new(matches, nMatches, feat3D_trg, feat3D_ref, m_vvCentroidsWrtLRF[idx_ref], transformedCentroidSpace, vWeights, false);
 
+	diagnostics.stage = RawAlignmentStage::Hough;
 	vector< MaximumContainer<unsigned short int> > vMaxima;
 	PopulateHoughSpaceAndFindMaxima(m_houghSpace, transformedCentroidSpace, vWeights, vMaxima);
+	diagnostics.houghMaximaCount = static_cast<int>(vMaxima.size());
 
 	vector<FeatureMatch> houghMatches;
 	ObtainHoughMatches(vMaxima, matches, houghMatches);
+	diagnostics.houghSupportCount = static_cast<int>(houghMatches.size());
 
 	if(m_verbose)
 		cout << "Hough set size: " << houghMatches.size() << endl;
@@ -335,24 +661,51 @@ vtkTransform* ReLOC::ReLOC::Align(const int idx_trg, const int idx_ref, vtkPolyD
 	{
 		if(m_verbose)
 			cout << "No matches after Hough voting" << endl;
-		return NULL;
+		return finish(NULL);
 	}
 
-	
+
 	//RANSAC
+	diagnostics.stage = RawAlignmentStage::Ransac;
 	vtkTransform* ransacTransform = m_RANSAC.Apply(houghMatches, feat3D_trg, nFeat3D_trg, feat3D_ref, nFeat3D_ref);
+	diagnostics.ransacConsensusCount = m_RANSAC.consensusSetSize;
+	diagnostics.ransacConsensusIndexOrderHash = HashConsensusIndexes(
+		m_RANSAC.ptrMaxConsensusSet, m_RANSAC.consensusSetSize, false);
+	diagnostics.ransacConsensusIndexSetHash = HashConsensusIndexes(
+		m_RANSAC.ptrMaxConsensusSet, m_RANSAC.consensusSetSize, true);
+	diagnostics.ransacConsensusMatchOrderHash = HashFeatureMatches(
+		m_RANSAC.outMatches, false);
+	diagnostics.ransacConsensusMatchSetHash = HashFeatureMatches(
+		m_RANSAC.outMatches, true);
+	diagnostics.ransacConsensusMatchIdentityOrderHash = HashFeatureMatchIdentities(
+		m_RANSAC.outMatches, false);
+	diagnostics.ransacConsensusMatchIdentitySetHash = HashFeatureMatchIdentities(
+		m_RANSAC.outMatches, true);
+	diagnostics.ransacConsensusMatchScoreOrderHash = HashFeatureMatchScores(
+		m_RANSAC.outMatches);
+	diagnostics.ransacConsensusTargetPointOrderHash = HashConsensusPoints(
+		m_RANSAC.outMatches, feat3D_trg, nFeat3D_trg, true);
+	diagnostics.ransacConsensusReferencePointOrderHash = HashConsensusPoints(
+		m_RANSAC.outMatches, feat3D_ref, nFeat3D_ref, false);
+	if(!houghMatches.empty())
+	{
+		diagnostics.ransacConsensusRatio =
+			static_cast<double>(diagnostics.ransacConsensusCount) /
+			static_cast<double>(houghMatches.size());
+	}
 
 	if( (!m_RANSAC.outTransform) || (m_RANSAC.consensusSetSize<3) )
 	{
 		if(m_verbose)
 			cout << "RANSAC failed: No consensus set" << endl;
-		return NULL;
+		return finish(NULL);
 	}
 
 	if(m_verbose)
 		cout << "Consensus set size: " << m_RANSAC.consensusSetSize << endl;
 
-	return Duplicate(m_RANSAC.outTransform);
+	diagnostics.stage = RawAlignmentStage::Transform;
+	return finish(Duplicate(m_RANSAC.outTransform));
 
 }
 

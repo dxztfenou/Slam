@@ -548,6 +548,32 @@ void runTrackingV3ResidentMapContract()
     assert(residentFinalMeshService.stats().trackingMapUpdateAttemptCount == 1);
     assert(residentFinalMeshService.stats().trackingMapUpdateSuccessCount == 1);
 
+    PointCloudSurfaceMap provisionalOnlyPointMap;
+    CountingSurfaceMap provisionalOnlyTrackingMap;
+    TrackingReferenceSurfaceMapServiceOptions provisionalOnlyOptions;
+    provisionalOnlyOptions.updatePointMapInHotPath = true;
+    TrackingReferenceSurfaceMapService provisionalOnlyService(
+        provisionalOnlyPointMap,
+        provisionalOnlyTrackingMap,
+        residentFusionEligibilityOptions,
+        provisionalOnlyOptions);
+    TrackingReferenceUpdateRequest provisionalOnlyUpdate;
+    provisionalOnlyUpdate.mapRequest = mapIntegrationRequest;
+    provisionalOnlyUpdate.mapRequest.integrationMode =
+        SurfaceMapIntegrationMode::ReferenceOnlyProvisional;
+    provisionalOnlyUpdate.mapRequest.frameValidPointCount = 1;
+    provisionalOnlyUpdate.mapRequest.frameTotalPointCount = 1;
+    provisionalOnlyUpdate.mapRequest.frameValidRatio = 1.0;
+    provisionalOnlyUpdate.mapRequest.alignmentOverlap = 1.0;
+    auto provisionalOnlyUpdated =
+        provisionalOnlyService.updateAcceptedFrame(provisionalOnlyUpdate);
+    assert(provisionalOnlyUpdated);
+    assert(!provisionalOnlyUpdated.value.integrated);
+    assert(provisionalOnlyTrackingMap.integrateCount == 0);
+    assert(provisionalOnlyService.stats().pointMapUpdateAttemptCount == 0);
+    assert(provisionalOnlyService.stats().trackingMapUpdateAttemptCount == 0);
+    assert(provisionalOnlyService.stats().trackingMapUpdateSkippedCount == 1);
+
     PointCloudSurfaceMap provisionalReferencePointMap;
     CountingSurfaceMap provisionalReferenceTrackingMap;
     FusionEligibilityOptions provisionalReferenceEligibility =

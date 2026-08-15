@@ -1054,22 +1054,27 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
             TrackingResult<AlignmentResult>::success(
                 attempt.alignmentCandidates[*selectedAlignmentCandidate]);
     } else {
+        const TrackingStatusCode failureCode =
+            isFailure(alignmentCandidatesResult.code)
+                ? alignmentCandidatesResult.code
+                : TrackingStatusCode::ComputeFailed;
         AlignmentResult fallbackAlignment;
-        fallbackAlignment.frameId = context.frameId;
-        fallbackAlignment.status = alignmentCandidatesResult.code;
         if (selectedAlignmentCandidate.has_value()) {
             fallbackAlignment = attempt.alignmentCandidates[*selectedAlignmentCandidate];
         } else if (!attempt.alignmentCandidates.empty()) {
             fallbackAlignment = attempt.alignmentCandidates.front();
         }
-        const TrackingStatusCode failureCode =
-            isFailure(alignmentCandidatesResult.code)
-                ? alignmentCandidatesResult.code
-                : TrackingStatusCode::ComputeFailed;
+        fallbackAlignment.frameId = context.frameId;
+        fallbackAlignment.status = failureCode;
+        fallbackAlignment.selectedCandidate = false;
+        fallbackAlignment.candidateSource = AlignmentCandidateSource::None;
+        fallbackAlignment.poseValid = false;
         const std::string failureReason =
             !alignmentCandidatesResult.error.reason.empty()
                 ? alignmentCandidatesResult.error.reason
-                : "fine aligner returned no alignment candidates";
+                : (attempt.alignmentCandidates.empty()
+                       ? "fine aligner returned no alignment candidates"
+                       : "fine aligner returned no usable alignment candidates");
         attempt.alignmentResult =
             TrackingResult<AlignmentResult>::failure(
                 failureCode,
@@ -1113,6 +1118,11 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
         ScopedPipelineSeconds timer(context.runtimeSummary.validationSeconds);
         return poseValidator_.decide(validationInput);
     }();
+    if (attempt.validationResult.value.type == TrackingDecisionType::Accepted &&
+        !attempt.validationResult.value.poseValid) {
+        attempt.validationResult.value.type = TrackingDecisionType::Dropped;
+        attempt.validationResult.value.reason = TrackingRiskReason::AlignmentUnstable;
+    }
     attempt.validationReachedRecoverableDecision =
         attempt.validationResult.value.type == TrackingDecisionType::RejectedRecoverable ||
         attempt.validationResult.value.type == TrackingDecisionType::NeedsReloc;

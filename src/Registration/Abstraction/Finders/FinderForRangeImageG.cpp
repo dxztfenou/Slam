@@ -3,6 +3,7 @@
 #include "FinderBaseImp.h"
 #include "../RegistrationHelper.h"
 #include <unordered_map>
+#include <cstdint>
 #include <common/CubicContainer.h>
 #include <common/SmallTools.h>
 #include <common/commonTool.h>
@@ -547,19 +548,18 @@ using namespace std;
 			
 		if (ps.size() > maxGlobalNum)
 		{
-			int psz = ps.size();
-			srand(std::abs(ps[0].n.z() * 10000.0));
-			std::vector<bool> ff(ps.size(), false);
+			const int psz = static_cast<int>(ps.size());
 			std::vector<int> dst;
-			for (int i = 0; i < maxGlobalNum * 2; ++i)
+			dst.reserve(maxGlobalNum);
+			// ponytail: deterministic stride may bias spatial sampling; replace
+			// with seeded reservoir sampling only if this degrades registration.
+			for (int i = 0; i < maxGlobalNum; ++i)
 			{
-				auto id = range_rand_i(0, psz - 1);
-				if (ff[id])
-					continue;
-				ff[id] = true;
+				const int id = static_cast<int>(
+					(static_cast<int64_t>(i) * psz +
+					 static_cast<int64_t>(maxGlobalNum) / 2) /
+					maxGlobalNum);
 				dst.push_back(id);
-				if (dst.size() >= maxGlobalNum)
-					break;
 			}
 			{
 				auto tmp = ps;

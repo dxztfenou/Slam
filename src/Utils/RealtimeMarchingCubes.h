@@ -1228,8 +1228,21 @@ RealtimeMarchingCubes<LeafData>::GetShowDataFullOctreeMesh(
 					);
 					};
 
-				for (auto& [gc, chunk] : meshBlock->chunkMap)
+				std::vector<std::pair<GridCoord, const ChunkMesh*>> orderedChunks;
+				orderedChunks.reserve(meshBlock->chunkMap.size());
+				for (const auto& [gc, chunk] : meshBlock->chunkMap)
 				{
+					orderedChunks.emplace_back(gc, &chunk);
+				}
+				std::sort(orderedChunks.begin(), orderedChunks.end(),
+					[](const auto& lhs, const auto& rhs)
+					{
+						return lhs.first < rhs.first;
+					});
+
+				for (const auto& orderedChunk : orderedChunks)
+				{
+					const ChunkMesh& chunk = *orderedChunk.second;
 					for (size_t j = 0; j < chunk.mi.m_Indices.size(); j++)
 					{
 						const Eigen::Vector3i& triIdx = chunk.mi.m_Indices[j];

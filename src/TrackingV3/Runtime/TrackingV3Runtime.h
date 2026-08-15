@@ -99,6 +99,17 @@ public:
         bool legacyIcpRelocTriggered = false;
         bool relocAttempted = false;
         bool relocAccepted = false;
+        int lostRecoveryEpisodeAnchorFrameId = -1;
+        uint64_t contextAcceptedRecoveryEpisodeId = 0U;
+        uint64_t contextAcceptedPoseFingerprint = 0U;
+        uint64_t contextAcceptedSequenceFingerprint = 0U;
+        uint64_t acceptedRecoveryEpisodeId = 0U;
+        uint64_t acceptedPoseFingerprint = 0U;
+        uint64_t acceptedSequenceFingerprint = 0U;
+        uint64_t acceptedCommitOrdinal = 0U;
+        uint64_t acceptedTrackingMapProjectionOrdinal = 0U;
+        uint64_t acceptedMotionHistoryProjectionOrdinal = 0U;
+        bool acceptedTrackingMapIntegrated = false;
         bool coarseAttempted = false;
         bool coarseUsed = false;
         int coarseSource = 0;

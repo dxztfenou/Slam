@@ -59,7 +59,8 @@ TrackingV3ComponentGraph::TrackingV3ComponentGraph(
     , poseValidator_(options_.poseValidatorOptions)
     , relocAdapterOptions_(makeLegacyFeatureReLOCAdapterOptions(
           options_.coarseAlignerOptions,
-          options_.fineAlignerOptions))
+          options_.fineAlignerOptions,
+          options_.legacyOctreeOptions))
     , relocAdapter_(relocAdapterOptions_)
 {
     if (gpuSessionSelected_) {

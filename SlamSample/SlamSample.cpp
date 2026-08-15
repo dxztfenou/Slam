@@ -64,6 +64,7 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 
@@ -109,6 +110,8 @@ constexpr const char *kTrackingV3RefinedPosePointCloudPly =
 constexpr const char *kTrackingV3OctreeTsdfFusionMeshPly = kFinalFusionFrontPly;
 constexpr const char *kTrackingV3PoseDiagnosticsCsv =
     "TrackingV3PoseDiagnostics.csv";
+constexpr const char *kTrackingV3ReLOCPoseChainDiagnosticsCsv =
+    "TrackingV3ReLOCPoseChainDiagnostics.csv";
 constexpr const char *kTrackingV3MotionPriorDiagnosticsCsv =
     "TrackingV3MotionPriorDiagnostics.csv";
 constexpr const char *kTrackingV3WorldPoseDiagnosticsCsv =
@@ -119,6 +122,8 @@ constexpr const char *kTrackingV3OptimizedPoseOverlayCsv =
     "TrackingV3OptimizedPoseOverlay.csv";
 constexpr const char *kTrackingV3PoseGraphEdgeDiagnosticsCsv =
     "TrackingV3PoseGraphEdgeDiagnostics.csv";
+constexpr const char *kTrackingV3Go4ShadowRefusionPrefix =
+    "FinalFusionFront_go4_shadow";
 constexpr const char *kTrackingV3ReferenceDiagnosticsCsv =
     "TrackingV3ReferenceDiagnostics.csv";
 constexpr const char *kLegacyWorldPoseDiagnosticsCsv =
@@ -266,6 +271,14 @@ void WriteMatrix4CsvFields(std::ostream &csv, const Eigen::Matrix4f &pose) {
   for (int row = 0; row < 4; ++row) {
     for (int col = 0; col < 4; ++col) {
       csv << ',' << pose(row, col);
+    }
+  }
+}
+
+void WriteMatrix4CsvHeader(std::ostream &csv, const std::string &prefix) {
+  for (int row = 0; row < 4; ++row) {
+    for (int col = 0; col < 4; ++col) {
+      csv << ',' << prefix << row << col;
     }
   }
 }
@@ -1009,6 +1022,29 @@ const char *ReferenceSourceName(
   return "unknown";
 }
 
+const char *ReferenceNativeViewKindName(
+    aidite::slam::tracking_v3::ReferenceNativeViewKind kind) {
+  using aidite::slam::tracking_v3::ReferenceNativeViewKind;
+  switch (kind) {
+  case ReferenceNativeViewKind::None:
+    return "none";
+  case ReferenceNativeViewKind::LegacyPointImage:
+    return "legacyPointImage";
+  }
+  return "unknown";
+}
+
+const char *RaycastViewPoseSourceName(int source) {
+  switch (source) {
+  case 1:
+    return "lastAccepted";
+  case 2:
+    return "predicted";
+  default:
+    return "none";
+  }
+}
+
 const char *ReferenceCandidateName(
     aidite::slam::tracking_v3::TrackingFusionReferenceCandidate candidate) {
   using aidite::slam::tracking_v3::TrackingFusionReferenceCandidate;
@@ -1477,6 +1513,8 @@ bool ExportLegacyWorldPoseDiagnosticsFromLog(
 bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     const std::vector<TrackingV3SmokeFrameInfo> &frames,
     const aidite::slam::tracking_v3::AcceptedFrameStore &acceptedFrames,
+    const std::vector<aidite::slam::tracking_v3::TrackingFrameSummary>
+        &frameSummaries,
     const std::filesystem::path &csvFileName,
     const std::filesystem::path &textFileName) {
   std::ofstream csv(csvFileName, std::ios::out | std::ios::trunc);
@@ -1504,13 +1542,32 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     committedOrdinalByFrameId[committedRecords[i].frameId] =
         static_cast<int>(committedRecords[i].commitOrdinal);
   }
+  std::unordered_map<
+      int, const aidite::slam::tracking_v3::TrackingFrameSummary *>
+      frameSummaryByFrameId;
+  frameSummaryByFrameId.reserve(frameSummaries.size());
+  for (const auto &summary : frameSummaries) {
+    frameSummaryByFrameId[summary.frameId] = &summary;
+  }
+  std::unordered_set<int> confirmedProvisionalFrameIds;
+  for (const auto &summary : frameSummaries) {
+    if (summary.currentFrameConfirmsPendingRecovery &&
+        summary.pendingRecoveryFrameId >= 0) {
+      confirmedProvisionalFrameIds.insert(summary.pendingRecoveryFrameId);
+    }
+  }
 
   csv << "frameId,sourceIndex,sourceFolder,hasWorldPose,poseSource,"
          "rtRecordIndex,logOrdinal,tx,ty,tz,"
          "r00,r01,r02,r10,r11,r12,r20,r21,r22,"
          "m00,m01,m02,m03,m10,m11,m12,m13,"
          "m20,m21,m22,m23,m30,m31,m32,m33,"
-         "stepTranslationMm,cumulativeTranslationMm\n";
+         "stepTranslationMm,cumulativeTranslationMm,"
+         "lostRecoveryEpisodeAnchorFrameId,"
+         "contextAcceptedRecoveryEpisodeId,contextAcceptedPoseFingerprint,"
+         "contextAcceptedSequenceFingerprint,acceptedRecoveryEpisodeId,"
+         "acceptedPoseFingerprint,acceptedSequenceFingerprint,"
+         "acceptedTrackingMapIntegrated\n";
   csv << std::fixed << std::setprecision(9);
   if (text.is_open()) {
     text << std::fixed << std::setprecision(6);
@@ -1527,6 +1584,11 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
 
   for (const auto &frame : frames) {
     ++rows;
+    const auto frameSummaryIt = frameSummaryByFrameId.find(frame.frameId);
+    const auto *frameSummary =
+        frameSummaryIt != frameSummaryByFrameId.end()
+            ? frameSummaryIt->second
+            : nullptr;
     const auto committedIt = committedRecordByFrameId.find(frame.frameId);
     const bool hasCommittedRecord =
         committedIt != committedRecordByFrameId.end();
@@ -1535,8 +1597,11 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
         committedIt->second->mapRequest.integrationMode ==
             aidite::slam::tracking_v3::SurfaceMapIntegrationMode::
                 ReferenceOnlyProvisional;
+    const bool provisionalConfirmed =
+        statePromotionDeferred &&
+        confirmedProvisionalFrameIds.count(frame.frameId) != 0U;
     const bool hasPose =
-        hasCommittedRecord && !statePromotionDeferred &&
+        hasCommittedRecord && (!statePromotionDeferred || provisionalConfirmed) &&
         committedIt->second->decision.poseValid;
 
     if (!hasPose) {
@@ -1549,12 +1614,36 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
       for (int emptyColumn = 0; emptyColumn < 30; ++emptyColumn) {
         csv << ',';
       }
-      csv << '\n';
+      csv << ','
+          << (frameSummary ? frameSummary->lostRecoveryEpisodeAnchorFrameId
+                           : -1)
+          << ','
+          << (frameSummary ? frameSummary->contextAcceptedRecoveryEpisodeId
+                           : 0U)
+          << ','
+          << (frameSummary ? frameSummary->contextAcceptedPoseFingerprint
+                           : 0U)
+          << ','
+          << (frameSummary ? frameSummary->contextAcceptedSequenceFingerprint
+                           : 0U)
+          << ','
+          << (frameSummary ? frameSummary->acceptedRecoveryEpisodeId : 0U)
+          << ','
+          << (frameSummary ? frameSummary->acceptedPoseFingerprint : 0U)
+          << ','
+          << (frameSummary ? frameSummary->acceptedSequenceFingerprint : 0U)
+          << ','
+          << ((frameSummary && frameSummary->acceptedTrackingMapIntegrated)
+                  ? 1
+                  : 0)
+          << '\n';
       continue;
     }
 
     const auto &committedRecord = *committedIt->second;
     const Eigen::Matrix4f &pose = committedRecord.pose;
+    const char *poseSource =
+        statePromotionDeferred ? "v3-provisional-confirmed" : "v3-committed";
     const Eigen::Vector3f t = PoseTranslation(pose);
     double stepTranslation = 0.0;
     if (hasPreviousPose) {
@@ -1569,7 +1658,7 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
     ++rowsWithPose;
 
     csv << frame.frameId << ',' << frame.sourceIndex << ','
-        << CsvEscape(frame.sourceFolder) << ",1,v3-committed,"
+        << CsvEscape(frame.sourceFolder) << ",1," << poseSource << ','
         << rtRecordIndex << ','
         << committedOrdinalByFrameId[frame.frameId] << ','
         << static_cast<double>(t.x()) << ',' << static_cast<double>(t.y())
@@ -1590,10 +1679,24 @@ bool WriteTrackingV3WorldPoseDiagnosticsCsv(
         << static_cast<double>(pose(1, 3)) << ','
         << static_cast<double>(pose(2, 0)) << ','
         << static_cast<double>(pose(2, 1)) << ','
-        << static_cast<double>(pose(2, 2)) << ','
-        << static_cast<double>(pose(2, 3))
-        << ",0,0,0,1," << stepTranslation << ','
-        << cumulativeTranslation << '\n';
+         << static_cast<double>(pose(2, 2)) << ','
+         << static_cast<double>(pose(2, 3))
+         << ",0,0,0,1," << stepTranslation << ','
+        << cumulativeTranslation << ','
+        << (frameSummary ? frameSummary->lostRecoveryEpisodeAnchorFrameId : -1)
+        << ','
+        << (frameSummary ? frameSummary->contextAcceptedRecoveryEpisodeId : 0U)
+        << ','
+        << (frameSummary ? frameSummary->contextAcceptedPoseFingerprint : 0U)
+        << ','
+        << (frameSummary ? frameSummary->contextAcceptedSequenceFingerprint
+                         : 0U)
+        << ',' << committedRecord.recoveryEpisodeId << ','
+        << committedRecord.poseFingerprint << ','
+        << committedRecord.sequenceFingerprint << ','
+        << ((frameSummary && frameSummary->acceptedTrackingMapIntegrated) ? 1
+                                                                          : 0)
+        << '\n';
 
     if (text.is_open()) {
       WriteEigenPoseTextRecord(text, frame.frameId, pose);
@@ -1690,6 +1793,11 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
   }
 
   csv << "frameId,sourceIndex,sourceFolder,status,priorSource,"
+         "referenceSource,referenceValidCount,referenceSourceValidCount,"
+         "referenceNativeViewKind,referenceNativeViewKindName,"
+         "referenceNativeViewAvailable,referenceOrderedFrameAvailable,"
+         "referenceOrderedPoseValid,referenceSupportsLargeUpdateRecovery,"
+         "referencePointCount,"
          "attemptKind,attemptKindName,parentAttemptKind,"
          "alternatePriorHypothesis,"
          "initialValid,refinedValid,"
@@ -1717,6 +1825,14 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryAcceptedMapProjectionUsesAcceptedHandle,"
          "frameSummaryAcceptedInputHandleMatchesRecord,"
          "frameSummaryAcceptedRecordCommitted,"
+         "frameSummaryLostRecoveryEpisodeAnchorFrameId,"
+         "frameSummaryContextAcceptedRecoveryEpisodeId,"
+         "frameSummaryContextAcceptedPoseFingerprint,"
+         "frameSummaryContextAcceptedSequenceFingerprint,"
+         "frameSummaryAcceptedRecoveryEpisodeId,"
+         "frameSummaryAcceptedPoseFingerprint,"
+         "frameSummaryAcceptedSequenceFingerprint,"
+         "frameSummaryAcceptedTrackingMapIntegrated,"
           "frameSummaryLastAcceptedPriorSource,"
           "frameSummaryLastAcceptedReferenceSource,"
           "frameSummaryStatePromotionDeferred,"
@@ -1746,6 +1862,13 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
           "frameSummaryRecoveryInitialNativeTsdfRetryRequired,"
           "frameSummaryRecoveryInitialParticlePriorRetryAllowed,"
           "frameSummaryRecoveryInitialSelectedDirectParticlePrior,"
+          "frameSummaryAcceptedFrameReferenceRescueSustainedLost,"
+          "frameSummaryAcceptedFrameReferenceRescueAttemptNotAccepted,"
+          "frameSummaryAcceptedFrameReferenceRescueUsesTsdfRaycast,"
+          "frameSummaryAcceptedFrameReferenceRescueLowLegacyFixedReference,"
+          "frameSummaryAcceptedFrameReferenceRescueAcceptedPoseValid,"
+          "frameSummaryAcceptedFrameReferenceRescueAcceptedFrameAvailable,"
+          "frameSummaryAcceptedFrameReferenceRescueEligible,"
           "frameSummaryTsdfRetryAttempted,"
           "frameSummaryTsdfRetryAccepted,"
          "frameSummaryTsdfRetryDecisionType,"
@@ -1766,9 +1889,13 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryParticlePriorRetryCorr,"
          "frameSummaryAlignmentCandidateCount,"
          "frameSummarySelectedAlignmentCandidateSource,"
+         "frameSummarySelectedAlignmentCandidateStatus,"
+         "frameSummarySelectedAlignmentCandidatePoseValid,"
          "frameSummarySelectedAlignmentCandidateFitScore,"
          "frameSummarySelectedAlignmentCandidateUpdateMm,"
          "frameSummarySelectedAlignmentCandidateUpdateRad,"
+         "frameSummarySelectedAlignmentCandidateStepFromLastAcceptedMm,"
+         "frameSummarySelectedAlignmentCandidateStepFromLastAcceptedRad,"
          "frameSummaryAlignmentCandidateSummary,"
          "frameSummaryCoarseAttempted,"
          "frameSummaryCoarseUsed,"
@@ -1777,6 +1904,13 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "frameSummaryCoarseCorr,"
          "frameSummaryCoarseReferenceSource,"
          "frameSummaryCoarseReferenceFrameId,"
+         "frameSummaryCoarseNativeReferenceUsed,"
+         "frameSummaryCoarseFixedValid,frameSummaryCoarseMovingValid,"
+         "frameSummaryCoarsePredictedSearchCenterUsed,"
+         "frameSummaryCoarsePredictedSearchCenterSource,"
+         "frameSummaryCoarsePredictedSearchCenterSourceName,"
+         "frameSummaryCoarsePredictedSearchCenterStepMm,"
+         "frameSummaryCoarsePredictedSearchCenterStepRad,"
          "frameSummaryCoarseInitialToRefinedMm,"
          "frameSummaryCoarseInitialToRefinedRad,"
          "frameSummaryReferenceValidCount,"
@@ -1803,6 +1937,9 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "initialFromCoarse,initialCoarseSource,"
          "initialCoarseReferenceSource,initialCoarseReferenceFrameId,"
          "initialCoarseResidual,initialCoarseCorr,"
+         "initialCoarseFineReferenceStepValid,"
+         "initialCoarseFineReferenceStepMm,"
+         "initialCoarseFineReferenceStepRad,"
          "pointToPlaneUsed,pointToPointFallbackUsed,"
          "orderedReferenceIcpAttempted,orderedReferenceIcpUsed,"
          "orderedReferenceIcpFailed,orderedReferenceIcpCandidateValid,"
@@ -1826,7 +1963,8 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
          "legacyIcpCandidateOverlap,legacyIcpCandidateCorr,"
          "legacyIcpFixedValid,legacyIcpMovingValid,"
          "legacyIcpInitialStepMm,legacyIcpInitialStepRad,"
-         "legacyIcpRetVal,legacyIcpStable,legacyIcpUpdateMm,"
+         "legacyIcpRetVal,legacyIcpStable,legacyIcpUsedNativeReference,"
+         "legacyIcpUpdateMm,"
          "legacyIcpUpdateRad,"
          "legacyParticleReferenceAttempted,legacyParticleReferenceUsed,"
          "legacyParticleReferenceFailed,legacyParticleReferenceResidual,"
@@ -1919,6 +2057,18 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << CsvEscape(frameInfo ? frameInfo->sourceFolder : std::string{}) << ','
         << static_cast<int>(diagnostic.status) << ','
         << static_cast<int>(diagnostic.priorSource) << ','
+        << static_cast<int>(diagnostic.referenceSource) << ','
+        << diagnostic.referenceValidCount << ','
+        << diagnostic.referenceSourceValidCount << ','
+        << static_cast<int>(diagnostic.referenceNativeViewKind) << ','
+        << ReferenceNativeViewKindName(diagnostic.referenceNativeViewKind)
+        << ','
+        << (diagnostic.referenceNativeViewAvailable ? 1 : 0) << ','
+        << (diagnostic.referenceOrderedFrameAvailable ? 1 : 0) << ','
+        << (diagnostic.referenceOrderedPoseValid ? 1 : 0) << ','
+        << (diagnostic.referenceSupportsLargeUpdateRecovery ? 1 : 0)
+        << ','
+        << diagnostic.referencePointCount << ','
         << diagnostic.attemptKind << ','
         << TrackingV3AttemptKindName(diagnostic.attemptKind) << ','
         << diagnostic.parentAttemptKind << ','
@@ -1999,6 +2149,26 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
                 : 0)
         << ','
         << ((frameSummary != nullptr && frameSummary->acceptedRecordCommitted)
+                ? 1
+                : 0)
+        << ','
+        << (frameSummary ? frameSummary->lostRecoveryEpisodeAnchorFrameId : -1)
+        << ','
+        << (frameSummary ? frameSummary->contextAcceptedRecoveryEpisodeId : 0U)
+        << ','
+        << (frameSummary ? frameSummary->contextAcceptedPoseFingerprint : 0U)
+        << ','
+        << (frameSummary ? frameSummary->contextAcceptedSequenceFingerprint
+                         : 0U)
+        << ','
+        << (frameSummary ? frameSummary->acceptedRecoveryEpisodeId : 0U)
+        << ','
+        << (frameSummary ? frameSummary->acceptedPoseFingerprint : 0U)
+        << ','
+        << (frameSummary ? frameSummary->acceptedSequenceFingerprint : 0U)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedTrackingMapIntegrated)
                 ? 1
                 : 0)
         << ','
@@ -2118,6 +2288,41 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
                 ? 1
                 : 0)
         << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedFrameReferenceRescueSustainedLost)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedFrameReferenceRescueAttemptNotAccepted)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedFrameReferenceRescueUsesTsdfRaycast)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedFrameReferenceRescueLowLegacyFixedReference)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedFrameReferenceRescueAcceptedPoseValid)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedFrameReferenceRescueAcceptedFrameAvailable)
+                ? 1
+                : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->acceptedFrameReferenceRescueEligible)
+                ? 1
+                : 0)
+        << ','
         << ((frameSummary != nullptr && frameSummary->tsdfRetryAttempted) ? 1 : 0)
         << ','
         << ((frameSummary != nullptr && frameSummary->tsdfRetryAccepted) ? 1 : 0)
@@ -2166,6 +2371,15 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << ','
         << (frameSummary ? frameSummary->selectedAlignmentCandidateSource : 0)
         << ','
+        << static_cast<int>(frameSummary
+                                ? frameSummary->selectedAlignmentCandidateStatus
+                                : aidite::slam::tracking_v3::TrackingStatusCode::NotImplemented)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->selectedAlignmentCandidatePoseValid)
+                ? 1
+                : 0)
+        << ','
         << (frameSummary ? frameSummary->selectedAlignmentCandidateFitScore
                          : -1.0)
         << ','
@@ -2174,6 +2388,14 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << ','
         << (frameSummary ? frameSummary->selectedAlignmentCandidateUpdateRad
                          : 0.0)
+        << ','
+        << (frameSummary
+                ? frameSummary->selectedAlignmentCandidateStepFromLastAcceptedMm
+                : 0.0)
+        << ','
+        << (frameSummary
+                ? frameSummary->selectedAlignmentCandidateStepFromLastAcceptedRad
+                : 0.0)
         << ','
         << CsvEscape(frameSummary ? frameSummary->alignmentCandidateSummary
                                   : std::string{})
@@ -2193,6 +2415,35 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
                                          : aidite::slam::tracking_v3::ReferenceSource::None)
         << ','
         << (frameSummary ? frameSummary->coarseReferenceFrameId : -1)
+        << ','
+        << ((frameSummary != nullptr && frameSummary->coarseNativeReferenceUsed)
+                ? 1
+                : 0)
+        << ','
+        << (frameSummary ? frameSummary->coarseFixedValidCount : 0)
+        << ','
+        << (frameSummary ? frameSummary->coarseMovingValidCount : 0)
+        << ','
+        << ((frameSummary != nullptr &&
+             frameSummary->coarsePredictedSearchCenterUsed)
+                ? 1
+                : 0)
+        << ','
+        << static_cast<int>(
+               frameSummary
+                   ? frameSummary->coarsePredictedSearchCenterSource
+                   : aidite::slam::tracking_v3::MotionPriorSource::None)
+        << ','
+        << MotionPriorSourceName(
+               frameSummary
+                   ? frameSummary->coarsePredictedSearchCenterSource
+                   : aidite::slam::tracking_v3::MotionPriorSource::None)
+        << ','
+        << (frameSummary ? frameSummary->coarsePredictedSearchCenterStepMm
+                         : 0.0)
+        << ','
+        << (frameSummary ? frameSummary->coarsePredictedSearchCenterStepRad
+                         : 0.0)
         << ','
         << (frameSummary ? frameSummary->coarseInitialToRefinedMm : 0.0)
         << ','
@@ -2260,6 +2511,9 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << diagnostic.initialCoarseReferenceFrameId << ','
         << diagnostic.initialCoarseResidual << ','
         << diagnostic.initialCoarseCorrespondenceCount << ','
+        << (diagnostic.initialCoarseFineReferenceStepValid ? 1 : 0) << ','
+        << diagnostic.initialCoarseFineReferenceStepTranslationMm << ','
+        << diagnostic.initialCoarseFineReferenceStepRotationRad << ','
         << (diagnostic.pointToPlaneUsed ? 1 : 0) << ','
         << (diagnostic.pointToPointFallbackUsed ? 1 : 0) << ','
         << (diagnostic.orderedReferenceIcpAttempted ? 1 : 0) << ','
@@ -2302,6 +2556,7 @@ bool WriteTrackingV3PoseDiagnosticsCsv(
         << diagnostic.legacyIcpInitialStepRotationRad << ','
         << diagnostic.legacyIcpRetVal << ','
         << (diagnostic.legacyIcpStable ? 1 : 0) << ','
+        << (diagnostic.legacyIcpUsedNativeReference ? 1 : 0) << ','
         << diagnostic.legacyIcpPoseUpdateTranslationMm << ','
         << diagnostic.legacyIcpPoseUpdateRotationRad << ','
         << (diagnostic.legacyParticleReferenceAttempted ? 1 : 0) << ','
@@ -2453,7 +2708,14 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
          "predictedPoseSource,predictedPoseSourceName,predictedPoseConfidence,"
          "lastAcceptedPoseValid,lastAcceptedFrameId,lastAcceptedAnchorSource,"
          "lastAcceptedAnchorSourceName,acceptedStateFrameId,referenceAnchorFrameId,"
-         "committedAcceptedFrameId,allowReferenceRescue,selectedCandidate,"
+         "committedAcceptedFrameId,allowReferenceRescue,"
+         "requireNativeLegacyReference,raycastViewPoseSource,"
+         "raycastViewPoseSourceName,dedicatedNativeReferenceMapRequested,"
+         "dedicatedNativeReferenceMapFallbackUsed,"
+         "selectedNativeReferenceAvailable,selectedNativeReferenceKind,"
+         "selectedNativeReferenceKindName,"
+         "selectedOrderedReferenceFrameAvailable,"
+         "selectedOrderedReferencePoseValid,selectedCandidate,"
          "selectedCandidateName,selectedSource,selectedSourceName,"
          "selectedStatus,pointMapEvaluated,pointMapStatus,pointMapValid,"
          "pointMapOverlap,pointMapDecision,pointMapDecisionName,"
@@ -2502,6 +2764,19 @@ bool WriteTrackingV3ReferenceDiagnosticsCsv(
         << diagnostic.referenceAnchorFrameId << ','
         << diagnostic.committedAcceptedFrameId << ','
         << (diagnostic.allowReferenceRescue ? 1 : 0) << ','
+        << (diagnostic.requireNativeLegacyReference ? 1 : 0) << ','
+        << diagnostic.raycastViewPoseSource << ','
+        << RaycastViewPoseSourceName(diagnostic.raycastViewPoseSource) << ','
+        << (diagnostic.dedicatedNativeReferenceMapRequested ? 1 : 0) << ','
+        << (diagnostic.dedicatedNativeReferenceMapFallbackUsed ? 1 : 0)
+        << ','
+        << (diagnostic.selectedNativeReferenceAvailable ? 1 : 0) << ','
+        << static_cast<int>(diagnostic.selectedNativeReferenceKind) << ','
+        << ReferenceNativeViewKindName(diagnostic.selectedNativeReferenceKind)
+        << ','
+        << (diagnostic.selectedOrderedReferenceFrameAvailable ? 1 : 0)
+        << ','
+        << (diagnostic.selectedOrderedReferencePoseValid ? 1 : 0) << ','
         << static_cast<int>(diagnostic.selectedCandidate) << ','
         << ReferenceCandidateName(diagnostic.selectedCandidate) << ','
         << static_cast<int>(diagnostic.selectedSource) << ','
@@ -2631,6 +2906,386 @@ bool ExportTrackingV3IdentityDiagnosticPointCloud(
           pcaExtents[0], pcaExtents[1], pcaExtents[2]);
 
   return ExportPlyFile(pointCloud, kTrackingV3IdentityPointCloudPly);
+}
+
+bool WriteTrackingV3ReLOCPoseChainDiagnosticsCsv(
+    const std::vector<aidite::slam::tracking_v3::TrackingFrameSummary>
+        &frameSummaries,
+    const std::filesystem::path &fileName) {
+  std::ofstream csv(fileName, std::ios::out | std::ios::trunc);
+  if (!csv.is_open()) {
+    LogWarn("TrackingV3 ReLOC pose-chain diagnostics failed to open CSV: {}",
+            fileName.string());
+    return false;
+  }
+
+  csv << "frameId,relocAccepted,relocFailureStage,relocCandidateCount,"
+         "relocSelectedDeltaMm,frameMeshBuildMode,frameMeshFallbackUsed,"
+         "frameMeshInputPointSlotCount,frameMeshInputValidPointCount,"
+         "frameMeshInputPositionFingerprint,frameMeshInputNormalFingerprint,"
+         "frameMeshInputWeightFingerprint,frameMeshTreeShiftFingerprint,"
+         "frameMeshTsdfLeafCount,"
+         "frameMeshTsdfLeafCoordinateOrderFingerprint,"
+         "frameMeshTsdfLeafCoordinateSetFingerprint,"
+         "frameMeshTsdfLeafDataOrderFingerprint,"
+         "frameMeshTsdfLeafDataSetFingerprint,"
+         "frameMeshRawVertexCount,frameMeshRawFaceCount,"
+         "frameMeshRawVertexOrderFingerprint,frameMeshRawVertexSetFingerprint,"
+         "frameMeshRawTriangleOrderFingerprint,"
+         "frameMeshRawTriangleSetFingerprint,"
+         "frameMeshCanonicalVertexCount,frameMeshCanonicalFaceCount,"
+         "frameMeshCanonicalVertexOrderFingerprint,"
+         "frameMeshCanonicalVertexSetFingerprint,"
+         "frameMeshCanonicalTriangleOrderFingerprint,"
+         "frameMeshCanonicalTriangleSetFingerprint,"
+         "rawPreparationSucceeded,rawStage,"
+         "rawMapMeshVertexCount,rawMapMeshFaceCount,"
+         "rawMapMeshVertexOrderFingerprint,rawMapMeshVertexSetFingerprint,"
+         "rawMapMeshTriangleOrderFingerprint,rawMapMeshTriangleSetFingerprint,"
+         "rawMapFeatureCount,rawFrameFeatureCount,rawMapDescriptorCount,"
+         "rawFrameDescriptorCount,rawMapDescriptorLength,"
+         "rawFrameDescriptorLength,rawMapFeatureOrderHash,"
+         "rawFrameFeatureOrderHash,rawMapFeatureSetHash,"
+         "rawFrameFeatureSetHash,rawMapFeaturePositionOrderHash,"
+         "rawFrameFeaturePositionOrderHash,"
+         "rawMapFeatureReferenceFrameOrderHash,"
+         "rawFrameFeatureReferenceFrameOrderHash,"
+         "rawMapFeatureScalarOrderHash,rawFrameFeatureScalarOrderHash,"
+         "rawMapDescriptorValueOrderHash,rawFrameDescriptorValueOrderHash,"
+         "rawMatchCount,rawHoughMaximaCount,"
+         "rawHoughSupportCount,rawRansacConsensusCount,"
+         "rawRansacConsensusRatio,rawRansacConsensusIndexOrderHash,"
+         "rawRansacConsensusIndexSetHash,rawRansacConsensusMatchOrderHash,"
+         "rawRansacConsensusMatchSetHash,"
+         "rawRansacConsensusMatchIdentityOrderHash,"
+         "rawRansacConsensusMatchIdentitySetHash,"
+         "rawRansacConsensusMatchScoreOrderHash,"
+         "rawRansacConsensusTargetPointOrderHash,"
+         "rawRansacConsensusReferencePointOrderHash,rawTransformSlotCount,"
+         "rawValidTransformCount,rawTransformValid,"
+         "raycastOrderedPointSlotCount,raycastOrderedPositionFingerprint,"
+         "raycastOrderedNormalFingerprint,raycastOrderedValidityFingerprint,"
+         "nativeFixedPointImageUsed,fixedPointImageSlotCount,"
+         "fixedParticleValidCount,fixedPointImageMetadataFingerprint,"
+         "fixedPointImagePositionFingerprint,fixedPointImageNormalFingerprint,"
+         "fixedPointImageWeightFingerprint,fixedPointImageFingerprint,"
+         "movingPointImageSlotCount,movingParticleValidCount,"
+         "movingPointImageMetadataFingerprint,"
+         "movingPointImagePositionFingerprint,movingPointImageNormalFingerprint,"
+         "movingPointImageWeightFingerprint,movingPointImageFingerprint,"
+         "coarseCorr,"
+         "coarseCorrIsSupportProxy,"
+         "fineFirstCorr,fineFinalCorr,fineCoreRet,finePostCheckRet,fineRet,"
+         "fineExitCause,featurePoseFineAttempted,"
+         "featurePoseFineCandidateValid,featurePoseFineFirstCorr,"
+         "featurePoseFineFinalCorr,featurePoseFineCoreRet,"
+         "featurePoseFinePostCheckRet,featurePoseFineRet,"
+         "featurePoseFineExitCause,featurePoseFineResidual,"
+         "featurePoseFineOverlap,featurePoseFineInitialCurrentToReferencePoseValid,"
+         "featurePoseFineRefinedCurrentToReferencePoseValid,"
+         "featurePoseFineWorldPoseValid,featureDeltaFromLastAcceptedMm,"
+         "featureDeltaFromLastAcceptedRad,raycastPoseDeltaFromFeatureMm,"
+         "raycastPoseDeltaFromFeatureRad,particleDeltaFromFeatureMm,"
+         "particleDeltaFromFeatureRad,fineDeltaFromParticleMm,"
+         "fineDeltaFromParticleRad,fineInitialComposeErrMm,"
+         "fineInitialComposeErrRad,fineResultComposeErrMm,"
+         "fineResultComposeErrRad,finalWorldComposeErrMm,"
+         "finalWorldComposeErrRad,featureWorldPoseValid,"
+         "raycastReferenceWorldPoseValid,particleCurrentToReferencePoseValid,"
+         "fineInitialCurrentToReferencePoseValid,"
+         "fineResultCurrentToReferencePoseValid,finalWorldPoseValid";
+  WriteMatrix4CsvHeader(csv, "rawTransform");
+  WriteMatrix4CsvHeader(csv, "featureWorldPose");
+  WriteMatrix4CsvHeader(csv, "raycastReferenceWorldPose");
+  WriteMatrix4CsvHeader(csv, "particleCurrentToReferencePose");
+  WriteMatrix4CsvHeader(csv, "fineInitialCurrentToReferencePose");
+  WriteMatrix4CsvHeader(csv, "fineResultCurrentToReferencePose");
+  WriteMatrix4CsvHeader(csv, "finalWorldPose");
+  WriteMatrix4CsvHeader(csv, "featurePoseFineInitialCurrentToReferencePose");
+  WriteMatrix4CsvHeader(csv, "featurePoseFineRefinedCurrentToReferencePose");
+  WriteMatrix4CsvHeader(csv, "featurePoseFineWorldPose");
+  csv << '\n' << std::fixed << std::setprecision(9);
+
+  int rows = 0;
+  for (const auto &summary : frameSummaries) {
+    if (!summary.relocAttempted) {
+      continue;
+    }
+    ++rows;
+    const auto &chain = summary.relocPoseChain;
+    const auto &raw = summary.relocRawFeature;
+    const auto &refinementInput = summary.relocRefinementInput;
+    const auto &frameMesh = summary.relocFrameMeshDiagnostics;
+    const auto &featurePoseFine = summary.relocFeaturePoseFine;
+    csv << summary.frameId << ',' << (summary.relocAccepted ? 1 : 0) << ','
+        << static_cast<int>(summary.relocFailureStage) << ','
+        << summary.relocCandidateCount << ',' << summary.relocSelectedDelta
+        << ',' << summary.relocFrameMeshBuildMode << ','
+        << summary.relocFrameMeshFallbackUsed << ','
+        << frameMesh.inputPointSlotCount << ','
+        << frameMesh.inputValidPointCount << ','
+        << frameMesh.inputPositionFingerprint << ','
+        << frameMesh.inputNormalFingerprint << ','
+        << frameMesh.inputWeightFingerprint << ','
+        << frameMesh.treeShiftFingerprint << ','
+        << frameMesh.tsdfLeafCount << ','
+        << frameMesh.tsdfLeafCoordinateOrderFingerprint << ','
+        << frameMesh.tsdfLeafCoordinateSetFingerprint << ','
+        << frameMesh.tsdfLeafDataOrderFingerprint << ','
+        << frameMesh.tsdfLeafDataSetFingerprint << ','
+        << frameMesh.rawMeshVertexCount << ','
+        << frameMesh.rawMeshFaceCount << ','
+        << frameMesh.rawMeshVertexOrderFingerprint << ','
+        << frameMesh.rawMeshVertexSetFingerprint << ','
+        << frameMesh.rawMeshTriangleOrderFingerprint << ','
+        << frameMesh.rawMeshTriangleSetFingerprint << ','
+        << frameMesh.canonicalMeshVertexCount << ','
+        << frameMesh.canonicalMeshFaceCount << ','
+        << frameMesh.canonicalMeshVertexOrderFingerprint << ','
+        << frameMesh.canonicalMeshVertexSetFingerprint << ','
+        << frameMesh.canonicalMeshTriangleOrderFingerprint << ','
+        << frameMesh.canonicalMeshTriangleSetFingerprint << ','
+        << (raw.preparationSucceeded ? 1 : 0) << ','
+        << static_cast<int>(raw.stage) << ',' << raw.mapMeshVertexCount << ','
+        << raw.mapMeshFaceCount << ',' << raw.mapMeshVertexOrderFingerprint
+        << ',' << raw.mapMeshVertexSetFingerprint << ','
+        << raw.mapMeshTriangleOrderFingerprint << ','
+        << raw.mapMeshTriangleSetFingerprint << ',' << raw.mapFeatureCount
+        << ','
+        << raw.frameFeatureCount << ',' << raw.mapDescriptorCount << ','
+        << raw.frameDescriptorCount << ',' << raw.mapDescriptorLength << ','
+        << raw.frameDescriptorLength << ',' << raw.mapFeatureOrderHash << ','
+        << raw.frameFeatureOrderHash << ',' << raw.mapFeatureSetHash << ','
+        << raw.frameFeatureSetHash << ','
+        << raw.mapFeaturePositionOrderHash << ','
+        << raw.frameFeaturePositionOrderHash << ','
+        << raw.mapFeatureReferenceFrameOrderHash << ','
+        << raw.frameFeatureReferenceFrameOrderHash << ','
+        << raw.mapFeatureScalarOrderHash << ','
+        << raw.frameFeatureScalarOrderHash << ','
+        << raw.mapDescriptorValueOrderHash << ','
+        << raw.frameDescriptorValueOrderHash << ',' << raw.rawMatchCount << ','
+         << raw.houghMaximaCount << ',' << raw.houghSupportCount << ','
+         << raw.ransacConsensusCount << ',' << raw.ransacConsensusRatio << ','
+         << raw.ransacConsensusIndexOrderHash << ','
+         << raw.ransacConsensusIndexSetHash << ','
+         << raw.ransacConsensusMatchOrderHash << ','
+         << raw.ransacConsensusMatchSetHash << ','
+         << raw.ransacConsensusMatchIdentityOrderHash << ','
+         << raw.ransacConsensusMatchIdentitySetHash << ','
+         << raw.ransacConsensusMatchScoreOrderHash << ','
+         << raw.ransacConsensusTargetPointOrderHash << ','
+         << raw.ransacConsensusReferencePointOrderHash << ','
+         << raw.transformSlotCount << ',' << raw.validTransformCount << ','
+        << (raw.rawTransformValid ? 1 : 0)
+        << ',' << refinementInput.raycastOrderedPointSlotCount << ','
+        << refinementInput.raycastOrderedPositionFingerprint << ','
+        << refinementInput.raycastOrderedNormalFingerprint << ','
+        << refinementInput.raycastOrderedValidityFingerprint << ','
+        << (refinementInput.nativeFixedPointImageUsed ? 1 : 0) << ','
+        << refinementInput.fixedPointImageSlotCount << ','
+        << refinementInput.fixedParticleValidCount << ','
+        << refinementInput.fixedPointImageMetadataFingerprint << ','
+        << refinementInput.fixedPointImagePositionFingerprint << ','
+        << refinementInput.fixedPointImageNormalFingerprint << ','
+        << refinementInput.fixedPointImageWeightFingerprint << ','
+        << refinementInput.fixedPointImageFingerprint << ','
+        << refinementInput.movingPointImageSlotCount << ','
+        << refinementInput.movingParticleValidCount << ','
+        << refinementInput.movingPointImageMetadataFingerprint << ','
+        << refinementInput.movingPointImagePositionFingerprint << ','
+        << refinementInput.movingPointImageNormalFingerprint << ','
+        << refinementInput.movingPointImageWeightFingerprint << ','
+        << refinementInput.movingPointImageFingerprint
+        << ',' << summary.relocCoarseCorrespondenceCount << ','
+        << (summary.relocCoarseCorrespondenceIsSupportProxy ? 1 : 0) << ','
+        << summary.relocFineInitialCorrespondenceCount << ','
+        << summary.relocFineFinalCorrespondenceCount << ','
+        << summary.relocFineCoreRetVal << ','
+        << summary.relocFinePostCheckRetVal << ',' << summary.relocFineRetVal
+        << ',' << static_cast<int>(summary.relocFineExitCause) << ','
+        << (featurePoseFine.attempted ? 1 : 0) << ','
+        << (featurePoseFine.candidateValid ? 1 : 0) << ','
+        << featurePoseFine.firstCorrespondenceCount << ','
+        << featurePoseFine.finalCorrespondenceCount << ','
+        << featurePoseFine.coreRetVal << ','
+        << featurePoseFine.postCheckRetVal << ',' << featurePoseFine.retVal
+        << ',' << static_cast<int>(featurePoseFine.exitCause) << ','
+        << featurePoseFine.residual << ',' << featurePoseFine.overlap << ','
+        << (featurePoseFine.initialCurrentToReferencePoseValid ? 1 : 0)
+        << ',' << (featurePoseFine.refinedCurrentToReferencePoseValid ? 1 : 0)
+        << ',' << (featurePoseFine.worldPoseValid ? 1 : 0) << ','
+        << chain.featureDeltaFromLastAccepted.translationMm << ','
+        << chain.featureDeltaFromLastAccepted.rotationRad << ','
+        << chain.raycastPoseDeltaFromFeature.translationMm << ','
+        << chain.raycastPoseDeltaFromFeature.rotationRad << ','
+        << chain.particleDeltaFromFeature.translationMm << ','
+        << chain.particleDeltaFromFeature.rotationRad << ','
+        << chain.fineDeltaFromParticle.translationMm << ','
+        << chain.fineDeltaFromParticle.rotationRad << ','
+        << chain.fineInitialRelativeCompositionError.translationMm << ','
+        << chain.fineInitialRelativeCompositionError.rotationRad << ','
+        << chain.fineResultRelativeCompositionError.translationMm << ','
+        << chain.fineResultRelativeCompositionError.rotationRad << ','
+        << chain.finalWorldRecompositionError.translationMm << ','
+        << chain.finalWorldRecompositionError.rotationRad << ','
+        << (chain.featureWorldPoseValid ? 1 : 0) << ','
+        << (chain.raycastReferenceWorldPoseValid ? 1 : 0) << ','
+        << (chain.particleCurrentToReferencePoseValid ? 1 : 0) << ','
+        << (chain.fineInitialCurrentToReferencePoseValid ? 1 : 0) << ','
+        << (chain.fineResultCurrentToReferencePoseValid ? 1 : 0) << ','
+        << (chain.finalWorldPoseValid ? 1 : 0);
+    WriteMatrix4CsvFields(csv, raw.rawTransform);
+    WriteMatrix4CsvFields(csv, chain.featureWorldPose);
+    WriteMatrix4CsvFields(csv, chain.raycastReferenceWorldPose);
+    WriteMatrix4CsvFields(csv, chain.particleCurrentToReferencePose);
+    WriteMatrix4CsvFields(csv, chain.fineInitialCurrentToReferencePose);
+    WriteMatrix4CsvFields(csv, chain.fineResultCurrentToReferencePose);
+    WriteMatrix4CsvFields(csv, chain.finalWorldPose);
+    WriteMatrix4CsvFields(csv, featurePoseFine.initialCurrentToReferencePose);
+    WriteMatrix4CsvFields(csv, featurePoseFine.refinedCurrentToReferencePose);
+    WriteMatrix4CsvFields(csv, featurePoseFine.worldPose);
+    csv << '\n';
+  }
+  LogInfo("TRACKING_V3_RELOC_POSE_CHAIN_DIAGNOSTICS_CSV file={} rows={}",
+          fileName.filename().string(), rows);
+  return true;
+}
+
+struct TrackingV3Go4ShadowRefusionExport {
+  bool attempted = false;
+  bool exported = false;
+  std::string gate = "NotAttempted";
+  std::string fileName = "none";
+  uint64_t globalVersion = 0;
+  uint64_t baseGeneration = 0;
+  std::size_t overlayPoses = 0;
+  int integratedFrames = 0;
+  int skippedFrames = 0;
+  int failedFrames = 0;
+  std::size_t vertices = 0;
+  std::size_t faces = 0;
+  std::array<double, 3> pcaBBoxMm{0.0, 0.0, 0.0};
+};
+
+std::string TrackingV3Go4ShadowRefusionFileName(uint64_t globalVersion,
+                                                uint64_t baseGeneration) {
+  std::ostringstream name;
+  name << kTrackingV3Go4ShadowRefusionPrefix << "_v" << globalVersion << "_g"
+       << baseGeneration << ".ply";
+  return name.str();
+}
+
+TrackingV3Go4ShadowRefusionExport ExportTrackingV3Go4ShadowRefusionMesh(
+    const aidite::slam::tracking_v3::OptimizationResult *result,
+    const std::optional<aidite::slam::tracking_v3::OptimizedPoseOverlay>
+        &overlay,
+    const aidite::slam::tracking_v3::AcceptedFrameStore &acceptedFrames,
+    const aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions
+        &legacyOctreeOptions) {
+  using namespace aidite::slam::tracking_v3;
+
+  TrackingV3Go4ShadowRefusionExport exportResult;
+  if (result == nullptr) {
+    exportResult.gate = "NoOptimizationResult";
+    return exportResult;
+  }
+  exportResult.globalVersion = result->globalVersion;
+  exportResult.baseGeneration = result->baseEpoch.generation;
+  if (!overlay.has_value()) {
+    exportResult.gate = "NoOverlay";
+    return exportResult;
+  }
+  exportResult.overlayPoses = overlay->poses.size();
+  if (!result->refusionReady || result->refusionGate != OptimizationRefusionGate::Ready) {
+    exportResult.gate = "RefusionGateNotReady";
+    return exportResult;
+  }
+  if (!result->se3BackendValidationPassed) {
+    exportResult.gate = "Se3ValidationFailed";
+    return exportResult;
+  }
+  if (!overlay->ready || overlay->poses.empty()) {
+    exportResult.gate = "OverlayNotReady";
+    return exportResult;
+  }
+  if (overlay->globalVersion != result->globalVersion ||
+      overlay->baseEpoch.generation != result->baseEpoch.generation) {
+    exportResult.gate = "StaleOverlay";
+    return exportResult;
+  }
+  if (result->surfaceRevisitEdgeCount == 0U) {
+    exportResult.gate = "NoUsableSurfaceRevisitEdges";
+    return exportResult;
+  }
+
+  exportResult.attempted = true;
+  LegacyOctreeTsdfBackend refusionMap(legacyOctreeOptions);
+  for (const OptimizedPosePatch &patch : overlay->poses) {
+    if (!patch.poseValid) {
+      ++exportResult.skippedFrames;
+      continue;
+    }
+    const auto recordResult = acceptedFrames.record(patch.node.commitOrdinal);
+    if (!recordResult || !recordResult.value.has_value() ||
+        recordResult.value->state != AcceptedFrameRecordState::Committed ||
+        recordResult.value->frameId != patch.node.frameId) {
+      ++exportResult.failedFrames;
+      continue;
+    }
+
+    const AcceptedFrameRecord &record = recordResult.value.value();
+    SurfaceMapIntegrationRequest request = record.mapRequest;
+    request.frame = &record.frame;
+    request.frameToMapPose = patch.globalPose;
+    request.poseValid = true;
+    request.integrationMode = SurfaceMapIntegrationMode::Full;
+    request.attribution = SurfaceMapIntegrationAttribution::FinalFusion;
+    request.orderedReferenceFrame = nullptr;
+    request.orderedReferencePose = Eigen::Matrix4f::Identity();
+    request.orderedReferencePoseValid = false;
+    request.orderedReferenceNativeView = nullptr;
+    request.orderedReferenceNativeViewKind = ReferenceNativeViewKind::None;
+
+    const auto update = refusionMap.integrate(request);
+    if (!update) {
+      ++exportResult.failedFrames;
+      LogWarn("TRACKING_V3_GO4_SHADOW_REFUSION_FRAME_SKIP ordinal={} frameId={} code={} reason={}",
+              patch.node.commitOrdinal, patch.node.frameId,
+              static_cast<int>(update.code), update.error.reason);
+      continue;
+    }
+    if (update.value.integrated) {
+      ++exportResult.integratedFrames;
+    } else {
+      ++exportResult.skippedFrames;
+    }
+  }
+
+  const auto mesh = refusionMap.extractMesh();
+  if (!mesh) {
+    exportResult.gate = "MeshExtractFailed";
+    LogWarn("TRACKING_V3_GO4_SHADOW_REFUSION_MESH_SKIP code={} reason={}",
+            static_cast<int>(mesh.code), mesh.error.reason);
+    return exportResult;
+  }
+  exportResult.vertices = mesh.value.vertices.size();
+  exportResult.faces = mesh.value.faces.size();
+  if (mesh.value.vertices.empty() || mesh.value.faces.empty()) {
+    exportResult.gate = "EmptyMesh";
+    return exportResult;
+  }
+
+  MeshData diagnosticMesh{std::move(mesh.value.vertices),
+                          std::move(mesh.value.colors),
+                          std::move(mesh.value.normals),
+                          std::move(mesh.value.faces)};
+  exportResult.pcaBBoxMm = ComputePcaBoundingBoxExtents(std::get<0>(diagnosticMesh));
+  exportResult.fileName = TrackingV3Go4ShadowRefusionFileName(
+      exportResult.globalVersion, exportResult.baseGeneration);
+  exportResult.exported = ExportPlyFile(diagnosticMesh, exportResult.fileName);
+  exportResult.gate = exportResult.exported ? "Ready" : "ExportFailed";
+  return exportResult;
 }
 
 int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
@@ -2883,7 +3538,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           coarseAlignerOptions.allowParticleFallbackPredictedPoseSearchCenter,
           coarseAlignerOptions
               .allowNonContiguousParticleFallbackPredictedPoseSearchCenter);
-  LogInfo("TRACKING_V3_FINE_ALIGNER_OPTIONS maxIterations={} maxSourcePoints={} maxReferencePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} preferPointToPlane={} fallbackToPointToPoint={} fallbackToInitialPoseOnLargeUpdate={} pointToPlaneRequiredResidualRatio={:.3f} useInitialGeometryFastAccept={} useCoarseInitialGeometryFastAccept={} useOrderedReferenceIcp={} evaluateNonPreferredOrderedReferenceIcp={} useLegacyProjectiveGuideAlignment={} legacyProjectiveStridePx={} legacyProjectiveSearchRadiusPx={} legacyProjectiveMinCorr={} legacyProjectiveMaxDistanceMm={:.3f} legacyProjectiveMaxResidualMm={:.3f} legacyProjectiveMinOverlap={:.3f} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} legacyProjectiveFallbackToPointToPoint={} useLegacyIcpReferenceAlignment={} legacyIcpIterations={} legacyIcpFixedIterations={} legacyIcpDistanceMm={:.3f}/{:.3f} legacyIcpResidualThresholdMm={:.3f} legacyIcpResidualThresholdMaxMm={:.3f} legacyIcpUseBoxDepth={} legacyParticleReferencePointSampleCount={} legacyParticleReferenceInterDistanceMm={:.3f} legacyParticleReferenceInterNum={} legacyParticleReferenceCodeNum={} legacyParticleReferenceCorrRatio={:.3f} legacyParticleReferenceCorrDeleteRatio={:.3f} legacyParticleReferenceSampleX={} legacyParticleReferenceSampleY={} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f} usePclGicp={} pclGicpRequireGroundedReference={} pclGicpMaxReferencePoints={} pclGicpRecoveryMaxResidualMm={:.3f} pclGicpRecoveryMinOverlap={:.3f} pclGicpRecoveryMinCorr={} pclGicpRecoveryRequiredResidualRatio={:.3f} pclGicpRecoveryMaxPoseUpdateMm={:.3f} pclGicpRecoveryMaxPoseUpdateRad={:.6f} pclGicpRecoveryMaxStepFromLastAcceptedMm={:.3f} pclGicpRecoveryMaxStepFromLastAcceptedRad={:.6f}",
+  LogInfo("TRACKING_V3_FINE_ALIGNER_OPTIONS maxIterations={} maxSourcePoints={} maxReferencePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} preferPointToPlane={} fallbackToPointToPoint={} fallbackToInitialPoseOnLargeUpdate={} pointToPlaneRequiredResidualRatio={:.3f} useInitialGeometryFastAccept={} useCoarseInitialGeometryFastAccept={} useOrderedReferenceIcp={} evaluateNonPreferredOrderedReferenceIcp={} useLegacyProjectiveGuideAlignment={} legacyProjectiveStridePx={} legacyProjectiveSearchRadiusPx={} legacyProjectiveMinCorr={} legacyProjectiveMaxDistanceMm={:.3f} legacyProjectiveMaxResidualMm={:.3f} legacyProjectiveMinOverlap={:.3f} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} legacyProjectiveFallbackToPointToPoint={} useLegacyIcpReferenceAlignment={} legacyIcpIterations={} legacyIcpFixedIterations={} legacyIcpCodeNum={} legacyIcpDistanceMm={:.3f}/{:.3f} legacyIcpResidualThresholdMm={:.3f} legacyIcpResidualThresholdMaxMm={:.3f} legacyIcpUseBoxDepth={} legacyParticleReferencePointSampleCount={} legacyParticleReferenceInterDistanceMm={:.3f} legacyParticleReferenceInterNum={} legacyParticleReferenceCodeNum={} legacyParticleReferenceCorrRatio={:.3f} legacyParticleReferenceCorrDeleteRatio={:.3f} legacyParticleReferenceSampleX={} legacyParticleReferenceSampleY={} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f} usePclGicp={} pclGicpRequireGroundedReference={} pclGicpMaxReferencePoints={} pclGicpRecoveryMaxResidualMm={:.3f} pclGicpRecoveryMinOverlap={:.3f} pclGicpRecoveryMinCorr={} pclGicpRecoveryRequiredResidualRatio={:.3f} pclGicpRecoveryMaxPoseUpdateMm={:.3f} pclGicpRecoveryMaxPoseUpdateRad={:.6f} pclGicpRecoveryMaxStepFromLastAcceptedMm={:.3f} pclGicpRecoveryMaxStepFromLastAcceptedRad={:.6f}",
           fineAlignerOptions.maxIterations,
           fineAlignerOptions.maxSourcePoints,
           fineAlignerOptions.maxReferencePoints,
@@ -2914,6 +3569,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           fineAlignerOptions.useLegacyIcpReferenceAlignment,
           fineAlignerOptions.legacyIcpIterations,
           fineAlignerOptions.legacyIcpFixedIterations,
+          fineAlignerOptions.legacyIcpCodeNum,
           fineAlignerOptions.legacyIcpDistanceMm.x(),
           fineAlignerOptions.legacyIcpDistanceMm.y(),
           fineAlignerOptions.legacyIcpResidualThresholdMm,
@@ -3194,7 +3850,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           revisitDiagnostics.maxGeometryMismatchFrom.frameId,
           revisitDiagnostics.maxGeometryMismatchTo.commitOrdinal,
           revisitDiagnostics.maxGeometryMismatchTo.frameId);
-  LogInfo("TRACKING_V3_POSE_GRAPH_SHADOW_SUMMARY enabled={} mode={} requestStatus={} cycleStatus={} hasResult={} resultStatus={} backend={} fallbackUsed={} fallbackReason={} graphAdmissibility={} externalSolverInputReady={} refusionReady={} refusionGate={} resultPoseDeltaAvgMm={:.6f} resultPoseDeltaMaxMm={:.6f} resultPoseRotationDeltaAvgRad={:.9f} resultPoseRotationDeltaMaxRad={:.9f} requestState={} overlayReady={} globalVersion={} baseGeneration={} resultNodes={} resultSequentialEdges={} resultSurfaceEdges={} resultRejectedSurfaceEdges={} resultSwitchedSurfaceEdges={} resultChangedPoses={} overlayPoses={} overlayEdges={} overlayChangedPoses={} overlayUsedSurfaceEdges={} overlaySwitchedSurfaceEdges={} overlayRejectedSurfaceEdges={} maxPoseMismatchMm={:.3f} minNonZeroRobustWeight={:.3f} requestQueueSize={} backlogOverflow={} seconds={:.6f}",
+  LogInfo("TRACKING_V3_POSE_GRAPH_SHADOW_SUMMARY enabled={} mode={} requestStatus={} cycleStatus={} hasResult={} resultStatus={} backend={} fallbackUsed={} fallbackReason={} graphAdmissibility={} externalSolverInputReady={} validationPassed={} refusionReady={} refusionGate={} resultPoseDeltaAvgMm={:.6f} resultPoseDeltaMaxMm={:.6f} resultPoseRotationDeltaAvgRad={:.9f} resultPoseRotationDeltaMaxRad={:.9f} requestState={} overlayReady={} globalVersion={} baseGeneration={} resultNodes={} resultSequentialEdges={} resultSurfaceEdges={} resultRejectedSurfaceEdges={} resultSwitchedSurfaceEdges={} resultChangedPoses={} overlayPoses={} overlayEdges={} overlayChangedPoses={} overlayUsedSurfaceEdges={} overlaySwitchedSurfaceEdges={} overlayRejectedSurfaceEdges={} maxPoseMismatchMm={:.3f} minNonZeroRobustWeight={:.3f} requestQueueSize={} backlogOverflow={} seconds={:.6f}",
           runShadowEvidence,
           static_cast<int>(sessionScheduler.mode()),
           static_cast<int>(shadowRequestStatus),
@@ -3214,6 +3870,9 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                     shadowResult->graphAdmissibility)
               : "Unknown",
           shadowResult.has_value() ? shadowResult->externalSolverInputReady : false,
+          shadowResult.has_value()
+              ? shadowResult->se3BackendValidationPassed
+              : false,
           shadowResult.has_value() ? shadowResult->refusionReady : false,
           shadowResult.has_value()
               ? aidite::slam::tracking_v3::toString(
@@ -3275,6 +3934,33 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           shadowOverlayRejectedSurfaceEdges,
           shadowMaxPoseMismatchMm,
           shadowMinNonZeroRobustWeight);
+  const uint64_t go4ShadowOutputCursorBefore =
+      outputFusionProjection.stats().consumedCommitOrdinal;
+  const auto go4ShadowRefusion = ExportTrackingV3Go4ShadowRefusionMesh(
+      shadowResult.has_value() ? &shadowResult.value() : nullptr,
+      shadowOverlay,
+      facade.acceptedFrames(),
+      legacyOctreeOptions);
+  const uint64_t go4ShadowOutputCursorAfter =
+      outputFusionProjection.stats().consumedCommitOrdinal;
+  LogInfo("TRACKING_V3_GO4_SHADOW_REFUSION_SUMMARY attempted={} exported={} gate={} file={} globalVersion={} baseGeneration={} overlayPoses={} integratedFrames={} skippedFrames={} failedFrames={} vertices={} faces={} pcaBBoxMm={:.3f}x{:.3f}x{:.3f} outputProjectionCursorBefore={} outputProjectionCursorAfter={}",
+          go4ShadowRefusion.attempted,
+          go4ShadowRefusion.exported,
+          go4ShadowRefusion.gate,
+          go4ShadowRefusion.fileName,
+          go4ShadowRefusion.globalVersion,
+          go4ShadowRefusion.baseGeneration,
+          go4ShadowRefusion.overlayPoses,
+          go4ShadowRefusion.integratedFrames,
+          go4ShadowRefusion.skippedFrames,
+          go4ShadowRefusion.failedFrames,
+          go4ShadowRefusion.vertices,
+          go4ShadowRefusion.faces,
+          go4ShadowRefusion.pcaBBoxMm[0],
+          go4ShadowRefusion.pcaBBoxMm[1],
+          go4ShadowRefusion.pcaBBoxMm[2],
+          go4ShadowOutputCursorBefore,
+          go4ShadowOutputCursorAfter);
   const auto &poseSummary = poseProvider.summary();
   const auto &coarseSummary = coarseAligner.summary();
   const auto &pipelineRuntimeSummary = surfaceMapPipeline->runtimeSummary();
@@ -3513,16 +4199,28 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           trackingReferenceServiceStats.residentReferenceSeconds);
   const auto& recoveryProjectionStats = recoveryMapProjection.stats();
   const auto& outputProjectionStats = outputFusionProjection.stats();
-  LogInfo("TRACKING_V3_STORE_PROJECTION_SUMMARY recoveryOrdinal={} recoveryAttempts={} recoverySuccess={} recoveryLastFrameId={} recoveryCatchUpSec={:.3f} outputOrdinal={} outputAttempts={} outputSuccess={} outputLastFrameId={} outputCatchUpSec={:.3f}",
+  LogInfo("TRACKING_V3_STORE_PROJECTION_SUMMARY recoveryOrdinal={} recoveryAttempts={} recoverySuccess={} recoveryLastFrameId={} recoveryEpisode={} recoveryPoseHash={} recoverySequenceHash={} recoveryUpdateStatus={} recoveryIntegrated={} recoveryIntegratedPoints={} recoveryCatchUpSec={:.3f} outputOrdinal={} outputAttempts={} outputSuccess={} outputLastFrameId={} outputEpisode={} outputPoseHash={} outputSequenceHash={} outputUpdateStatus={} outputIntegrated={} outputIntegratedPoints={} outputCatchUpSec={:.3f}",
           recoveryProjectionStats.consumedCommitOrdinal,
           recoveryProjectionStats.integrationAttemptCount,
           recoveryProjectionStats.integrationSuccessCount,
           recoveryProjectionStats.lastConsumedFrameId,
+          recoveryProjectionStats.lastConsumedRecoveryEpisodeId,
+          recoveryProjectionStats.lastConsumedPoseFingerprint,
+          recoveryProjectionStats.lastConsumedSequenceFingerprint,
+          static_cast<int>(recoveryProjectionStats.lastUpdateStatus),
+          recoveryProjectionStats.lastUpdateIntegrated,
+          recoveryProjectionStats.lastUpdateIntegratedPointCount,
           recoveryProjectionStats.catchUpSeconds,
           outputProjectionStats.consumedCommitOrdinal,
           outputProjectionStats.integrationAttemptCount,
           outputProjectionStats.integrationSuccessCount,
           outputProjectionStats.lastConsumedFrameId,
+          outputProjectionStats.lastConsumedRecoveryEpisodeId,
+          outputProjectionStats.lastConsumedPoseFingerprint,
+          outputProjectionStats.lastConsumedSequenceFingerprint,
+          static_cast<int>(outputProjectionStats.lastUpdateStatus),
+          outputProjectionStats.lastUpdateIntegrated,
+          outputProjectionStats.lastUpdateIntegratedPointCount,
           outputProjectionStats.catchUpSeconds);
   constexpr std::size_t kPrimaryCoarseIndex = 0;
   constexpr std::size_t kTsdfRetryCoarseIndex = 1;
@@ -3955,6 +4653,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto &frameSummaries = diagnosticMetricsSink.frameSummaries();
   if (WriteTrackingV3WorldPoseDiagnosticsCsv(
           frameInfos, facade.acceptedFrames(),
+          frameSummaries,
           kTrackingV3WorldPoseDiagnosticsCsv,
           kTrackingV3WorldPoseTextDump)) {
     LogInfo("TRACKING_V3_WORLD_POSE_OUTPUTS csv={} text={} rows={}",
@@ -3969,6 +4668,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     LogInfo("TRACKING_V3_POSE_DIAGNOSTICS_CSV file={} rows={}",
             kTrackingV3PoseDiagnosticsCsv, poseDiagnostics.size());
   }
+  (void)WriteTrackingV3ReLOCPoseChainDiagnosticsCsv(
+      frameSummaries, kTrackingV3ReLOCPoseChainDiagnosticsCsv);
   const auto &referenceDiagnostics =
       trackingReferenceService.referenceFrameDiagnostics();
   if (WriteTrackingV3ReferenceDiagnosticsCsv(
@@ -4081,7 +4782,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
     const bool usedOutputProjectionReplay =
         outputFusionProjection.stats().integrationAttemptCount >
         outputProjectionAttemptsBefore;
-    LogInfo("TRACKING_V3_FINAL_MESH_SOURCE_SUMMARY source={} trackingReferenceFrames={} trackingReferenceVertices={} outputConsumedOrdinal={} outputIntegrationAttempts={} outputIntegrationSuccess={} outputLastFrameId={} outputCatchUpSec={:.3f}",
+    LogInfo("TRACKING_V3_FINAL_MESH_SOURCE_SUMMARY source={} trackingReferenceFrames={} trackingReferenceVertices={} outputConsumedOrdinal={} outputIntegrationAttempts={} outputIntegrationSuccess={} outputLastFrameId={} outputEpisode={} outputPoseHash={} outputSequenceHash={} outputUpdateStatus={} outputIntegrated={} outputIntegratedPoints={} outputCatchUpSec={:.3f}",
             usedOutputProjectionReplay ? "outputProjectionReplay"
                                        : "trackingReferenceMap",
             trackingReferenceOctreeMap.stats().integratedFrameCount,
@@ -4090,6 +4791,12 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
             outputProjectionStats.integrationAttemptCount,
             outputProjectionStats.integrationSuccessCount,
             outputProjectionStats.lastConsumedFrameId,
+            outputProjectionStats.lastConsumedRecoveryEpisodeId,
+            outputProjectionStats.lastConsumedPoseFingerprint,
+            outputProjectionStats.lastConsumedSequenceFingerprint,
+            static_cast<int>(outputProjectionStats.lastUpdateStatus),
+            outputProjectionStats.lastUpdateIntegrated,
+            outputProjectionStats.lastUpdateIntegratedPointCount,
             outputProjectionStats.catchUpSeconds);
   } else {
     LogInfo("TRACKING_V3_OCTREE_TSDF_MESH_EXPORT skipped file={} export=false",

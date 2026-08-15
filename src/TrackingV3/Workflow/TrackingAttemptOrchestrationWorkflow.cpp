@@ -250,8 +250,8 @@ TrackingAttemptOrchestrationWorkflow::execute(
         TrackingFramePublicationWorkflow::makePrimaryAttemptPublicationTrace(
             finalAttempt);
 
-    const auto runRecoveryEscalationPlan = [&]() {
-        RecoveryAttemptWorkflowContext recoveryContext{
+    const auto makeRecoveryContext = [&]() {
+        return RecoveryAttemptWorkflowContext{
             input.frameId,
             input.frame,
             input.priorCandidates,
@@ -267,6 +267,10 @@ TrackingAttemptOrchestrationWorkflow::execute(
             input.runtimeSummary,
             input.pipelineResult,
             input.firstFailure};
+    };
+
+    const auto runRecoveryEscalationPlan = [&]() {
+        RecoveryAttemptWorkflowContext recoveryContext = makeRecoveryContext();
         RecoveryAttemptWorkflowOutcome recoveryOutcome =
             recoveryWorkflow_.execute(std::move(finalAttempt), recoveryContext);
         if (recoveryOutcome.latestRaycastReference.has_value()) {
@@ -285,10 +289,28 @@ TrackingAttemptOrchestrationWorkflow::execute(
         }
         if (!modeState_.beginLostRecoveryEscalation(
                 input.preflight.lostRecoveryEpisodeAnchorFrameId)) {
+            RecoveryAttemptWorkflowContext recoveryContext = makeRecoveryContext();
+            const AcceptedFrameReferenceRescueDiagnostics rescueDiagnostics =
+                recoveryWorkflow_.acceptedFrameReferenceRescueDiagnostics(
+                    finalAttempt, recoveryContext);
             ++input.runtimeSummary.lostRecoveryEscalationDeferredCount;
             outcome.retryTrace.initialAttemptRecoverable =
                 finalAttempt.validationReachedRecoverableDecision;
             outcome.retryTrace.initialNeedsAlternativeHypothesis = true;
+            outcome.retryTrace.acceptedFrameReferenceRescueSustainedLost =
+                rescueDiagnostics.sustainedLostRecoveryNeedsDenseLegacyIcp;
+            outcome.retryTrace.acceptedFrameReferenceRescueAttemptNotAccepted =
+                rescueDiagnostics.attemptNotAccepted;
+            outcome.retryTrace.acceptedFrameReferenceRescueUsesTsdfRaycast =
+                rescueDiagnostics.attemptUsesTsdfRaycast;
+            outcome.retryTrace.acceptedFrameReferenceRescueLowLegacyFixedReference =
+                rescueDiagnostics.lowLegacyFixedReference;
+            outcome.retryTrace.acceptedFrameReferenceRescueAcceptedPoseValid =
+                rescueDiagnostics.acceptedPoseValid;
+            outcome.retryTrace.acceptedFrameReferenceRescueAcceptedFrameAvailable =
+                rescueDiagnostics.acceptedFrameAvailable;
+            outcome.retryTrace.acceptedFrameReferenceRescueEligible =
+                rescueDiagnostics.eligible;
             outcome.retryTrace.noWorkReason = static_cast<int>(
                 RecoveryNoWorkReason::LostRecoveryEscalationDeferred);
             return;

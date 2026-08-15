@@ -63,7 +63,14 @@ void runTrackingV3WorkflowStateContract()
     assert(provisionalRecovery.has_value());
     assert(provisionalRecovery->accepted.frameId == 11);
     assert(modeState.state().accepted.frameId == 10);
-    assert(!modeState.provisionalRecoveryWorkflow(13).has_value());
+    const auto delayedProvisionalRecovery =
+        modeState.provisionalRecoveryWorkflow(13);
+    assert(delayedProvisionalRecovery.has_value());
+    assert(delayedProvisionalRecovery->accepted.frameId == 11);
+    const auto stalePendingMode = modeState.beginFrame(14);
+    assert(stalePendingMode.mode == TrackingMode::LostRecovery);
+    assert(!modeState.state().pendingRecovery.has_value());
+    assert(!modeState.provisionalRecoveryWorkflow(14).has_value());
 
     TrackingModeStateMachine pendingTransitionState;
     TrackingPendingRecoveryState pendingTransition;
@@ -233,6 +240,7 @@ void runTrackingV3WorkflowStateContract()
     assert(raycastRequest.lastAcceptedFrameId == 51);
     assert(raycastRequest.guideFrameAvailable);
     assert(raycastRequest.requireNativeLegacyReference);
+    assert(raycastRequest.forceUnguidedRaycast);
     assert(raycastRequest.predictedPoseSource ==
            MotionPriorSource::ConstantVelocity);
     referenceRequestContext.projectiveReferenceUsesAnchor = true;
@@ -244,6 +252,7 @@ void runTrackingV3WorkflowStateContract()
         true);
     assert(projectiveRequest.lastAcceptedFrameId == 43);
     assert(!projectiveRequest.requireNativeLegacyReference);
+    assert(!projectiveRequest.forceUnguidedRaycast);
 
     AttemptPlanner attemptPlanner;
     AttemptPlannerInput continuousPlanningInput;
@@ -368,6 +377,25 @@ void runTrackingV3WorkflowStateContract()
             false,
             false});
     assert(!inactivePendingConfirmation.currentFrameConfirmsPendingRecovery);
+    const TrackingRecoveryTransitionResult delayedPendingConfirmation =
+        recoveryTransitionWorkflow.classify({
+            transitionDecision,
+            transitionInitializer,
+            transitionAlignment,
+            transitionMetrics,
+            transitionSummary,
+            attempt_kind::kProvisionalRecoveryConfirmation,
+            true,
+            false,
+            true,
+            159,
+            false,
+            true,
+            false,
+            false,
+            false,
+            false});
+    assert(delayedPendingConfirmation.currentFrameConfirmsPendingRecovery);
     const TrackingRecoveryTransitionResult activePendingConfirmation =
         recoveryTransitionWorkflow.classify({
             transitionDecision,
@@ -537,6 +565,16 @@ public:
         primary.orderedReferenceIcpUsed = true;
         primary.orderedReferenceIcpCandidateValid = true;
 
+        if (returnInvalidOnly) {
+            primary.status = TrackingStatusCode::ComputeFailed;
+            primary.candidateSource = AlignmentCandidateSource::InitialPose;
+            primary.poseValid = true;
+            primary.correspondenceCount = 0;
+            primary.overlap = 0.0;
+            primary.selectedCandidate = false;
+            return TrackingResult<std::vector<AlignmentResult>>::success({primary});
+        }
+
         AlignmentResult alternate = primary;
         alternate.candidateSource = AlignmentCandidateSource::LegacyIcpReference;
         alternate.selectedCandidate = true;
@@ -565,6 +603,7 @@ public:
     int alignCallCount = 0;
     int alignCandidatesCallCount = 0;
     bool returnFailure = false;
+    bool returnInvalidOnly = false;
     std::vector<AlignmentRequest> requests;
 };
 
@@ -709,6 +748,24 @@ void runTrackingV3WorkflowExecutionContract()
     assert(candidateSurfaceAttempt.alignmentResult.value.orderedReferenceIcpUsed);
     assert(!candidateSurfaceAttempt.alignmentCandidates[1].selectedCandidate);
     assert(candidateSurfaceAttempt.alignmentCandidates[0].selectedCandidate);
+
+    candidateSurfaceAligner.returnInvalidOnly = true;
+    TrackingPoseAttempt invalidCandidateSurfaceAttempt;
+    invalidCandidateSurfaceAttempt.referenceResult =
+        TrackingResult<ReferenceResult>::success(candidateSurfaceReferenceResult);
+    invalidCandidateSurfaceAttempt = candidateSurfaceExecutor.execute(
+        std::move(invalidCandidateSurfaceAttempt),
+        candidateSurfaceContext);
+    assert(!invalidCandidateSurfaceAttempt.alignmentResult);
+    assert(invalidCandidateSurfaceAttempt.alignmentResult.value.status ==
+           TrackingStatusCode::ComputeFailed);
+    assert(invalidCandidateSurfaceAttempt.alignmentResult.value.candidateSource ==
+           AlignmentCandidateSource::None);
+    assert(!invalidCandidateSurfaceAttempt.alignmentResult.value.poseValid);
+    assert(invalidCandidateSurfaceAttempt.validationResult.value.type ==
+           TrackingDecisionType::Dropped);
+    assert(!invalidCandidateSurfaceAttempt.alignmentCandidates[0].selectedCandidate);
+    candidateSurfaceAligner.returnInvalidOnly = false;
 
     candidateSurfaceAligner.returnFailure = true;
     TrackingPoseAttempt recoverableCandidateSurfaceAttempt;

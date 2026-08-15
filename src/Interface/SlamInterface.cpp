@@ -848,6 +848,25 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
                 frameResult.frameValidPointCount,
                 frameResult.frameValidRatio,
                 frameResult.lastAcceptedFrameId);
+            if (frameResult.lostRecoveryEpisodeAnchorFrameId >= 0 ||
+                frameResult.relocAttempted || frameResult.relocAccepted) {
+                LogInfo("TRACKING_V3_RECOVERY_STATE_FINGERPRINT frameId={} accepted={} relocAttempted={} relocAccepted={} anchorFrame={} contextEpisode={} contextPoseHash={} contextSequenceHash={} acceptedEpisode={} acceptedPoseHash={} acceptedSequenceHash={} commitOrdinal={} trackingProjectionOrdinal={} motionProjectionOrdinal={} trackingMapIntegrated={}",
+                    id,
+                    frameResult.accepted,
+                    frameResult.relocAttempted,
+                    frameResult.relocAccepted,
+                    frameResult.lostRecoveryEpisodeAnchorFrameId,
+                    frameResult.contextAcceptedRecoveryEpisodeId,
+                    frameResult.contextAcceptedPoseFingerprint,
+                    frameResult.contextAcceptedSequenceFingerprint,
+                    frameResult.acceptedRecoveryEpisodeId,
+                    frameResult.acceptedPoseFingerprint,
+                    frameResult.acceptedSequenceFingerprint,
+                    frameResult.acceptedCommitOrdinal,
+                    frameResult.acceptedTrackingMapProjectionOrdinal,
+                    frameResult.acceptedMotionHistoryProjectionOrdinal,
+                    frameResult.acceptedTrackingMapIntegrated);
+            }
         }
 
         if (frameResult.accepted && frameResult.realtimeMeshAttempted && chunkColorMeshCallback) {

@@ -27,6 +27,16 @@ enum class RecoveryNoWorkReason : uint8_t {
     LostRecoveryEscalationDeferred,
 };
 
+struct AcceptedFrameReferenceRescueDiagnostics {
+    bool sustainedLostRecoveryNeedsDenseLegacyIcp = false;
+    bool attemptNotAccepted = false;
+    bool attemptUsesTsdfRaycast = false;
+    bool lowLegacyFixedReference = false;
+    bool acceptedPoseValid = false;
+    bool acceptedFrameAvailable = false;
+    bool eligible = false;
+};
+
 // Retry telemetry is an execution result, not state retained by the pipeline.
 struct RecoveryAttemptTelemetry {
     bool initialAttemptRecoverable = false;
@@ -38,6 +48,13 @@ struct RecoveryAttemptTelemetry {
     bool initialNativeTsdfRetryRequired = false;
     bool initialParticlePriorRetryAllowed = false;
     bool initialSelectedDirectParticlePrior = false;
+    bool acceptedFrameReferenceRescueSustainedLost = false;
+    bool acceptedFrameReferenceRescueAttemptNotAccepted = false;
+    bool acceptedFrameReferenceRescueUsesTsdfRaycast = false;
+    bool acceptedFrameReferenceRescueLowLegacyFixedReference = false;
+    bool acceptedFrameReferenceRescueAcceptedPoseValid = false;
+    bool acceptedFrameReferenceRescueAcceptedFrameAvailable = false;
+    bool acceptedFrameReferenceRescueEligible = false;
     bool tsdfRetryAttempted = false;
     bool tsdfRetryAccepted = false;
     TrackingDecision tsdfRetryDecision{};
@@ -94,6 +111,10 @@ public:
 
     bool hasRecoveryWork(const TrackingPoseAttempt& attempt,
                          const RecoveryAttemptWorkflowContext& context) const noexcept;
+
+    AcceptedFrameReferenceRescueDiagnostics acceptedFrameReferenceRescueDiagnostics(
+        const TrackingPoseAttempt& attempt,
+        const RecoveryAttemptWorkflowContext& context) const noexcept;
 
     bool needsLostRecoveryEscalation(
         const TrackingPoseAttempt& attempt,

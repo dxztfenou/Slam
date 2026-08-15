@@ -34,6 +34,13 @@ struct TrackingFrameRetryPublicationTrace {
     bool initialNativeTsdfRetryRequired = false;
     bool initialParticlePriorRetryAllowed = false;
     bool initialSelectedDirectParticlePrior = false;
+    bool acceptedFrameReferenceRescueSustainedLost = false;
+    bool acceptedFrameReferenceRescueAttemptNotAccepted = false;
+    bool acceptedFrameReferenceRescueUsesTsdfRaycast = false;
+    bool acceptedFrameReferenceRescueLowLegacyFixedReference = false;
+    bool acceptedFrameReferenceRescueAcceptedPoseValid = false;
+    bool acceptedFrameReferenceRescueAcceptedFrameAvailable = false;
+    bool acceptedFrameReferenceRescueEligible = false;
     bool tsdfRetryAttempted = false;
     bool tsdfRetryAccepted = false;
     TrackingDecision tsdfRetryDecision{};
@@ -68,6 +75,10 @@ struct TrackingFinalFrameAcceptedContextPublicationTrace {
     int acceptedFrameOrdinalBeforeFrame = 0;
     MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
+    int lostRecoveryEpisodeAnchorFrameId = -1;
+    uint64_t acceptedRecoveryEpisodeId = 0U;
+    uint64_t acceptedPoseFingerprint = 0U;
+    uint64_t acceptedSequenceFingerprint = 0U;
 };
 
 struct TrackingFinalFrameAcceptedCommitPublicationTrace {
@@ -84,6 +95,10 @@ struct TrackingFinalFrameAcceptedCommitPublicationTrace {
     bool acceptedMapProjectionUsesAcceptedHandle = false;
     bool acceptedInputHandleMatchesRecord = false;
     bool acceptedRecordCommitted = false;
+    uint64_t acceptedRecoveryEpisodeId = 0U;
+    uint64_t acceptedPoseFingerprint = 0U;
+    uint64_t acceptedSequenceFingerprint = 0U;
+    bool acceptedTrackingMapIntegrated = false;
 };
 
 struct TrackingFinalFramePrimaryAttemptPublicationTrace {
@@ -137,6 +152,10 @@ struct TrackingFinalFramePublicationInput {
     MotionPriorSource contextLastAcceptedPriorSource =
         MotionPriorSource::None;
     ReferenceSource contextLastAcceptedReferenceSource = ReferenceSource::None;
+    int lostRecoveryEpisodeAnchorFrameId = -1;
+    uint64_t contextAcceptedRecoveryEpisodeId = 0U;
+    uint64_t contextAcceptedPoseFingerprint = 0U;
+    uint64_t contextAcceptedSequenceFingerprint = 0U;
 
     uint64_t acceptedCommitOrdinal = 0U;
     uint64_t acceptedTrackingMapProjectionOrdinal = 0U;
@@ -151,6 +170,10 @@ struct TrackingFinalFramePublicationInput {
     bool acceptedMapProjectionUsesAcceptedHandle = false;
     bool acceptedInputHandleMatchesRecord = false;
     bool acceptedRecordCommitted = false;
+    uint64_t acceptedRecoveryEpisodeId = 0U;
+    uint64_t acceptedPoseFingerprint = 0U;
+    uint64_t acceptedSequenceFingerprint = 0U;
+    bool acceptedTrackingMapIntegrated = false;
 
     TrackingFinalFramePendingRecoveryPublicationTrace pendingRecovery{};
 

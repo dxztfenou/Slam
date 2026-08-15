@@ -1,5 +1,6 @@
 #include "TrackingV3/Workflow/ReLOCRecoveryWorkflow.h"
 
+#include "Log.h"
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 
 #include <algorithm>
@@ -138,6 +139,46 @@ ReLOCResult normalizeRelocResultForWorkflow(
     return normalized;
 }
 
+const char* relocFailureStageName(ReLOCFailureStage stage) noexcept
+{
+    switch (stage) {
+    case ReLOCFailureStage::None:
+        return "none";
+    case ReLOCFailureStage::Input:
+        return "input";
+    case ReLOCFailureStage::MapMesh:
+        return "mapMesh";
+    case ReLOCFailureStage::FrameMesh:
+        return "frameMesh";
+    case ReLOCFailureStage::FeatureReLOC:
+        return "featureReloc";
+    case ReLOCFailureStage::RaycastReference:
+        return "raycastReference";
+    case ReLOCFailureStage::CoarseAlignment:
+        return "coarseAlignment";
+    case ReLOCFailureStage::FineAlignment:
+        return "fineAlignment";
+    case ReLOCFailureStage::Accepted:
+        return "accepted";
+    }
+    return "unknown";
+}
+
+const char* relocCandidateSourceName(ReLOCCandidateSource source) noexcept
+{
+    switch (source) {
+    case ReLOCCandidateSource::None:
+        return "none";
+    case ReLOCCandidateSource::FeaturePose:
+        return "featurePose";
+    case ReLOCCandidateSource::CoarseAlignment:
+        return "coarseAlignment";
+    case ReLOCCandidateSource::FineAlignment:
+        return "fineAlignment";
+    }
+    return "unknown";
+}
+
 } // namespace
 
 ReLOCRecoveryWorkflow::ReLOCRecoveryWorkflow(ReLOCAdapter& relocAdapter)
@@ -189,38 +230,29 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
     }
     const int featureRelocFailureThreshold =
         std::max(context.options.legacyIcpFailureRelocThreshold, 0);
+    const bool featureRelocPassesFrameQualityGate =
+        !context.options.boundFeatureRelocToLostRecoveryEpisode ||
+        !featureRelocRequestedByDecision ||
+        context.frameQuality.validPointCount >
+            context.options.legacyIcpFailureRelocMinValidPoints;
     const bool featureRelocPassesSustainedGate =
         !context.options.boundFeatureRelocToLostRecoveryEpisode ||
         !featureRelocRequestedByDecision ||
-        context.modeState.state().featureRelocFailureCount >
-            featureRelocFailureThreshold;
+        (context.modeState.state().featureRelocFailureCount >
+             featureRelocFailureThreshold &&
+         featureRelocPassesFrameQualityGate);
     if (featureRelocRequestedByDecision &&
         !featureRelocPassesSustainedGate && relocAdapter_.available()) {
         ++outcome.featureRelocAttemptDeferredCount;
         ++context.runtimeSummary.featureRelocAttemptDeferredCount;
     }
-    const bool featureRelocEpisodeBoundApplies =
-        context.options.boundFeatureRelocToLostRecoveryEpisode &&
-        featureRelocRequestedByDecision &&
-        featureRelocEpisodeAnchorFrameId >= 0;
-    const bool featureRelocAlreadyAttemptedForEpisode =
-        featureRelocEpisodeBoundApplies &&
-        context.modeState.featureRelocAttemptedFor(
-            featureRelocEpisodeAnchorFrameId);
     const bool rawShouldAttemptReloc =
         ((relocRequestedByDecision && featureRelocPassesSustainedGate) ||
          outcome.sustainedLegacyIcpFailureReloc) &&
         relocAdapter_.available();
-    const bool shouldAttemptReloc =
-        rawShouldAttemptReloc && !featureRelocAlreadyAttemptedForEpisode;
     if (rawShouldAttemptReloc) {
-        if (featureRelocAlreadyAttemptedForEpisode) {
-            ++outcome.featureRelocAttemptSkippedCount;
-            ++context.runtimeSummary.featureRelocAttemptSkippedCount;
-        } else {
-            ++outcome.featureRelocAttemptAllowedCount;
-            ++context.runtimeSummary.featureRelocAttemptAllowedCount;
-        }
+        ++outcome.featureRelocAttemptAllowedCount;
+        ++context.runtimeSummary.featureRelocAttemptAllowedCount;
     }
 
     TrackingRiskReason relocTriggerReason =
@@ -229,15 +261,11 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
         relocTriggerReason = TrackingRiskReason::LegacyFailure;
     }
 
-    if (!shouldAttemptReloc) {
+    if (!rawShouldAttemptReloc) {
         return outcome;
     }
 
     outcome.attempted = true;
-    if (featureRelocEpisodeBoundApplies) {
-        context.modeState.recordFeatureRelocAttempt(
-            featureRelocEpisodeAnchorFrameId);
-    }
 
     ReLOCRequest relocRequest;
     relocRequest.frameId = context.frameId;
@@ -282,6 +310,27 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
     }();
     context.runtimeSummary.relocSeconds += outcome.relocSeconds;
     outcome.summary = normalizeRelocResultForWorkflow(relocResult);
+    if (aftercure::Log::GetLog() != nullptr) {
+        LogInfo(
+            "TRACKING_V3_RELOC_WORKFLOW_SUMMARY frameId={} attempted=true adapterAccepted={} accepted={} adapterStatus={} workflowStatus={} stage={} candidates={} selectedSource={} poseValid={} residual={:.6f} overlap={:.3f} corr={} selectedDeltaMm={:.3f} fineCandidateValid={} fineRetVal={} triggeredBySustainedLegacyIcpFailure={} legacyIcpFailureCount={}",
+            context.frameId,
+            relocResult.value.accepted,
+            outcome.summary.accepted,
+            static_cast<int>(relocResult.code),
+            static_cast<int>(outcome.summary.status),
+            relocFailureStageName(outcome.summary.failureStage),
+            outcome.summary.candidates.size(),
+            relocCandidateSourceName(outcome.summary.selectedCandidateSource),
+            outcome.summary.poseValid,
+            outcome.summary.residual,
+            outcome.summary.overlap,
+            outcome.summary.correspondenceCount,
+            outcome.summary.selectedDelta,
+            outcome.summary.fineCandidateValid,
+            outcome.summary.fineRetVal,
+            outcome.sustainedLegacyIcpFailureReloc,
+            outcome.legacyIcpFailureCount);
+    }
     const TrackingStatusCode relocStageStatus =
         outcome.summary.accepted ? TrackingStatusCode::Ok : relocResult.code;
     appendStageStatus(context.pipelineResult,

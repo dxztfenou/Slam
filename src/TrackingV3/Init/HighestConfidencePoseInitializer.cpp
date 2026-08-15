@@ -42,7 +42,8 @@ TrackingResult<PoseInitializerResult> HighestConfidencePoseInitializer::select(
     const bool coarseIsMapReferenceBasin =
         coarseUsable &&
         input.coarseCandidate.source == CoarseAlignmentSource::ReferenceParticle &&
-        input.coarseCandidate.referenceSource == ReferenceSource::TsdfRaycast;
+        (input.coarseCandidate.referenceSource == ReferenceSource::TsdfRaycast ||
+         input.coarseCandidate.referenceSource == ReferenceSource::Cached);
 
     PoseInitializerResult result;
     result.frameId = input.frameId;

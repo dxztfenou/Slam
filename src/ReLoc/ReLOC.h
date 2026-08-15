@@ -4,6 +4,8 @@
 #include "ReLOC_RANSAC.h"
 #include "ReLOC_Hough.h"
 
+#include <array>
+#include <cstdint>
 #include <vector>
 
 #include "vtkTransform.h"
@@ -13,6 +15,61 @@
 
 namespace ReLOC
 {
+	enum class RawAlignmentStage : std::uint8_t
+	{
+		NotRun,
+		Preparation,
+		Descriptor,
+		Matching,
+		Hough,
+		Ransac,
+		Transform
+	};
+
+	struct RawViewDiagnostics
+	{
+		int featureCount = 0;
+		int descriptorCount = 0;
+		int descriptorLength = 0;
+		std::uint64_t featureOrderHash = 0;
+		std::uint64_t featureSetHash = 0;
+		std::uint64_t featurePositionOrderHash = 0;
+		std::uint64_t featureReferenceFrameOrderHash = 0;
+		std::uint64_t featureScalarOrderHash = 0;
+		std::uint64_t descriptorValueOrderHash = 0;
+	};
+
+	struct RawPairDiagnostics
+	{
+		int targetViewIndex = -1;
+		int referenceViewIndex = -1;
+		RawAlignmentStage stage = RawAlignmentStage::NotRun;
+		int rawMatchCount = 0;
+		int houghMaximaCount = 0;
+		int houghSupportCount = 0;
+		int ransacConsensusCount = 0;
+		double ransacConsensusRatio = 0.0;
+		std::uint64_t ransacConsensusIndexOrderHash = 0;
+		std::uint64_t ransacConsensusIndexSetHash = 0;
+		std::uint64_t ransacConsensusMatchOrderHash = 0;
+		std::uint64_t ransacConsensusMatchSetHash = 0;
+		std::uint64_t ransacConsensusMatchIdentityOrderHash = 0;
+		std::uint64_t ransacConsensusMatchIdentitySetHash = 0;
+		std::uint64_t ransacConsensusMatchScoreOrderHash = 0;
+		std::uint64_t ransacConsensusTargetPointOrderHash = 0;
+		std::uint64_t ransacConsensusReferencePointOrderHash = 0;
+		bool transformValid = false;
+		std::array<double, 16> transform{};
+	};
+
+	struct RawRunDiagnostics
+	{
+		bool preparationSucceeded = false;
+		int transformSlotCount = 0;
+		int validTransformCount = 0;
+		std::vector<RawViewDiagnostics> views;
+		std::vector<RawPairDiagnostics> pairs;
+	};
 
 	/** \brief Pairwise 3D registration algorithm "Registration by Local Orientation Cues" (ReLOC) proposed in:
 	*  Petrelli A., Di Stefano L., "Pairwise registration by local orientation cues", Computer Graphics Forum, 2015
@@ -69,6 +126,8 @@ namespace ReLOC
 		/** \brief Get the RANSAC object. Useful to set T_ransac, N_ransac and P_ransac parameters. */
 		Ransac &GetRansac(){return m_RANSAC;}
 
+		const RawRunDiagnostics &GetLastRawRunDiagnostics() const { return m_lastRawRunDiagnostics; }
+
 		/** \brief Get the matcher of LRF computed with FLARE algorithm. Useful to set T_D parameter. */
 		LRFMatcher_1_Params &GetFLAREMatcherParams(){return m_LRFMatcher_1_Params;}
 
@@ -116,6 +175,7 @@ namespace ReLOC
 		float								m_houghBBoxSizeFactor;
 		
 		Ransac								m_RANSAC;
+		RawRunDiagnostics				m_lastRawRunDiagnostics;
 		
 
 

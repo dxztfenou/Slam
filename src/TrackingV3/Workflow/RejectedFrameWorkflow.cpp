@@ -40,9 +40,6 @@ RejectedFrameWorkflowResult RejectedFrameWorkflow::recordRejectedTransition(
 {
     RejectedFrameWorkflowResult output;
 
-    if (input.pendingRecoveryWasContiguous) {
-        modeState_.abandonPendingRecovery();
-    }
     modeState_.recordRejectedFrame();
 
     TrackingMetrics metrics;

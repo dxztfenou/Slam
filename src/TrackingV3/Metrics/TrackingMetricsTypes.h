@@ -85,16 +85,30 @@ struct TrackingFrameSummary {
     int relocMapMeshFaceCount = 0;
     int relocFrameMeshVertexCount = 0;
     int relocFrameMeshFaceCount = 0;
+    int relocFrameMeshBuildMode = 0;
+    int relocFrameMeshFallbackUsed = 0;
+    ReLOCFrameMeshDiagnostics relocFrameMeshDiagnostics{};
     int relocReferenceValidCount = 0;
     double relocReferenceOverlap = 0.0;
     double relocCoarseResidual = 0.0;
     int relocCoarseCorrespondenceCount = 0;
+    bool relocCoarseCorrespondenceIsSupportProxy = false;
     bool relocCoarsePoseValid = false;
     double relocFineResidual = 0.0;
     double relocFineOverlap = 0.0;
     int relocFineCorrespondenceCount = 0;
+    int relocFineInitialCorrespondenceCount = -1;
+    int relocFineFinalCorrespondenceCount = 0;
     bool relocFineCandidateValid = false;
     int relocFineRetVal = 0;
+    int relocFineCoreRetVal = -1;
+    int relocFinePostCheckRetVal = -1;
+    ReLOCFineIcpExitCause relocFineExitCause =
+        ReLOCFineIcpExitCause::NotRun;
+    ReLOCRawFeatureDiagnostics relocRawFeature{};
+    ReLOCRefinementInputDiagnostics relocRefinementInput{};
+    ReLOCFineHypothesisDiagnostics relocFeaturePoseFine{};
+    ReLOCPoseChainDiagnostics relocPoseChain{};
     bool coarseAttempted = false;
     bool coarseUsed = false;
     CoarseAlignmentSource coarseSource = CoarseAlignmentSource::None;
@@ -102,6 +116,14 @@ struct TrackingFrameSummary {
     int coarseCorrespondenceCount = 0;
     ReferenceSource coarseReferenceSource = ReferenceSource::None;
     int coarseReferenceFrameId = -1;
+    bool coarseNativeReferenceUsed = false;
+    int coarseFixedValidCount = 0;
+    int coarseMovingValidCount = 0;
+    bool coarsePredictedSearchCenterUsed = false;
+    MotionPriorSource coarsePredictedSearchCenterSource =
+        MotionPriorSource::None;
+    double coarsePredictedSearchCenterStepMm = 0.0;
+    double coarsePredictedSearchCenterStepRad = 0.0;
     double coarseInitialToRefinedMm = 0.0;
     double coarseInitialToRefinedRad = 0.0;
     int referenceValidCount = 0;
@@ -143,6 +165,14 @@ struct TrackingFrameSummary {
     bool acceptedMapProjectionUsesAcceptedHandle = false;
     bool acceptedInputHandleMatchesRecord = false;
     bool acceptedRecordCommitted = false;
+    int lostRecoveryEpisodeAnchorFrameId = -1;
+    uint64_t contextAcceptedRecoveryEpisodeId = 0;
+    uint64_t contextAcceptedPoseFingerprint = 0;
+    uint64_t contextAcceptedSequenceFingerprint = 0;
+    uint64_t acceptedRecoveryEpisodeId = 0;
+    uint64_t acceptedPoseFingerprint = 0;
+    uint64_t acceptedSequenceFingerprint = 0;
+    bool acceptedTrackingMapIntegrated = false;
     MotionPriorSource lastAcceptedPriorSource = MotionPriorSource::None;
     ReferenceSource lastAcceptedReferenceSource = ReferenceSource::None;
     bool statePromotionDeferred = false;
@@ -172,6 +202,13 @@ struct TrackingFrameSummary {
     bool recoveryInitialNativeTsdfRetryRequired = false;
     bool recoveryInitialParticlePriorRetryAllowed = false;
     bool recoveryInitialSelectedDirectParticlePrior = false;
+    bool acceptedFrameReferenceRescueSustainedLost = false;
+    bool acceptedFrameReferenceRescueAttemptNotAccepted = false;
+    bool acceptedFrameReferenceRescueUsesTsdfRaycast = false;
+    bool acceptedFrameReferenceRescueLowLegacyFixedReference = false;
+    bool acceptedFrameReferenceRescueAcceptedPoseValid = false;
+    bool acceptedFrameReferenceRescueAcceptedFrameAvailable = false;
+    bool acceptedFrameReferenceRescueEligible = false;
     bool tsdfRetryAttempted = false;
     bool tsdfRetryAccepted = false;
     TrackingDecisionType tsdfRetryDecisionType = TrackingDecisionType::Dropped;
@@ -192,9 +229,14 @@ struct TrackingFrameSummary {
     int particlePriorRetryCorrespondenceCount = 0;
     int alignmentCandidateCount = 0;
     int selectedAlignmentCandidateSource = 0;
+    TrackingStatusCode selectedAlignmentCandidateStatus =
+        TrackingStatusCode::NotImplemented;
+    bool selectedAlignmentCandidatePoseValid = false;
     double selectedAlignmentCandidateFitScore = -1.0;
     double selectedAlignmentCandidateUpdateMm = 0.0;
     double selectedAlignmentCandidateUpdateRad = 0.0;
+    double selectedAlignmentCandidateStepFromLastAcceptedMm = 0.0;
+    double selectedAlignmentCandidateStepFromLastAcceptedRad = 0.0;
     std::string alignmentCandidateSummary;
 };
 
@@ -257,6 +299,17 @@ struct TrackingFrameRecoveryTrace {
     bool legacyIcpRelocTriggered = false;
     bool relocAttempted = false;
     bool relocAccepted = false;
+    int lostRecoveryEpisodeAnchorFrameId = -1;
+    uint64_t contextAcceptedRecoveryEpisodeId = 0;
+    uint64_t contextAcceptedPoseFingerprint = 0;
+    uint64_t contextAcceptedSequenceFingerprint = 0;
+    uint64_t acceptedRecoveryEpisodeId = 0;
+    uint64_t acceptedPoseFingerprint = 0;
+    uint64_t acceptedSequenceFingerprint = 0;
+    uint64_t acceptedCommitOrdinal = 0;
+    uint64_t acceptedTrackingMapProjectionOrdinal = 0;
+    uint64_t acceptedMotionHistoryProjectionOrdinal = 0;
+    bool acceptedTrackingMapIntegrated = false;
 };
 
 struct TrackingFrameCoarseTrace {
@@ -316,6 +369,27 @@ inline TrackingFrameDiagnosticTrace frameDiagnosticTrace(
     trace.recovery.legacyIcpRelocTriggered = summary.legacyIcpRelocTriggered;
     trace.recovery.relocAttempted = summary.relocAttempted;
     trace.recovery.relocAccepted = summary.relocAccepted;
+    trace.recovery.lostRecoveryEpisodeAnchorFrameId =
+        summary.lostRecoveryEpisodeAnchorFrameId;
+    trace.recovery.contextAcceptedRecoveryEpisodeId =
+        summary.contextAcceptedRecoveryEpisodeId;
+    trace.recovery.contextAcceptedPoseFingerprint =
+        summary.contextAcceptedPoseFingerprint;
+    trace.recovery.contextAcceptedSequenceFingerprint =
+        summary.contextAcceptedSequenceFingerprint;
+    trace.recovery.acceptedRecoveryEpisodeId =
+        summary.acceptedRecoveryEpisodeId;
+    trace.recovery.acceptedPoseFingerprint =
+        summary.acceptedPoseFingerprint;
+    trace.recovery.acceptedSequenceFingerprint =
+        summary.acceptedSequenceFingerprint;
+    trace.recovery.acceptedCommitOrdinal = summary.acceptedCommitOrdinal;
+    trace.recovery.acceptedTrackingMapProjectionOrdinal =
+        summary.acceptedTrackingMapProjectionOrdinal;
+    trace.recovery.acceptedMotionHistoryProjectionOrdinal =
+        summary.acceptedMotionHistoryProjectionOrdinal;
+    trace.recovery.acceptedTrackingMapIntegrated =
+        summary.acceptedTrackingMapIntegrated;
 
     trace.coarse.coarseAttempted = summary.coarseAttempted;
     trace.coarse.coarseUsed = summary.coarseUsed;

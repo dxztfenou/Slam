@@ -369,6 +369,119 @@ public:
     int fitDominantFrameId = 0;
 };
 
+class ReferenceConsistentCoarseAligner final : public CoarseAligner {
+public:
+    TrackingResult<CoarseAlignmentResult> align(
+        const CoarseAlignmentRequest& request) override
+    {
+        requests.push_back(request);
+
+        CoarseAlignmentResult result;
+        result.frameId = request.frameId;
+        result.status = TrackingStatusCode::Ok;
+        result.source = CoarseAlignmentSource::ReferenceParticle;
+        result.pose = Eigen::Matrix4f::Identity();
+        result.poseValid = true;
+        result.confidence = 0.95;
+        result.roughResidual = 0.01;
+        result.correspondenceCount = 4096;
+        result.referenceSource = request.reference.source;
+        result.referenceFrameId = request.reference.frameId;
+        result.fixedValidCount = request.reference.quality.validCount;
+        result.movingValidCount = 4096;
+        return TrackingResult<CoarseAlignmentResult>::success(result);
+    }
+
+    std::vector<CoarseAlignmentRequest> requests;
+};
+
+class ReferenceConsistentFineAligner final : public FineAligner {
+public:
+    TrackingResult<AlignmentResult> align(const AlignmentRequest& request) override
+    {
+        requests.push_back(request);
+
+        AlignmentResult result;
+        result.frameId = request.frameId;
+        result.status = TrackingStatusCode::Ok;
+        result.pose = request.initialPose;
+        result.poseValid = request.initialPoseValid;
+        result.iterationCount = 4;
+        result.confidence = 0.90;
+        result.stable = true;
+        result.legacyIcpAttempted = true;
+
+        if (!request.lastAcceptedPoseValid) {
+            result.legacyIcpAttempted = false;
+            result.residual = 0.01;
+            result.overlap = 0.90;
+            result.correspondenceCount = 4096;
+            return TrackingResult<AlignmentResult>::success(result);
+        }
+
+        if (request.reference.source == ReferenceSource::Cached &&
+            request.reference.orderedReferenceFrame != nullptr) {
+            result.legacyIcpUsed = true;
+            result.legacyIcpCandidateValid = true;
+            result.legacyIcpStable = true;
+            result.residual = 0.01;
+            result.overlap = 0.90;
+            result.correspondenceCount = 4096;
+            result.legacyIcpFixedValidCount =
+                request.reference.quality.validCount;
+            result.legacyIcpMovingValidCount = 4096;
+            return TrackingResult<AlignmentResult>::success(result);
+        }
+
+        result.legacyIcpFailed = true;
+        result.legacyIcpRetVal = 7;
+        result.legacyIcpFixedValidCount = 4745;
+        result.residual = 2.0;
+        result.overlap = 0.0;
+        result.correspondenceCount = 0;
+        auto failure = TrackingResult<AlignmentResult>::failure(
+            TrackingStatusCode::ComputeFailed,
+            "ReferenceConsistentFineAligner",
+            "simulated low native fixed reference failure");
+        failure.value = result;
+        return failure;
+    }
+
+    std::vector<AlignmentRequest> requests;
+};
+
+class ReferenceConsistentPoseValidator final : public PoseValidator {
+public:
+    TrackingResult<TrackingDecision> decide(const ValidationInput& input) override
+    {
+        TrackingDecision decision;
+        decision.frameId = input.frameId;
+        decision.pose = input.alignment.pose;
+        decision.poseValid = input.alignment.poseValid;
+        if (!input.lastAcceptedPoseValid && input.alignment.poseValid) {
+            decision.type = TrackingDecisionType::Accepted;
+            decision.reason = TrackingRiskReason::None;
+            return TrackingResult<TrackingDecision>::success(decision);
+        }
+
+        if (input.reference.source == ReferenceSource::Cached &&
+            input.alignment.legacyIcpUsed) {
+            decision.type = TrackingDecisionType::Accepted;
+            decision.reason = TrackingRiskReason::None;
+            return TrackingResult<TrackingDecision>::success(decision);
+        }
+
+        decision.type = TrackingDecisionType::RejectedRecoverable;
+        decision.reason = TrackingRiskReason::LegacyFailure;
+        auto failure = TrackingResult<TrackingDecision>::failure(
+            TrackingStatusCode::ComputeFailed,
+            "ReferenceConsistentPoseValidator",
+            "reference-consistent cached candidate required");
+        failure.value = decision;
+        return failure;
+    }
+};
+
 class AcceptingPoseValidator final : public PoseValidator {
 public:
     TrackingResult<TrackingDecision> decide(const ValidationInput& input) override
@@ -823,6 +936,217 @@ void runTrackingV3RecoveryPipelineContract()
                                       branchFrame7.frame.frameId() &&
                                   !request.skipLegacyIcpReferenceAlignment;
                        }));
+
+    TestOrderedSurfaceFrame referenceConsistentAcceptedFrame;
+    TestOrderedSurfaceFrame referenceConsistentCurrentFrame;
+    buildShiftedLkSurfaceFrame(referenceConsistentAcceptedFrame,
+                               1200,
+                               32,
+                               32,
+                               0,
+                               Eigen::Vector3f::Zero());
+    buildShiftedLkSurfaceFrame(referenceConsistentCurrentFrame,
+                               1210,
+                               32,
+                               32,
+                               0,
+                               Eigen::Vector3f::Zero());
+    SourceEchoReferenceProvider referenceConsistentProvider;
+    ReferenceConsistentCoarseAligner referenceConsistentCoarse;
+    HighestConfidencePoseInitializer referenceConsistentInitializer;
+    ReferenceConsistentFineAligner referenceConsistentAligner;
+    ReferenceConsistentPoseValidator referenceConsistentValidator;
+    AcceptingMotionPriorEstimator referenceConsistentPrior;
+    AttemptExecutor referenceConsistentExecutor(referenceConsistentProvider,
+                                                referenceConsistentCoarse,
+                                                referenceConsistentInitializer,
+                                                referenceConsistentAligner,
+                                                referenceConsistentValidator);
+    AttemptPlanner referenceConsistentPlanner;
+    CandidateSelector referenceConsistentSelector;
+    TrackingReferenceRequestFactory referenceConsistentFactory;
+    RecoveryAttemptWorkflow referenceConsistentWorkflow(
+        referenceConsistentPlanner,
+        referenceConsistentExecutor,
+        referenceConsistentSelector,
+        referenceConsistentPrior,
+        referenceConsistentFactory);
+
+    TrackingPoseAttempt lowNativeInitialAttempt;
+    lowNativeInitialAttempt.referenceResult =
+        TrackingResult<ReferenceResult>::success(ReferenceResult{});
+    lowNativeInitialAttempt.referenceResult.value.frameId =
+        referenceConsistentAcceptedFrame.frame.frameId();
+    lowNativeInitialAttempt.referenceResult.value.source =
+        ReferenceSource::TsdfRaycast;
+    lowNativeInitialAttempt.referenceResult.value.quality.validCount = 4745;
+    lowNativeInitialAttempt.referenceResult.value.quality.sourceValidCount =
+        169600;
+    lowNativeInitialAttempt.referenceResult.value.orderedReferenceFrame =
+        &referenceConsistentAcceptedFrame.frame;
+    lowNativeInitialAttempt.referenceResult.value.orderedReferencePoseValid =
+        true;
+    lowNativeInitialAttempt.alignmentResult =
+        TrackingResult<AlignmentResult>::failure(
+            TrackingStatusCode::ComputeFailed,
+            "test",
+            "low native fixed reference");
+    lowNativeInitialAttempt.alignmentResult.value.legacyIcpAttempted = true;
+    lowNativeInitialAttempt.alignmentResult.value.legacyIcpFailed = true;
+    lowNativeInitialAttempt.alignmentResult.value.legacyIcpFixedValidCount =
+        4745;
+    lowNativeInitialAttempt.validationResult =
+        TrackingResult<TrackingDecision>::failure(
+            TrackingStatusCode::ComputeFailed,
+            "test",
+            "initial attempt rejected");
+    lowNativeInitialAttempt.validationResult.value.type =
+        TrackingDecisionType::RejectedRecoverable;
+    lowNativeInitialAttempt.validationReachedRecoverableDecision = true;
+
+    TrackingAcceptedState referenceConsistentAccepted;
+    referenceConsistentAccepted.frameId =
+        referenceConsistentAcceptedFrame.frame.frameId();
+    referenceConsistentAccepted.poseValid = true;
+    referenceConsistentAccepted.frame =
+        referenceConsistentAcceptedFrame.frame;
+    TrackingReferenceRequestContext referenceConsistentRequestContext;
+    referenceConsistentRequestContext.frameId =
+        referenceConsistentCurrentFrame.frame.frameId();
+    referenceConsistentRequestContext.frame =
+        &referenceConsistentCurrentFrame.frame;
+    referenceConsistentRequestContext.accepted = referenceConsistentAccepted;
+    MotionPriorCandidateSet referenceConsistentPriors;
+    FrameQuality referenceConsistentQuality = acceptingQuality.evaluate({}).value;
+    BasicTrackingPipelineOptions referenceConsistentOptions;
+    referenceConsistentOptions.retryRecoverableWithLegacyIcpReference = true;
+    referenceConsistentOptions.retryRecoverableWithParticlePrior = false;
+    referenceConsistentOptions.legacyIcpFailureRelocMinValidPoints = 10000U;
+    BasicTrackingPipelineRuntimeSummary referenceConsistentSummary;
+    TrackingPipelineResult referenceConsistentPipelineResult;
+    TrackingStatusCode referenceConsistentFirstFailure = TrackingStatusCode::Ok;
+    RecoveryAttemptWorkflowContext referenceConsistentContext{
+        referenceConsistentCurrentFrame.frame.frameId(),
+        &referenceConsistentCurrentFrame.frame,
+        referenceConsistentPriors,
+        referenceConsistentAccepted,
+        nullptr,
+        false,
+        0,
+        referenceConsistentQuality,
+        referenceConsistentRequestContext,
+        false,
+        true,
+        referenceConsistentOptions,
+        referenceConsistentSummary,
+        referenceConsistentPipelineResult,
+        referenceConsistentFirstFailure};
+    const RecoveryAttemptWorkflowOutcome referenceConsistentOutcome =
+        referenceConsistentWorkflow.execute(std::move(lowNativeInitialAttempt),
+                                            referenceConsistentContext);
+    assert(referenceConsistentOutcome.selectedAttempt.validationResult.value.type ==
+           TrackingDecisionType::RejectedRecoverable);
+    assert(referenceConsistentOutcome.selectedAttempt.referenceResult.value.source ==
+           ReferenceSource::TsdfRaycast);
+    assert(referenceConsistentOutcome.telemetry
+               .acceptedFrameReferenceRescueEligible);
+    assert(referenceConsistentCoarse.requests.size() == 1U);
+    assert(referenceConsistentCoarse.requests.back().reference.source ==
+           ReferenceSource::TsdfRaycast);
+    assert(referenceConsistentAligner.requests.size() == 1U);
+    assert(referenceConsistentAligner.requests.back().reference.source ==
+           ReferenceSource::TsdfRaycast);
+
+    TestOrderedSurfaceFrame deferredRescueFrame0;
+    TestOrderedSurfaceFrame deferredRescueFrame1;
+    TestOrderedSurfaceFrame deferredRescueFrame2;
+    buildShiftedLkSurfaceFrame(deferredRescueFrame0,
+                               1300,
+                               32,
+                               32,
+                               0,
+                               Eigen::Vector3f::Zero());
+    buildShiftedLkSurfaceFrame(deferredRescueFrame1,
+                               1302,
+                               32,
+                               32,
+                               0,
+                               Eigen::Vector3f::Zero());
+    buildShiftedLkSurfaceFrame(deferredRescueFrame2,
+                               1303,
+                               32,
+                               32,
+                               0,
+                               Eigen::Vector3f::Zero());
+    SourceEchoReferenceProvider deferredRescueReference;
+    ReferenceConsistentCoarseAligner deferredRescueCoarse;
+    HighestConfidencePoseInitializer deferredRescueInitializer;
+    ReferenceConsistentFineAligner deferredRescueAligner;
+    ReferenceConsistentPoseValidator deferredRescueValidator;
+    AcceptingMotionPriorEstimator deferredRescuePrior;
+    InMemoryFrameHistory deferredRescueHistory;
+    HistoryStateCommitStage deferredRescueCommit(deferredRescueHistory);
+    CollectingTrackingMetricsSink deferredRescueMetrics;
+    CollectingResultPublisher deferredRescuePublisher;
+    OptimizationScheduler deferredRescueScheduler;
+    BasicTrackingPipelineOptions deferredRescueOptions;
+    deferredRescueOptions.preferTsdfRaycastReference = true;
+    deferredRescueOptions.retryRecoverableWithParticlePrior = false;
+    deferredRescueOptions.legacyIcpFailureRelocThreshold = 0;
+    deferredRescueOptions.legacyIcpFailureRelocMinValidPoints = 10000U;
+    BasicTrackingPipeline deferredRescuePipeline(acceptingPreprocess,
+                                                 acceptingQuality,
+                                                 deferredRescueReference,
+                                                 deferredRescueCoarse,
+                                                 deferredRescuePrior,
+                                                 deferredRescueInitializer,
+                                                 deferredRescueAligner,
+                                                 deferredRescueValidator,
+                                                 acceptingReloc,
+                                                 deferredRescueCommit,
+                                                 deferredRescueMetrics,
+                                                 deferredRescuePublisher,
+                                                 deferredRescueScheduler,
+                                                 nullptr,
+                                                 deferredRescueOptions);
+    TrackingPipelineInput deferredRescueInput;
+    deferredRescueInput.context = context;
+    deferredRescueInput.frame = &deferredRescueFrame0.frame;
+    auto deferredRescue0 = deferredRescuePipeline.process(deferredRescueInput);
+    assert(deferredRescue0);
+    assert(deferredRescue0.value.decision.type ==
+           TrackingDecisionType::Accepted);
+    deferredRescueInput.frame = &deferredRescueFrame1.frame;
+    auto deferredRescue1 = deferredRescuePipeline.process(deferredRescueInput);
+    assert(deferredRescue1);
+    assert(deferredRescue1.value.decision.type ==
+           TrackingDecisionType::RejectedRecoverable);
+    assert(deferredRescuePipeline.runtimeSummary()
+               .lostRecoveryEscalationAllowedCount == 1);
+    deferredRescueInput.frame = &deferredRescueFrame2.frame;
+    auto deferredRescue2 = deferredRescuePipeline.process(deferredRescueInput);
+    assert(deferredRescue2);
+    assert(deferredRescue2.value.decision.type ==
+           TrackingDecisionType::RejectedRecoverable);
+    const TrackingFrameSummary& deferredRescueSummary =
+        deferredRescueMetrics.frameSummaries().back();
+    assert(deferredRescueSummary.finalAttemptKind ==
+           attempt_kind::kPrimaryReference);
+    assert(deferredRescueSummary.referenceSource == ReferenceSource::TsdfRaycast);
+    assert(!deferredRescueSummary.recoveryWorkAvailable);
+    assert(deferredRescueSummary.recoveryNoWorkReason ==
+           static_cast<int>(RecoveryNoWorkReason::LostRecoveryEscalationDeferred));
+    assert(deferredRescueSummary.acceptedFrameReferenceRescueEligible);
+    assert(deferredRescueSummary
+               .acceptedFrameReferenceRescueAcceptedFrameAvailable);
+    assert(deferredRescuePipeline.runtimeSummary()
+               .lostRecoveryEscalationDeferredCount == 1);
+    assert(std::none_of(deferredRescueAligner.requests.begin(),
+                        deferredRescueAligner.requests.end(),
+                        [](const AlignmentRequest& request) {
+                            return request.reference.source ==
+                                   ReferenceSource::Cached;
+                        }));
 
     SourceEchoReferenceProvider continuityReference;
     ConstantVelocityMotionPriorEstimator continuityPrior;

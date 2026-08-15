@@ -319,10 +319,27 @@ void runTrackingV3CoarseValidationContract()
     assert(validCoarseResult.value.poseValid);
     assert(validCoarseResult.value.correspondenceCount > 0);
     assert(validCoarseResult.value.roughResidual >= 0.0);
+    assert(validCoarseResult.value.fixedPointImageSlotCount == 48 * 48);
+    assert(validCoarseResult.value.movingPointImageSlotCount == 48 * 48);
+    assert(validCoarseResult.value.fixedParticleValidCount > 0);
+    assert(validCoarseResult.value.movingParticleValidCount > 0);
+    assert(validCoarseResult.value.fixedPointImageFingerprint != 0U);
+    assert(validCoarseResult.value.movingPointImageFingerprint != 0U);
     assert(std::abs(validCoarseResult.value.pose(0, 3) -
                     coarseCurrentToReferenceTranslation.x()) < 3.0F);
     assert(std::abs(validCoarseResult.value.pose(1, 3) -
                     coarseCurrentToReferenceTranslation.y()) < 3.0F);
+
+    CoarseAlignmentRequest cachedCoarseRequest = validCoarseRequest;
+    cachedCoarseRequest.reference.source = ReferenceSource::Cached;
+    auto cachedCoarseResult = legacyRaycastCoarse.align(cachedCoarseRequest);
+    assert(cachedCoarseResult);
+    assert(cachedCoarseResult.value.referenceSource == ReferenceSource::Cached);
+    assert(cachedCoarseResult.value.poseValid);
+    assert(cachedCoarseResult.value.fixedPointImageFingerprint ==
+           validCoarseResult.value.fixedPointImageFingerprint);
+    assert(cachedCoarseResult.value.movingPointImageFingerprint ==
+           validCoarseResult.value.movingPointImageFingerprint);
 
     LegacyRaycastParticleCoarseAlignerOptions guidedCoarseOptions =
         legacyRaycastCoarseOptions;
@@ -406,10 +423,34 @@ void runTrackingV3CoarseValidationContract()
     assert(nativeCoarseResult.value.referenceSource ==
            ReferenceSource::TsdfRaycast);
     assert(nativeCoarseResult.value.correspondenceCount > 0);
+    assert(nativeCoarseResult.value.nativeReferenceUsed);
+    assert(nativeCoarseResult.value.fixedPointImageFingerprint != 0U);
+    assert(nativeCoarseResult.value.movingPointImageFingerprint ==
+           validCoarseResult.value.movingPointImageFingerprint);
     assert(std::abs(nativeCoarseResult.value.pose(0, 3) -
                     coarseCurrentToReferenceTranslation.x()) < 3.0F);
     assert(std::abs(nativeCoarseResult.value.pose(1, 3) -
                     coarseCurrentToReferenceTranslation.y()) < 3.0F);
+
+    const uint64_t nativeFixedMetadataFingerprint =
+        nativeCoarseResult.value.fixedPointImageMetadataFingerprint;
+    const uint64_t nativeFixedPositionFingerprint =
+        nativeCoarseResult.value.fixedPointImagePositionFingerprint;
+    const uint64_t nativeFixedCombinedFingerprint =
+        nativeCoarseResult.value.fixedPointImageFingerprint;
+    const uint64_t nativeMovingCombinedFingerprint =
+        nativeCoarseResult.value.movingPointImageFingerprint;
+    nativeCoarseReference.get_vCoord(48 * 24 + 24).x() += 0.001F;
+    auto mutatedNativeCoarseResult =
+        legacyRaycastCoarse.align(nativeCoarseRequest);
+    assert(mutatedNativeCoarseResult.value.fixedPointImageMetadataFingerprint ==
+           nativeFixedMetadataFingerprint);
+    assert(mutatedNativeCoarseResult.value.fixedPointImagePositionFingerprint !=
+           nativeFixedPositionFingerprint);
+    assert(mutatedNativeCoarseResult.value.fixedPointImageFingerprint !=
+           nativeFixedCombinedFingerprint);
+    assert(mutatedNativeCoarseResult.value.movingPointImageFingerprint ==
+           nativeMovingCombinedFingerprint);
 
     TestOrderedSurfaceFrame nativeMovingCoarseTensorFrame;
     buildCoarseParticleSurfaceFrame(nativeMovingCoarseTensorFrame,

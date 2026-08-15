@@ -3,6 +3,7 @@
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 
 #include <chrono>
+#include <limits>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
@@ -123,6 +124,45 @@ bool attemptUsesTsdfRaycast(const TrackingPoseAttempt& attempt) noexcept
            reference.provenance.requestedSource == ReferenceSource::TsdfRaycast;
 }
 
+bool lowLegacyFixedReference(const TrackingPoseAttempt& attempt,
+                             std::size_t minValidPoints) noexcept
+{
+    if (minValidPoints == 0U) {
+        return false;
+    }
+    const int fixedValid =
+        attempt.alignmentResult.value.legacyIcpFixedValidCount > 0
+            ? attempt.alignmentResult.value.legacyIcpFixedValidCount
+            : attempt.coarseResult.value.fixedValidCount;
+    return fixedValid > 0 &&
+           static_cast<std::size_t>(fixedValid) < minValidPoints;
+}
+
+AcceptedFrameReferenceRescueDiagnostics makeAcceptedFrameReferenceRescueDiagnostics(
+    const TrackingPoseAttempt& attempt,
+    const RecoveryAttemptWorkflowContext& context) noexcept
+{
+    AcceptedFrameReferenceRescueDiagnostics diagnostics;
+    diagnostics.sustainedLostRecoveryNeedsDenseLegacyIcp =
+        context.sustainedLostRecoveryNeedsDenseLegacyIcp;
+    diagnostics.attemptNotAccepted = !accepted(attempt);
+    diagnostics.attemptUsesTsdfRaycast = attemptUsesTsdfRaycast(attempt);
+    diagnostics.lowLegacyFixedReference =
+        lowLegacyFixedReference(
+            attempt,
+            context.options.legacyIcpFailureRelocMinValidPoints);
+    diagnostics.acceptedPoseValid = context.accepted.poseValid;
+    diagnostics.acceptedFrameAvailable = context.accepted.frame.has_value();
+    diagnostics.eligible =
+        diagnostics.sustainedLostRecoveryNeedsDenseLegacyIcp &&
+        diagnostics.attemptNotAccepted &&
+        diagnostics.attemptUsesTsdfRaycast &&
+        diagnostics.lowLegacyFixedReference &&
+        diagnostics.acceptedPoseValid &&
+        diagnostics.acceptedFrameAvailable;
+    return diagnostics;
+}
+
 RecoveryNoWorkReason classifyNoRecoveryWork(
     const TrackingPoseAttempt& attempt,
     const RecoveryAttemptWorkflowContext& context,
@@ -185,6 +225,7 @@ RecoveryWorkDecision makeRecoveryWorkDecision(
 
 void recordInitialRecoveryTelemetry(RecoveryAttemptTelemetry& telemetry,
                                     const TrackingPoseAttempt& attempt,
+                                    const RecoveryAttemptWorkflowContext& context,
                                     const RecoveryWorkDecision& decision) noexcept
 {
     telemetry.initialAttemptRecoverable =
@@ -202,6 +243,22 @@ void recordInitialRecoveryTelemetry(RecoveryAttemptTelemetry& telemetry,
         decision.particlePriorRetryAllowed;
     telemetry.initialSelectedDirectParticlePrior =
         decision.selectedDirectParticlePrior;
+    const AcceptedFrameReferenceRescueDiagnostics rescueDiagnostics =
+        makeAcceptedFrameReferenceRescueDiagnostics(attempt, context);
+    telemetry.acceptedFrameReferenceRescueSustainedLost =
+        rescueDiagnostics.sustainedLostRecoveryNeedsDenseLegacyIcp;
+    telemetry.acceptedFrameReferenceRescueAttemptNotAccepted =
+        rescueDiagnostics.attemptNotAccepted;
+    telemetry.acceptedFrameReferenceRescueUsesTsdfRaycast =
+        rescueDiagnostics.attemptUsesTsdfRaycast;
+    telemetry.acceptedFrameReferenceRescueLowLegacyFixedReference =
+        rescueDiagnostics.lowLegacyFixedReference;
+    telemetry.acceptedFrameReferenceRescueAcceptedPoseValid =
+        rescueDiagnostics.acceptedPoseValid;
+    telemetry.acceptedFrameReferenceRescueAcceptedFrameAvailable =
+        rescueDiagnostics.acceptedFrameAvailable;
+    telemetry.acceptedFrameReferenceRescueEligible =
+        rescueDiagnostics.eligible;
 }
 
 } // namespace
@@ -225,7 +282,15 @@ bool RecoveryAttemptWorkflow::hasRecoveryWork(
     const RecoveryAttemptWorkflowContext& context) const noexcept
 {
     return makeRecoveryWorkDecision(attempt, context, eligibilityEvaluator_)
-        .hasRecoveryWork;
+               .hasRecoveryWork;
+}
+
+AcceptedFrameReferenceRescueDiagnostics
+RecoveryAttemptWorkflow::acceptedFrameReferenceRescueDiagnostics(
+    const TrackingPoseAttempt& attempt,
+    const RecoveryAttemptWorkflowContext& context) const noexcept
+{
+    return makeAcceptedFrameReferenceRescueDiagnostics(attempt, context);
 }
 
 bool RecoveryAttemptWorkflow::needsLostRecoveryEscalation(
@@ -252,8 +317,9 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
                                  context,
                                  eligibilityEvaluator_);
     recordInitialRecoveryTelemetry(outcome.telemetry,
-                                   outcome.selectedAttempt,
-                                   initialDecision);
+                                    outcome.selectedAttempt,
+                                    context,
+                                    initialDecision);
     if (!initialDecision.hasRecoveryWork) {
         return outcome;
     }
@@ -419,7 +485,6 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
             outcome.selectedAttempt = std::move(candidate);
         }
     };
-
     const RecoveryRetryOrder retryOrder =
         context.options.retryParticlePriorBeforeReferenceRescue
             ? RecoveryRetryOrder::ParticleBeforeReference

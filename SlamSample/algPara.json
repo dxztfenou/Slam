@@ -115,11 +115,13 @@
 		"frameIslandDist": 0.3
 	},
 	"trackingV3": {
+		"slamInterfaceBackend": "trackingV3",
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
 		"globalOptimization": {
 			"mode": "off"
 		},
 		"legacyOctreeTsdf": {
+			"codeNum": 1,
 			"useSpaceContributionStats": false
 		},
 		"cudaTsdfSurfaceState": {
@@ -191,6 +193,7 @@
 			"legacyParticlePointSampleCount": 1500,
 			"legacyParticleInterDistanceMm": 200.0,
 			"legacyParticleInterNum": 4,
+			"legacyParticleCodeNum": 1,
 			"legacyParticleCorrRatio": 0.2,
 			"legacyParticleCorrDeleteRatio": 0.5
 		},
@@ -199,6 +202,7 @@
 			"selectOrderedReferenceIcp": true,
 			"useLegacyIcpReferenceAlignment": true,
 			"selectLegacyIcpReferenceAlignment": true,
+			"legacyIcpCodeNum": 1,
 			"usePclGicp": true,
 			"selectPclGicp": false,
 			"pclGicpRequireGroundedReference": true,

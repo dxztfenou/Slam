@@ -2217,6 +2217,7 @@ LegacyIcpReferenceAlignerOptions legacyIcpReferenceOptions(
     LegacyIcpReferenceAlignerOptions adapterOptions;
     adapterOptions.iterations = options.legacyIcpIterations;
     adapterOptions.fixedIterations = options.legacyIcpFixedIterations;
+    adapterOptions.codeNum = options.legacyIcpCodeNum;
     adapterOptions.distanceMm = options.legacyIcpDistanceMm;
     adapterOptions.residualThresholdMm = options.legacyIcpResidualThresholdMm;
     adapterOptions.residualThresholdMaxMm =
@@ -3694,6 +3695,21 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
     diagnostic.alternatePriorHypothesis = request.alternatePriorHypothesis;
     diagnostic.status = result.status;
     diagnostic.priorSource = request.priorSource;
+    diagnostic.referenceSource = request.reference.source;
+    diagnostic.referenceValidCount = request.reference.quality.validCount;
+    diagnostic.referenceSourceValidCount =
+        request.reference.quality.sourceValidCount;
+    diagnostic.referenceNativeViewKind =
+        request.reference.nativeReferenceViewKind;
+    diagnostic.referenceNativeViewAvailable =
+        request.reference.nativeReferenceView != nullptr;
+    diagnostic.referenceOrderedFrameAvailable =
+        request.reference.orderedReferenceFrame != nullptr;
+    diagnostic.referenceOrderedPoseValid =
+        request.reference.orderedReferencePoseValid;
+    diagnostic.referenceSupportsLargeUpdateRecovery =
+        request.reference.supportsLargeUpdateRecovery;
+    diagnostic.referencePointCount = request.reference.provenance.pointCount;
     diagnostic.initialPose = request.initialPose;
     diagnostic.initialPoseValid = request.initialPoseValid;
     diagnostic.refinedPose = result.pose;
@@ -3715,6 +3731,19 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
     diagnostic.initialCoarseResidual = result.initialCoarseResidual;
     diagnostic.initialCoarseCorrespondenceCount =
         result.initialCoarseCorrespondenceCount;
+    if (diagnostic.initialFromCoarseAlignment && request.initialPoseValid &&
+        request.reference.orderedReferencePoseValid) {
+        const Eigen::Matrix4f coarseInitialToFineReference =
+            request.reference.orderedReferencePose.inverse() *
+            request.initialPose;
+        diagnostic.initialCoarseFineReferenceStepValid = true;
+        diagnostic.initialCoarseFineReferenceStepTranslationMm =
+            static_cast<double>(
+                coarseInitialToFineReference.block<3, 1>(0, 3).norm());
+        diagnostic.initialCoarseFineReferenceStepRotationRad =
+            rotationAngleRad(
+                coarseInitialToFineReference.block<3, 3>(0, 0));
+    }
     diagnostic.pointToPlaneUsed = result.pointToPlaneUsed;
     diagnostic.pointToPointFallbackUsed = result.pointToPointFallbackUsed;
     diagnostic.orderedReferenceIcpAttempted =
@@ -3780,6 +3809,11 @@ void PriorPoseFineAligner::recordDiagnostic(const AlignmentRequest& request,
         result.legacyIcpInitialStepRotationRad;
     diagnostic.legacyIcpRetVal = result.legacyIcpRetVal;
     diagnostic.legacyIcpStable = result.legacyIcpStable;
+    diagnostic.legacyIcpUsedNativeReference =
+        result.legacyIcpAttempted &&
+        request.reference.nativeReferenceViewKind ==
+            ReferenceNativeViewKind::LegacyPointImage &&
+        request.reference.nativeReferenceView != nullptr;
     diagnostic.legacyIcpPoseUpdateTranslationMm =
         result.legacyIcpPoseUpdateTranslationMm;
     diagnostic.legacyIcpPoseUpdateRotationRad =

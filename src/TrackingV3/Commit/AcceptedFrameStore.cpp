@@ -1,6 +1,7 @@
 #include "TrackingV3/Commit/AcceptedFrameStore.h"
 
 #include <algorithm>
+#include <cstring>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
@@ -10,6 +11,31 @@ TrackingResult<AcceptedFrameRecord> failure(TrackingStatusCode status,
 {
     return TrackingResult<AcceptedFrameRecord>::failure(
         status, "AcceptedFrameStore", reason);
+}
+
+uint64_t appendFingerprint(uint64_t hash, uint64_t value) noexcept
+{
+    constexpr uint64_t kPrime = 1099511628211ULL;
+    for (int byte = 0; byte < 8; ++byte) {
+        hash ^= (value >> (byte * 8)) & 0xffULL;
+        hash *= kPrime;
+    }
+    return hash;
+}
+
+uint64_t poseFingerprint(const Eigen::Matrix4f& pose) noexcept
+{
+    uint64_t hash = 1469598103934665603ULL;
+    for (int row = 0; row < 4; ++row) {
+        for (int col = 0; col < 4; ++col) {
+            uint32_t bits = 0U;
+            const float value = pose(row, col);
+            static_assert(sizeof(bits) == sizeof(value));
+            std::memcpy(&bits, &value, sizeof(bits));
+            hash = appendFingerprint(hash, bits);
+        }
+    }
+    return hash;
 }
 
 } // namespace
@@ -37,6 +63,18 @@ TrackingResult<AcceptedFrameRecord> AcceptedFrameStore::prepare(AcceptedFrameDra
     record.metrics = std::move(draft.metrics);
     record.mapRequest = std::move(draft.mapRequest);
     record.recoveryEpisodeId = draft.recoveryEpisodeId;
+    record.poseFingerprint = poseFingerprint(record.pose);
+    uint64_t sequenceFingerprint = summary_.acceptedSequenceFingerprint;
+    sequenceFingerprint = appendFingerprint(sequenceFingerprint,
+                                            record.commitOrdinal);
+    sequenceFingerprint = appendFingerprint(
+        sequenceFingerprint,
+        static_cast<uint64_t>(static_cast<uint32_t>(record.frameId)));
+    sequenceFingerprint = appendFingerprint(sequenceFingerprint,
+                                            record.recoveryEpisodeId);
+    sequenceFingerprint = appendFingerprint(sequenceFingerprint,
+                                            record.poseFingerprint);
+    record.sequenceFingerprint = sequenceFingerprint;
     records_.push_back(record);
     ++summary_.preparedCount;
     return TrackingResult<AcceptedFrameRecord>::success(std::move(record));
@@ -87,6 +125,7 @@ TrackingResult<AcceptedFrameRecord> AcceptedFrameStore::commit(uint64_t commitOr
     target->state = AcceptedFrameRecordState::Committed;
     ++summary_.committedCount;
     summary_.committedOrdinal = commitOrdinal;
+    summary_.acceptedSequenceFingerprint = target->sequenceFingerprint;
     return TrackingResult<AcceptedFrameRecord>::success(*target);
 }
 

@@ -28,7 +28,11 @@ using namespace std;
 #include <tbb/concurrent_vector.h>
 #include <atomic>
 #include <tbb/blocked_range.h>
+#include <tbb/enumerable_thread_specific.h>
 #include <tbb/spin_mutex.h>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 
@@ -568,7 +572,8 @@ public:
 	{
 		for (size_t i = r.begin(); i != r.end(); ++i)
 		{
-			double* point = m_cloud->GetPoint(i);
+			double point[3];
+			m_cloud->GetPoint(i, point);
 
 			int voxelX = static_cast<int>((point[0] - m_bounds[0]) / m_voxelSize);
 			int voxelY = static_cast<int>((point[1] - m_bounds[2]) / m_voxelSize);
@@ -596,7 +601,7 @@ class VoxelFlatnessCalculator_tbb
 public:
 	VoxelFlatnessCalculator_tbb(
 		vtkPolyData* cloud,
-		ReLOC::KdTree* kdtree,
+		tbb::enumerable_thread_specific<std::unique_ptr<ReLOC::KdTree>>* kdtrees,
 		float* normals,
 		std::vector<float>& featureScores,
 		float radius,
@@ -605,7 +610,7 @@ public:
 		const std::vector<std::vector<vtkIdType>>& voxelVectors)  
 	{
 		m_cloud = cloud;
-		m_kdtree = kdtree;
+		m_kdtrees = kdtrees;
 		m_normals = normals;
 		m_featureScores = featureScores.data();
 		m_radius = radius;
@@ -631,7 +636,11 @@ public:
 					flatness = m_featureScores[pointId];
 				}
 				else {
-					vtkIdList* neighbors = m_kdtree->FindPointsWithinRadius_tbb(pointId, m_radius);
+					auto& localKdTree = m_kdtrees->local();
+					if (!localKdTree) {
+						localKdTree.reset(new ReLOC::KdTree(m_cloud));
+					}
+					vtkIdList* neighbors = localKdTree->FindPointsWithinRadius_tbb(pointId, m_radius);
 					vtkSmartPointer<vtkIdList> NNpoints_detRadius = neighbors;
 
 					int nNeighbors_detRadius = NNpoints_detRadius->GetNumberOfIds();
@@ -644,8 +653,13 @@ public:
 					float* candidateNormal = m_normals + 3 * pointId;
 					float meanCosine = 0.0f;
 
+					std::vector<vtkIdType> neighborIds;
+					neighborIds.reserve(nNeighbors_detRadius);
 					for (int ne = 0; ne < nNeighbors_detRadius; ++ne) {
-						vtkIdType neighborId = NNpoints_detRadius->GetId(ne);
+						neighborIds.push_back(NNpoints_detRadius->GetId(ne));
+					}
+					std::sort(neighborIds.begin(), neighborIds.end());
+					for (vtkIdType neighborId : neighborIds) {
 						float* neighNormal = m_normals + 3 * neighborId;
 						float cosine = candidateNormal[0] * neighNormal[0] +
 							candidateNormal[1] * neighNormal[1] +
@@ -671,7 +685,7 @@ public:
 
 private:
 	vtkPolyData* m_cloud;
-	ReLOC::KdTree* m_kdtree;
+	tbb::enumerable_thread_specific<std::unique_ptr<ReLOC::KdTree>>* m_kdtrees;
 	float* m_normals;
 	float* m_featureScores;
 	float m_radius;
@@ -1277,7 +1291,6 @@ void ReLOC::FlatPoints3DDetector::ApplyFlatPointsDetector_tbb(vtkPolyData* cloud
 	int n_cloud_points = cloud->GetNumberOfPoints();
 	vFeaturePointScores.resize(n_cloud_points, -2.0f);
 
-	KdTree kdtree(cloud);
 	float* ptrNormals = GetPolyDataPointNormalsPointer(cloud);
 
 	float voxelSize = exPRadius * 2.0f;
@@ -1290,7 +1303,8 @@ void ReLOC::FlatPoints3DDetector::ApplyFlatPointsDetector_tbb(vtkPolyData* cloud
 	tbb::parallel_for(tbb::blocked_range<size_t>(0, n_cloud_points),
 		[&](const tbb::blocked_range<size_t>& r) {
 			for (size_t i = r.begin(); i != r.end(); ++i) {
-				double* point = cloud->GetPoint(i);
+				double point[3];
+				cloud->GetPoint(i, point);
 
 				int voxelX = static_cast<int>((point[0] - bounds[0]) / voxelSize);
 				int voxelY = static_cast<int>((point[1] - bounds[2]) / voxelSize);
@@ -1306,21 +1320,34 @@ void ReLOC::FlatPoints3DDetector::ApplyFlatPointsDetector_tbb(vtkPolyData* cloud
 		}
 	);
 
+
+	std::vector<std::pair<std::string, std::vector<vtkIdType>>> orderedVoxels;
+	orderedVoxels.reserve(voxelMap.size());
+	for (auto& pair : voxelMap) {
+		std::sort(pair.second.begin(), pair.second.end());
+		orderedVoxels.emplace_back(pair.first, std::move(pair.second));
+	}
+	std::sort(orderedVoxels.begin(), orderedVoxels.end(),
+		[](const auto& lhs, const auto& rhs) { return lhs.first < rhs.first; });
+
 	std::vector<std::vector<vtkIdType>> voxelVectors;
-	for (const auto& pair : voxelMap) {
-		voxelVectors.push_back(pair.second);
+	voxelVectors.reserve(orderedVoxels.size());
+	for (auto& pair : orderedVoxels) {
+		voxelVectors.push_back(std::move(pair.second));
 	}
 
 	tbb::concurrent_vector<vtkIdType> bestPointIds;
+	tbb::enumerable_thread_specific<std::unique_ptr<ReLOC::KdTree>> threadLocalKdTrees;
 
 	VoxelFlatnessCalculator_tbb flatnessCalculator(
-		cloud, &kdtree, ptrNormals, vFeaturePointScores,
+		cloud, &threadLocalKdTrees, ptrNormals, vFeaturePointScores,
 		m_radius, m_minNeigh, bestPointIds, voxelVectors  // 直接传入voxelVectors
 	);
 
 	tbb::parallel_for(tbb::blocked_range<size_t>(0, voxelVectors.size()), flatnessCalculator);
 
 	vFeaturePointIndexes.assign(bestPointIds.begin(), bestPointIds.end());
+	std::sort(vFeaturePointIndexes.begin(), vFeaturePointIndexes.end());
 }
 
 

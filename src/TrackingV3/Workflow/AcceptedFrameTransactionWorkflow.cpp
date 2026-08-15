@@ -262,7 +262,14 @@ AcceptedFrameTransactionWorkflow::commitWithCoordinator(
         result.commit.value.frame.handle() == request.frame.handle();
     if (result.committed) {
         result.commitResult = makeStoreCommitResult(result.commit.value);
+        result.acceptedRecoveryEpisodeId =
+            result.commit.value.recoveryEpisodeId;
+        result.acceptedPoseFingerprint =
+            result.commit.value.poseFingerprint;
+        result.acceptedSequenceFingerprint =
+            result.commit.value.sequenceFingerprint;
     }
+    result.acceptedTrackingMapIntegrated = report.trackingMapIntegrated;
     result.promoteReferenceAnchor =
         !request.currentFrameStartsPendingRecovery &&
         (trackingMapService_ == nullptr && surfaceMap_ == nullptr ||

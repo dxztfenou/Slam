@@ -89,6 +89,18 @@ public:
         result.reference.quality.validCount = referenceValidCount;
         result.reference.quality.sourceValidCount = referenceSourceValidCount;
         result.reference.quality.overlap = referenceOverlap;
+        if (provideOrderedReference) {
+            result.reference.orderedReferenceFrame = request.frame;
+            result.reference.orderedReferencePose = Eigen::Matrix4f::Identity();
+            result.reference.orderedReferencePoseValid = true;
+        }
+        if (provideNativeReference) {
+            result.reference.nativeReferenceView = this;
+            result.reference.nativeReferenceViewKind =
+                ReferenceNativeViewKind::LegacyPointImage;
+            result.reference.orderedReferencePose = Eigen::Matrix4f::Identity();
+            result.reference.orderedReferencePoseValid = true;
+        }
         return TrackingResult<SurfaceMapReferenceResult>::success(result);
     }
 
@@ -114,6 +126,8 @@ public:
     int referenceValidCount = 128;
     int referenceSourceValidCount = 128;
     double referenceOverlap = 0.82;
+    bool provideOrderedReference = false;
+    bool provideNativeReference = false;
     SurfaceMapBackendKind backendKindValue = SurfaceMapBackendKind::PointCloud;
     std::vector<int> integratedFrameIds;
     std::vector<SurfaceMapIntegrationMode> integrationModes;
@@ -392,6 +406,43 @@ void runTrackingV3ProjectionContract()
     assert(weakTsdfDiagnostic.selectedCandidate ==
            TrackingFusionReferenceCandidate::PointMap);
 
+    PointCloudSurfaceMap weakNativeTsdfFallbackPointMap;
+    CountingSurfaceMap weakNativeTsdfTrackingMap;
+    weakNativeTsdfTrackingMap.backendKindValue =
+        SurfaceMapBackendKind::LegacyOctreeTsdf;
+    weakNativeTsdfTrackingMap.referenceValidCount = 0;
+    weakNativeTsdfTrackingMap.referenceSourceValidCount = 5273;
+    weakNativeTsdfTrackingMap.referenceOverlap = 0.0;
+    weakNativeTsdfTrackingMap.provideNativeReference = true;
+    TrackingReferenceSurfaceMapService weakNativeTsdfFallbackService(
+        weakNativeTsdfFallbackPointMap,
+        weakNativeTsdfTrackingMap,
+        nativeProjectionEligibility,
+        weakTsdfFallbackOptions);
+    auto weakNativeTsdfReference =
+        weakNativeTsdfFallbackService.acquireReference(weakTsdfRequest);
+    assert(weakNativeTsdfReference);
+    assert(weakNativeTsdfReference.value.source == ReferenceSource::TsdfRaycast);
+    assert(weakNativeTsdfReference.value.orderedReferenceFrame == nullptr);
+    assert(weakNativeTsdfReference.value.nativeReferenceView ==
+           &weakNativeTsdfTrackingMap);
+    assert(weakNativeTsdfReference.value.nativeReferenceViewKind ==
+           ReferenceNativeViewKind::LegacyPointImage);
+    assert(weakNativeTsdfReference.value.orderedReferencePoseValid);
+    assert(weakNativeTsdfFallbackService.stats()
+               .pointMapFallbackAcquireSuccessCount == 0);
+    assert(weakNativeTsdfFallbackService.stats()
+               .trackingReferenceAcquireSuccessCount == 1);
+    const auto& weakNativeTsdfDiagnostic =
+        weakNativeTsdfFallbackService.referenceFrameDiagnostics().back();
+    assert(weakNativeTsdfDiagnostic.tsdfRaycastDecision ==
+           TrackingFusionReferenceDecision::QualityRejected);
+    assert(!weakNativeTsdfDiagnostic.pointMapEvaluated);
+    assert(weakNativeTsdfDiagnostic.pointMapDecision ==
+           TrackingFusionReferenceDecision::NotEvaluated);
+    assert(weakNativeTsdfDiagnostic.selectedCandidate ==
+           TrackingFusionReferenceCandidate::TsdfRaycast);
+
     std::vector<TestOrderedSurfaceFrame> nativeCacheFrames(6);
     const auto commitNativeProjectionFrame = [](
                                                  AcceptedFrameStore& store,
@@ -411,6 +462,8 @@ void runTrackingV3ProjectionContract()
         draft.pose = decision.pose;
         draft.decision = decision;
         draft.mapRequest = request;
+        draft.recoveryEpisodeId =
+            static_cast<uint64_t>(decision.frameId - 699);
         const auto prepared = store.prepare(std::move(draft));
         assert(prepared);
         assert(store.markProjectionApplied(
@@ -459,6 +512,18 @@ void runTrackingV3ProjectionContract()
     assert(nativeProjectionRecoveryMap.lastRequireNativeLegacyReference);
     assert(nativeProjectionStore.summary().applied.recoveryMapOrdinal == 5U);
     assert(nativeRecoveryProjection.consumedCommitOrdinal() == 5U);
+    const auto nativeRecoveryRecord = nativeProjectionStore.record(5U);
+    assert(nativeRecoveryRecord && nativeRecoveryRecord.value.has_value());
+    assert(nativeRecoveryProjection.stats().lastConsumedRecoveryEpisodeId == 5U);
+    assert(nativeRecoveryProjection.stats().lastConsumedPoseFingerprint ==
+           nativeRecoveryRecord.value->poseFingerprint);
+    assert(nativeRecoveryProjection.stats().lastConsumedSequenceFingerprint ==
+           nativeRecoveryRecord.value->sequenceFingerprint);
+    assert(nativeRecoveryProjection.stats().lastUpdateStatus ==
+           TrackingStatusCode::Ok);
+    assert(nativeRecoveryProjection.stats().lastUpdateIntegrated);
+    assert(nativeRecoveryProjection.stats().lastUpdateIntegratedPointCount ==
+           64U);
     assert(nativeProjectionTrackingMap.integrateCount == 0);
     assert(nativeProjectionOutputMap.integrateCount == 0);
     auto nativeCacheReference1 =
@@ -506,6 +571,39 @@ void runTrackingV3ProjectionContract()
     assert(nativeOutputProjection.consumedCommitOrdinal() == 6U);
     assert(nativeOutputProjection.stats().integrationAttemptCount == 6);
     assert(nativeOutputProjection.stats().integrationSuccessCount == 5);
+    const auto nativeOutputRecord = nativeProjectionStore.record(6U);
+    assert(nativeOutputRecord && nativeOutputRecord.value.has_value());
+    assert(nativeOutputProjection.stats().lastConsumedRecoveryEpisodeId == 6U);
+    assert(nativeOutputProjection.stats().lastConsumedPoseFingerprint ==
+           nativeOutputRecord.value->poseFingerprint);
+    assert(nativeOutputProjection.stats().lastConsumedSequenceFingerprint ==
+           nativeOutputRecord.value->sequenceFingerprint);
+    assert(nativeOutputProjection.stats().lastUpdateStatus ==
+           TrackingStatusCode::Ok);
+    assert(nativeOutputProjection.stats().lastUpdateIntegrated);
+    assert(nativeOutputProjection.stats().lastUpdateIntegratedPointCount == 64U);
+
+    AcceptedFrameStore skippedOutputStore;
+    CountingSurfaceMap skippedOutputMap;
+    skippedOutputMap.noValidPointsFrameId = 705;
+    OutputFusionProjection skippedOutputProjection(skippedOutputStore,
+                                                   skippedOutputMap);
+    commitNativeProjectionFrame(skippedOutputStore, nativeCacheTailRequest);
+    const auto skippedOutputCatchUp = skippedOutputProjection.catchUp();
+    assert(skippedOutputCatchUp);
+    const auto skippedOutputRecord = skippedOutputStore.record(1U);
+    assert(skippedOutputRecord && skippedOutputRecord.value.has_value());
+    assert(skippedOutputProjection.stats().consumedCommitOrdinal == 1U);
+    assert(skippedOutputProjection.stats().lastConsumedRecoveryEpisodeId == 6U);
+    assert(skippedOutputProjection.stats().lastConsumedPoseFingerprint ==
+           skippedOutputRecord.value->poseFingerprint);
+    assert(skippedOutputProjection.stats().lastConsumedSequenceFingerprint ==
+           skippedOutputRecord.value->sequenceFingerprint);
+    assert(skippedOutputProjection.stats().lastUpdateStatus ==
+           TrackingStatusCode::InvalidInput);
+    assert(!skippedOutputProjection.stats().lastUpdateIntegrated);
+    assert(skippedOutputProjection.stats().lastUpdateIntegratedPointCount ==
+           0U);
 
     AcceptedFrameStore failedOutputStore;
     CountingSurfaceMap failedOutputMap;

@@ -236,7 +236,7 @@ void runTrackingV3LifecycleConfigContract()
     assert(referenceTrackingV3Config.value.referenceOptions().maxAsyncFusionMapQueueSize == 1);
 
     const auto sharedComponentConfig = TrackingV3ConfigLoader::load(
-        R"({"track":{"icpIterNum":19},"common":{"sampleRata":4},"trackingV3":{"fallbackPolicy":"legacyRaycastParticleReferenceRescue","reference":{"useMapProjectiveReferenceCandidate":false},"motionPrior":{"useLegacyParticleFallback":false,"largeLkStepParticleFallbackThresholdMm":1.25,"useTrackingOnlyPriorChain":false,"useDiagnosticLkCandidate":true,"useDiagnosticLkCandidateForPrior":true},"fineAligner":{"maxSourcePoints":1234,"useOrderedReferenceIcp":true,"legacyParticleReferencePointSampleCount":4321},"pipeline":{"preferTsdfRaycastReference":false,"nativePrimaryInitializerMaxConsecutiveBypassAccepted":5},"poseValidator":{"minLargeStepCorrespondenceCount":321,"maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm":4.5}}})");
+        R"({"track":{"icpIterNum":19},"common":{"sampleRata":4},"trackingV3":{"fallbackPolicy":"legacyRaycastParticleReferenceRescue","reference":{"useMapProjectiveReferenceCandidate":false},"motionPrior":{"useLegacyParticleFallback":false,"largeLkStepParticleFallbackThresholdMm":1.25,"useTrackingOnlyPriorChain":false,"useDiagnosticLkCandidate":true,"useDiagnosticLkCandidateForPrior":true},"fineAligner":{"maxSourcePoints":1234,"useOrderedReferenceIcp":true,"legacyIcpCodeNum":2,"legacyParticleReferencePointSampleCount":4321},"pipeline":{"preferTsdfRaycastReference":false,"nativePrimaryInitializerMaxConsecutiveBypassAccepted":5},"poseValidator":{"minLargeStepCorrespondenceCount":321,"maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm":4.5}}})");
     assert(sharedComponentConfig);
     assert(sharedComponentConfig.value.fallbackPolicy() ==
            TrackingV3FallbackPolicy::LegacyRaycastParticleReferenceRescue);
@@ -250,6 +250,7 @@ void runTrackingV3LifecycleConfigContract()
     assert(!sharedComponentConfig.value.diagnosticLkMotionPriorOptions().diagnosticOnly);
     assert(sharedComponentConfig.value.fineAlignerOptions().maxIterations == 19);
     assert(sharedComponentConfig.value.fineAlignerOptions().maxSourcePoints == 1234);
+    assert(sharedComponentConfig.value.fineAlignerOptions().legacyIcpCodeNum == 2);
     assert(sharedComponentConfig.value.fineAlignerOptions()
                .legacyParticleReferencePointSampleCount == 4321);
     assert(sharedComponentConfig.value.pipelineOptions().preferTsdfRaycastReference);
