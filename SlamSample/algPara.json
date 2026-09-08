@@ -62,6 +62,32 @@
 			0.5
 		],
 		"icpParticleSize": 10.0,
+		"particleTrackPtAfterSample": 2000,
+		"particleCubeDistribution": [
+			9,
+			9,
+			3
+		],
+		"particleDis": [
+			1.0,
+			1.0,
+			0.05
+		],
+		"particleEllipsoid": false,
+		"particleTrackCorrDelRate": 0.5,
+		"particleTrackDiagnostics": true,
+		"relocPrecheckMode": 0,
+		"relocSelectedDeltaMax": -1.0,
+		"relocReferValidExtraMin": 0,
+		"relocTriggerFailOffset": 0,
+		"relocExternalTrialMode": 0,
+		"relocMultiCandidateEnable": false,
+		"relocMaxCandidates": 3,
+		"relocCandidateSparseScoreEnable": false,
+		"relocCandidateSparseScoreStride": 4,
+		"relocCandidateSparseScoreMinValid": 10,
+		"relocCandidateSparseScoreFallbackFull": true,
+		"relocRaycastParallelEnable": false,
 		"disUniform": 0.3,
 		"icpDisAvgThreadMax": 0.06,
 		"icpRataRayMax": 0.5,

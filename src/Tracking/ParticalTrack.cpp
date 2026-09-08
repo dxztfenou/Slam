@@ -1,5 +1,6 @@
 ﻿#include "ParticleTrack.h"
 #include "Count_one_particle_tbb.h"
+#include "Log.h"
 #include <tbb/task_arena.h>
 #include <tbb/parallel_for.h>
 #include <chrono>
@@ -113,6 +114,11 @@ void ParticleTrack::reset_particleSize(const float particleSize)
 Eigen::Vector3f ParticleTrack::get_particleSize()
 {
 	return _particleDis;
+}
+
+void ParticleTrack::set_diagnostics_enabled(bool enabled)
+{
+	_diagnosticsEnabled = enabled;
 }
 
 void ParticleTrack::generate_partical(const Eigen::Vector3i& particleCube, const Eigen::Vector3f& particleDis,
@@ -733,6 +739,10 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed,
 	}
 	int particleNum = _particleSet.size();///<原始粒子个数
 	_timingSummary.initialParticleCount = particleNum;
+	_lastInitialParticleNum = particleNum;
+	_lastSelectedParticleNum = 0;
+	_lastResampleParticleNum = 0;
+	_lastBestParticleId = -1;
 	RigidMatrix temp; temp.set_identity();
 	Eigen::Vector3f tranform(0, 0, 0);
 	_disAvgRecord.assign(particleNum, 0);
@@ -782,10 +792,18 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed,
 	}
 	int vaildParticleSize = _particleSet.size();
 	_timingSummary.roughSelectedParticleCount = vaildParticleSize;
+	_lastSelectedParticleNum = vaildParticleSize;
 	if (vaildParticleSize == 0)
 	{
 		rtReslut.set_identity();
 		//LOG(info) << "partical filter fail because vaildParticleSize == 0";
+		if (_diagnosticsEnabled)
+		{
+			LogInfo("PARTICLE_TRACK_METRIC frame={} status=no_selected_particle initialParticles={} selectedParticles=0 resampleParticles=0 bestParticleId=-1 residual=1000000.000000 particleCube=({}, {}, {}) particleDis=({:.3f}, {:.3f}, {:.3f}) corrRatio={:.3f} corrDeleteRatio={:.3f} samplePoints={} secondFlow={} ellipsoid={}",
+				picNum, _lastInitialParticleNum, _particleCube(0), _particleCube(1), _particleCube(2),
+				_particleDis(0), _particleDis(1), _particleDis(2), _corrRata, _corrDeleteRata,
+				_pointNumAfterSample, _patricleSecondFlow, static_cast<int>(_sowEllipsoid));
+		}
 		printf("partical filter fail\n");
 		return;
 	}
@@ -809,6 +827,7 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed,
 
 	particleNum = _particleNextSet.size();
 	_timingSummary.resampleParticleCount = particleNum;
+	_lastResampleParticleNum = particleNum;
 	_particleResultNextSet.resize(particleNum);
 	_disAvgRecord.assign(particleNum, 0);
 
@@ -863,12 +882,28 @@ void ParticleTrack::partical_track_teeth(const PointImage& cloudFixed,
 		ScopedParticleSeconds timer(_timingSummary.finalSelectSeconds);
 		get_result(_particleResultNextSet, rtReslut, picNum, _disAvgRecord, bestParticleId);
 	}
+	_lastBestParticleId = bestParticleId;
 	if (bestParticleId < 0)
 	{
+		if (_diagnosticsEnabled)
+		{
+			LogInfo("PARTICLE_TRACK_METRIC frame={} status=no_best_particle initialParticles={} selectedParticles={} resampleParticles={} bestParticleId=-1 residual=1000000.000000 particleCube=({}, {}, {}) particleDis=({:.3f}, {:.3f}, {:.3f}) corrRatio={:.3f} corrDeleteRatio={:.3f} samplePoints={} secondFlow={} ellipsoid={}",
+				picNum, _lastInitialParticleNum, _lastSelectedParticleNum, _lastResampleParticleNum,
+				_particleCube(0), _particleCube(1), _particleCube(2), _particleDis(0), _particleDis(1), _particleDis(2),
+				_corrRata, _corrDeleteRata, _pointNumAfterSample, _patricleSecondFlow, static_cast<int>(_sowEllipsoid));
+		}
 		std::cout << "partcial filter fails because bestParticleId < 0" << std::endl;
 		return;
 	}
 	_theBestPosResidual = _disAvgRecord[bestParticleId];///<记录最小residual
+	if (_diagnosticsEnabled)
+	{
+		LogInfo("PARTICLE_TRACK_METRIC frame={} status=success initialParticles={} selectedParticles={} resampleParticles={} bestParticleId={} residual={:.6f} particleCube=({}, {}, {}) particleDis=({:.3f}, {:.3f}, {:.3f}) corrRatio={:.3f} corrDeleteRatio={:.3f} samplePoints={} secondFlow={} ellipsoid={}",
+			picNum, _lastInitialParticleNum, _lastSelectedParticleNum, _lastResampleParticleNum, _lastBestParticleId,
+			_theBestPosResidual, _particleCube(0), _particleCube(1), _particleCube(2),
+			_particleDis(0), _particleDis(1), _particleDis(2), _corrRata, _corrDeleteRata,
+			_pointNumAfterSample, _patricleSecondFlow, static_cast<int>(_sowEllipsoid));
+	}
 	/*LOG(trace) << "final particle num " << _particleNextSet.size() << ", select " << newSize
 				  << ", max selected distance = " << _theBestPosResidual;*/
 	if (isDebug && picNum == picNumDebug)

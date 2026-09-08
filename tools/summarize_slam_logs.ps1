@@ -31,8 +31,74 @@ function Get-RunClass {
     return 'valid'
 }
 
+function Get-Percentile {
+    param(
+        [double[]]$Values,
+        [double]$Percentile
+    )
+
+    if ($null -eq $Values -or $Values.Count -eq 0) {
+        return $null
+    }
+
+    $sorted = @($Values | Sort-Object)
+    if ($sorted.Count -eq 1) {
+        return $sorted[0]
+    }
+
+    $rank = ($Percentile / 100.0) * ($sorted.Count - 1)
+    $lowerIndex = [Math]::Floor($rank)
+    $upperIndex = [Math]::Ceiling($rank)
+    if ($lowerIndex -eq $upperIndex) {
+        return $sorted[$lowerIndex]
+    }
+
+    $weight = $rank - $lowerIndex
+    return $sorted[$lowerIndex] * (1.0 - $weight) + $sorted[$upperIndex] * $weight
+}
+
+function Get-RangeSummary {
+    param([double[]]$Values)
+
+    if ($null -eq $Values -or $Values.Count -eq 0) {
+        return ''
+    }
+
+    $min = ($Values | Measure-Object -Minimum).Minimum
+    $max = ($Values | Measure-Object -Maximum).Maximum
+    $avg = ($Values | Measure-Object -Average).Average
+    return ('avg:{0:F3},min:{1:F3},max:{2:F3}' -f $avg, $min, $max)
+}
+
+function Get-IntegerDistributionSummary {
+    param([int[]]$Values)
+
+    if ($null -eq $Values -or $Values.Count -eq 0) {
+        return ''
+    }
+
+    return (($Values | Group-Object | Sort-Object { [int]$_.Name } | ForEach-Object { "{0}:{1}" -f $_.Name, $_.Count }) -join ',')
+}
+
 function Get-ConfigLabel {
-    param([string[]]$Lines)
+    param(
+        [string[]]$Lines,
+        [string]$FilePath = ''
+    )
+
+    # First try to extract case label from directory name if path is provided
+    if ($FilePath) {
+        $dir = Split-Path -Parent $FilePath
+        $dirName = Split-Path -Leaf $dir
+        # Match patterns like "01_particle-baseline", "01_particle-dense-1500", etc.
+        if ($dirName -match '^(\d+_)?(.+)$') {
+            $caseName = $Matches[2]
+            # Only use case name if it looks like a particle config
+            if ($caseName -and $caseName.StartsWith('particle')) {
+                return $caseName
+            }
+        }
+    }
 
     $hasBandTopK = $false
     $hasCap80 = $false
@@ -46,18 +112,33 @@ function Get-ConfigLabel {
     $hasRuntimeRecoveryDownweight = $false
     $runtimeDownweightMaxPairs = ''
     $qualityPolicy = ''
+    $pairPreset = ''
 
     foreach ($line in $Lines) {
+        if ($line -match 'particleTrackPtAfterSample\s*=\s*(\d+)') {
+            $samplePoints = [int]$Matches[1]
+            continue
+        }
+        if ($line -match 'PARTICLE_TRACK_METRIC .+samplePoints=(\d+)') {
+            $samplePoints = [int]$Matches[1]
+        }
+        if ($line -match 'particleCubeDistribution\s*=\s*(\d+)\s+(\d+)\s+(\d+)') {
+            $particleCube = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+            continue
+        }
+        if ($line -match 'PARTICLE_TRACK_METRIC .+particleCube=\((\d+),\s*(\d+),\s*(\d+)\)') {
+            $particleCube = @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
+        }
+        if ($line -match 'particleDis\s*=\s*([0-9.]+)\s+([0-9.]+)\s+([0-9.]+)') {
+            $particleDis = @([double]$Matches[1], [double]$Matches[2], [double]$Matches[3])
+            continue
+        }
+        if ($line -match 'PARTICLE_TRACK_METRIC .+particleDis=\(([0-9.]+),\s*([0-9.]+),\s*([0-9.]+)\)') {
+            $particleDis = @([double]$Matches[1], [double]$Matches[2], [double]$Matches[3])
+        }
         if ($line -match "PairStrategyConfig: applied from JSON preset='([^']+)'") {
-            $preset = $Matches[1]
-            switch ($preset) {
-                'cap80' { return 'cap80' }
-                'no-cap' { return 'no-cap' }
-                'downweight8' { return 'quality=distance_rank_v1+runtimeDownweight8' }
-                'stable8LR' { return 'quality=distance_rank_v1+runtimeDownweightStable8LR' }
-                'quality-v1' { return 'quality=distance_rank_v1' }
-                default { return $preset }
-            }
+            $pairPreset = $Matches[1]
+            continue
         }
         if ($line -match 'band-topk applied: policy=([^,\s]+)') {
             $hasBandTopK = $true
@@ -101,6 +182,22 @@ function Get-ConfigLabel {
         }
     }
 
+    if ($samplePoints -eq 1500 -and ($particleCube -join ',') -eq '7,7,3' -and ($particleDis -join ',') -eq '2,2,0.1') { return 'particle-baseline' }
+    if ($samplePoints -eq 2000 -and ($particleCube -join ',') -eq '9,9,3' -and ($particleDis -join ',') -eq '1,1,0.05') { return 'particle-dense' }
+    if ($samplePoints -eq 1500 -and ($particleCube -join ',') -eq '9,9,3' -and ($particleDis -join ',') -eq '1,1,0.05') { return 'particle-dense-1500' }
+    if ($samplePoints -eq 2000 -and ($particleCube -join ',') -eq '7,7,3' -and ($particleDis -join ',') -eq '1,1,0.05') { return 'particle-dense-7cube-2000' }
+    if ($samplePoints -eq 1800 -and ($particleCube -join ',') -eq '9,9,3' -and ($particleDis -join ',') -eq '1.5,1.5,0.075') { return 'particle-mid' }
+
+    switch ($pairPreset) {
+        'cap80' { return 'cap80' }
+        'no-cap' { return 'no-cap' }
+        'downweight8' { return 'quality=distance_rank_v1+runtimeDownweight8' }
+        'stable8LR' { return 'quality=distance_rank_v1+runtimeDownweightStable8LR' }
+        'quality-v1' { return 'quality=distance_rank_v1' }
+        '' { }
+        default { return $pairPreset }
+    }
+
     if ($qualityPolicy -and $hasRuntimeRoleAwareDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightRoleAware$runtimeDownweightMaxPairs" }
     if ($qualityPolicy -and $hasRuntimeRecoveryDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightRecovery$runtimeDownweightMaxPairs" }
     if ($qualityPolicy -and $hasRuntimeLongRangeAwareDownweight -and $runtimeDownweightMaxPairs) { return "quality=$qualityPolicy+runtimeDownweightStable${runtimeDownweightMaxPairs}LR" }
@@ -141,6 +238,12 @@ function Summarize-Log {
     $icpLine = $lines | Where-Object { $_ -match 'ICP_SUMMARY' } | Select-Object -Last 1
     $icpMetricLines = $lines | Where-Object { $_ -match 'ICP_METRIC' }
     $relocMetricLines = $lines | Where-Object { $_ -match 'RELOC_METRIC' }
+    $relocAttemptLines = $lines | Where-Object { $_ -match 'RELOC_ATTEMPT' }
+    $relocFeatureResultLines = $lines | Where-Object { $_ -match 'RELOC_FEATURE_RESULT' }
+    $relocRaycastResultLines = $lines | Where-Object { $_ -match 'RELOC_RAYCAST_RESULT' }
+    $relocPrecheckLines = $lines | Where-Object { $_ -match 'RELOC_PRECHECK' }
+    $relocFineInputLines = $lines | Where-Object { $_ -match 'RELOC_FINE_INPUT' }
+    $relocFineResultLines = $lines | Where-Object { $_ -match 'RELOC_FINE_RESULT' }
     $capLine = $lines | Where-Object { $_ -match 'distance-cap applied:' } | Select-Object -Last 1
     $bandLine = $lines | Where-Object { $_ -match 'band-topk applied:' } | Select-Object -Last 1
     $qualityLine = $lines | Where-Object { $_ -match 'quality-policy applied:' } | Select-Object -Last 1
@@ -162,7 +265,7 @@ function Summarize-Log {
 
     $result = [ordered]@{
         Log = $File.Name
-        Config = Get-ConfigLabel -Lines $lines
+        Config = Get-ConfigLabel -Lines $lines -FilePath $File.FullName
         Class = 'unknown'
         Frames = $null
         GroupPairs = $null
@@ -252,10 +355,33 @@ function Summarize-Log {
         RelocMetricTriggered = 0
         RelocMetricSuccess = 0
         RelocMetricFailure = 0
+        RelocMetricSuccessRate = $null
         RelocMetricFirstFailureFrame = $null
         RelocMetricLastFailureFrame = $null
         RelocMetricMaxConsecutiveFailures = 0
+        RelocMetricTriggeredFrames = ''
         RelocFailureReasonSummary = ''
+        RelocCandidateCountSummary = ''
+        RelocSelectedDeltaP50 = $null
+        RelocSelectedDeltaP95 = $null
+        RelocSelectedDeltaMax = $null
+        RelocFineInputReferValidAvg = $null
+        RelocFineInputCurrValidAvg = $null
+        RelocFineFailureCorrCountAvg = $null
+        RelocFineFailureOverlapFixAvg = $null
+        RelocFineFailureOverlapMoveAvg = $null
+        RelocAttemptCount = 0
+        RelocAttemptFramePointsSummary = ''
+        RelocFeatureResultCount = 0
+        RelocRaycastResultCount = 0
+        RelocPrecheckCount = 0
+        RelocPrecheckModeSummary = ''
+        RelocPrecheckActionSummary = ''
+        RelocPrecheckReasonSummary = ''
+        RelocPrecheckPassDeltaGate = 0
+        RelocPrecheckPassReferGate = 0
+        RelocFineInputCount = 0
+        RelocFineResultCount = 0
     }
 
     if ($firstSummary -match 'groupPairs=(\d+).+rawSelectedPairs=(\d+), selectedPairs=(\d+)') {
@@ -496,7 +622,10 @@ function Summarize-Log {
     }
 
     $relocFailureFrames = @()
+    $relocTriggeredFrames = @()
     $relocFailureReasonCounts = @{}
+    $relocCandidateCounts = @()
+    $relocSelectedDeltas = @()
     foreach ($line in $relocMetricLines) {
         if ($line -match 'frameId=(\d+) triggered=(true|false) success=(true|false) reason=([^ ]+)') {
             $frameId = [int]$Matches[1]
@@ -505,6 +634,7 @@ function Summarize-Log {
             $reason = $Matches[4]
             if ($triggered -eq 'true') {
                 $result.RelocMetricTriggered++
+                $relocTriggeredFrames += $frameId
             }
             if ($success -eq 'true') {
                 $result.RelocMetricSuccess++
@@ -517,6 +647,19 @@ function Summarize-Log {
                 $relocFailureReasonCounts[$reason]++
             }
         }
+        if ($line -match 'candidateCount=(-?\d+)') {
+            $relocCandidateCounts += [int]$Matches[1]
+        }
+        if ($line -match 'selectedDelta=([0-9.eE+-]+)') {
+            $delta = [double]$Matches[1]
+            if ($delta -ge 0) {
+                $relocSelectedDeltas += $delta
+            }
+        }
+    }
+    if ($result.RelocMetricTriggered -gt 0) {
+        $result.RelocMetricSuccessRate = [Math]::Round(100.0 * $result.RelocMetricSuccess / $result.RelocMetricTriggered, 3)
+        $result.RelocMetricTriggeredFrames = (($relocTriggeredFrames | Sort-Object -Unique) -join ',')
     }
     if ($relocFailureFrames.Count -gt 0) {
         $sortedRelocFailureFrames = @($relocFailureFrames | Sort-Object)
@@ -536,6 +679,106 @@ function Summarize-Log {
     }
     if ($relocFailureReasonCounts.Count -gt 0) {
         $result.RelocFailureReasonSummary = (($relocFailureReasonCounts.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+    if ($relocCandidateCounts.Count -gt 0) {
+        $result.RelocCandidateCountSummary = Get-IntegerDistributionSummary -Values $relocCandidateCounts
+    }
+    if ($relocSelectedDeltas.Count -gt 0) {
+        $result.RelocSelectedDeltaP50 = [Math]::Round((Get-Percentile -Values $relocSelectedDeltas -Percentile 50), 3)
+        $result.RelocSelectedDeltaP95 = [Math]::Round((Get-Percentile -Values $relocSelectedDeltas -Percentile 95), 3)
+        $result.RelocSelectedDeltaMax = [Math]::Round((($relocSelectedDeltas | Measure-Object -Maximum).Maximum), 3)
+    }
+
+    $relocAttemptFramePoints = @()
+    foreach ($line in $relocAttemptLines) {
+        if ($line -match 'framePoints=(\d+)') {
+            $relocAttemptFramePoints += [double]$Matches[1]
+        }
+    }
+    $result.RelocAttemptCount = $relocAttemptLines.Count
+    $result.RelocAttemptFramePointsSummary = Get-RangeSummary -Values $relocAttemptFramePoints
+    $result.RelocFeatureResultCount = $relocFeatureResultLines.Count
+    $result.RelocRaycastResultCount = $relocRaycastResultLines.Count
+    $result.RelocPrecheckCount = $relocPrecheckLines.Count
+    $result.RelocFineInputCount = $relocFineInputLines.Count
+    $result.RelocFineResultCount = $relocFineResultLines.Count
+
+    $relocPrecheckModes = @()
+    $relocPrecheckActions = @{}
+    $relocPrecheckReasons = @{}
+    foreach ($line in $relocPrecheckLines) {
+        if ($line -match 'mode=(-?\d+)') {
+            $relocPrecheckModes += [int]$Matches[1]
+        }
+        if ($line -match 'action=([^ ]+)') {
+            $action = $Matches[1]
+            if (-not $relocPrecheckActions.ContainsKey($action)) { $relocPrecheckActions[$action] = 0 }
+            $relocPrecheckActions[$action]++
+        }
+        if ($line -match 'reason=([^ ]+)') {
+            $reason = $Matches[1]
+            if (-not $relocPrecheckReasons.ContainsKey($reason)) { $relocPrecheckReasons[$reason] = 0 }
+            $relocPrecheckReasons[$reason]++
+        }
+        if ($line -match 'passDeltaGate=true') {
+            $result.RelocPrecheckPassDeltaGate++
+        }
+        if ($line -match 'passReferGate=true') {
+            $result.RelocPrecheckPassReferGate++
+        }
+    }
+    if ($relocPrecheckModes.Count -gt 0) {
+        $result.RelocPrecheckModeSummary = Get-IntegerDistributionSummary -Values $relocPrecheckModes
+    }
+    if ($relocPrecheckActions.Count -gt 0) {
+        $result.RelocPrecheckActionSummary = (($relocPrecheckActions.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+    if ($relocPrecheckReasons.Count -gt 0) {
+        $result.RelocPrecheckReasonSummary = (($relocPrecheckReasons.GetEnumerator() | Sort-Object Name | ForEach-Object { "{0}:{1}" -f $_.Key, $_.Value }) -join ',')
+    }
+
+    $relocFineInputReferValid = @()
+    $relocFineInputCurrValid = @()
+    foreach ($line in $relocFineInputLines) {
+        if ($line -match 'referValid=(\d+)') {
+            $relocFineInputReferValid += [double]$Matches[1]
+        }
+        if ($line -match 'currValid=(\d+)') {
+            $relocFineInputCurrValid += [double]$Matches[1]
+        }
+    }
+    if ($relocFineInputReferValid.Count -gt 0) {
+        $result.RelocFineInputReferValidAvg = [Math]::Round((($relocFineInputReferValid | Measure-Object -Average).Average), 3)
+    }
+    if ($relocFineInputCurrValid.Count -gt 0) {
+        $result.RelocFineInputCurrValidAvg = [Math]::Round((($relocFineInputCurrValid | Measure-Object -Average).Average), 3)
+    }
+
+    $relocFineFailureCorrCounts = @()
+    $relocFineFailureOverlapFix = @()
+    $relocFineFailureOverlapMove = @()
+    foreach ($line in $relocFineResultLines) {
+        if ($line -notmatch 'success=false') {
+            continue
+        }
+        if ($line -match 'corrCount=([0-9.eE+-]+)') {
+            $relocFineFailureCorrCounts += [double]$Matches[1]
+        }
+        if ($line -match 'overlapFix=([0-9.eE+-]+)') {
+            $relocFineFailureOverlapFix += [double]$Matches[1]
+        }
+        if ($line -match 'overlapMove=([0-9.eE+-]+)') {
+            $relocFineFailureOverlapMove += [double]$Matches[1]
+        }
+    }
+    if ($relocFineFailureCorrCounts.Count -gt 0) {
+        $result.RelocFineFailureCorrCountAvg = [Math]::Round((($relocFineFailureCorrCounts | Measure-Object -Average).Average), 3)
+    }
+    if ($relocFineFailureOverlapFix.Count -gt 0) {
+        $result.RelocFineFailureOverlapFixAvg = [Math]::Round((($relocFineFailureOverlapFix | Measure-Object -Average).Average), 6)
+    }
+    if ($relocFineFailureOverlapMove.Count -gt 0) {
+        $result.RelocFineFailureOverlapMoveAvg = [Math]::Round((($relocFineFailureOverlapMove | Measure-Object -Average).Average), 6)
     }
 
     $result.Class = Get-RunClass -FinalError $result.FinalError -IcpSuccessRate $result.IcpSuccessRate -RelocFailure $result.RelocFailure
@@ -693,7 +936,24 @@ function Get-SummaryByConfig {
             AvgRelocMetricTriggered = Get-Average -Rows $items -Property RelocMetricTriggered
             AvgRelocMetricSuccess = Get-Average -Rows $items -Property RelocMetricSuccess
             AvgRelocMetricFailure = Get-Average -Rows $items -Property RelocMetricFailure
+            AvgRelocMetricSuccessRate = Get-Average -Rows $items -Property RelocMetricSuccessRate
             AvgRelocMetricMaxConsecutiveFailures = Get-Average -Rows $items -Property RelocMetricMaxConsecutiveFailures
+            AvgRelocSelectedDeltaP50 = Get-Average -Rows $items -Property RelocSelectedDeltaP50
+            AvgRelocSelectedDeltaP95 = Get-Average -Rows $items -Property RelocSelectedDeltaP95
+            AvgRelocSelectedDeltaMax = Get-Average -Rows $items -Property RelocSelectedDeltaMax
+            AvgRelocFineInputReferValid = Get-Average -Rows $items -Property RelocFineInputReferValidAvg
+            AvgRelocFineInputCurrValid = Get-Average -Rows $items -Property RelocFineInputCurrValidAvg
+            AvgRelocFineFailureCorrCount = Get-Average -Rows $items -Property RelocFineFailureCorrCountAvg
+            AvgRelocFineFailureOverlapFix = Get-Average -Rows $items -Property RelocFineFailureOverlapFixAvg
+            AvgRelocFineFailureOverlapMove = Get-Average -Rows $items -Property RelocFineFailureOverlapMoveAvg
+            AvgRelocAttemptCount = Get-Average -Rows $items -Property RelocAttemptCount
+            AvgRelocFeatureResultCount = Get-Average -Rows $items -Property RelocFeatureResultCount
+            AvgRelocRaycastResultCount = Get-Average -Rows $items -Property RelocRaycastResultCount
+            AvgRelocPrecheckCount = Get-Average -Rows $items -Property RelocPrecheckCount
+            AvgRelocPrecheckPassDeltaGate = Get-Average -Rows $items -Property RelocPrecheckPassDeltaGate
+            AvgRelocPrecheckPassReferGate = Get-Average -Rows $items -Property RelocPrecheckPassReferGate
+            AvgRelocFineInputCount = Get-Average -Rows $items -Property RelocFineInputCount
+            AvgRelocFineResultCount = Get-Average -Rows $items -Property RelocFineResultCount
         }
     }
 }
@@ -703,7 +963,7 @@ if (-not $Path -or $Path.Count -eq 0) {
 }
 
 $files = foreach ($item in $Path) {
-    Get-ChildItem -Path $item | Where-Object { -not $_.PSIsContainer } | Sort-Object Name
+    Get-ChildItem -Path $item -Filter '*.log' -Recurse | Where-Object { -not $_.PSIsContainer } | Where-Object { $_.Name -match '^log_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.log$' } | Sort-Object Name
 }
 
 $rows = foreach ($file in $files) {
@@ -755,7 +1015,7 @@ if ($SummaryByConfig) {
         'AvgRuntimeDownweightAppliedPairs', 'AvgRuntimeDownweightCoef',
         'AvgIcpMetricSuccessCount', 'AvgIcpMetricFailureCount', 'AvgIcpMetricMaxConsecutiveFailures', 'AvgIcpMetricFailureRet7',
         'AvgIcpMetricFailureOverlapFix', 'AvgIcpMetricFailureOverlapMove',
-        'AvgRelocMetricTriggered', 'AvgRelocMetricSuccess', 'AvgRelocMetricFailure', 'AvgRelocMetricMaxConsecutiveFailures'
+        'AvgRelocMetricTriggered', 'AvgRelocMetricSuccess', 'AvgRelocMetricFailure', 'AvgRelocMetricSuccessRate', 'AvgRelocMetricMaxConsecutiveFailures'
     )
 } else {
     $headers = @(
@@ -788,9 +1048,9 @@ if ($SummaryByConfig) {
         'IcpMetricMaxConsecutiveFailures', 'IcpMetricAvgFailureResidual',
         'IcpMetricAvgFailureOverlapFix', 'IcpMetricAvgFailureOverlapMove', 'IcpMetricFailureRet7',
         'IcpFailureReasonSummary', 'IcpFailureInitSourceSummary',
-        'RelocMetricTriggered', 'RelocMetricSuccess', 'RelocMetricFailure',
+        'RelocMetricTriggered', 'RelocMetricSuccess', 'RelocMetricFailure', 'RelocMetricSuccessRate',
         'RelocMetricFirstFailureFrame', 'RelocMetricLastFailureFrame', 'RelocMetricMaxConsecutiveFailures',
-        'RelocFailureReasonSummary'
+        'RelocMetricTriggeredFrames', 'RelocFailureReasonSummary'
     )
 }
 "| $($headers -join ' | ') |"

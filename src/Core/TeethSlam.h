@@ -83,7 +83,12 @@ public:
 		const Eigen::Vector2f& viewBox, const int sample, const float rawPointDis, const std::string& outputPath, const float pointBelieveThread,
 		const float particleSize, const int particleSample, const float rayCastDis, const int codeNumSet, const float disUniform,
 		const float icpDisAvgFeatureThreshold, const Eigen::Vector2f icpRataRayFeature, int fusionLimitNumFeature, int frequencyOfDeleteIsland,
-		int minTrackPointCount);
+		int minTrackPointCount, const Eigen::Vector3i& particleCubeDistribution, const Eigen::Vector3f& particleDis,
+		float particleTrackCorrDelRate, bool particleEllipsoid, bool particleTrackDiagnostics,
+		int relocPrecheckMode = 0, float relocSelectedDeltaMax = -1.0f, int relocReferValidExtraMin = 0, int relocTriggerFailOffset = 0,
+		int relocExternalTrialMode = 0, bool relocMultiCandidateEnable = false, int relocMaxCandidates = 5,
+		bool relocCandidateSparseScoreEnable = false, int relocCandidateSparseScoreStride = 4, int relocCandidateSparseScoreMinValid = 10, bool relocCandidateSparseScoreFallbackFull = true,
+		bool relocRaycastParallelEnable = false);
 
 	// Getters and Setters
 	void set_texParams(const CameraInParam& texcameraInParam, const RigidMatrix& cam2texRT, const Eigen::Vector2i& texImgSize, const int texSampleRata, const Eigen::Vector3f& moulageColor);
@@ -204,6 +209,12 @@ protected:
 	bool feature_align_and_check(const ptrScanData thisFrameData, const Cloud* cloud, RigidMatrix& featureAlignResult,
 		int* candidateCount = nullptr, int* selectedCandidateIndex = nullptr, float* selectedCandidateDelta = nullptr);
 	bool feature_align(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult);
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+	bool feature_align_multi_candidate(const ptrScanData thisFrameData, const Cloud* cloud, std::vector<RigidMatrix>& featureAlignResult);
+#endif
+bool select_reloc_candidate_by_raycast(const std::vector<RigidMatrix>& candidates, const PointImage& currentFrameCloud,
+		RigidMatrix& selectedFeatureAlignResult, PointImage& selectedReferFrame, RetVal& selectedRaycastResult,
+		int& selectedCandidateIndex, int& selectedReferValid, int relocAttemptId, int relocFrameId);
 	void record_icp_frame_metrics(int frameId, bool success, bool isStable, bool usedReLoc, bool isTrackWithPreFrame, const char* initSource,
 		RetVal icpRet, float residual, int referValid, int currValid, float corrCount, float corrThresholdFix,
 		float corrThresholdMove, double fineCostMs, double roughCostMs, double trackCostMs, double stepTranslation,
@@ -336,6 +347,18 @@ protected:
 	float _noisyDetectAngelThreshold = 0.0f, _icpStableThreadholdFeature = 0.0f, _disAvgThreadFeature = 0.0f;
 	int _numForDelNosi = 0, _isNoisyThreshold = 0, _pointsNumThresholdFeature = 0;
 	Eigen::Vector2f _icpRataFeature;
+	int _relocPrecheckMode = 0;
+	float _relocSelectedDeltaMax = -1.0f;
+int _relocReferValidExtraMin = 0;
+	int _relocTriggerFailOffset = 0;
+	int _relocExternalTrialMode = 0;
+	bool _relocMultiCandidateEnable = false;
+	int _relocMaxCandidates = 5;
+	bool _relocCandidateSparseScoreEnable = false;
+	int _relocCandidateSparseScoreStride = 4;
+	int _relocCandidateSparseScoreMinValid = 10;
+	bool _relocCandidateSparseScoreFallbackFull = true;
+	bool _relocRaycastParallelEnable = false;
 
 	struct IcpBenchmarkStats
 	{

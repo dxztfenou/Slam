@@ -109,6 +109,14 @@ namespace ReLOC
 		*/
 		vtkTransform* Align(const int idx_trg, const int idx_ref, vtkPolyDataCollection* cMeshes);
 
+#ifdef SLAM_RELOC_MULTI_CANDIDATE
+		/** \brief Experimental multi-candidate registration entry point that prepares descriptors before collecting candidates. */
+		std::vector<vtkTransform*> AlignCandidates(vtkPolyDataCollection* cMeshes, const double meanMeshRes, const std::vector< std::pair<int,int> > &vViewPairs, int maxCandidates);
+
+		/** \brief Experimental multi-candidate alignment path. Macro-gated so the original API remains the default build path. */
+		std::vector<vtkTransform*> AlignCandidates(const int idx_trg, const int idx_ref, vtkPolyDataCollection* cMeshes, int maxCandidates);
+#endif
+
 
 		void Verbose(const bool verbose){m_verbose = verbose;}
 

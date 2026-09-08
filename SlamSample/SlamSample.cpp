@@ -5456,6 +5456,14 @@ bool GetEnvFlagOrDefault(const char *name, bool defaultValue) {
   return text == "1" || text == "true" || text == "on" || text == "yes";
 }
 
+std::string GetEnvStringOrDefault(const char *name, const std::string &defaultValue) {
+  const char *value = std::getenv(name);
+  if (!value || value[0] == '\0') {
+    return defaultValue;
+  }
+  return value;
+}
+
 // 日志等级枚举
 enum class LogLevel {
   Trace,   ///< 最详细的日志级别
@@ -5941,6 +5949,24 @@ int main(int argc, char *argv[]) {
           legacyFeedSleepMsOverride);
 
   cv::Mat cameraParamsQ = BuildLegacySlamSampleCameraMatrix();
+  const std::string calibParamsPath =
+      GetEnvStringOrDefault("SLAM_SAMPLE_CALIB_PARAMS", "");
+  if (!calibParamsPath.empty()) {
+    cv::FileStorage calibParams(calibParamsPath, cv::FileStorage::READ);
+    if (!calibParams.isOpened()) {
+      LogError("Failed to open calibration params: {}", calibParamsPath);
+      return -1;
+    }
+    calibParams["Q"] >> cameraParamsQ;
+    if (cameraParamsQ.empty() || cameraParamsQ.rows != 4 ||
+        cameraParamsQ.cols != 4) {
+      LogError("Calibration params missing 4x4 Q matrix: {}",
+               calibParamsPath);
+      return -1;
+    }
+    LogInfo("Loaded camera Q matrix from calibration params: {}",
+            calibParamsPath);
+  }
   if (IsTrackingV3SmokeMode(endMode)) {
     const auto& sharedTrackingV3Config = trackingV3Config.value;
     const auto islandFilterOptions = sharedTrackingV3Config.islandFilterOptions();
