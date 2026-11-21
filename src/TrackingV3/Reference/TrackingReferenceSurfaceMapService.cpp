@@ -2,6 +2,7 @@
 
 #include "TrackingV3/Commit/AcceptedFrameMapProjections.h"
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
+#include "TrackingV3/Reference/TrackingReferenceOctreeWorker.h"
 #include "TrackingV3/Reference/TrackingResidentMapBackend.h"
 
 #include <algorithm>
@@ -221,7 +222,15 @@ TrackingReferenceSurfaceMapService::TrackingReferenceSurfaceMapService(
         residentMapBackend_ != nullptr && options_.preferResidentCudaReference
             ? residentMapBackend_->backendKind()
             : TrackingReferenceMapBackendKind::CpuLegacyAdapter;
+    if (options_.asyncTrackingReferenceOctree &&
+        options_.updateTrackingMapForFinalMesh &&
+        options_.allowResidentCudaReferenceAsPrimaryTsdf && residentMapBackend_ != nullptr &&
+        residentMapBackend_->support().trackingReferenceQuery) {
+        octreeWorker_ = std::make_unique<TrackingReferenceOctreeWorker>(trackingMap_);
+    }
 }
+
+TrackingReferenceSurfaceMapService::~TrackingReferenceSurfaceMapService() = default;
 
 TrackingReferenceMapBackendKind
 TrackingReferenceSurfaceMapService::backendKind() const noexcept
@@ -268,11 +277,14 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
 
     const FusionEligibilityDecision eligibility =
         fusionEligibility_.decide(mapRequest);
+    TrackingResult<SurfaceMapUpdateResult> residentUpdate;
     if (residentMapBackend_ != nullptr &&
         options_.preferResidentCudaReference &&
         residentMapBackend_->support().acceptedFrameIntegration) {
-        auto residentUpdate =
-            residentMapBackend_->integrateAcceptedFrame(mapRequest);
+        {
+            ScopedServiceSeconds residentTimer(stats_.residentUpdateSeconds);
+            residentUpdate = residentMapBackend_->integrateAcceptedFrame(mapRequest);
+        }
         if (!residentUpdate) {
             return residentUpdate;
         }
@@ -318,6 +330,19 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
         trackingMapIntegratedFrameCount_,
         std::max(options_.bootstrapFrameCount, 1));
     ++stats_.trackingMapUpdateAttemptCount;
+    if (octreeWorker_ && residentCudaPrimaryReference && residentUpdate.value.integrated &&
+        octreeWorker_->enqueue(trackingRequest, request.commitOrdinal)) {
+        ++trackingMapIntegratedFrameCount_;
+        fusionEligibility_.recordIntegrated(mapRequest);
+        // Promotion refers to the tracking reference used for the next frame.
+        // The separate CPU octree reports completion at its own boundary.
+        return residentUpdate;
+    }
+    const auto drainStatus = drainTrackingMap();
+    if (isFailure(drainStatus)) {
+        return TrackingResult<SurfaceMapUpdateResult>::failure(
+            drainStatus, name(), "CPU reference octree has an incomplete projection");
+    }
     auto trackingUpdate = [&]() {
         ScopedServiceSeconds trackingTimer(stats_.trackingMapUpdateSeconds);
         return trackingMap_.integrate(trackingRequest);
@@ -332,6 +357,49 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
     }
 
     return trackingUpdate;
+}
+
+TrackingStatusCode TrackingReferenceSurfaceMapService::drainTrackingMap(int timeoutMs)
+{
+    if (!octreeWorker_) return TrackingStatusCode::Ok;
+    const auto status = octreeWorker_->drain(timeoutMs);
+    const int applied = octreeWorker_->integratedFrames();
+    const int skipped = octreeWorker_->skippedInputFrames();
+    stats_.trackingMapUpdateSuccessCount += applied - observedAsyncApplied_;
+    stats_.trackingMapUpdateSkippedCount += skipped - observedAsyncSkipped_;
+    observedAsyncApplied_ = applied;
+    observedAsyncSkipped_ = skipped;
+    return status;
+}
+
+void TrackingReferenceSurfaceMapService::logAsyncTrackingMapTiming() const
+{
+    if (octreeWorker_) octreeWorker_->log(stats_.residentUpdateSeconds);
+}
+
+bool TrackingReferenceSurfaceMapService::enableRealtimeChunks(int interval, int minIntegratedFrames)
+{
+    return octreeWorker_ && octreeWorker_->enableRealtimeChunks(interval, minIntegratedFrames);
+}
+
+void TrackingReferenceSurfaceMapService::setMeshCallback(SurfaceMeshCallback callback)
+{
+    if (octreeWorker_) octreeWorker_->setMeshCallback(std::move(callback));
+}
+
+void TrackingReferenceSurfaceMapService::flushRealtimeChunks(int frameId, const Eigen::Matrix4f& pose)
+{
+    if (octreeWorker_) octreeWorker_->flushRealtimeChunks(frameId, pose);
+}
+
+SurfaceMeshChunks TrackingReferenceSurfaceMapService::fullRealtimeChunks()
+{
+    return octreeWorker_ ? octreeWorker_->fullRealtimeChunks() : SurfaceMeshChunks{};
+}
+
+TrackingStatusCode TrackingReferenceSurfaceMapService::drainMeshCallbacks(int timeoutMs)
+{
+    return octreeWorker_ ? octreeWorker_->drainMeshCallbacks(timeoutMs) : TrackingStatusCode::Ok;
 }
 
 TrackingResult<ReferenceResult>
@@ -428,6 +496,13 @@ TrackingReferenceSurfaceMapService::acquireReference(
     auto trackingReference = [&]() {
         ScopedServiceSeconds trackingReferenceTimer(
             stats_.trackingReferenceAcquireSeconds);
+        if (!usedDedicatedNativeReferenceMap) {
+            const auto status = drainTrackingMap();
+            if (isFailure(status)) {
+                return TrackingResult<SurfaceMapReferenceResult>::failure(
+                    status, name(), "CPU reference octree has an incomplete projection");
+            }
+        }
         return referenceMap->buildReference(request);
     }();
     TrackingFusionReferenceCandidate trackingReferenceCandidate =
@@ -442,12 +517,19 @@ TrackingReferenceSurfaceMapService::acquireReference(
         trackingReference
                 ? TrackingFusionReferenceDecision::Adopted
                 : TrackingFusionReferenceDecision::CandidateFailed);
-    recordLegacyTsdfBackendStats(diagnostic, *referenceMap);
+    if (!octreeWorker_ || usedDedicatedNativeReferenceMap || trackingReference) {
+        recordLegacyTsdfBackendStats(diagnostic, *referenceMap);
+    }
     if (!trackingReference && usedDedicatedNativeReferenceMap) {
         diagnostic.dedicatedNativeReferenceMapFallbackUsed = true;
         trackingReference = [&]() {
             ScopedServiceSeconds trackingReferenceTimer(
                 stats_.trackingReferenceAcquireSeconds);
+            const auto status = drainTrackingMap();
+            if (isFailure(status)) {
+                return TrackingResult<SurfaceMapReferenceResult>::failure(
+                    status, name(), "CPU reference octree has an incomplete projection");
+            }
             return trackingMap_.buildReference(request);
         }();
         trackingReferenceCandidate = referenceCandidateForSource(
@@ -461,7 +543,9 @@ TrackingReferenceSurfaceMapService::acquireReference(
             trackingReference
                 ? TrackingFusionReferenceDecision::Adopted
                 : TrackingFusionReferenceDecision::CandidateFailed);
-        recordLegacyTsdfBackendStats(diagnostic, trackingMap_);
+        if (!octreeWorker_ || trackingReference) {
+            recordLegacyTsdfBackendStats(diagnostic, trackingMap_);
+        }
     }
     const bool weakTrackingReference =
         trackingReference && options_.allowPointMapReferenceFallback &&

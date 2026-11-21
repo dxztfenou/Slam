@@ -2,11 +2,15 @@
 
 #include "TrackingV3/Reference/ReferenceTypes.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
+#include "TrackingV3/TrackingResult.h"
 
 #include <Eigen/Core>
 
 #include <cstdint>
 #include <cstddef>
+#include <functional>
+#include <map>
+#include <tuple>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
@@ -22,6 +26,12 @@ enum class SurfaceMapBackendKind : uint8_t {
 enum class SurfaceMapIntegrationMode : uint8_t {
     Full,
     ReferenceOnlyProvisional,
+};
+
+enum class SurfaceMapInputRejection : uint8_t {
+    None,
+    NoValidPoints,
+    NoConsistentPoints,
 };
 
 enum class SurfaceMapIntegrationAttribution : uint8_t {
@@ -74,7 +84,16 @@ struct SurfaceMapUpdateResult {
     bool integrated = false;
     std::size_t integratedPointCount = 0;
     std::size_t totalPointCount = 0;
+    SurfaceMapInputRejection inputRejection = SurfaceMapInputRejection::None;
 };
+
+inline bool isEmptySurfaceMapInput(const TrackingResult<SurfaceMapUpdateResult>& result) noexcept
+{
+    return result.code == TrackingStatusCode::InvalidInput &&
+        !result.value.integrated &&
+        (result.value.inputRejection == SurfaceMapInputRejection::NoValidPoints ||
+         result.value.inputRejection == SurfaceMapInputRejection::NoConsistentPoints);
+}
 
 struct SurfaceMapReferenceRequest {
     int frameId = -1;
@@ -114,5 +133,12 @@ struct SurfaceMapMeshResult {
     std::vector<Eigen::Vector3f> normals{};
     std::vector<Eigen::Vector3i> faces{};
 };
+
+using SurfaceMeshChunk = std::tuple<std::vector<Eigen::Vector3f>,
+                                    std::vector<Eigen::Vector3f>,
+                                    std::vector<Eigen::Vector3f>,
+                                    std::vector<Eigen::Vector3i>>;
+using SurfaceMeshChunks = std::map<int, SurfaceMeshChunk>;
+using SurfaceMeshCallback = std::function<void(SurfaceMeshChunks&, Eigen::Matrix4f&, int)>;
 
 } // namespace aidite::slam::tracking_v3

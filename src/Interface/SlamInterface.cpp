@@ -38,6 +38,7 @@
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
 #include "TrackingV3/Runtime/TrackingV3Runtime.h"
+#include <chrono>
 #include "TrackingV3/Runtime/TrackingV3SessionFactory.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
@@ -526,6 +527,7 @@ bool SlamInterface::Init(const std::string& jsonConfig, bool print)
 bool SlamInterface::Start()
 {
     if (_trackingV3Runtime) {
+        _trackingV3Runtime->setRealtimeMeshCallback(_chunkColorMeshCallback);
         if (!_trackingV3Runtime->start(_commonParam)) {
             return false;
         }
@@ -783,6 +785,7 @@ void SlamInterface::SetCameraMatrix(cv::Mat& cameraparam) {
 bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, cv::Mat& imgMask, int id)
 {
     if (_trackingV3Runtime) {
+        const auto inputStart = std::chrono::steady_clock::now();
         if (!_commonParam) {
             LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=not_initialized", id);
             return false;
@@ -798,7 +801,9 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
         }
 
         if (frameResult.logFrameResult) {
-            LogInfo("TRACKING_V3_INTERFACE_FRAME frameId={} resultCode={} pipelineStatus={} completed={} accepted={} reason={} residual={:.6f} overlap={:.6f} corr={} prior={} reference={} mapFrames={} mapVertices={}",
+            const double inputToResultMs = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - inputStart).count();
+            LogInfo("TRACKING_V3_INTERFACE_FRAME frameId={} resultCode={} pipelineStatus={} completed={} accepted={} reason={} residual={:.6f} overlap={:.6f} corr={} prior={} reference={} mapFrames={} mapVertices={} inputToResultMs={:.3f}",
                 id,
                 static_cast<int>(frameResult.resultCode),
                 static_cast<int>(frameResult.pipelineStatus),
@@ -811,7 +816,8 @@ bool SlamInterface::InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat&
                 frameResult.priorSource,
                 frameResult.referenceSource,
                 frameResult.mapFrames,
-                frameResult.mapVertices);
+                frameResult.mapVertices,
+                inputToResultMs);
             LogDebug("TRACKING_V3_INTERFACE_FRAME_TRACE frameId={} preType={} preReason={} poseStepT={:.3f} poseStepR={:.6f} conf={:.3f} stable={} largeRec={} refValid={} refOverlap={:.6f} refLarge={} guide={} legacyProj={} legacyIcp={} legacyParticle={} gicp={} gicpRec={} gicpDecision={} legacyIcpRelocEligible={} legacyIcpFailureCount={} legacyIcpRelocTriggered={} relocAttempted={} relocAccepted={} coarseAttempted={} coarseUsed={} coarseSource={} coarseResidual={:.6f} coarseCorr={} coarseReferenceSource={} coarseReferenceFrameId={} coarseInitialToRefinedMm={:.6f} coarseInitialToRefinedRad={:.6f} validPoints={} validRatio={:.6f} lastAcceptedFrameId={}",
                 id,
                 frameResult.preRelocDecisionType,
@@ -1109,7 +1115,21 @@ void SlamInterface::SetTrackingStatusCallback(mastercontrol::TrackingStatusCallB
 
 void SlamInterface::SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb)
 {
-	_chunkColorMeshCallback = cb;
+    _chunkColorMeshCallback = std::move(cb);
+    if (_trackingV3Runtime) {
+        _trackingV3Runtime->setRealtimeMeshCallback(_chunkColorMeshCallback);
+    }
+}
+
+bool SlamInterface::EmitFullChunkColorMeshSnapshot()
+{
+    const auto callback = _chunkColorMeshCallback;
+    if (!_trackingV3Runtime || !callback) return false;
+    mastercontrol::ScanChunkMesh chunks;
+    Eigen::Matrix4f pose;
+    if (!_trackingV3Runtime->snapshotRealtimeChunks(chunks, pose)) return false;
+    callback(chunks, pose, mastercontrol::kMcChunkFullSyncFrameId);
+    return true;
 }
 
 void SlamInterface::SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb)

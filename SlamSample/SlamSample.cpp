@@ -1,4 +1,5 @@
 #include "SlamInterface.h"
+#include "TrackingV3PacedReplay.h"
 
 #include "Log.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
@@ -3296,6 +3297,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                        const aidite::slam::tracking_v3::
                            TrackingV3ComponentGraphOptions &graphOptions,
                        aidite::slam::tracking_v3::OptimizationMode optimizationMode,
+                       bool deferRoutineRevisits,
                        aidite::slam::tracking_v3::TrackingV3FallbackPolicy fallbackPolicy,
                        const TrackingV3SmokeOutputOptions &outputOptions) {
   using namespace aidite::slam::tracking_v3;
@@ -3639,6 +3641,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   StreamingResultPublisher sessionResultPublisher;
   OptimizationScheduler sessionScheduler;
   (void)sessionScheduler.setOptimizationMode(optimizationMode);
+  sessionScheduler.setDeferRoutineRevisits(deferRoutineRevisits);
   CollectingTrackingMetricsSink diagnosticMetricsSink;
   TrackingV3DiagnosticMetricsTee metricsSink(
       sessionMetricsSink, diagnosticMetricsSink);
@@ -3808,6 +3811,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
             shadowOverlay->poses.size(),
             shadowOverlay->edgeDiagnostics.size());
   }
+  sessionScheduler.materializeDeferredRoutineRevisits();
+  LogOptimizationSchedulerTiming(sessionScheduler);
   const SurfaceRevisitEdgeDiagnosticsSummary revisitDiagnostics =
       summarizeSurfaceRevisitEdges(sessionScheduler.surfaceRevisitEdges());
   LogInfo("TRACKING_V3_SURFACE_REVISIT_DIAGNOSTIC_SUMMARY total={} accepted={} "
@@ -4751,6 +4756,11 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
             poseProvider.modeName());
   }
 
+  const auto octreeDrainStatus = trackingReferenceService.drainTrackingMap();
+  trackingReferenceService.logAsyncTrackingMapTiming();
+  if (isFailure(octreeDrainStatus)) {
+    return static_cast<int>(octreeDrainStatus);
+  }
   const auto meshExtractStartTime = std::chrono::steady_clock::now();
   double meshServiceExtractSec = 0.0;
   double meshPcaSummarySec = 0.0;
@@ -5967,6 +5977,26 @@ int main(int argc, char *argv[]) {
     LogInfo("Loaded camera Q matrix from calibration params: {}",
             calibParamsPath);
   }
+  if (endMode == "v3-paced" || endMode == "v3-paced-slow-ui" || endMode == "v3-paced-pause") {
+    if (!trackingV3Config.value.usesSlamInterface()) {
+      LogError("v3-paced requires the Tracking V3 SlamInterface backend");
+      return 2;
+    }
+    const int periodMs = legacyFeedSleepMsOverride > 0 ? legacyFeedSleepMsOverride : 40;
+    MeshData mesh, chunks, resync;
+    const int result = RunTrackingV3PacedReplay(
+        path, startIdx, endIdx, jsonConfig, cameraParamsQ, periodMs,
+        finishTimeoutMs, exportMeshArtifacts ? &mesh : nullptr,
+        exportMeshArtifacts ? &chunks : nullptr, exportMeshArtifacts ? &resync : nullptr,
+        endMode == "v3-paced-slow-ui" ? 120 : 0, endMode == "v3-paced-pause" ? 350 : 0);
+    if (result == 0 && exportMeshArtifacts &&
+        (!ExportPlyFile(mesh, "TrackingV3PacedFinal.ply") ||
+         (MeshHasVertices(chunks) && !ExportPlyFile(chunks, "TrackingV3PacedChunks.ply")) ||
+         (MeshHasVertices(resync) && !ExportPlyFile(resync, "TrackingV3PacedResync.ply")))) {
+      return 6;
+    }
+    return result;
+  }
   if (IsTrackingV3SmokeMode(endMode)) {
     const auto& sharedTrackingV3Config = trackingV3Config.value;
     const auto islandFilterOptions = sharedTrackingV3Config.islandFilterOptions();
@@ -5987,6 +6017,7 @@ int main(int argc, char *argv[]) {
                               islandFilterOptions,
                               graphOptions,
                               sharedTrackingV3Config.optimizationMode(),
+                              sharedTrackingV3Config.deferRoutineRevisits(),
                               fallbackPolicy,
                               trackingV3SmokeOutputOptions);
   }

@@ -5,6 +5,7 @@
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Map/SurfaceMap.h"
+#include "TrackingV3/Reference/TrackingReferenceOctreeWorker.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
@@ -55,10 +56,15 @@ public:
                 "injected projection integration failure");
         }
         if (noValidPointsFrameId == frameId) {
-            return TrackingResult<SurfaceMapUpdateResult>::failure(
+            auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
                 TrackingStatusCode::InvalidInput,
                 name(),
-                "legacy TSDF integration received no valid points");
+                "injected empty fusion input");
+            failure.value.frameId = frameId;
+            failure.value.backendKind = backendKind();
+            failure.value.status = failure.code;
+            failure.value.inputRejection = SurfaceMapInputRejection::NoValidPoints;
+            return failure;
         }
         integratedFrameIds.push_back(frameId);
         integrationModes.push_back(request.integrationMode);
@@ -548,12 +554,14 @@ void runTrackingV3ProjectionContract()
     nativeCacheTailRequest.alignmentOverlap = 1.0;
     nativeCacheTailRequest.alignmentCorrespondenceCount = 64;
     nativeCacheTailRequest.alignmentStable = true;
+    nativeProjectionRecoveryMap.noValidPointsFrameId = 705;
     commitNativeProjectionFrame(nativeProjectionStore, nativeCacheTailRequest);
     auto nativeCacheReference2 =
         nativeProjectionService.acquireReference(nativeCacheReferenceRequest);
     assert(nativeCacheReference2);
     assert(nativeProjectionRecoveryMap.integrateCount == 6);
-    assert(nativeProjectionRecoveryMap.integratedFrameIds.back() == 705);
+    assert(nativeProjectionRecoveryMap.integratedFrameIds.back() == 704);
+    assert(nativeRecoveryProjection.stats().integrationSkippedInputCount == 1);
     assert(nativeProjectionStore.summary().applied.recoveryMapOrdinal == 6U);
     assert(nativeProjectionTrackingMap.integrateCount == 0);
     assert(nativeProjectionOutputMap.integrateCount == 0);
@@ -571,6 +579,7 @@ void runTrackingV3ProjectionContract()
     assert(nativeOutputProjection.consumedCommitOrdinal() == 6U);
     assert(nativeOutputProjection.stats().integrationAttemptCount == 6);
     assert(nativeOutputProjection.stats().integrationSuccessCount == 5);
+    assert(nativeOutputProjection.stats().integrationSkippedInputCount == 1);
     const auto nativeOutputRecord = nativeProjectionStore.record(6U);
     assert(nativeOutputRecord && nativeOutputRecord.value.has_value());
     assert(nativeOutputProjection.stats().lastConsumedRecoveryEpisodeId == 6U);
@@ -622,6 +631,22 @@ void runTrackingV3ProjectionContract()
     assert(failedOutputProjection.consumedCommitOrdinal() == 1U);
     assert(failedOutputMap.integrateCount == 2);
 
+    // The CPU worker sees an empty accepted frame followed by usable input.
+    // The usable frame must be integrated; a later real fault must still fail drain.
+    CountingSurfaceMap queuedMap;
+    queuedMap.noValidPointsFrameId = 705;
+    TrackingReferenceOctreeWorker queuedOctree(queuedMap);
+    auto queuedUsable = nativeCacheTailRequest;
+    queuedUsable.frame = &nativeCacheFrames[4].frame;
+    assert(queuedOctree.enqueue(nativeCacheTailRequest, 1U));
+    assert(queuedOctree.enqueue(queuedUsable, 2U));
+    assert(queuedOctree.drain(1000) == TrackingStatusCode::Ok);
+    assert(queuedMap.integratedFrameIds == std::vector<int>{704});
+    assert(queuedOctree.integratedFrames() == 1);
+    assert(queuedOctree.skippedInputFrames() == 1);
+    queuedMap.failIntegration = true;
+    assert(queuedOctree.enqueue(queuedUsable, 3U));
+    assert(queuedOctree.drain(1000) == TrackingStatusCode::ComputeFailed);
 }
 
 } // namespace aidite::slam::tracking_v3::tests

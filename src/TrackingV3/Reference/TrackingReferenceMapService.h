@@ -13,6 +13,7 @@ enum class TrackingReferenceMapBackendKind : uint8_t {
 
 struct TrackingReferenceUpdateRequest {
     SurfaceMapIntegrationRequest mapRequest{};
+    uint64_t commitOrdinal = 0;
     bool poseAccepted = false;
     bool fusionEligible = false;
     bool needsReferenceNow = false;
@@ -40,6 +41,7 @@ struct TrackingReferenceServiceStats {
     int residentReferenceValidCount = 0;
     double residentReferenceSeconds = 0.0;
     double updateAcceptedFrameSeconds = 0.0;
+    double residentUpdateSeconds = 0.0;
     double pointMapUpdateSeconds = 0.0;
     double trackingMapUpdateSeconds = 0.0;
     double acquireReferenceSeconds = 0.0;

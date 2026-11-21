@@ -234,6 +234,7 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
     src/TrackingV3/Reference/SurfaceMapReferenceProvider.cpp
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.cpp
+    src/TrackingV3/Reference/TrackingReferenceOctreeWorker.cpp
     src/TrackingV3/Runner/TrackingV3ContractRunner.cpp
     src/TrackingV3/Runner/TrackingV3ContractRunnerCli.cpp
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
@@ -565,6 +566,7 @@ set(SOURCE_FILES
     src/TrackingV3/Reference/TrackingReferenceDiagnostics.h
     src/TrackingV3/Reference/TrackingReferenceMapService.h
     src/TrackingV3/Reference/TrackingReferenceSurfaceMapService.h
+    src/TrackingV3/Reference/TrackingReferenceOctreeWorker.h
     src/TrackingV3/Runner/TrackingV3ContractRunner.h
     src/TrackingV3/Runner/TrackingV3ContractRunnerCli.h
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.h
@@ -1026,7 +1028,7 @@ install(
 # ============================================================================
 
 # --- Find SlamSample Source Files ---
-file(GLOB_RECURSE SLAMSAMPLE_SOURCES
+file(GLOB_RECURSE SLAMSAMPLE_SOURCES CONFIGURE_DEPENDS
     "SlamSample/*.cpp"
     "SlamSample/*.h"
 )

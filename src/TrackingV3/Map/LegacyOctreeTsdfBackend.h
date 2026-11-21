@@ -229,6 +229,8 @@ public:
         SurfaceMapIntegrationAttribution attribution =
             SurfaceMapIntegrationAttribution::Generic);
     bool hasDeferredFusion() const noexcept;
+    void enableRealtimeChunkCapture() noexcept;
+    SurfaceMeshChunks extractRealtimeChunks(bool fullSnapshot = false);
 
     void setLegacyHandle(void* legacyHandle) noexcept;
     void* legacyHandle() const noexcept;
@@ -240,6 +242,7 @@ private:
     bool updateRaycastGuideFromAcceptedReference(
         const SurfaceMapIntegrationRequest& request,
         const PointImage& currentPointImage);
+    void collectRealtimeChunkChanges();
 
     void* legacyHandle_ = nullptr;
     LegacyOctreeTsdfBackendOptions options_{};

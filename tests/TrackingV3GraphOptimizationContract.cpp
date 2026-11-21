@@ -542,6 +542,37 @@ void runTrackingV3GraphOptimizationContract()
     assert(revisitScheduler.surfaceRevisitEdges().front().status ==
            SurfaceRevisitEdgeStatus::Accepted);
 
+    OptimizationScheduler deferredScheduler(4U);
+    deferredScheduler.setDeferRoutineRevisits(true);
+    assert(deferredScheduler.setOptimizationMode(OptimizationMode::Mode01) ==
+           TrackingStatusCode::Ok);
+    for (const auto* record : {&first, &second, &third, &revisit}) {
+        assert(deferredScheduler.notifyFrameAccepted(*record, record->decision,
+                                                     record->metrics) ==
+               TrackingStatusCode::Ok);
+    }
+    assert(deferredScheduler.currentEpoch().generation == 4U);
+    assert(deferredScheduler.eventCount() == 4U);
+    assert(deferredScheduler.sequentialEdges().size() ==
+           revisitScheduler.sequentialEdges().size());
+    assert(deferredScheduler.pendingRoutineRevisits() == 3U);
+    assert(deferredScheduler.surfaceRevisitEdges().empty());
+    assert(deferredScheduler.timing().liveCandidates == 0U);
+    assert(deferredScheduler.notifyFinishRequested() == TrackingStatusCode::Ok);
+    const auto deferredOptimization = deferredScheduler.runNextOptimizationCycle();
+    assert(deferredOptimization && deferredOptimization.value.has_value());
+    assert(deferredScheduler.pendingRoutineRevisits() == 0U);
+    assert(deferredScheduler.timing().deferredCandidates == 1U);
+    const auto& eagerFact = revisitScheduler.surfaceRevisitEdges().front();
+    const auto& deferredFacts = deferredScheduler.surfaceRevisitEdges();
+    assert(deferredFacts.size() == 1U);
+    assert(deferredFacts.front().status == eagerFact.status);
+    assert(deferredFacts.front().from.commitOrdinal == eagerFact.from.commitOrdinal);
+    assert(deferredFacts.front().to.commitOrdinal == eagerFact.to.commitOrdinal);
+    assert(deferredFacts.front().relativePose.isApprox(eagerFact.relativePose));
+    deferredScheduler.materializeDeferredRoutineRevisits();
+    assert(deferredFacts.size() == 1U);
+
     OptimizationScheduler rejectedRevisitScheduler;
     assert(rejectedRevisitScheduler.notifyFrameAccepted(
                first, first.decision, first.metrics) == TrackingStatusCode::Ok);

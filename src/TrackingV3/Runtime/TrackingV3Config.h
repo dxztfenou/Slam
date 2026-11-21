@@ -38,6 +38,7 @@ public:
     const std::string& componentGraphDigest() const noexcept;
     bool usesSlamInterface() const noexcept;
     OptimizationMode optimizationMode() const noexcept;
+    bool deferRoutineRevisits() const noexcept;
     TrackingV3FallbackPolicy fallbackPolicy() const noexcept;
     const FusionEligibilityOptions& fusionEligibilityOptions() const noexcept;
     const TrackingFusionReferenceOptions& referenceOptions() const noexcept;
@@ -60,6 +61,7 @@ private:
     std::string componentGraphDigest_;
     bool usesSlamInterface_ = false;
     OptimizationMode optimizationMode_ = OptimizationMode::Mode00;
+    bool deferRoutineRevisits_ = true;
     TrackingV3FallbackPolicy fallbackPolicy_ = TrackingV3FallbackPolicy::Default;
     FusionEligibilityOptions fusionEligibilityOptions_{};
     TrackingFusionReferenceOptions referenceOptions_{};

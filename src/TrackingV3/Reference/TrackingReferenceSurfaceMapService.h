@@ -6,11 +6,13 @@
 #include "TrackingV3/Reference/TrackingReferenceDiagnostics.h"
 #include "TrackingV3/Reference/TrackingReferenceMapService.h"
 
+#include <memory>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
 
 class TrackingResidentMapBackend;
+class TrackingReferenceOctreeWorker;
 
 struct TrackingReferenceSurfaceMapServiceOptions {
     bool pointMapUpdateFollowsTrackingMap = true;
@@ -20,6 +22,7 @@ struct TrackingReferenceSurfaceMapServiceOptions {
     bool allowResidentCudaReferenceAsPrimaryTsdf = false;
     bool updateTrackingMapInHotPath = true;
     bool updateTrackingMapForFinalMesh = false;
+    bool asyncTrackingReferenceOctree = false;
     int bootstrapFrameCount = 16;
 };
 
@@ -32,6 +35,7 @@ public:
                                        TrackingReferenceSurfaceMapServiceOptions options = {},
                                        TrackingResidentMapBackend* residentMapBackend = nullptr,
                                        SurfaceMap* nativeReferenceMap = nullptr);
+    ~TrackingReferenceSurfaceMapService() override;
 
     TrackingReferenceMapBackendKind backendKind() const noexcept override;
     const char* name() const noexcept override;
@@ -47,6 +51,13 @@ public:
     const FusionEligibilitySummary& fusionEligibilitySummary() const noexcept;
     const std::vector<TrackingFusionReferenceFrameDiagnostic>&
     referenceFrameDiagnostics() const noexcept;
+    TrackingStatusCode drainTrackingMap(int timeoutMs = -1);
+    void logAsyncTrackingMapTiming() const;
+    bool enableRealtimeChunks(int interval, int minIntegratedFrames);
+    void setMeshCallback(SurfaceMeshCallback callback);
+    void flushRealtimeChunks(int frameId, const Eigen::Matrix4f& pose);
+    SurfaceMeshChunks fullRealtimeChunks();
+    TrackingStatusCode drainMeshCallbacks(int timeoutMs = -1);
 
 private:
     TrackingResult<SurfaceMapUpdateResult> makeSkippedUpdate(
@@ -64,6 +75,9 @@ private:
     std::vector<TrackingFusionReferenceFrameDiagnostic>
         referenceFrameDiagnostics_{};
     int trackingMapIntegratedFrameCount_ = 0;
+    int observedAsyncApplied_ = 0;
+    int observedAsyncSkipped_ = 0;
+    std::unique_ptr<TrackingReferenceOctreeWorker> octreeWorker_;
 };
 
 } // namespace aidite::slam::tracking_v3

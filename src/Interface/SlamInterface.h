@@ -58,6 +58,7 @@ namespace mastercontrol
     using	MeshData = std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>;
     using   ScanChunkMesh = std::map<int, MeshData>;
     using   MCChunkColorMeshCallBack = std::function<void(ScanChunkMesh& mesh, Eigen::Matrix4f&,int)>;
+    constexpr int kMcChunkFullSyncFrameId = -2;
 
     //0 depth 1 normal 2 color
     using   MatTuple = std::tuple<std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>, std::shared_ptr<cv::Mat>,int>;
@@ -124,6 +125,10 @@ public:
     void SetChunkMeshCallback(mastercontrol::MarchingCubeChunkMeshCallBack cb);
     void SetTrackingStatusCallback(mastercontrol::TrackingStatusCallBack cb);
     void SetChunkColorMeshCallback(mastercontrol::MCChunkColorMeshCallBack cb);
+    // Invoke the callback with a complete V3 chunk snapshot before resuming input.
+    // In incremental mode normal chunk callbacks run on a worker; empty
+    // chunks erase the given ID and a full snapshot replaces the prior set.
+    bool EmitFullChunkColorMeshSnapshot();
     void SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
     void SetGlobalOptimizationFrameRtCallback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb);
 

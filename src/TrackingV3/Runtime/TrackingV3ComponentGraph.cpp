@@ -57,10 +57,14 @@ TrackingV3ComponentGraph::TrackingV3ComponentGraph(
     , coarseAligner_(options_.coarseAlignerOptions)
     , fineAligner_(options_.fineAlignerOptions)
     , poseValidator_(options_.poseValidatorOptions)
-    , relocAdapterOptions_(makeLegacyFeatureReLOCAdapterOptions(
-          options_.coarseAlignerOptions,
-          options_.fineAlignerOptions,
-          options_.legacyOctreeOptions))
+    , relocAdapterOptions_([&] {
+          auto reloc = makeLegacyFeatureReLOCAdapterOptions(
+              options_.coarseAlignerOptions, options_.fineAlignerOptions,
+              options_.legacyOctreeOptions);
+          reloc.pauseCancellable = options_.pauseCancellableReloc;
+          reloc.featureBudgetMs = options_.relocFeatureBudgetMs;
+          return reloc;
+      }())
     , relocAdapter_(relocAdapterOptions_)
 {
     if (gpuSessionSelected_) {
@@ -98,6 +102,20 @@ TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
     options.poseValidatorOptions = config.poseValidatorOptions();
     options.pipelineOptions = config.pipelineOptions();
     options.cudaTsdfSurfaceStateOptions = config.cudaTsdfSurfaceStateOptions();
+    if (const auto* v3 = config.trackingV3()) {
+        const auto reloc = v3->find("reloc");
+        if (reloc != v3->end() && reloc->is_object()) {
+            const auto cancellable = reloc->find("pauseCancellable");
+            const auto budget = reloc->find("featureBudgetMs");
+            if (cancellable != reloc->end() && cancellable->is_boolean())
+                options.pauseCancellableReloc = cancellable->get<bool>();
+            if (budget != reloc->end() && budget->is_number_integer()) {
+                const auto value = budget->get<int64_t>();
+                if (value > 0 && value <= 60000)
+                    options.relocFeatureBudgetMs = static_cast<int>(value);
+            }
+        }
+    }
     return options;
 }
 
@@ -173,6 +191,20 @@ bool TrackingV3ComponentGraph::gpuSessionSelected() const noexcept
     return gpuSessionSelected_;
 }
 
+void TrackingV3ComponentGraph::cancelRecovery() noexcept
+{
+    if (options_.pauseCancellableReloc) {
+        recoveryMapProjection_.setCancelled(true);
+        relocAdapter_.cancel();
+    }
+}
+
+void TrackingV3ComponentGraph::resumeRecovery() noexcept
+{
+    recoveryMapProjection_.setCancelled(false);
+    relocAdapter_.resume();
+}
+
 bool TrackingV3ComponentGraph::cudaRequested() const noexcept
 {
     return options_.cudaTsdfSurfaceStateOptions.useCudaTsdfSurfaceState;
@@ -222,6 +254,11 @@ TrackingResult<SurfaceMapMeshResult>
 TrackingV3ComponentGraph::extractFinalMesh(
     bool allowOutputProjectionReplayFallback)
 {
+    const auto drainStatus = trackingReferenceService_.drainTrackingMap();
+    if (isFailure(drainStatus)) {
+        return TrackingResult<SurfaceMapMeshResult>::failure(
+            drainStatus, "TrackingV3ComponentGraph", "CPU octree projection did not complete");
+    }
     if (usesTrackingReferenceMapForFinalMeshOutput() &&
         trackingReferenceService_.stats().trackingMapUpdateSuccessCount > 0) {
         auto mesh = trackingReferenceOctreeMap_.extractMesh();
@@ -439,6 +476,9 @@ TrackingV3ComponentGraph::makeTrackingReferenceServiceOptions(
     serviceOptions.updateTrackingMapInHotPath =
         !serviceOptions.allowResidentCudaReferenceAsPrimaryTsdf ||
         serviceOptions.updateTrackingMapForFinalMesh;
+    serviceOptions.asyncTrackingReferenceOctree =
+        options.referenceOptions.asyncTrackingReferenceOctree &&
+        !options.legacyOctreeOptions.useCudaTsdfIntegrationPrepass;
     return serviceOptions;
 }
 

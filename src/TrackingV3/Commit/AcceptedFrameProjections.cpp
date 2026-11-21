@@ -35,6 +35,7 @@ TrackingStatusCode TrackingMapAcceptedFrameProjection::apply(const AcceptedFrame
     request_.mapRequest.frame = &record.frame;
     request_.mapRequest.frameToMapPose = record.pose;
     request_.mapRequest.poseValid = record.decision.poseValid;
+    request_.commitOrdinal = record.commitOrdinal;
     request_.poseAccepted = record.decision.type == TrackingDecisionType::Accepted;
     lastAppliedFrameId_ = record.frameId;
     lastAppliedFrameUsesAcceptedHandle_ =

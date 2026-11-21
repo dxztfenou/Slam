@@ -14,6 +14,7 @@
 #include <Eigen/Core>
 
 #include <cstddef>
+#include <atomic>
 #include <mutex>
 #include <tuple>
 #include <vector>
@@ -30,6 +31,7 @@ class SurfaceFrame;
 
 struct TrackingV3RealtimeMeshOptions {
     bool enabled = true;
+    bool incremental = false;
     int intervalAcceptedFrames = 5;
     int minIntegratedFrames = 1;
     int snapshotChunkId = 0;
@@ -149,6 +151,8 @@ public:
     FinishResult finish(int timeoutMs);
     StopResult stop();
     bool isPaused();
+    void setRealtimeMeshCallback(SurfaceMeshCallback callback);
+    bool snapshotRealtimeChunks(SurfaceMeshChunks& chunks, Eigen::Matrix4f& pose);
     TrackingStatusCode setOptimizationMode(OptimizationMode mode);
     TrackingStatusCode requestGlobalOptimization();
     FrameProcessingResult processInterfaceMats(cv::Mat& imgDepth,
@@ -171,6 +175,7 @@ private:
     FrameProcessingResult processInterfaceFrame(const SurfaceFrame& surfaceFrame);
 
     std::mutex mutex;
+    std::atomic_bool inputPauseRequested{false};
     TrackingFacade facade;
     StreamingTrackingMetricsSink metricsSink;
     StreamingResultPublisher resultPublisher;
@@ -180,10 +185,12 @@ private:
     ComputeContext context;
     SurfaceFrameIslandFilterOptions islandFilterOptions;
     TrackingV3RealtimeMeshOptions realtimeMeshOptions;
+    bool incrementalRealtimeMesh = false;
     TrackingV3RuntimeMeshData loadedMeshCache;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     Eigen::Matrix4f loadedResumePose = Eigen::Matrix4f::Identity();
     bool hasLastAcceptedPose = false;
+    int lastAcceptedFrameId = -1;
     bool hasLoadedMeshCache = false;
     bool hasLoadedResumePose = false;
     std::size_t processedFrameCount = 0;

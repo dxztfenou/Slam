@@ -22,11 +22,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+#include <future>
 #include <memory>
 #include <numeric>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -1314,14 +1317,45 @@ TrackingResult<FrameMeshBuild> buildFrameMesh(
     return TrackingResult<FrameMeshBuild>::success(std::move(build));
 }
 
+struct FeatureTiming {
+    double preparationMs = 0.0;
+    double preprocessingMs = 0.0;
+    double alignMs = 0.0;
+};
+
+using RelocClock = std::chrono::steady_clock;
+
+double relocElapsedMs(RelocClock::time_point begin)
+{
+    return std::chrono::duration<double, std::milli>(RelocClock::now() - begin).count();
+}
+
+struct RecoveryTiming {
+    explicit RecoveryTiming(int frameId) : frameId(frameId) {}
+    ~RecoveryTiming()
+    {
+        if (!aftercure::Log::GetLog()) return;
+        LogInfo("TRACKING_V3_RELOC_TIMING frameId={} mapMs={:.3f} replayMs={:.3f} frameMeshMs={:.3f} featureWaitMs={:.3f} featurePrepareMs={:.3f} preprocessMs={:.3f} featureAlignMs={:.3f} raycastMs={:.3f} coarseMs={:.3f} fineMs={:.3f} totalMs={:.3f}",
+            frameId, mapMs, replayMs, frameMeshMs, featureWaitMs, feature.preparationMs,
+            feature.preprocessingMs, feature.alignMs, raycastMs, coarseMs, fineMs, relocElapsedMs(begin));
+    }
+    int frameId;
+    RelocClock::time_point begin = RelocClock::now();
+    double mapMs = 0.0, replayMs = 0.0, frameMeshMs = 0.0, featureWaitMs = 0.0;
+    double raycastMs = 0.0, coarseMs = 0.0, fineMs = 0.0;
+    FeatureTiming feature;
+};
+
 TrackingResult<Eigen::Matrix4f> runFeatureReLOC(
     MeshTuple fullMesh,
     MeshTuple frameMesh,
     const LegacyFeatureReLOCAdapterOptions& options,
     int& candidateCount,
     ReLOCRawFeatureDiagnostics& rawDiagnostics,
-    ReLOCFrameMeshDiagnostics& frameMeshDiagnostics)
+    ReLOCFrameMeshDiagnostics& frameMeshDiagnostics,
+    FeatureTiming& timing)
 {
+    const auto prepareStart = RelocClock::now();
     candidateCount = 0;
     rawDiagnostics = ReLOCRawFeatureDiagnostics{};
     std::unique_ptr<vtkPolyDataCollection, VtkObjectDeleter> collection(
@@ -1372,14 +1406,19 @@ TrackingResult<Eigen::Matrix4f> runFeatureReLOC(
     framePoly->Delete();
 
     vtkPolyDataCollection* rawCollection = collection.get();
+    timing.preparationMs = relocElapsedMs(prepareStart);
+    const auto preprocessStart = RelocClock::now();
     ReLOC::Preprocessing(rawCollection);
+    timing.preprocessingMs = relocElapsedMs(preprocessStart);
 
     ReLOC::ReLOC reloc;
     reloc.Verbose(options.verbose);
     reloc.GetFLAREParams().radiusInmeshRes_tangent =
         options.flareTangentRadiusInMeshResolution;
     reloc.GetFLAREParams().selector = "FLARE";
+    const auto alignStart = RelocClock::now();
     std::vector<vtkTransform*>& transforms = reloc.Align(rawCollection);
+    timing.alignMs = relocElapsedMs(alignStart);
     captureRawFeatureDiagnostics(
         reloc.GetLastRawRunDiagnostics(), rawDiagnostics);
     candidateCount = static_cast<int>(transforms.size());
@@ -1482,6 +1521,22 @@ LegacyIcpReferenceAlignerOptions legacyIcpOptionsFromFine(
 
 } // namespace
 
+struct LegacyFeatureReLOCJob {
+    struct Output {
+        TrackingResult<Eigen::Matrix4f> pose;
+        int candidateCount = 0;
+        ReLOCRawFeatureDiagnostics raw;
+        ReLOCFrameMeshDiagnostics frameMeshDiagnostics;
+        FeatureTiming timing;
+    };
+    ~LegacyFeatureReLOCJob()
+    {
+        if (worker.joinable()) worker.join();
+    }
+    std::future<Output> result;
+    std::thread worker;
+};
+
 LegacyFeatureReLOCAdapter::LegacyFeatureReLOCAdapter()
     : LegacyFeatureReLOCAdapter(LegacyFeatureReLOCAdapterOptions{})
 {
@@ -1507,6 +1562,16 @@ LegacyFeatureReLOCAdapter::LegacyFeatureReLOCAdapter(
 
 LegacyFeatureReLOCAdapter::~LegacyFeatureReLOCAdapter() = default;
 
+void LegacyFeatureReLOCAdapter::cancel() noexcept
+{
+    if (options_.pauseCancellable) cancelled_.store(true);
+}
+
+void LegacyFeatureReLOCAdapter::resume() noexcept
+{
+    cancelled_.store(false);
+}
+
 bool LegacyFeatureReLOCAdapter::available() const noexcept
 {
     return true;
@@ -1515,12 +1580,19 @@ bool LegacyFeatureReLOCAdapter::available() const noexcept
 TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     const ReLOCRequest& request)
 {
+    RecoveryTiming timing(request.frameId);
     ReLOCResult result;
     result.frameId = request.frameId;
     result.status = TrackingStatusCode::InvalidInput;
     result.log.event = ReLOCLogEvent::RecoveryRequested;
     result.log.frameId = request.frameId;
     result.log.triggerReason = request.triggerReason;
+    const auto paused = [&] { return cancelled_.load(); };
+    const auto rejectPaused = [&](ReLOCFailureStage stage) {
+        return failWithValue(result, TrackingStatusCode::Cancelled, stage,
+            "recovery input was closed by Pause or Stop");
+    };
+    if (paused()) return rejectPaused(ReLOCFailureStage::Input);
 
     if (request.frame == nullptr || request.surfaceMap == nullptr) {
         return failWithValue(
@@ -1530,7 +1602,14 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
             "legacy feature ReLOC requires a current frame and surface map");
     }
 
+    auto* recoveryProjection = dynamic_cast<RecoveryMapProjection*>(request.surfaceMap);
+    const double priorReplaySec = recoveryProjection ? recoveryProjection->stats().catchUpSeconds : 0.0;
+    auto stageStart = RelocClock::now();
     auto mapMesh = request.surfaceMap->extractMesh();
+    timing.mapMs = relocElapsedMs(stageStart);
+    if (recoveryProjection) {
+        timing.replayMs = (recoveryProjection->stats().catchUpSeconds - priorReplaySec) * 1000.0;
+    }
     captureRecoveryProjectionStats(request.surfaceMap, result);
     if (mapMesh) {
         result.mapMeshVertexCount =
@@ -1547,9 +1626,12 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
             mapMesh ? "ReLOC map mesh is too small"
                     : mapMesh.error.reason);
     }
+    if (paused()) return rejectPaused(ReLOCFailureStage::MapMesh);
 
+    stageStart = RelocClock::now();
     auto frameMesh =
         buildFrameMesh(*request.frame, options_, frameMeshBuilder_.get());
+    timing.frameMeshMs = relocElapsedMs(stageStart);
     if (!frameMesh) {
         return failWithValue(result,
                              frameMesh.code,
@@ -1572,13 +1654,61 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     MeshTuple fullMesh{std::move(mapMesh.value.vertices),
                        std::move(mapMesh.value.faces)};
     int candidateCount = 0;
-    auto relocPose =
-        runFeatureReLOC(std::move(fullMesh),
-                        std::move(frameMesh.value.mesh),
-                        options_,
-                        candidateCount,
-                        result.rawFeature,
-                        result.frameMeshDiagnostics);
+    stageStart = RelocClock::now();
+    if (paused()) return rejectPaused(ReLOCFailureStage::FrameMesh);
+    TrackingResult<Eigen::Matrix4f> relocPose;
+    if (options_.pauseCancellable) {
+        using Job = LegacyFeatureReLOCJob;
+        using namespace std::chrono_literals;
+        if (featureJob_) {
+            if (featureJob_->result.wait_for(0ms) != std::future_status::ready) {
+                return failWithValue(result, TrackingStatusCode::Cancelled,
+                    ReLOCFailureStage::FeatureReLOC,
+                    "previous feature recovery is still releasing its owned inputs");
+            }
+            featureJob_.reset(); // Result of an earlier request is never adopted.
+        }
+        std::packaged_task<Job::Output()> task(
+            [map = std::move(fullMesh), current = std::move(frameMesh.value.mesh),
+             options = options_, diagnostics = result.frameMeshDiagnostics]() mutable {
+                Job::Output out;
+                out.frameMeshDiagnostics = std::move(diagnostics);
+                out.pose = runFeatureReLOC(std::move(map), std::move(current), options,
+                    out.candidateCount, out.raw, out.frameMeshDiagnostics, out.timing);
+                return out;
+            });
+        featureJob_ = std::make_unique<Job>();
+        featureJob_->result = task.get_future();
+        featureJob_->worker = std::thread(std::move(task));
+        while (featureJob_->result.wait_for(5ms) != std::future_status::ready) {
+            timing.featureWaitMs = relocElapsedMs(stageStart);
+            if (paused()) return rejectPaused(ReLOCFailureStage::FeatureReLOC);
+            if (options_.featureBudgetMs > 0 && timing.featureWaitMs >= options_.featureBudgetMs) {
+                return failWithValue(result, TrackingStatusCode::Timeout,
+                    ReLOCFailureStage::FeatureReLOC, "feature recovery exceeded its wait budget");
+            }
+        }
+        if (paused()) return rejectPaused(ReLOCFailureStage::FeatureReLOC);
+        try {
+            auto out = featureJob_->result.get();
+            relocPose = std::move(out.pose);
+            candidateCount = out.candidateCount;
+            result.rawFeature = std::move(out.raw);
+            result.frameMeshDiagnostics = std::move(out.frameMeshDiagnostics);
+            timing.feature = out.timing;
+        } catch (const std::exception& error) {
+            relocPose = TrackingResult<Eigen::Matrix4f>::failure(
+                TrackingStatusCode::ComputeFailed, kModule, error.what());
+        } catch (...) {
+            relocPose = TrackingResult<Eigen::Matrix4f>::failure(
+                TrackingStatusCode::ComputeFailed, kModule, "feature recovery worker failed");
+        }
+        featureJob_.reset();
+    } else {
+        relocPose = runFeatureReLOC(std::move(fullMesh), std::move(frameMesh.value.mesh),
+            options_, candidateCount, result.rawFeature, result.frameMeshDiagnostics, timing.feature);
+    }
+    timing.featureWaitMs = relocElapsedMs(stageStart);
     result.candidateCount = candidateCount;
     result.log.candidateCount = candidateCount;
     if (!relocPose) {
@@ -1614,7 +1744,10 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     referenceRequest.allowReferenceRescue = true;
     referenceRequest.referenceSource = ReferenceSource::TsdfRaycast;
 
+    if (paused()) return rejectPaused(ReLOCFailureStage::FeatureReLOC);
+    stageStart = RelocClock::now();
     auto reference = request.surfaceMap->buildReference(referenceRequest);
+    timing.raycastMs = relocElapsedMs(stageStart);
     captureRecoveryProjectionStats(request.surfaceMap, result);
     if (reference) {
         result.referenceValidCount =
@@ -1677,7 +1810,10 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
     coarseRequest.predictedPoseSource = MotionPriorSource::Reloc;
     coarseRequest.lastAcceptedPose = request.lastAcceptedPose;
     coarseRequest.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
+    if (paused()) return rejectPaused(ReLOCFailureStage::RaycastReference);
+    stageStart = RelocClock::now();
     auto coarse = coarseAligner_.align(coarseRequest);
+    timing.coarseMs = relocElapsedMs(stageStart);
     captureCoarseRefinementInputDiagnostics(coarse.value,
                                             result.refinementInput);
     result.coarseResidual = coarse.value.roughResidual;
@@ -1705,7 +1841,11 @@ TrackingResult<ReLOCResult> LegacyFeatureReLOCAdapter::tryRecover(
         coarse.value.pose);
 
     icpRequest.initialPose = coarse.value.pose;
+    if (paused()) return rejectPaused(ReLOCFailureStage::CoarseAlignment);
+    stageStart = RelocClock::now();
     auto refined = legacyIcp_.align(icpRequest);
+    timing.fineMs = relocElapsedMs(stageStart);
+    if (paused()) return rejectPaused(ReLOCFailureStage::FineAlignment);
     result.residual = refined.value.residual;
     result.overlap = refined.value.overlap;
     result.correspondenceCount = refined.value.correspondenceCount;

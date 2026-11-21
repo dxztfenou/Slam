@@ -7,11 +7,13 @@
 #include "TrackingV3/Surface/LegacyPointImageTensorBuilder.h"
 
 #include <memory>
+#include <atomic>
 
 namespace aidite::slam::tracking_v3 {
 
 struct LegacyOctreeTsdfBackendOptions;
 struct LegacyReLOCFrameMeshBuilder;
+struct LegacyFeatureReLOCJob;
 
 struct LegacyFeatureReLOCAdapterOptions {
     LegacyRaycastParticleCoarseAlignerOptions coarseOptions{};
@@ -28,6 +30,8 @@ struct LegacyFeatureReLOCAdapterOptions {
     double maxFineResidualMm = 0.020;
     float flareTangentRadiusInMeshResolution = 20.0F;
     bool verbose = false;
+    bool pauseCancellable = false;
+    int featureBudgetMs = 0;
 };
 
 class LegacyFeatureReLOCAdapter final : public ReLOCAdapter {
@@ -43,6 +47,8 @@ public:
     TrackingResult<ReLOCResult> tryRecover(const ReLOCRequest& request) override;
 
     const LegacyFeatureReLOCAdapterOptions& options() const noexcept;
+    void cancel() noexcept;
+    void resume() noexcept;
 
 private:
     LegacyFeatureReLOCAdapterOptions options_{};
@@ -50,6 +56,8 @@ private:
     LegacyIcpReferenceAligner legacyIcp_;
     LegacyIcpReferenceAligner featurePoseFineIcp_;
     std::unique_ptr<LegacyReLOCFrameMeshBuilder> frameMeshBuilder_;
+    std::atomic_bool cancelled_{false};
+    std::unique_ptr<LegacyFeatureReLOCJob> featureJob_;
 };
 
 LegacyFeatureReLOCAdapterOptions makeLegacyFeatureReLOCAdapterOptions(

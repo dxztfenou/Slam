@@ -1,5 +1,6 @@
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
 
+#include "Log.h"
 #include "TrackingV3/Commit/AcceptedFrameStore.h"
 #include "TrackingV3/Optimization/LoopClosureTypes.h"
 
@@ -7,11 +8,26 @@
 #include <Eigen/Geometry>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <utility>
 
 namespace aidite::slam::tracking_v3 {
 namespace {
+
+class ScopedSchedulerSeconds {
+public:
+    explicit ScopedSchedulerSeconds(double& elapsed) noexcept : elapsed_(elapsed) {}
+    ~ScopedSchedulerSeconds()
+    {
+        elapsed_ += std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - start_).count();
+    }
+
+private:
+    double& elapsed_;
+    std::chrono::steady_clock::time_point start_ = std::chrono::steady_clock::now();
+};
 
 constexpr std::size_t kMinRecoveryPromotionObservations = 2U;
 constexpr double kShadowSwitchOutPoseMismatchMm = 20.0;
@@ -552,6 +568,31 @@ TrackingStatusCode OptimizationScheduler::setOptimizationMode(OptimizationMode m
     return TrackingStatusCode::Ok;
 }
 
+void OptimizationScheduler::setDeferRoutineRevisits(bool defer) noexcept
+{
+    deferRoutineRevisits_ = defer;
+}
+
+std::size_t OptimizationScheduler::pendingRoutineRevisits() const noexcept
+{
+    return deferredRoutineRevisits_.size();
+}
+
+const OptimizationSchedulerTiming& OptimizationScheduler::timing() const noexcept
+{
+    return timing_;
+}
+
+void LogOptimizationSchedulerTiming(const OptimizationScheduler& scheduler)
+{
+    const auto& timing = scheduler.timing();
+    LogInfo("TRACKING_V3_SCHEDULER_TIMING pendingRoutine={} liveCandidates={} deferredCandidates={} snapshotSec={:.6f} graphFactsSec={:.6f} liveDetectSec={:.6f} liveVerifySec={:.6f} deferredSec={:.6f} requestSec={:.6f}",
+            scheduler.pendingRoutineRevisits(), timing.liveCandidates,
+            timing.deferredCandidates, timing.snapshotSeconds,
+            timing.graphFactsSeconds, timing.liveDetectSeconds,
+            timing.liveVerifySeconds, timing.deferredSeconds, timing.requestSeconds);
+}
+
 TrackingStatusCode OptimizationScheduler::notifyFrameAccepted(const TrackingFrameRecord& frame,
                                                               const TrackingDecision&,
                                                               const TrackingMetrics&)
@@ -572,8 +613,11 @@ TrackingStatusCode OptimizationScheduler::notifyFrameAccepted(
 {
     const GraphFrameSnapshot* predecessor =
         snapshots_.empty() ? nullptr : &snapshots_.back();
-    TrackingStatusCode status =
-        publishSnapshot(makeGraphFrameSnapshot(record, predecessor));
+    auto snapshot = [&] {
+        ScopedSchedulerSeconds timer(timing_.snapshotSeconds);
+        return makeGraphFrameSnapshot(record, predecessor);
+    }();
+    const auto status = publishSnapshot(std::move(snapshot));
     if (isFailure(status)) {
         return status;
     }
@@ -626,117 +670,13 @@ TrackingStatusCode OptimizationScheduler::publishSnapshot(
     }
 
     if (!snapshots_.empty()) {
-        std::optional<RecoveryObservation> recoveryObservation =
-            makeRecoveryObservation(snapshot, &snapshots_.back());
-        if (recoveryObservation.has_value()) {
-            for (auto previous = recoveryObservations_.rbegin();
-                 previous != recoveryObservations_.rend();
-                 ++previous) {
-                if (previous->recoveryEpisodeId ==
-                    recoveryObservation->recoveryEpisodeId) {
-                    recoveryObservation->lastAcceptedBeforeRecovery =
-                        previous->lastAcceptedBeforeRecovery;
-                    recoveryObservation->lostStartCommitOrdinal =
-                        previous->lostStartCommitOrdinal;
-                    break;
-                }
-            }
-        }
-        if (recoveryObservation.has_value()) {
-            recoveryObservations_.push_back(*recoveryObservation);
-            recoveryEdges_.push_back(
-                makePendingRecoveryEdgeFact(*recoveryObservation));
-
-            RecoveryPromotionDecision pending;
-            pending.state = RecoveryPromotionState::PendingAttribution;
-            pending.recoveryEpisodeId =
-                recoveryObservation->recoveryEpisodeId;
-            pending.recovery = recoveryObservation->recovery;
-            recoveryPromotionDecisions_.push_back(pending);
-        }
-
-        auto sequential = makeSequentialEdgeFact(snapshots_.back(), snapshot);
-        if (sequential.has_value()) {
-            sequentialEdges_.push_back(*sequential);
-        }
-
-        const LoopCueDetector detector;
-        const SurfaceRevisitVerifier verifier;
-        const std::vector<LoopCueCandidate> candidates =
-            detector.detect(snapshots_, snapshot);
-        for (const LoopCueCandidate& candidate : candidates) {
-            const SurfaceRevisitVerification verification =
-                verifier.verify(snapshot,
-                                snapshots_[candidate.anchorSnapshotIndex],
-                                candidate);
-            if (!verification.fact.recoveryContext) {
-                surfaceRevisitEdges_.push_back(verification.fact);
-                continue;
-            }
-
-            RecoveryPromotionDecision decision;
-            decision.recoveryEpisodeId = snapshot.recoveryEpisodeId;
-            decision.recovery = candidate.current;
-            decision.anchor = candidate.anchor;
-            decision.surfaceAnchorId = verification.fact.surfaceAnchorId;
-            decision.verifierRejectReason = verification.fact.rejectReason;
-
-            if (!recoveryObservation.has_value()) {
-                decision.state = RecoveryPromotionState::Rejected;
-                decision.rejectReason =
-                    RecoveryPromotionRejectReason::MissingObservation;
-                recoveryPromotionDecisions_.push_back(decision);
-                continue;
-            }
-
-            if (!verification.accepted) {
-                decision.state = RecoveryPromotionState::Rejected;
-                decision.rejectReason =
-                    RecoveryPromotionRejectReason::VerifierRejected;
-                recoveryPromotionDecisions_.push_back(decision);
-                continue;
-            }
-
-            const RecoveryEdgeFact recoveryEdge =
-                makeAttributedRecoveryEdgeFact(*recoveryObservation,
-                                               candidate.anchor,
-                                               verification.fact.relativePose,
-                                               verification.fact.relativePoseValid);
-            recoveryEdges_.push_back(recoveryEdge);
-
-            AttributedRecoveryEdge attributed;
-            attributed.observation = *recoveryObservation;
-            attributed.edge = recoveryEdge;
-            attributed.verification = verification.fact;
-            attributedRecoveryEdges_.push_back(attributed);
-
-            std::size_t consistentCount = 0U;
-            for (const AttributedRecoveryEdge& previous :
-                 attributedRecoveryEdges_) {
-                if (previous.edge.recoveryEpisodeId ==
-                        recoveryEdge.recoveryEpisodeId &&
-                    previous.edge.to.commitOrdinal ==
-                        recoveryEdge.to.commitOrdinal) {
-                    ++consistentCount;
-                }
-            }
-
-            decision.consistentObservationCount = consistentCount;
-            if (consistentCount < kMinRecoveryPromotionObservations) {
-                decision.state = RecoveryPromotionState::Attributed;
-                decision.rejectReason =
-                    RecoveryPromotionRejectReason::
-                        InsufficientConsistentObservations;
-                recoveryPromotionDecisions_.push_back(decision);
-                continue;
-            }
-
-            decision.state = RecoveryPromotionState::PromotedSurfaceRevisit;
-            decision.rejectReason = RecoveryPromotionRejectReason::None;
-            decision.promotedFact = verification.fact;
-            decision.promotedFact.status = SurfaceRevisitEdgeStatus::Promoted;
-            surfaceRevisitEdges_.push_back(decision.promotedFact);
-            recoveryPromotionDecisions_.push_back(decision);
+        const auto recoveryObservation = recordGraphFacts(snapshot);
+        if (deferRoutineRevisits_ && !isContinuousOptimizationEnabled(mode_) &&
+            !LoopCueDetector::isRecoveryRevisit(snapshot)) {
+            deferredRoutineRevisits_.push_back(
+                {snapshots_.size(), surfaceRevisitEdges_.size()});
+        } else {
+            verifyLiveRevisits(snapshot, recoveryObservation);
         }
     }
 
@@ -744,6 +684,166 @@ TrackingStatusCode OptimizationScheduler::publishSnapshot(
     snapshot.epoch = currentEpoch_;
     snapshots_.push_back(std::move(snapshot));
     return TrackingStatusCode::Ok;
+}
+
+std::optional<RecoveryObservation> OptimizationScheduler::recordGraphFacts(
+    const GraphFrameSnapshot& snapshot)
+{
+    ScopedSchedulerSeconds timer(timing_.graphFactsSeconds);
+    auto recoveryObservation = makeRecoveryObservation(snapshot, &snapshots_.back());
+    if (recoveryObservation.has_value()) {
+        for (auto previous = recoveryObservations_.rbegin();
+             previous != recoveryObservations_.rend();
+             ++previous) {
+            if (previous->recoveryEpisodeId ==
+                recoveryObservation->recoveryEpisodeId) {
+                recoveryObservation->lastAcceptedBeforeRecovery =
+                    previous->lastAcceptedBeforeRecovery;
+                recoveryObservation->lostStartCommitOrdinal =
+                    previous->lostStartCommitOrdinal;
+                break;
+            }
+        }
+    }
+    if (recoveryObservation.has_value()) {
+        recoveryObservations_.push_back(*recoveryObservation);
+        recoveryEdges_.push_back(
+            makePendingRecoveryEdgeFact(*recoveryObservation));
+
+        RecoveryPromotionDecision pending;
+        pending.state = RecoveryPromotionState::PendingAttribution;
+        pending.recoveryEpisodeId =
+            recoveryObservation->recoveryEpisodeId;
+        pending.recovery = recoveryObservation->recovery;
+        recoveryPromotionDecisions_.push_back(pending);
+    }
+
+    auto sequential = makeSequentialEdgeFact(snapshots_.back(), snapshot);
+    if (sequential.has_value()) {
+        sequentialEdges_.push_back(*sequential);
+    }
+    return recoveryObservation;
+}
+
+void OptimizationScheduler::verifyLiveRevisits(
+    const GraphFrameSnapshot& snapshot,
+    const std::optional<RecoveryObservation>& recoveryObservation)
+{
+    const LoopCueDetector detector;
+    const SurfaceRevisitVerifier verifier;
+    const auto candidates = [&] {
+        ScopedSchedulerSeconds timer(timing_.liveDetectSeconds);
+        return detector.detect(snapshots_, snapshot);
+    }();
+    timing_.liveCandidates += candidates.size();
+    for (const LoopCueCandidate& candidate : candidates) {
+        const auto verification = [&] {
+            ScopedSchedulerSeconds timer(timing_.liveVerifySeconds);
+            return verifier.verify(snapshot,
+                                   snapshots_[candidate.anchorSnapshotIndex],
+                                   candidate);
+        }();
+        if (!verification.fact.recoveryContext) {
+            surfaceRevisitEdges_.push_back(verification.fact);
+            continue;
+        }
+
+        RecoveryPromotionDecision decision;
+        decision.recoveryEpisodeId = snapshot.recoveryEpisodeId;
+        decision.recovery = candidate.current;
+        decision.anchor = candidate.anchor;
+        decision.surfaceAnchorId = verification.fact.surfaceAnchorId;
+        decision.verifierRejectReason = verification.fact.rejectReason;
+
+        if (!recoveryObservation.has_value()) {
+            decision.state = RecoveryPromotionState::Rejected;
+            decision.rejectReason =
+                RecoveryPromotionRejectReason::MissingObservation;
+            recoveryPromotionDecisions_.push_back(decision);
+            continue;
+        }
+
+        if (!verification.accepted) {
+            decision.state = RecoveryPromotionState::Rejected;
+            decision.rejectReason =
+                RecoveryPromotionRejectReason::VerifierRejected;
+            recoveryPromotionDecisions_.push_back(decision);
+            continue;
+        }
+
+        const RecoveryEdgeFact recoveryEdge =
+            makeAttributedRecoveryEdgeFact(*recoveryObservation,
+                                           candidate.anchor,
+                                           verification.fact.relativePose,
+                                           verification.fact.relativePoseValid);
+        recoveryEdges_.push_back(recoveryEdge);
+
+        AttributedRecoveryEdge attributed;
+        attributed.observation = *recoveryObservation;
+        attributed.edge = recoveryEdge;
+        attributed.verification = verification.fact;
+        attributedRecoveryEdges_.push_back(attributed);
+
+        std::size_t consistentCount = 0U;
+        for (const AttributedRecoveryEdge& previous :
+             attributedRecoveryEdges_) {
+            if (previous.edge.recoveryEpisodeId ==
+                    recoveryEdge.recoveryEpisodeId &&
+                previous.edge.to.commitOrdinal ==
+                    recoveryEdge.to.commitOrdinal) {
+                ++consistentCount;
+            }
+        }
+
+        decision.consistentObservationCount = consistentCount;
+        if (consistentCount < kMinRecoveryPromotionObservations) {
+            decision.state = RecoveryPromotionState::Attributed;
+            decision.rejectReason =
+                RecoveryPromotionRejectReason::
+                    InsufficientConsistentObservations;
+            recoveryPromotionDecisions_.push_back(decision);
+            continue;
+        }
+
+        decision.state = RecoveryPromotionState::PromotedSurfaceRevisit;
+        decision.rejectReason = RecoveryPromotionRejectReason::None;
+        decision.promotedFact = verification.fact;
+        decision.promotedFact.status = SurfaceRevisitEdgeStatus::Promoted;
+        surfaceRevisitEdges_.push_back(decision.promotedFact);
+        recoveryPromotionDecisions_.push_back(decision);
+    }
+}
+
+void OptimizationScheduler::materializeDeferredRoutineRevisits()
+{
+    if (deferredRoutineRevisits_.empty()) {
+        return;
+    }
+
+    ScopedSchedulerSeconds timer(timing_.deferredSeconds);
+    const LoopCueDetector detector;
+    const SurfaceRevisitVerifier verifier;
+    std::vector<SurfaceRevisitEdgeFact> facts;
+    facts.reserve(surfaceRevisitEdges_.size() + deferredRoutineRevisits_.size());
+    std::size_t offset = 0U;
+    for (const auto& deferred : deferredRoutineRevisits_) {
+        // Preserve the original insertion order with synchronous recovery or injected facts.
+        while (offset < deferred.factOffset) {
+            facts.push_back(surfaceRevisitEdges_[offset++]);
+        }
+        const auto& snapshot = snapshots_[deferred.snapshotIndex];
+        const auto candidates = detector.detect(snapshots_, snapshot, deferred.snapshotIndex);
+        timing_.deferredCandidates += candidates.size();
+        for (const auto& candidate : candidates) {
+            facts.push_back(verifier.verify(
+                snapshot, snapshots_[candidate.anchorSnapshotIndex], candidate).fact);
+        }
+    }
+    while (offset < surfaceRevisitEdges_.size()) {
+        facts.push_back(surfaceRevisitEdges_[offset++]);
+    }
+    surfaceRevisitEdges_ = std::move(facts);
+    deferredRoutineRevisits_.clear();
 }
 
 TrackingStatusCode OptimizationScheduler::publishSurfaceRevisitEdgeFact(
@@ -758,6 +858,7 @@ TrackingStatusCode OptimizationScheduler::requestOptimization(
     uint64_t targetGeneration,
     bool fullResync)
 {
+    ScopedSchedulerSeconds timer(timing_.requestSeconds);
     if (kind == OptimizationRequestKind::None) {
         lastRequestState_ = OptimizationRequestState::Rejected;
         return TrackingStatusCode::InvalidInput;
@@ -973,6 +1074,7 @@ TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
         OptimizationGraphAdmissibility::Unknown) {
         return TrackingStatusCode::InvalidInput;
     }
+    materializeDeferredRoutineRevisits();
 
     overlay.baseEpoch = request.targetEpoch;
     overlay.globalVersion = nextGlobalVersion_++;

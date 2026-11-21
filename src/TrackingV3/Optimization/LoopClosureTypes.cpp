@@ -419,15 +419,29 @@ std::vector<LoopCueCandidate> LoopCueDetector::detect(
     const std::vector<GraphFrameSnapshot>& historicalSnapshots,
     const GraphFrameSnapshot& current) const
 {
+    return detect(historicalSnapshots, current, historicalSnapshots.size());
+}
+
+bool LoopCueDetector::isRecoveryRevisit(const GraphFrameSnapshot& current) noexcept
+{
+    return current.recoveryEpisodeId != 0U ||
+           current.predecessorContinuity == PredecessorContinuity::RecoveryGap;
+}
+
+std::vector<LoopCueCandidate> LoopCueDetector::detect(
+    const std::vector<GraphFrameSnapshot>& historicalSnapshots,
+    const GraphFrameSnapshot& current,
+    std::size_t historyCount) const
+{
     std::vector<LoopCueCandidate> candidates;
     if (options_.maxCandidates == 0U) {
         return candidates;
     }
 
     std::vector<std::size_t> eligibleAnchorIndices;
-    for (std::size_t offset = 0U; offset < historicalSnapshots.size();
-         ++offset) {
-        const std::size_t index = historicalSnapshots.size() - 1U - offset;
+    const auto historyEnd = std::min(historyCount, historicalSnapshots.size());
+    for (std::size_t offset = 0U; offset < historyEnd; ++offset) {
+        const std::size_t index = historyEnd - 1U - offset;
         const GraphFrameSnapshot& anchor = historicalSnapshots[index];
         if (anchor.nodeAdmission == GraphNodeAdmissionReason::None) {
             continue;
@@ -450,9 +464,7 @@ std::vector<LoopCueCandidate> LoopCueDetector::detect(
         candidate.anchorSnapshotIndex = index;
         candidate.commitOrdinalGap =
             commitOrdinalGap(current.commitOrdinal, anchor.commitOrdinal);
-        candidate.recoveryContext =
-            current.recoveryEpisodeId != 0U ||
-            current.predecessorContinuity == PredecessorContinuity::RecoveryGap;
+        candidate.recoveryContext = isRecoveryRevisit(current);
         candidates.push_back(candidate);
     };
 

@@ -6,6 +6,7 @@
 #include "TrackingV3/Surface/SurfaceFrame.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -33,6 +34,9 @@ LoadTrackingV3RealtimeMeshOptions(
     if (realtimeMesh.contains("enabled") &&
         realtimeMesh["enabled"].is_boolean()) {
         options.enabled = realtimeMesh["enabled"].get<bool>();
+    }
+    if (realtimeMesh.contains("incremental") && realtimeMesh["incremental"].is_boolean()) {
+        options.incremental = realtimeMesh["incremental"].get<bool>();
     }
     if (realtimeMesh.contains("intervalAcceptedFrames") &&
         realtimeMesh["intervalAcceptedFrames"].is_number_integer()) {
@@ -286,6 +290,12 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
         throw std::runtime_error(
             "TrackingV3Runtime CUDA session initialization failed");
     }
+    if (realtimeMeshOptions.enabled && realtimeMeshOptions.incremental) {
+        incrementalRealtimeMesh = componentGraph.trackingReferenceService().enableRealtimeChunks(
+            realtimeMeshOptions.intervalAcceptedFrames, realtimeMeshOptions.minIntegratedFrames);
+        LogInfo("TRACKING_V3_REALTIME_MESH_MODE incremental={} interval={}",
+            incrementalRealtimeMesh, realtimeMeshOptions.intervalAcceptedFrames);
+    }
     LogInfo("TRACKING_V3_SESSION_BACKEND requestedGpu={} selectedBackend={} startupStatus={} compiledWithCuda={} available={} allocated={} selectedDevice={} cpuFallbackAtStartup={} fallbackReason={}",
         cudaRequested,
         gpuSessionSelected ? "cuda" : "cpu",
@@ -313,8 +323,9 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
         throw std::runtime_error(
             "TrackingV3Runtime failed to configure optimization mode");
     }
-    LogInfo("TRACKING_V3_GLOBAL_OPTIMIZATION mode={}",
-        static_cast<int>(config.optimizationMode()));
+    optimizationScheduler.setDeferRoutineRevisits(config.deferRoutineRevisits());
+    LogInfo("TRACKING_V3_GLOBAL_OPTIMIZATION mode={} deferRoutineRevisits={}",
+        static_cast<int>(config.optimizationMode()), config.deferRoutineRevisits());
     pipeline = factoryResult.value.pipeline;
     context = componentGraph.sessionComputeContext();
     const auto& referenceOptions = componentGraph.surfaceMap().referenceOptions();
@@ -422,6 +433,8 @@ bool TrackingV3Runtime::start(const CommonParameter* common)
             static_cast<int>(startStatus));
         return false;
     }
+    componentGraph.resumeRecovery();
+    inputPauseRequested.store(false);
     LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start status=running processed={} accepted={} rejected={}",
         processedFrameCount, acceptedFrameCount, rejectedFrameCount);
     return true;
@@ -429,22 +442,44 @@ bool TrackingV3Runtime::start(const CommonParameter* common)
 
 TrackingStatusCode TrackingV3Runtime::pause()
 {
-    std::lock_guard<std::mutex> lock(mutex);
+    const auto requested = std::chrono::steady_clock::now();
+    inputPauseRequested.store(true);
+    componentGraph.cancelRecovery();
+    std::unique_lock<std::mutex> lock(mutex);
     const auto status = facade.pause();
     if (status != TrackingStatusCode::Ok) {
         LogWarn("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Pause status=failed code={}",
             static_cast<int>(status));
         return status;
     }
-    LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Pause status=paused");
-    return status;
+    const double freezeMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - requested).count();
+    LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Pause status=paused requestToFreezeMs={:.3f}",
+        freezeMs);
+    auto& service = componentGraph.trackingReferenceService();
+    const auto mapStatus = service.drainTrackingMap();
+    if (isFailure(mapStatus)) return mapStatus;
+    service.flushRealtimeChunks(lastAcceptedFrameId, lastAcceptedPose);
+    lock.unlock();
+    return service.drainMeshCallbacks();
 }
 
 TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
 {
     FinishResult result;
-    std::lock_guard<std::mutex> lock(mutex);
+    std::unique_lock<std::mutex> lock(mutex);
+    const auto begin = std::chrono::steady_clock::now();
+    const auto remaining = [&] {
+        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now() - begin).count();
+        return static_cast<int>(std::max<int64_t>(0, timeoutMs - elapsed));
+    };
+    auto& service = componentGraph.trackingReferenceService();
     result.status = facade.finish(timeoutMs);
+    if (isOk(result.status)) {
+        result.status = service.drainTrackingMap(remaining());
+        if (isOk(result.status)) service.flushRealtimeChunks(lastAcceptedFrameId, lastAcceptedPose);
+    }
     result.facadeSummary = facade.snapshotSummary();
     result.snapshot = componentGraph.pointMap().snapshot();
     result.processed = processedFrameCount;
@@ -452,6 +487,9 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     result.rejected = rejectedFrameCount;
     result.mapFrames = componentGraph.pointMap().integratedFrameCount();
     result.mapVertices = componentGraph.pointMap().vertexCount();
+    LogOptimizationSchedulerTiming(optimizationScheduler);
+    lock.unlock();
+    if (isOk(result.status)) result.status = service.drainMeshCallbacks(remaining());
     LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Finish status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={} acceptingInput={} drainCount={} flushCount={} cancelCount={} lastFinishTimeoutMs={}",
         static_cast<int>(result.status),
         result.processed,
@@ -464,20 +502,32 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
         result.facadeSummary.flushCount,
         result.facadeSummary.cancelCount,
         result.facadeSummary.lastFinishTimeoutMs);
+    service.logAsyncTrackingMapTiming();
     return result;
 }
 
 TrackingV3Runtime::StopResult TrackingV3Runtime::stop()
 {
     StopResult result;
-    std::lock_guard<std::mutex> lock(mutex);
+    inputPauseRequested.store(true);
+    componentGraph.cancelRecovery();
+    std::unique_lock<std::mutex> lock(mutex);
     result.status = facade.stop();
+    auto& service = componentGraph.trackingReferenceService();
+    service.setMeshCallback({});
+    if (isOk(result.status)) {
+        result.status = componentGraph.trackingReferenceService().drainTrackingMap();
+    }
     result.facadeSummary = facade.snapshotSummary();
     result.processed = processedFrameCount;
     result.accepted = acceptedFrameCount;
     result.rejected = rejectedFrameCount;
     result.mapFrames = componentGraph.pointMap().integratedFrameCount();
     result.mapVertices = componentGraph.pointMap().vertexCount();
+    LogOptimizationSchedulerTiming(optimizationScheduler);
+    lock.unlock();
+    const auto meshStatus = service.drainMeshCallbacks();
+    if (isOk(result.status)) result.status = meshStatus;
     LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Stop status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={} acceptingInput={} drainCount={} flushCount={} cancelCount={}",
         static_cast<int>(result.status),
         result.processed,
@@ -489,6 +539,7 @@ TrackingV3Runtime::StopResult TrackingV3Runtime::stop()
         result.facadeSummary.drainCount,
         result.facadeSummary.flushCount,
         result.facadeSummary.cancelCount);
+    service.logAsyncTrackingMapTiming();
     return result;
 }
 
@@ -496,6 +547,34 @@ bool TrackingV3Runtime::isPaused()
 {
     std::lock_guard<std::mutex> lock(mutex);
     return facade.lifecycleState() == ScanLifecycleState::Paused;
+}
+
+void TrackingV3Runtime::setRealtimeMeshCallback(SurfaceMeshCallback callback)
+{
+    if (incrementalRealtimeMesh) {
+        componentGraph.trackingReferenceService().setMeshCallback(std::move(callback));
+    }
+}
+
+bool TrackingV3Runtime::snapshotRealtimeChunks(SurfaceMeshChunks& chunks, Eigen::Matrix4f& pose)
+{
+    auto& service = componentGraph.trackingReferenceService();
+    if (isFailure(service.drainMeshCallbacks())) return false;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (isFailure(service.drainTrackingMap())) return false;
+    pose = hasLastAcceptedPose ? lastAcceptedPose : loadedResumePose;
+    if (incrementalRealtimeMesh) {
+        chunks = service.fullRealtimeChunks();
+    } else if (hasLastAcceptedPose) {
+        auto mesh = componentGraph.extractFinalMesh(false);
+        if (mesh && !mesh.value.faces.empty()) {
+            chunks.emplace(realtimeMeshOptions.snapshotChunkId,
+                BuildTrackingV3RuntimeMeshData(std::move(mesh.value)));
+        }
+    }
+    // Disk mesh cache is intentionally not used here: resuming a mesh cache
+    // does not restore a volume that can supply future chunks.
+    return !chunks.empty();
 }
 
 TrackingStatusCode TrackingV3Runtime::setOptimizationMode(OptimizationMode mode)
@@ -549,8 +628,9 @@ TrackingV3Runtime::processInterfaceMats(cv::Mat& imgDepth,
 
 bool TrackingV3Runtime::canAcceptFrameInput(int frameId)
 {
+    if (inputPauseRequested.load()) return false;
     std::lock_guard<std::mutex> lock(mutex);
-    if (!facade.canAcceptFrameInput()) {
+    if (inputPauseRequested.load() || !facade.canAcceptFrameInput()) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=input_closed",
             frameId);
         return false;
@@ -576,7 +656,7 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
     FrameProcessingResult result;
     const int frameId = surfaceFrame.frameId();
     std::lock_guard<std::mutex> lock(mutex);
-    if (!facade.canAcceptFrameInput()) {
+    if (inputPauseRequested.load() || !facade.canAcceptFrameInput()) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME frameId={} status=rejected reason=input_closed",
             frameId);
         result.interfaceReturnValue = false;
@@ -593,8 +673,9 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
         ++acceptedFrameCount;
         result.realtimePose = frameResult.value.decision.pose;
         lastAcceptedPose = result.realtimePose;
+        lastAcceptedFrameId = frameId;
         hasLastAcceptedPose = true;
-        if (ShouldEmitTrackingV3RealtimeMeshSnapshot(
+        if (!incrementalRealtimeMesh && ShouldEmitTrackingV3RealtimeMeshSnapshot(
             acceptedFrameCount, realtimeMeshOptions)) {
             result.realtimeMeshAttempted = true;
             result.realtimeMeshSnapshotChunkId =

@@ -11,6 +11,17 @@ namespace aidite::slam::tracking_v3 {
 
 struct AcceptedFrameRecord;
 
+struct OptimizationSchedulerTiming {
+    double snapshotSeconds = 0.0;
+    double graphFactsSeconds = 0.0;
+    double liveDetectSeconds = 0.0;
+    double liveVerifySeconds = 0.0;
+    double deferredSeconds = 0.0;
+    double requestSeconds = 0.0;
+    std::size_t liveCandidates = 0U;
+    std::size_t deferredCandidates = 0U;
+};
+
 class OptimizationScheduler {
 public:
     explicit OptimizationScheduler(std::size_t maxQueuedSnapshots = 1024U,
@@ -18,6 +29,10 @@ public:
 
     OptimizationMode mode() const noexcept;
     TrackingStatusCode setOptimizationMode(OptimizationMode mode) noexcept;
+    void setDeferRoutineRevisits(bool defer) noexcept;
+    void materializeDeferredRoutineRevisits();
+    std::size_t pendingRoutineRevisits() const noexcept;
+    const OptimizationSchedulerTiming& timing() const noexcept;
 
     TrackingStatusCode notifyFrameAccepted(const TrackingFrameRecord& frame,
                                            const TrackingDecision& decision,
@@ -56,6 +71,14 @@ public:
     std::size_t backlogOverflowCount() const noexcept;
 
 private:
+    struct DeferredRoutineRevisit {
+        std::size_t snapshotIndex;
+        std::size_t factOffset;
+    };
+
+    std::optional<RecoveryObservation> recordGraphFacts(const GraphFrameSnapshot& snapshot);
+    void verifyLiveRevisits(const GraphFrameSnapshot& snapshot,
+                            const std::optional<RecoveryObservation>& recoveryObservation);
     void recordEvent(OptimizationEventType type, int frameId, TrackingRiskReason riskReason);
     TrackingStatusCode enqueueRequest(OptimizationRequest request);
     TrackingStatusCode buildShadowOverlay(const OptimizationRequest& request,
@@ -77,11 +100,17 @@ private:
     std::vector<AttributedRecoveryEdge> attributedRecoveryEdges_;
     std::vector<RecoveryPromotionDecision> recoveryPromotionDecisions_;
     std::vector<SurfaceRevisitEdgeFact> surfaceRevisitEdges_;
+    // Shares the already bounded, owned snapshot history. No copies of frame payloads.
+    std::vector<DeferredRoutineRevisit> deferredRoutineRevisits_;
+    bool deferRoutineRevisits_ = false;
+    OptimizationSchedulerTiming timing_{};
     std::deque<OptimizationRequest> requests_;
     uint64_t nextGlobalVersion_ = 1U;
     std::optional<OptimizedPoseOverlay> lastOptimizedPoseOverlay_{};
     std::optional<OptimizationResult> lastOptimizationResult_{};
     std::size_t backlogOverflowCount_ = 0U;
 };
+
+void LogOptimizationSchedulerTiming(const OptimizationScheduler& scheduler);
 
 } // namespace aidite::slam::tracking_v3

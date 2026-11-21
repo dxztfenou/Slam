@@ -78,6 +78,11 @@ public:
     std::vector<LoopCueCandidate> detect(
         const std::vector<GraphFrameSnapshot>& historicalSnapshots,
         const GraphFrameSnapshot& current) const;
+    std::vector<LoopCueCandidate> detect(
+        const std::vector<GraphFrameSnapshot>& snapshots,
+        const GraphFrameSnapshot& current,
+        std::size_t historyCount) const;
+    static bool isRecoveryRevisit(const GraphFrameSnapshot& current) noexcept;
 
     SurfaceRevisitRejectReason classifyCandidate(
         const GraphFrameSnapshot& current,

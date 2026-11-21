@@ -10,6 +10,7 @@
 #include <tuple>
 #include <vector>
 #include <unordered_set>
+#include <utility>
 #include <fstream>
 #include <cmath> // for std::round
 #include "SlamInterface.h"
@@ -119,7 +120,8 @@ public:
 	public:
 		MeshForParall(RealtimeMarchingCubes<LeafData>* parent) : m_Parent(parent) {}
 
-		mastercontrol::ScanChunkMesh GetChunkColorMesh(bool mergeVertices = false);
+        mastercontrol::ScanChunkMesh GetChunkColorMesh(bool mergeVertices = false,
+            bool fullSnapshot = false, bool emitEmptyBlocks = false);
 	private:
 		RealtimeMarchingCubes<LeafData>* m_Parent;
 	};
@@ -134,7 +136,7 @@ public:
 	//--- 增量更新MC重建 ---
 	void GetShowDataChunkColorMesh(Octree<LeafData>& octreeObject,
 		tbb::concurrent_vector<MiddleTree::middleTreeNode*>& leafParentChanged,
-		bool isDebug = 0);
+        bool isDebug = 0, bool removeInvalidCells = false);
 
 	void GetShowDataOctreeMeshData(Octree<LeafData>& octreeObject,
 		std::tuple<std::vector<Eigen::Vector3f>, std::vector<Eigen::Vector3i>>& meshdata);
@@ -216,7 +218,8 @@ private:
 
 //--- MeshForParall ---
 template<class LeafData>
-mastercontrol::ScanChunkMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkColorMesh(bool mergeVertices)
+mastercontrol::ScanChunkMesh RealtimeMarchingCubes<LeafData>::MeshForParall::GetChunkColorMesh(
+    bool mergeVertices, bool fullSnapshot, bool emitEmptyBlocks)
 {
 	mastercontrol::ScanChunkMesh scanChunkMesh;
 	if (!m_Parent) return scanChunkMesh;
@@ -262,9 +265,16 @@ mastercontrol::ScanChunkMesh RealtimeMarchingCubes<LeafData>::MeshForParall::Get
 	tbb::parallel_for(size_t(0), blocks.size(), [&](size_t i)
 		{
 			auto [blockId, meshBlock] = blocks[i];
-			if (!meshBlock || meshBlock->chunkMap.empty()) return;
+            if (!meshBlock) return;
+            if (meshBlock->chunkMap.empty())
+            {
+                if (emitEmptyBlocks && !fullSnapshot && meshBlock->needRefresh)
+                    parallel_map.insert({ blockId, mastercontrol::MeshData{} });
+                meshBlock->needRefresh = false;
+                return;
+            }
 
-			if (meshBlock->needRefresh)
+            if (meshBlock->needRefresh || fullSnapshot)
 			{
 				std::tuple<std::vector<Eigen::Vector3f>,
 					std::vector<Eigen::Vector3f>,
@@ -570,7 +580,9 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataOctreeMeshData(Octree<LeafData>
 }
 
 template<class LeafData>
-void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>& octreeObject, tbb::concurrent_vector<MiddleTree::middleTreeNode*>& leafParentChanged, bool isDebug)
+void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>& octreeObject,
+    tbb::concurrent_vector<MiddleTree::middleTreeNode*>& leafParentChanged,
+    bool isDebug, bool removeInvalidCells)
 {
 	const float voxelSize = octreeObject.get_pointDis();
 	const Eigen::Vector3f treeOrigin = octreeObject.get_treeShift();
@@ -584,16 +596,21 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 		{0,0,1}, {1,0,1}, {1,1,1}, {0,1,1}
 	};
 
-	for (auto* midNode : leafParentChanged)
-	{
-		if (!midNode || midNode->index < 0) continue;
-
-		auto& leafPool = octreeObject.get_leaf().leaf;
-		const int leafStartId = midNode->index;
-		const int leafNodeCount = 1 << (3 * octreeObject.get_leaf_depth());
-		const int leafEndId = std::min(leafStartId + leafNodeCount, (int)leafPool.size());
-
-		tbb::parallel_for(tbb::blocked_range<int>(leafStartId, leafEndId),
+    auto& leafPool = octreeObject.get_leaf().leaf;
+    const int leafNodeCount = 1 << (3 * octreeObject.get_leaf_depth());
+    tbb::parallel_for(tbb::blocked_range<std::size_t>(0, leafParentChanged.size()),
+        [&](const tbb::blocked_range<std::size_t>& blocks)
+    {
+        for (auto block = blocks.begin(); block != blocks.end(); ++block)
+        {
+            const auto* midNode = leafParentChanged[block];
+            if (!midNode || midNode->index < 0) continue;
+            const int leafStartId = midNode->index;
+            const int leafEndId = std::min(leafStartId + leafNodeCount, (int)leafPool.size());
+            const auto invalidate = [&](const Eigen::Vector3i& voxelCoord) {
+                invalidVoxelCoords.push_back(GridCoord(voxelCoord[0], voxelCoord[1], voxelCoord[2]));
+            };
+            const auto visitLeaves =
 			[&](const tbb::blocked_range<int>& range)
 			{
 				auto& myMeshes = localMeshes.local();
@@ -614,6 +631,7 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 
 					if (leafNode.leafData.get_weight() < 50)
 					{
+                        if (removeInvalidCells) invalidate(voxelCoord);
 						continue;
 					}
 
@@ -639,7 +657,11 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 						}
 					}
 
-					if (is_break > 0) continue;
+                    if (is_break > 0)
+                    {
+                        if (removeInvalidCells) invalidate(voxelCoord);
+                        continue;
+                    }
 
 					const float isoValue = 0.0f;
 					int cubeIndex = 0;
@@ -651,7 +673,7 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 
 					if (cubeIndex == 0 || cubeIndex == 255)
 					{
-						invalidVoxelCoords.push_back(GridCoord(voxelCoord[0], voxelCoord[1], voxelCoord[2]));
+                        invalidate(voxelCoord);
 						continue;
 					}
 
@@ -725,16 +747,19 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 					if (!cm.mi.m_Vertexs.empty())
 						myMeshes.emplace_back(std::move(cm));
 				}
-			}
-		);
-	}
+            };
+            visitLeaves(tbb::blocked_range<int>(leafStartId, leafEndId));
+        }
+    });
 
 	std::unordered_set<GridCoord, GridCoordHash> invalidSet(
 		invalidVoxelCoords.begin(), invalidVoxelCoords.end());
 
 	for (const auto& gc : invalidSet)
 	{
-		size_t blockId = getBlockId(gc);
+        const auto blockKey = _gc_blockid_map.find(GridToBlockCoord(gc));
+        if (blockKey == _gc_blockid_map.end()) continue;
+        const auto blockId = blockKey->second;
 		auto itBlock = _meshBlocks.find(blockId);
 		if (itBlock == _meshBlocks.end())
 			continue;
@@ -744,6 +769,12 @@ void RealtimeMarchingCubes<LeafData>::GetShowDataChunkColorMesh(Octree<LeafData>
 		if (itChunk != block.chunkMap.end())
 		{
 			block.needRefresh = true;
+            if (removeInvalidCells)
+            {
+                block.chunkMap.erase(itChunk);
+                --block.coordCount;
+                continue;
+            }
 			itChunk->second.mi.m_Vertexs.clear();
 			itChunk->second.mi.m_Indices.clear();
 			itChunk->second.mi.m_VertexsColor.clear();

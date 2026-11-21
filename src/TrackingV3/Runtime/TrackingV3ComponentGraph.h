@@ -42,6 +42,8 @@ struct TrackingV3ComponentGraphOptions {
     SurfacePoseValidatorOptions poseValidatorOptions{};
     BasicTrackingPipelineOptions pipelineOptions{};
     CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions{};
+    bool pauseCancellableReloc = false;
+    int relocFeatureBudgetMs = 0;
 };
 
 struct TrackingV3OutputFusionProjectionCapability {
@@ -79,6 +81,8 @@ public:
     const TrackingV3ComponentGraphOptions& options() const noexcept;
     TrackingStatusCode cudaStartupStatus() const noexcept;
     bool gpuSessionSelected() const noexcept;
+    void cancelRecovery() noexcept;
+    void resumeRecovery() noexcept;
     bool cudaRequested() const noexcept;
     bool startupCpuFallback() const noexcept;
     bool validCudaConfiguration() const noexcept;

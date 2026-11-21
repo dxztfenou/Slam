@@ -1326,6 +1326,8 @@ struct LegacyOctreeTsdfBackend::Impl {
     bool hasPendingRaycastReferenceGuideFrame = false;
     int pendingRaycastReferenceGuidePointCount = 0;
     tbb::concurrent_vector<MiddleTree::middleTreeNode*> changedMiddleNodes;
+    bool captureRealtimeChunkChanges = false;
+    std::unordered_set<MiddleTree::middleTreeNode*> dirtyMiddleNodes;
     RawDataQueue rawDataQueue;
     bool rawDataQueueInitialized = false;
     Eigen::Vector2i rawDataQueueImageSize = Eigen::Vector2i::Zero();
@@ -1598,6 +1600,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
     stats_.depthRangeRejectedPointCount += pointImageBuild.depthRangeRejectedPointCount;
     if (pointImageBuild.acceptedPointCount == 0U) {
         update.status = TrackingStatusCode::InvalidInput;
+        update.inputRejection = SurfaceMapInputRejection::NoValidPoints;
         auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(TrackingStatusCode::InvalidInput,
                                                                        name(),
                                                                        "legacy TSDF integration received no valid points");
@@ -1632,6 +1635,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
     stats_.acceptedInputPointCount += finalPointCount;
     if (finalPointCount == 0U) {
         update.status = TrackingStatusCode::InvalidInput;
+        update.inputRejection = SurfaceMapInputRejection::NoConsistentPoints;
         auto failure = TrackingResult<SurfaceMapUpdateResult>::failure(
             TrackingStatusCode::InvalidInput,
             name(),
@@ -1674,6 +1678,7 @@ TrackingResult<SurfaceMapUpdateResult> LegacyOctreeTsdfBackend::integrate(
             true,
             nullptr);
     }();
+    collectRealtimeChunkChanges();
     const auto& fusionTiming =
         impl_->volume->_pFusion->get_integration_timing_stats();
     stats_.integrateFusionValidPointCollectSeconds +=
@@ -2475,6 +2480,59 @@ TrackingResult<SurfaceMapMeshResult> LegacyOctreeTsdfBackend::extractMesh()
     stats_.meshFaceCount = mesh.faces.size();
 
     return TrackingResult<SurfaceMapMeshResult>::success(std::move(mesh));
+}
+
+void LegacyOctreeTsdfBackend::enableRealtimeChunkCapture() noexcept
+{
+    impl_->captureRealtimeChunkChanges = true;
+}
+
+void LegacyOctreeTsdfBackend::collectRealtimeChunkChanges()
+{
+    if (!impl_->captureRealtimeChunkChanges) return;
+    for (auto* node : impl_->changedMiddleNodes) {
+        if (node == nullptr) continue;
+        impl_->dirtyMiddleNodes.insert(node);
+        node->reset_update();
+    }
+}
+
+SurfaceMeshChunks LegacyOctreeTsdfBackend::extractRealtimeChunks(bool fullSnapshot)
+{
+    if (!impl_ || !impl_->captureRealtimeChunkChanges || !impl_->volume) return {};
+    auto& tree = impl_->volume->_pFusion->get_fusion_tree();
+    auto& leaves = tree.get_leaf().leaf;
+    const int side = 1 << tree.get_leaf_depth();
+    const int count = side * side * side;
+    auto affected = impl_->dirtyMiddleNodes;
+    for (const auto* node : impl_->dirtyMiddleNodes) {
+        if (node->index < 0) continue;
+        const int end = std::min(node->index + count, static_cast<int>(leaves.size()));
+        for (int i = node->index; i < end; ++i) {
+            const Eigen::Vector3i coord = leaves.get_LeafNode(i).leafCoor.cast<int>();
+            if (coord.minCoeff() < 0) continue;
+            const Eigen::Vector3i base = (coord / side) * side;
+            // MC samples the corner at +1. A voxel on a lower block
+            // boundary can also change a cell anchored in a neighbor.
+            for (int mask = 1; mask < 8; ++mask) {
+                const Eigen::Vector3i adjacent = base - Eigen::Vector3i(
+                    mask & 1, (mask >> 1) & 1, (mask >> 2) & 1);
+                MiddleTree::middleTreeNode* neighbor = nullptr;
+                if (adjacent.minCoeff() >= 0 &&
+                    tree.get_node_and_midtree_without_create_parallel(adjacent, &neighbor) && neighbor) {
+                    affected.insert(neighbor);
+                }
+            }
+            break;
+        }
+    }
+    tbb::concurrent_vector<MiddleTree::middleTreeNode*> changed(affected.begin(), affected.end());
+    if (!changed.empty()) {
+        impl_->marchingCubes.GetShowDataChunkColorMesh(tree, changed, false, true);
+    }
+    impl_->dirtyMiddleNodes.clear();
+    RealtimeMarchingCubes<LeafTSDFTeeth>::MeshForParall assembler(&impl_->marchingCubes);
+    return assembler.GetChunkColorMesh(true, fullSnapshot, true);
 }
 
 void LegacyOctreeTsdfBackend::setLegacyHandle(void* legacyHandle) noexcept

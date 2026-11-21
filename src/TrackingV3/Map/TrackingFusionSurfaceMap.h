@@ -204,6 +204,7 @@ struct TrackingFusionReferenceOptions {
     bool useTrackingReferenceMapForFinalMesh = false;
     bool useTrackingReferenceMapForDeferredFinalMesh = false;
     bool asyncFusionMapIntegration = false;
+    bool asyncTrackingReferenceOctree = false;
     bool deferFinalFusionVolumeAfterTrackingReferenceReady = false;
     int maxAsyncFusionMapQueueSize = 3;
 };

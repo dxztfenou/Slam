@@ -236,6 +236,7 @@ TrackingFusionReferenceOptions readReferenceOptions(const nlohmann::json& root)
     readBool("useTrackingReferenceMapForFinalMesh", options.useTrackingReferenceMapForFinalMesh);
     readBool("useTrackingReferenceMapForDeferredFinalMesh", options.useTrackingReferenceMapForDeferredFinalMesh);
     readBool("asyncFusionMapIntegration", options.asyncFusionMapIntegration);
+    readBool("asyncTrackingReferenceOctree", options.asyncTrackingReferenceOctree);
     readBool("deferFinalFusionVolumeAfterTrackingReferenceReady", options.deferFinalFusionVolumeAfterTrackingReferenceReady);
     readInt("maxAsyncFusionMapQueueSize", options.maxAsyncFusionMapQueueSize, 1);
     return options;
@@ -932,6 +933,11 @@ OptimizationMode TrackingV3Config::optimizationMode() const noexcept
     return optimizationMode_;
 }
 
+bool TrackingV3Config::deferRoutineRevisits() const noexcept
+{
+    return deferRoutineRevisits_;
+}
+
 TrackingV3FallbackPolicy TrackingV3Config::fallbackPolicy() const noexcept
 {
     return fallbackPolicy_;
@@ -1009,6 +1015,13 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
     config.digest_ = configDigest(config.root_);
     config.usesSlamInterface_ = readSlamInterfaceBackendSelection(config.root_);
     config.optimizationMode_ = readOptimizationMode(config.root_);
+    if (const auto* optimization =
+            trackingV3Section(config.root_, "globalOptimization")) {
+        const auto defer = optimization->find("deferRoutineRevisits");
+        if (defer != optimization->end() && defer->is_boolean()) {
+            config.deferRoutineRevisits_ = defer->get<bool>();
+        }
+    }
     config.fallbackPolicy_ = readFallbackPolicy(config.root_);
     config.fusionEligibilityOptions_ = readFusionEligibilityOptions(config.root_);
     config.referenceOptions_ = readReferenceOptions(config.root_);
