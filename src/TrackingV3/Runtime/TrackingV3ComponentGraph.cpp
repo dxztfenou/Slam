@@ -146,7 +146,8 @@ TrackingResult<TrackingV3SessionFactoryResult> TrackingV3ComponentGraph::install
     ResultPublisher& resultPublisher,
     OptimizationScheduler& optimizationScheduler,
     StreamingTrackingMetricsSink* streamingMetricsSink,
-    StreamingResultPublisher* streamingResultPublisher)
+    StreamingResultPublisher* streamingResultPublisher,
+    MotionPriorEstimator* motionPriorOverride)
 {
     const auto result = TrackingV3SessionFactory::createAndInstall(
         facade,
@@ -154,7 +155,7 @@ TrackingResult<TrackingV3SessionFactoryResult> TrackingV3ComponentGraph::install
          qualityEvaluator_,
          referenceProvider_,
          coarseAligner_,
-         *activeMotionPrior_,
+         motionPriorOverride != nullptr ? *motionPriorOverride : *activeMotionPrior_,
          poseInitializer_,
          fineAligner_,
          poseValidator_,

@@ -369,11 +369,22 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
             std::optional<TrackingPoseAttempt> priorAttempt =
                 executor_.executeAlternatePriorHypothesis(selectedAttempt,
                                                           executionContext);
-            if (priorAttempt.has_value() &&
-                selector_.prefers(*priorAttempt,
-                                  selectedAttempt,
-                                  context.accepted)) {
-                selectedAttempt = std::move(*priorAttempt);
+            if (priorAttempt) {
+                const auto preference =
+                    selector_.compare(*priorAttempt, selectedAttempt, context.accepted);
+                bool keepPrimary = false;
+#if defined(AIDITE_SLAM_SAMPLE_SELECTION_REPLAY)
+                keepPrimary = attemptKind == kAttemptKindTsdfRetry &&
+                    preference.prefersCandidate &&
+                    preference.reason == CandidatePreferenceReason::Continuity &&
+                    accepted(selectedAttempt) && accepted(*priorAttempt) &&
+                    context.options.keepPrimaryForSelectionReplay &&
+                    context.options.keepPrimaryForSelectionReplay(
+                        context.frameId, context.accepted, selectedAttempt, *priorAttempt);
+#endif
+                if (preference.prefersCandidate && !keepPrimary) {
+                    selectedAttempt = std::move(*priorAttempt);
+                }
             }
             executor_.recordSelectedAttemptTelemetry(selectedAttempt,
                                                      executionContext);

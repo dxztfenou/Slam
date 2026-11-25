@@ -92,4 +92,18 @@ SurfaceView SurfaceFrame::view(FrameResidency requestedResidency) const noexcept
     return SurfaceView(frameId(), &storage_, requestedResidency);
 }
 
+TrackingResult<SurfaceFrame> makeOwnedSurfaceFrame(SurfaceFrameDescriptor descriptor,
+                                                   std::shared_ptr<const void> payloadOwner,
+                                                   SurfaceStorage storage)
+{
+    if (!payloadOwner || !storage.hasTensor(SurfaceAttributeKey::Positions)) {
+        return TrackingResult<SurfaceFrame>::failure(TrackingStatusCode::InvalidInput,
+            "SurfaceFrame", "owned frame requires a payload and positions");
+    }
+    descriptor.source.ownerToken = payloadOwner.get();
+    return TrackingResult<SurfaceFrame>::success(SurfaceFrame(
+        std::make_shared<FrameStorage>(std::move(descriptor),
+                                      std::move(payloadOwner), std::move(storage))));
+}
+
 } // namespace aidite::slam::tracking_v3

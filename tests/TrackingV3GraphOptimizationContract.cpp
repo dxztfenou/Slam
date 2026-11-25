@@ -1,20 +1,32 @@
 #include "TrackingV3GraphOptimizationContract.h"
 
 #include "TrackingV3/Commit/AcceptedFrameStore.h"
+#include "TrackingV3/Optimization/FrozenPoseGraph.h"
 #include "TrackingV3/Optimization/GraphTypes.h"
 #include "TrackingV3/Optimization/LoopClosureTypes.h"
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
+#include "TrackingV3/Optimization/RevisitSubmaps.h"
+#include "TrackingV3/Optimization/SubmapRevisitVerifier.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
+
+#include <Eigen/Geometry>
 
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <algorithm>
+#include <array>
 #include <cassert>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <sstream>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace aidite::slam::tracking_v3::tests {
@@ -191,10 +203,311 @@ LoopCueCandidate makeCandidate(const GraphFrameSnapshot& current,
     return candidate;
 }
 
+Eigen::Isometry3f revisitFixturePose(const Eigen::Vector3f& translation,
+                                     const Eigen::Vector3f& axis,
+                                     float angle)
+{
+    Eigen::Isometry3f pose = Eigen::Isometry3f::Identity();
+    pose.linear() = Eigen::AngleAxisf(angle, axis.normalized()).toRotationMatrix();
+    pose.translation() = translation;
+    return pose;
+}
+
+void checkSubmapOwnership()
+{
+    const std::array<int, 7> sources{101, 102, 103, 105, 106, 107, 108};
+    std::vector<RevisitFrame> frames;
+    for (std::size_t i = 0; i < sources.size(); ++i) {
+        const auto step = static_cast<float>(i);
+        const auto pose = revisitFixturePose({step, 0.33F * step, 0.12F * step},
+                                             {1.0F, 0.45F * step, 0.5F}, 0.18F * step);
+        const Eigen::Vector3f marker{4.0F * step, 1.0F, 50.0F + step};
+        frames.push_back({sources[i], 200U + i, pose.matrix(), {pose.inverse() * marker}});
+    }
+    const auto maps = sealRevisitSubmaps(frames, 4U);
+    assert(maps.size() == 2U);
+    assert(maps[0].id != maps[1].id);
+    assert(maps[0].members.size() == 3U && maps[1].members.size() == 4U);
+    assert(maps[0].fitPoints.empty() && maps[0].holdoutPoints.empty());
+    assert(maps[1].fitPoints.size() == 2U && maps[1].holdoutPoints.size() == 2U);
+    std::size_t ownerCount = 0;
+    for (const auto& map : maps) {
+        assert(map.worldFromSubmap.isApprox(frames[ownerCount].worldFromFrame));
+        assert(map.members.front().submapFromFrame.isIdentity());
+        for (std::size_t index = 0; index < map.members.size(); ++index) {
+            const auto& original = frames[ownerCount++];
+            const auto& member = map.members[index];
+            assert(member.sourceId == original.sourceId);
+            assert(member.commitOrdinal == original.commitOrdinal);
+            assert(member.holdout == (index % 2U != 0U));
+            assert((map.worldFromSubmap * member.submapFromFrame).isApprox(original.worldFromFrame, 1.0e-5F));
+            if (map.members.size() < 4U) continue;
+
+            const Eigen::Vector3f point = Eigen::Isometry3f(member.submapFromFrame) * original.points.front();
+            const auto contains = [&](const std::vector<Eigen::Vector3f>& observations) {
+                return std::any_of(observations.begin(), observations.end(), [&](const Eigen::Vector3f& observation) {
+                    return (observation - point).norm() < 1.0e-4F;
+                });
+            };
+            assert(contains(member.holdout ? map.holdoutPoints : map.fitPoints));
+            assert(!contains(member.holdout ? map.fitPoints : map.holdoutPoints));
+        }
+    }
+    assert(ownerCount == frames.size());
+    frames[4].sourceId = frames[3].sourceId;
+    bool rejectedDuplicate = false;
+    try {
+        sealRevisitSubmaps(frames, 4U);
+    } catch (const std::invalid_argument&) {
+        rejectedDuplicate = true;
+    }
+    assert(rejectedDuplicate);
+}
+
+void checkExplicitSubmapOwnership()
+{
+    std::vector<RevisitFrame> frames;
+    for (int i = 0; i < 18; ++i) {
+        const auto step = static_cast<float>(i);
+        const auto pose = revisitFixturePose({0.03F * step, 0.0F, 0.0F}, {1.0F, 0.0F, 0.0F}, 0.01F * step);
+        frames.push_back({101 + i, 200U + static_cast<std::uint64_t>(i), pose.matrix(), {{0.0F, 0.0F, 50.0F}}});
+    }
+    const auto maps = sealRevisitSubmaps(frames, 8U, 0.45, {101, 109, 115});
+    const std::array<std::size_t, 3> sizes{8U, 6U, 4U};
+    assert(maps.size() == sizes.size());
+    std::size_t index = 0;
+    for (std::size_t block = 0; block < maps.size(); ++block) {
+        const auto& map = maps[block];
+        assert(map.id == static_cast<int>(block));
+        assert(map.members.size() == sizes[block]);
+        for (std::size_t i = 0; i < map.members.size(); ++i) {
+            const auto& member = map.members[i];
+            const auto& original = frames[index++];
+            assert(member.sourceId == original.sourceId && member.commitOrdinal == original.commitOrdinal);
+            assert(member.holdout == (i % 2U != 0U));
+            assert((map.worldFromSubmap * member.submapFromFrame).isApprox(original.worldFromFrame, 1.0e-5F));
+        }
+    }
+    assert(index == frames.size());
+
+    const auto rejected = [&](const std::vector<int>& starts) {
+        try {
+            sealRevisitSubmaps(frames, 8U, 0.45, starts);
+            return false;
+        } catch (const std::invalid_argument&) {
+            return true;
+        }
+    };
+    assert(rejected({102, 109, 115}));      // Dropped prefix.
+    assert(rejected({101, 109, 109, 115})); // Duplicate start.
+    assert(rejected({101, 109, 119}));      // Not an accepted source.
+    assert(rejected({101, 110, 115}));     // First window is too long.
+    assert(rejected({101, 109, 116}));     // Last window is too short.
+
+    for (std::size_t i = 8U; i < frames.size(); ++i) {
+        ++frames[i].sourceId;
+    }
+    assert(rejected({101, 107, 115})); // Gap hidden inside a window.
+    const auto gapped = sealRevisitSubmaps(frames, 8U, 0.45, {101, 110, 116});
+    assert(gapped.size() == 3U);
+    assert(gapped[0].members.back().sourceId == 108 && gapped[1].members.front().sourceId == 110);
+}
+
+enum class FixtureSurface { SameCrown, OtherCrown, Planar };
+
+void addRevisitWindow(std::vector<RevisitFrame>& frames, int firstSource,
+                      const Eigen::Isometry3f& trueAnchor,
+                      const Eigen::Isometry3f& trackingError,
+                      FixtureSurface surface)
+{
+    const std::array<Eigen::Vector3f, 3> centers{
+        Eigen::Vector3f{0.0F, 0.0F, 53.0F},
+        Eigen::Vector3f{3.6F, 0.0F, 48.0F},
+        Eigen::Vector3f{0.0F, 3.6F, 48.0F}};
+    for (int i = 0; i < 4; ++i) {
+        const float step = static_cast<float>(i);
+        const Eigen::Isometry3f actual = trueAnchor * revisitFixturePose(
+            {0.21F * step, -0.08F * step, 0.11F * step}, {0.3F, 0.8F, 0.7F}, 0.027F * step);
+        RevisitFrame frame;
+        frame.sourceId = firstSource + i;
+        frame.commitOrdinal = frames.size() + 1U;
+        frame.worldFromFrame = (trackingError * actual).matrix();
+        const Eigen::Isometry3f frameFromWorld = actual.inverse();
+        const float phase = 0.014F * static_cast<float>((firstSource % 11) + i);
+        const int patchCount = surface == FixtureSurface::Planar ? 1 : 3;
+        for (int patch = 0; patch < patchCount; ++patch) {
+            auto center = centers[patch];
+            if (surface == FixtureSurface::OtherCrown) {
+                // Keep a similar crown face but displace the distinct flanks.
+                if (patch == 1) center += Eigen::Vector3f{2.9F, -1.7F, 1.9F};
+                if (patch == 2) center += Eigen::Vector3f{-4.8F, 2.0F, -2.3F};
+            }
+            for (int col = -12; col <= 12; ++col) {
+                for (int row = -11; row <= 11; ++row) {
+                    const float u = 0.23F * static_cast<float>(col) + phase;
+                    const float v = 0.24F * static_cast<float>(row) - 0.51F * phase;
+                    const float height = surface == FixtureSurface::Planar ? 0.0F
+                        : 0.075F * u * u - 0.048F * v * v + 0.028F * u * v +
+                            (0.11F + 0.07F * static_cast<float>(patch)) * std::sin(u + 0.23F * v);
+                    Eigen::Vector3f offset{u, v, height};
+                    if (patch == 1) offset = {height, u, 0.82F * v};
+                    if (patch == 2) offset = {0.76F * v, height, u};
+                    frame.points.push_back(frameFromWorld * (center + offset));
+                }
+            }
+        }
+        frames.push_back(std::move(frame));
+    }
+}
+
+void runSubmapRevisitContract()
+{
+    checkSubmapOwnership();
+    checkExplicitSubmapOwnership();
+    const Eigen::Isometry3f identity = Eigen::Isometry3f::Identity();
+    const auto anchor = revisitFixturePose({-0.8F, 0.3F, 0.7F}, {0.5F, 0.8F, 0.35F}, 0.12F);
+    const auto current = revisitFixturePose({0.4F, -0.5F, 0.6F}, {0.2F, 0.7F, 1.0F}, -0.10F);
+    const Eigen::Vector3f toothCenter{0.0F, 0.0F, 48.5F};
+    auto drift = revisitFixturePose({0.33F, -0.18F, 0.28F}, {0.7F, 0.2F, 1.0F}, 0.047F);
+    drift.translation() += toothCenter - drift.linear() * toothCenter;
+
+    std::vector<RevisitFrame> frames;
+    addRevisitWindow(frames, 101, anchor, identity, FixtureSurface::SameCrown);
+    addRevisitWindow(frames, 132, current, drift, FixtureSurface::SameCrown);
+    const auto submaps = sealRevisitSubmaps(frames, 4U);
+    const auto verified = evaluateRevisitCandidates(submaps);
+    assert(verified.size() == 1U);
+    const auto& edge = verified.front();
+    assert(edge.anchorId == submaps.front().id && edge.currentId == submaps.back().id && edge.rank == 1U);
+    if (!edge.accepted) {
+        std::fprintf(stderr, "Synthetic revisit rejected: %s, dof=%d, agreement=%.3f deg / %.3f mm, coverage=%.3f/%.3f\n",
+                     edge.reason, edge.observableDof, edge.cycleAngleDeg, edge.cycleAtTargetMm,
+                     edge.forward.coverage, edge.reverse.coverage);
+    }
+    assert(edge.accepted && std::string_view{edge.reason} == "independent_geometry_passed");
+    assert(edge.observableDof == 6 && edge.observabilityEigenvalues.minCoeff() > 0.0);
+    assert(edge.forward.coverage > 0.90 && edge.reverse.coverage > 0.90);
+    assert(edge.information.allFinite() && edge.information.diagonal().minCoeff() > 0.0);
+    assert(std::string_view{edge.chronologyStatus} == "departure_unproven");
+
+    // Verify direction and improvement at the tooth, not at the camera origin.
+    const Eigen::Isometry3d expected((anchor.inverse() * current).matrix().cast<double>());
+    const Eigen::Isometry3d measured(edge.anchorFromCurrent);
+    const Eigen::Isometry3d seed(edge.predictedAnchorFromCurrent);
+    const Eigen::Vector3d landmark = (current.inverse() * toothCenter).cast<double>();
+    const auto seedError = (seed * landmark - expected * landmark).norm();
+    const auto error = (measured * landmark - expected * landmark).norm();
+    const auto angle = Eigen::AngleAxisd(expected.linear().transpose() * measured.linear()).angle();
+    assert(seedError > 0.3 && error < 0.12 && error < 0.4 * seedError && angle < 0.025);
+
+    // Held observations can score the supplied measurement, but cannot fix it.
+    const auto fixed = checkFixedRevisitPose(frames[4].points, frames[0].points, expected.matrix());
+    assert(fixed.passed && fixed.forwardObservableDof == 6 && fixed.reverseObservableDof == 6);
+    Eigen::Matrix4d wrongFixedPose = expected.matrix();
+    wrongFixedPose(0, 3) += 12.0;
+    const auto wrongFixed = checkFixedRevisitPose(frames[4].points, frames[0].points, wrongFixedPose);
+    assert(!wrongFixed.passed && std::string_view{wrongFixed.reason} == "insufficient_independent_holdout");
+
+    // Keep the fitted geometry and true relative poses but move the frozen
+    // world placement out of capture. A camera-space seed from non-anchor
+    // fitting members can start refinement without changing the baseline.
+    auto displaced = submaps;
+    displaced[1].worldFromSubmap(0, 3) += 35.0F;
+    const auto& memberA = displaced[0].members[2];
+    const auto& memberC = displaced[1].members[2];
+    const Eigen::Isometry3d fromA(memberA.submapFromFrame.cast<double>());
+    const Eigen::Isometry3d fromC(memberC.submapFromFrame.cast<double>());
+    const Eigen::Matrix4d cameraSeed = (fromA.inverse() * expected * fromC).matrix();
+    auto reflectedSeed = cameraSeed;
+    reflectedSeed.col(0) *= -1.0;
+    const auto seeded = evaluateRevisitProposals(displaced, {
+        {memberA.sourceId, memberC.sourceId, 1U, cameraSeed},
+        {memberA.sourceId, 206, 1U, cameraSeed},
+        {memberA.sourceId, displaced[1].members[1].sourceId, 1U, cameraSeed},
+        {memberA.sourceId, memberC.sourceId, 2U, reflectedSeed},
+    });
+    assert(seeded.size() == 4U && seeded[0].accepted);
+    const Eigen::Matrix4d displacedPrediction =
+        (Eigen::Isometry3d(displaced[0].worldFromSubmap.cast<double>()).inverse() *
+         Eigen::Isometry3d(displaced[1].worldFromSubmap.cast<double>())).matrix();
+    assert(seeded[0].predictedAnchorFromCurrent.isApprox(displacedPrediction, 1e-12));
+    assert(seeded[0].predictedForward.coverage == 0.0 && seeded[0].predictedReverse.coverage == 0.0);
+    assert((Eigen::Isometry3d(seeded[0].anchorFromCurrent) * landmark - expected * landmark).norm() < 0.12);
+    assert(std::string_view{seeded[0].chronologyStatus} == "departure_unproven");
+    assert(!seeded[1].accepted && seeded[1].currentId == -1 &&
+           std::string_view{seeded[1].reason} == "missing_accepted_observation");
+    assert(!seeded[2].accepted && std::string_view{seeded[2].reason} == "proposal_uses_holdout_observation");
+    assert(!seeded[3].accepted && std::string_view{seeded[3].reason} == "invalid_coarse_proposal");
+
+    auto overlap = submaps;
+    for (auto& member : overlap.back().members) member.sourceId -= 30;
+    assert(evaluateRevisitCandidates(overlap).empty());
+
+    // A time gap between two verified windows need not be an actual return.
+    // Keep the same surface in view for a full intervening sweep.
+    frames.clear();
+    for (int source = 101; source < 125; source += 4) {
+        addRevisitWindow(frames, source, anchor, identity, FixtureSurface::SameCrown);
+    }
+    const auto continuous = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    assert(continuous.size() == 1U && continuous.front().accepted);
+    assert(std::string_view{continuous.front().chronologyStatus} == "continuous_support");
+    assert(continuous.front().interveningWindows == 4U && continuous.front().jointlyVisibleWindows == 4U);
+
+    // Loss of valid observations cannot manufacture positive departure evidence.
+    for (auto& frame : frames) {
+        if (frame.sourceId >= 109 && frame.sourceId <= 112) frame.points.clear();
+    }
+    const auto unknown = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    assert(unknown.size() == 1U && unknown.front().accepted);
+    assert(std::string_view{unknown.front().chronologyStatus} == "departure_unproven");
+    assert(unknown.front().interveningWindows == 4U && unknown.front().jointlyVisibleWindows == 3U);
+
+    frames.clear();
+    addRevisitWindow(frames, 101, anchor, identity, FixtureSurface::SameCrown);
+    addRevisitWindow(frames, 132, current, drift, FixtureSurface::OtherCrown);
+    const auto wrongTooth = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    assert(wrongTooth.size() == 1U && wrongTooth.front().coarseOverlap > 0.15);
+    assert(!wrongTooth.front().accepted && wrongTooth.front().information.isZero());
+
+    frames.clear();
+    addRevisitWindow(frames, 101, anchor, identity, FixtureSurface::Planar);
+    addRevisitWindow(frames, 132, current, drift, FixtureSurface::Planar);
+    const auto planar = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    assert(planar.size() == 1U && planar.front().coarseOverlap > 0.9);
+    assert(!planar.front().accepted && std::string_view{planar.front().reason} == "weak_fit_directions");
+    assert(planar.front().observableDof < 6 && planar.front().information.isZero());
+    const auto fixedPlanar = checkFixedRevisitPose(frames[4].points, frames[0].points, expected.matrix());
+    assert(!fixedPlanar.passed && std::string_view{fixedPlanar.reason} == "weak_fixed_pose_directions");
+    assert(fixedPlanar.forward.coverage >= 0.75 && fixedPlanar.reverse.coverage >= 0.75 &&
+           fixedPlanar.forwardObservableDof < 6 && fixedPlanar.reverseObservableDof < 6);
+
+    // Reference normals follow a tilted observed plane. A line with plenty
+    // of input points still has no local surface normal to offer the ICP.
+    const auto planes = estimateRevisitTargetPlanes(frames[0].points);
+    const Eigen::Vector3f expectedNormal = anchor.linear().transpose() * Eigen::Vector3f::UnitZ();
+    assert(planes.testedPoints >= planes.points.size() && planes.points.size() >= 80U);
+    assert(planes.normals.size() == planes.points.size());
+    for (const auto& normal : planes.normals) {
+        assert(std::abs(normal.dot(expectedNormal)) > 0.999F);
+    }
+    std::vector<Eigen::Vector3f> line;
+    for (int i = 0; i < 100; ++i) line.emplace_back(0.25F * i, 2.0F, 50.0F);
+    const auto unsupported = estimateRevisitTargetPlanes(line);
+    assert(unsupported.testedPoints >= 80U && unsupported.points.empty() && unsupported.normals.empty());
+
+    frames.clear();
+    addRevisitWindow(frames, 101, anchor, identity, FixtureSurface::SameCrown);
+    addRevisitWindow(frames, 105, current, identity, FixtureSurface::OtherCrown);
+    const auto adjacent = sealRevisitSubmaps(frames, 4U);
+    assert(adjacent.size() == 2U && evaluateRevisitCandidates(adjacent).empty());
+}
+
 } // namespace
 
 void runTrackingV3GraphOptimizationContract()
 {
+    runSubmapRevisitContract();
     const AcceptedFrameRecord first = makeRecord(1U, 101, 0.0F);
     const GraphFrameSnapshot firstSnapshot =
         makeGraphFrameSnapshot(first, nullptr);
@@ -653,7 +966,8 @@ void runTrackingV3GraphOptimizationContract()
                correctionEdge) == TrackingStatusCode::Ok);
     assert(shadowSolveScheduler.requestOptimization(
                OptimizationRequestKind::BatchEnd) == TrackingStatusCode::Ok);
-    const auto shadowSolve = shadowSolveScheduler.runNextOptimizationCycle();
+    FrozenPoseGraph frozenShadow;
+    const auto shadowSolve = shadowSolveScheduler.runNextOptimizationCycle(&frozenShadow);
     assert(shadowSolve);
     assert(shadowSolve.value.has_value());
     assert(shadowSolve.value->status == TrackingStatusCode::Ok);
@@ -680,6 +994,32 @@ void runTrackingV3GraphOptimizationContract()
     assert(shadowSolveScheduler.lastOptimizedPoseOverlay().has_value());
     const OptimizedPoseOverlay& shadowOverlay =
         *shadowSolveScheduler.lastOptimizedPoseOverlay();
+    {
+        // Recreate the same solve from factors alone. The fixture has a
+        // nontrivial pose correction and an unchanged fixed first node.
+        namespace fs = std::filesystem;
+        auto directory = fs::temp_directory_path() /
+            ("tracking-v3-frozen-contract-" + std::to_string(
+                std::chrono::steady_clock::now().time_since_epoch().count()));
+        assert(fs::create_directory(directory));
+        struct Cleanup {
+            fs::path directory;
+            ~Cleanup() { std::error_code error; fs::remove_all(directory, error); }
+        } cleanup{directory};
+        selectFrozenReviewedEdge(frozenShadow, 301, 302);
+        const auto graphFile = directory / "graph.json";
+        const auto solutionFile = directory / "solution.json";
+        writeFrozenPoseGraph(graphFile, frozenShadow);
+        writeFrozenPoseGraphSolution(solutionFile, {shadowOverlay, *shadowSolve.value});
+        const auto restored = readFrozenPoseGraph(graphFile);
+        checkFrozenPoseGraphSolution(solutionFile, solveFrozenPoseGraph(restored, false));
+        const auto reviewed = solveFrozenPoseGraph(restored, true);
+        assert(reviewed.result.sequentialEdgeCount == shadowSolve.value->sequentialEdgeCount);
+        assert(reviewed.result.surfaceRevisitEdgeCount == 1U);
+        assert(reviewed.result.refusionGate == OptimizationRefusionGate::Ready);
+        assert(reviewed.overlay.poses.front().globalPose.isApprox(shadowAnchor.pose));
+        assert(reviewed.overlay.poses[1].globalPose.isApprox(shadowOverlay.poses[1].globalPose));
+    }
     bool sawChangedDriftPose = false;
     bool sawChangedTailPose = false;
     bool sawCorrectionDiagnostic = false;

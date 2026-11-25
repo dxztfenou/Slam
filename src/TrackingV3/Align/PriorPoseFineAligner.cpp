@@ -2758,7 +2758,8 @@ TrackingResult<IcpRefinement> refinePoseWithSurfaceMap(
     const std::vector<Eigen::Vector3f>& sourcePoints,
     const SurfaceCorrespondenceMap& surfaceMap,
     const Eigen::Matrix4f& initialPose,
-    const PriorPoseFineAlignerOptions& options)
+    const PriorPoseFineAlignerOptions& options,
+    bool packedSource)
 {
     IcpRefinement refinement;
     refinement.pose = initialPose;
@@ -2832,7 +2833,10 @@ TrackingResult<IcpRefinement> refinePoseWithSurfaceMap(
             }
         }
 
-        if (!delta && options.fallbackToPointToPoint) {
+        // Packed observations may have no target normals by design. Use their
+        // XYZ correspondences directly rather than requiring the ordered path's
+        // opt-in fallback, without changing any alignment or validation gate.
+        if (!delta && (options.fallbackToPointToPoint || (packedSource && !canUsePointToPlane))) {
             trimmed = trimCorrespondences(correspondences,
                                           options.trimResidualPercentile,
                                           options.minCorrespondences,
@@ -3028,10 +3032,13 @@ TrackingResult<IcpRefinement> refinePoseWithCandidates(
     const PriorPoseFineAlignerOptions& options,
     bool allowPclGicpOnLargeInternalUpdate)
 {
+    const bool packedSource = request.frame != nullptr &&
+        request.frame->source().kind == SurfaceSourceKind::PackedSparse;
     auto internalRefinement = refinePoseWithSurfaceMap(sourcePoints,
                                                        surfaceMap,
                                                        initialPose,
-                                                       options);
+                                                       options,
+                                                       packedSource);
     if (internalRefinement) {
         recordInternalCandidateMetrics(internalRefinement.value,
                                        internalRefinement.value,

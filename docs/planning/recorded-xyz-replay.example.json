@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "inputKind": "recorded_xyz_sequence",
+  "xyzDomain": "rectified_left_camera_mm",
+  "uvDomain": "rectified_left_pixels",
+  "calibration": "D:/Data/output2611211535/Upper/calibParams.yml",
+  "frames": [
+    {
+      "sourceId": 550,
+      "xyz": "D:/Data/output2611211535/Upper/550/0.exr"
+    },
+    {
+      "sourceId": 551,
+      "xyz": "D:/Data/output2611211535/Upper/551/0.exr"
+    }
+  ]
+}

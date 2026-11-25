@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "TrackingV3/Commit/AcceptedFrameStore.h"
 #include "TrackingV3/Optimization/LoopClosureTypes.h"
+#include "TrackingV3/Optimization/FrozenPoseGraph.h"
 
 #include <Eigen/Dense>
 #include <Eigen/Geometry>
@@ -10,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <stdexcept>
 #include <utility>
 
 namespace aidite::slam::tracking_v3 {
@@ -36,13 +38,6 @@ constexpr double kPoseChangedTolerance = 1.0e-4;
 constexpr double kPoseGraphSequentialWeight = 1.0;
 // ponytail: fixed conservative loop-edge scale; tune/configure after multi-dataset validation.
 constexpr double kPoseGraphSurfaceRevisitWeightScale = 0.15;
-constexpr double kPoseGraphPriorWeight = 1.0e-4;
-constexpr double kPoseGraphRefusionMaxDeltaMm = 5.0;
-constexpr double kPoseGraphRefusionMaxRotationDeltaRad = 0.08726646259971647;
-// ponytail: bounded shadow rotation correction; surface overlap does not prove
-// identical scanner orientation.
-constexpr double kPoseGraphRotationCorrectionMaxRad = 0.065;
-constexpr int kPoseGraphRotationIterations = 4;
 
 struct PoseGraphConstraint {
     std::size_t fromIndex = 0U;
@@ -548,7 +543,254 @@ void updateOptimizationQuality(const OptimizedPoseOverlay& overlay,
     result.refusionReady = true;
 }
 
+void solveShadowGraph(OptimizedPoseOverlay& overlay,
+                      OptimizationResult& result,
+                      const std::vector<PoseGraphConstraint>& constraints)
+{
+    result.backend = OptimizationBackendKind::ShadowLocal;
+    result.fallbackUsed = true;
+    result.fallbackReason = OptimizationFallbackReason::ExternalBackendUnavailable;
+    result.nodeCount = overlay.poses.size();
+    result.graphAdmissibility = finalGraphAdmissibility(overlay, result);
+    result.externalSolverInputReady =
+        result.graphAdmissibility == OptimizationGraphAdmissibility::Ready;
+    OptimizedPoseOverlay solvedOverlay = overlay;
+    if (result.externalSolverInputReady &&
+        solvePoseGraphTranslations(solvedOverlay, constraints) &&
+        solvePoseGraphRotations(solvedOverlay, constraints)) {
+        overlay = std::move(solvedOverlay);
+        result.backend = OptimizationBackendKind::InternalPoseGraph;
+        result.fallbackUsed = false;
+        result.fallbackReason = OptimizationFallbackReason::None;
+    }
+    result.changedPoseCount = 0U;
+    for (const OptimizedPosePatch& patch : overlay.poses) {
+        if (patch.changed) {
+            ++result.changedPoseCount;
+        }
+    }
+    updateOptimizationQuality(overlay, result);
+}
+
+void countRevisit(const PoseGraphEdgeDiagnostic& diagnostic,
+                  OptimizationResult& result) noexcept
+{
+    if (diagnostic.usedInGraph) {
+        ++result.surfaceRevisitEdgeCount;
+    } else if (diagnostic.switchedOut) {
+        ++result.switchedSurfaceRevisitEdgeCount;
+    } else if (diagnostic.revisitStatus == SurfaceRevisitEdgeStatus::Rejected) {
+        ++result.rejectedSurfaceRevisitEdgeCount;
+    }
+}
+
+void capturePoseGraphEdge(FrozenPoseGraph* frozen,
+                          const PoseGraphEdgeDiagnostic& diagnostic,
+                          const Eigen::Matrix4f& relativePose,
+                          bool relativePoseValid,
+                          const SurfaceRevisitEdgeFact* revisit,
+                          const PoseGraphConstraint* constraint,
+                          const char* reason,
+                          uint64_t eventOrdinal,
+                          bool reviewedOnly = false)
+{
+    if (!frozen) {
+        return;
+    }
+    if (diagnostic.usedInGraph != (constraint != nullptr)) {
+        throw std::runtime_error("Frozen graph diagnostic differs from actual admitted factor");
+    }
+    FrozenPoseGraphEdge edge;
+    edge.diagnostic = diagnostic;
+    if (relativePoseValid) {
+        edge.measurement = relativePose;
+    }
+    if (revisit) {
+        edge.revisit = *revisit;
+    }
+    edge.usedAutomatically = !reviewedOnly && constraint != nullptr;
+    edge.reviewedOnly = reviewedOnly;
+    if (constraint) {
+        edge.translationWeight = constraint->translationWeight;
+        edge.rotationWeight = constraint->rotationWeight;
+    }
+    edge.admissionReason = reason;
+    edge.firstAvailableEventOrdinal = eventOrdinal;
+    frozen->edges.push_back(std::move(edge));
+}
+
+struct RevisitAdmission {
+    const char* reason;
+    bool endpointsAvailable = true;
+};
+
+RevisitAdmission admitSurfaceRevisit(const OptimizedPoseOverlay& overlay,
+                                     const SurfaceRevisitEdgeFact& edge,
+                                     PoseGraphEdgeDiagnostic& diagnostic,
+                                     std::vector<PoseGraphConstraint>& constraints)
+{
+    diagnostic.kind = PoseGraphEdgeKind::SurfaceRevisit;
+    diagnostic.from = edge.from;
+    diagnostic.to = edge.to;
+    diagnostic.recoveryContext = edge.recoveryContext;
+    diagnostic.revisitStatus = edge.status;
+    diagnostic.residual = edge.residual;
+    diagnostic.overlap = edge.overlap;
+    diagnostic.correspondenceCount = edge.correspondenceCount;
+    const auto fromIndex = findPatchIndex(overlay, edge.from);
+    const auto toIndex = findPatchIndex(overlay, edge.to);
+    if (!fromIndex || !toIndex) {
+        return {"EndpointsOutsideSnapshot", false};
+    }
+    if (edge.status != SurfaceRevisitEdgeStatus::Accepted &&
+        edge.status != SurfaceRevisitEdgeStatus::Promoted) {
+        return {edge.status == SurfaceRevisitEdgeStatus::Provisional
+            ? "VerifierProvisional" : "VerifierRejected"};
+    }
+    if (!overlay.poses[*fromIndex].poseValid || !overlay.poses[*toIndex].poseValid ||
+        !edge.relativePoseValid) {
+        diagnostic.switchedOut = true;
+        return {"InvalidPoseOrMeasurement"};
+    }
+    diagnostic.poseMismatchMm = revisitPoseMismatchMm(
+        edge, overlay.poses[*fromIndex].globalPose, overlay.poses[*toIndex].globalPose);
+    diagnostic.robustWeight = robustWeightForPoseMismatch(diagnostic.poseMismatchMm);
+    diagnostic.switchedOut = diagnostic.robustWeight < kShadowMinimumRobustWeight;
+    diagnostic.usedInGraph = !diagnostic.switchedOut;
+    if (!diagnostic.usedInGraph) {
+        return {"RobustWeightBelowThreshold"};
+    }
+    const double weight = diagnostic.robustWeight * kPoseGraphSurfaceRevisitWeightScale;
+    (void)addPoseConstraint(overlay, edge.from, edge.to, edge.relativePose,
+                            weight, weight, constraints);
+    return {"Admitted"};
+}
+
+bool chooseExistingReviewedEdge(FrozenPoseGraph& graph, int earlierFrameId, int laterFrameId)
+{
+    graph.reviewedEdgeIndex.reset();
+    // Match the existing v3-go-pair strategy: use the first accepted verifier
+    // fact directed from the later frame to the earlier anchor. Apply the
+    // same weight and switch as for the automatic solve.
+    for (std::size_t i = 0; i < graph.edges.size(); ++i) {
+        const auto& edge = graph.edges[i];
+        if (edge.revisit && edge.measurement && !edge.revisit->recoveryContext &&
+            edge.revisit->status == SurfaceRevisitEdgeStatus::Accepted &&
+            edge.diagnostic.from.frameId == laterFrameId &&
+            edge.diagnostic.to.frameId == earlierFrameId) {
+            graph.reviewedEdgeIndex = i;
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
+
+void selectFrozenReviewedEdge(FrozenPoseGraph& graph, int earlierFrameId, int laterFrameId)
+{
+    if (!chooseExistingReviewedEdge(graph, earlierFrameId, laterFrameId)) {
+        throw std::runtime_error("Reviewed verifier edge (later to earlier) is absent");
+    }
+}
+
+void selectFrozenReviewedEdge(FrozenPoseGraph& graph, int earlierFrameId, int laterFrameId,
+                              const OptimizationScheduler& scheduler)
+{
+    if (chooseExistingReviewedEdge(graph, earlierFrameId, laterFrameId)) {
+        return;
+    }
+    const auto& snapshots = scheduler.snapshots();
+    auto matchingSnapshot = [&](int frameId) {
+        const auto node = std::find_if(graph.nodes.begin(), graph.nodes.end(),
+            [&](const auto& n) { return n.pose.node.frameId == frameId; });
+        return std::find_if(snapshots.begin(), snapshots.end(), [&](const auto& snapshot) {
+            return node != graph.nodes.end() &&
+                   snapshot.epoch.sessionEpoch == graph.epoch.sessionEpoch &&
+                   snapshot.epoch.generation <= graph.epoch.generation &&
+                   sameNode(graphNodeRef(snapshot), node->pose.node) &&
+                   (snapshot.trackingPose.array() == node->pose.trackingPose.array()).all();
+        });
+    };
+    const auto earlier = matchingSnapshot(earlierFrameId);
+    const auto later = matchingSnapshot(laterFrameId);
+    if (earlier == snapshots.end() || later == snapshots.end() || earlier >= later) {
+        throw std::runtime_error("Reviewed pair is absent from frozen scheduler snapshots");
+    }
+
+    LoopCueCandidate candidate;
+    candidate.current = graphNodeRef(*later);
+    candidate.anchor = graphNodeRef(*earlier);
+    candidate.anchorSnapshotIndex = static_cast<std::size_t>(earlier - snapshots.begin());
+    candidate.commitOrdinalGap = commitOrdinalGap(later->commitOrdinal, earlier->commitOrdinal);
+    const auto verification = SurfaceRevisitVerifier{}.verify(*later, *earlier, candidate);
+    if (!verification.accepted || !verification.fact.relativePoseValid) {
+        throw std::runtime_error(std::string("Reviewed-only verifier rejected pair: ") +
+                                 toString(verification.fact.rejectReason));
+    }
+    OptimizedPoseOverlay overlay;
+    for (const auto& node : graph.nodes) {
+        overlay.poses.push_back(node.pose);
+    }
+    PoseGraphEdgeDiagnostic diagnostic;
+    std::vector<PoseGraphConstraint> constraints;
+    const auto& fact = verification.fact;
+    const auto admission = admitSurfaceRevisit(overlay, fact, diagnostic, constraints);
+    capturePoseGraphEdge(&graph, diagnostic, fact.relativePose, fact.relativePoseValid,
+                         &fact, constraints.empty() ? nullptr : &constraints.back(),
+                         admission.reason, graph.batchEndEventOrdinal, true);
+    graph.reviewedEdgeIndex = graph.edges.size() - 1U;
+}
+
+FrozenPoseGraphSolution solveFrozenPoseGraph(const FrozenPoseGraph& graph, bool reviewed)
+{
+    if (graph.nodes.empty() || (reviewed &&
+        (!graph.reviewedEdgeIndex || *graph.reviewedEdgeIndex >= graph.edges.size()))) {
+        throw std::runtime_error("Frozen pose graph has no nodes or reviewed edge");
+    }
+    FrozenPoseGraphSolution solution;
+    auto& overlay = solution.overlay;
+    auto& result = solution.result;
+    overlay.baseEpoch = graph.epoch;
+    overlay.globalVersion = graph.globalVersion;
+    overlay.ready = true;
+    result.baseEpoch = graph.epoch;
+    result.globalVersion = graph.globalVersion;
+    for (const auto& node : graph.nodes) {
+        overlay.poses.push_back(node.pose);
+        auto& pose = overlay.poses.back();
+        pose.globalPose = pose.trackingPose;
+        pose.changed = false;
+    }
+    std::vector<PoseGraphConstraint> constraints;
+    for (std::size_t i = 0; i < graph.edges.size(); ++i) {
+        const auto& edge = graph.edges[i];
+        const auto& diagnostic = edge.diagnostic;
+        const bool sequential = diagnostic.kind == PoseGraphEdgeKind::Sequential;
+        if ((!reviewed && edge.reviewedOnly) ||
+            (reviewed && !sequential && i != *graph.reviewedEdgeIndex) ||
+            edge.admissionReason == "EndpointsOutsideSnapshot" ||
+            (sequential && !edge.usedAutomatically)) {
+            continue;
+        }
+        if (diagnostic.usedInGraph &&
+            (!edge.measurement ||
+             !addPoseConstraint(overlay, diagnostic.from, diagnostic.to,
+                                *edge.measurement, edge.translationWeight,
+                                edge.rotationWeight, constraints))) {
+            throw std::runtime_error("Cannot reconstruct an admitted frozen factor");
+        }
+        overlay.edgeDiagnostics.push_back(diagnostic);
+        if (sequential) {
+            ++result.sequentialEdgeCount;
+        } else {
+            countRevisit(diagnostic, result);
+        }
+    }
+    solveShadowGraph(overlay, result, constraints);
+    result.status = TrackingStatusCode::Ok;
+    return solution;
+}
 
 OptimizationScheduler::OptimizationScheduler(std::size_t maxQueuedSnapshots,
                                              std::size_t maxQueuedRequests)
@@ -895,6 +1137,15 @@ TrackingResult<OptionalOptimizationRequest> OptimizationScheduler::pollRequest()
 
 TrackingResult<OptionalOptimizationResult> OptimizationScheduler::runNextOptimizationCycle()
 {
+    return runNextOptimizationCycle(nullptr);
+}
+
+TrackingResult<OptionalOptimizationResult> OptimizationScheduler::runNextOptimizationCycle(
+    FrozenPoseGraph* frozen)
+{
+    if (frozen) {
+        *frozen = {};
+    }
     auto requestResult = pollRequest();
     if (!requestResult) {
         return TrackingResult<OptionalOptimizationResult>::failure(
@@ -917,7 +1168,7 @@ TrackingResult<OptionalOptimizationResult> OptimizationScheduler::runNextOptimiz
     result.baseEpoch = request.targetEpoch;
 
     OptimizedPoseOverlay overlay;
-    result.status = buildShadowOverlay(request, overlay, result);
+    result.status = buildShadowOverlay(request, overlay, result, frozen);
     if (isOk(result.status)) {
         result.globalVersion = overlay.globalVersion;
         lastOptimizedPoseOverlay_ = std::move(overlay);
@@ -1062,7 +1313,8 @@ TrackingStatusCode OptimizationScheduler::enqueueRequest(OptimizationRequest req
 TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
     const OptimizationRequest& request,
     OptimizedPoseOverlay& overlay,
-    OptimizationResult& result)
+    OptimizationResult& result,
+    FrozenPoseGraph* frozen)
 {
     result.backend = OptimizationBackendKind::ShadowLocal;
     result.fallbackUsed = true;
@@ -1079,6 +1331,10 @@ TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
     overlay.baseEpoch = request.targetEpoch;
     overlay.globalVersion = nextGlobalVersion_++;
     overlay.ready = true;
+    if (frozen) {
+        frozen->epoch = request.targetEpoch;
+        frozen->globalVersion = overlay.globalVersion;
+    }
 
     auto nodeAvailable = [&](GraphNodeRef node) noexcept {
         for (const GraphFrameSnapshot& snapshot : snapshots_) {
@@ -1104,7 +1360,19 @@ TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
         patch.globalPose = snapshot.trackingPose;
         patch.poseValid = snapshot.trackingPoseValid;
         patch.changed = false;
+        if (frozen) {
+            FrozenPoseGraphNode node;
+            node.pose = patch;
+            node.sourceIndex = snapshot.sourceIndexValid ? snapshot.sourceIndex : -1;
+            node.firstAvailableEventOrdinal = snapshot.commitOrdinal;
+            frozen->batchEndEventOrdinal =
+                std::max(frozen->batchEndEventOrdinal, snapshot.commitOrdinal);
+            frozen->nodes.push_back(std::move(node));
+        }
         overlay.poses.push_back(std::move(patch));
+    }
+    if (frozen) {
+        ++frozen->batchEndEventOrdinal;
     }
 
     if (overlay.poses.empty()) {
@@ -1117,116 +1385,54 @@ TrackingStatusCode OptimizationScheduler::buildShadowOverlay(
     std::vector<PoseGraphConstraint> constraints;
 
     for (const SequentialEdgeFact& edge : sequentialEdges_) {
-        const bool used = edge.relativePoseValid &&
-                          nodeAvailable(edge.from) &&
-                          nodeAvailable(edge.to);
-        if (!used) {
-            continue;
-        }
+        const bool endpointsAvailable = nodeAvailable(edge.from) && nodeAvailable(edge.to);
+        const bool used = edge.relativePoseValid && endpointsAvailable;
         PoseGraphEdgeDiagnostic diagnostic;
         diagnostic.kind = PoseGraphEdgeKind::Sequential;
         diagnostic.from = edge.from;
         diagnostic.to = edge.to;
-        diagnostic.usedInGraph = true;
+        diagnostic.usedInGraph = used;
         diagnostic.residual = edge.residual;
         diagnostic.overlap = edge.overlap;
         diagnostic.correspondenceCount = edge.correspondenceCount;
-        (void)addPoseConstraint(overlay,
-                                       edge.from,
-                                       edge.to,
-                                       edge.relativePose,
-                                       kPoseGraphSequentialWeight,
-                                       kPoseGraphSequentialWeight,
-                                       constraints);
+        const auto eventOrdinal = std::max(edge.from.commitOrdinal, edge.to.commitOrdinal);
+        if (!used) {
+            capturePoseGraphEdge(frozen, diagnostic, edge.relativePose,
+                                 edge.relativePoseValid, nullptr, nullptr,
+                                 endpointsAvailable ? "NoMeasurement" : "EndpointsOutsideSnapshot",
+                                 eventOrdinal);
+            continue;
+        }
+        const bool added = addPoseConstraint(overlay, edge.from, edge.to, edge.relativePose,
+                                             kPoseGraphSequentialWeight,
+                                             kPoseGraphSequentialWeight, constraints);
+        capturePoseGraphEdge(frozen, diagnostic, edge.relativePose, true, nullptr,
+                             added ? &constraints.back() : nullptr,
+                             "Admitted", eventOrdinal);
         overlay.edgeDiagnostics.push_back(diagnostic);
         ++result.sequentialEdgeCount;
     }
 
     for (const SurfaceRevisitEdgeFact& edge : surfaceRevisitEdges_) {
-        const bool endpointsAvailable =
-            nodeAvailable(edge.from) && nodeAvailable(edge.to);
-        if (!endpointsAvailable) {
+        const auto constraintCount = constraints.size();
+        PoseGraphEdgeDiagnostic diagnostic;
+        const auto admission = admitSurfaceRevisit(overlay, edge, diagnostic, constraints);
+        if (frozen) {
+            const auto endpointEvent = std::max(edge.from.commitOrdinal, edge.to.commitOrdinal);
+            const auto eventOrdinal = deferRoutineRevisits_ && !edge.recoveryContext
+                ? std::max(frozen->batchEndEventOrdinal, endpointEvent) : endpointEvent;
+            capturePoseGraphEdge(frozen, diagnostic, edge.relativePose, edge.relativePoseValid, &edge,
+                                 constraints.size() == constraintCount ? nullptr : &constraints.back(),
+                                 admission.reason, eventOrdinal);
+        }
+        if (!admission.endpointsAvailable) {
             continue;
         }
-        const bool used = edge.status == SurfaceRevisitEdgeStatus::Accepted ||
-                          edge.status == SurfaceRevisitEdgeStatus::Promoted;
-        PoseGraphEdgeDiagnostic diagnostic;
-        diagnostic.kind = PoseGraphEdgeKind::SurfaceRevisit;
-        diagnostic.from = edge.from;
-        diagnostic.to = edge.to;
-        diagnostic.usedInGraph = used;
-        diagnostic.recoveryContext = edge.recoveryContext;
-        diagnostic.revisitStatus = edge.status;
-        diagnostic.residual = edge.residual;
-        diagnostic.overlap = edge.overlap;
-        diagnostic.correspondenceCount = edge.correspondenceCount;
-        if (used) {
-            const auto fromIndex = findPatchIndex(overlay, edge.from);
-            const auto toIndex = findPatchIndex(overlay, edge.to);
-            const bool edgeUsable =
-                fromIndex.has_value() && toIndex.has_value() &&
-                overlay.poses[fromIndex.value()].poseValid &&
-                overlay.poses[toIndex.value()].poseValid && edge.relativePoseValid;
-            if (edgeUsable) {
-                diagnostic.poseMismatchMm =
-                    revisitPoseMismatchMm(edge,
-                                          overlay.poses[fromIndex.value()]
-                                              .globalPose,
-                                          overlay.poses[toIndex.value()]
-                                              .globalPose);
-                diagnostic.robustWeight =
-                    robustWeightForPoseMismatch(diagnostic.poseMismatchMm);
-                diagnostic.switchedOut =
-                    diagnostic.robustWeight < kShadowMinimumRobustWeight;
-                diagnostic.usedInGraph = !diagnostic.switchedOut;
-                if (diagnostic.usedInGraph) {
-                    (void)addPoseConstraint(overlay,
-                                                   edge.from,
-                                                   edge.to,
-                                                   edge.relativePose,
-                                                   diagnostic.robustWeight *
-                                                       kPoseGraphSurfaceRevisitWeightScale,
-                                                   diagnostic.robustWeight *
-                                                       kPoseGraphSurfaceRevisitWeightScale,
-                                                   constraints);
-                }
-            } else {
-                diagnostic.usedInGraph = false;
-                diagnostic.switchedOut = true;
-                diagnostic.robustWeight = 0.0;
-            }
-        }
-
         overlay.edgeDiagnostics.push_back(diagnostic);
-        if (diagnostic.usedInGraph) {
-            ++result.surfaceRevisitEdgeCount;
-        } else if (diagnostic.switchedOut) {
-            ++result.switchedSurfaceRevisitEdgeCount;
-        } else if (edge.status == SurfaceRevisitEdgeStatus::Rejected) {
-            ++result.rejectedSurfaceRevisitEdgeCount;
-        }
+        countRevisit(diagnostic, result);
     }
 
-    result.nodeCount = overlay.poses.size();
-    result.graphAdmissibility = finalGraphAdmissibility(overlay, result);
-    result.externalSolverInputReady =
-        result.graphAdmissibility == OptimizationGraphAdmissibility::Ready;
-    OptimizedPoseOverlay solvedOverlay = overlay;
-    if (result.externalSolverInputReady &&
-        solvePoseGraphTranslations(solvedOverlay, constraints) &&
-        solvePoseGraphRotations(solvedOverlay, constraints)) {
-        overlay = std::move(solvedOverlay);
-        result.backend = OptimizationBackendKind::InternalPoseGraph;
-        result.fallbackUsed = false;
-        result.fallbackReason = OptimizationFallbackReason::None;
-    }
-    result.changedPoseCount = 0U;
-    for (const OptimizedPosePatch& patch : overlay.poses) {
-        if (patch.changed) {
-            ++result.changedPoseCount;
-        }
-    }
-    updateOptimizationQuality(overlay, result);
+    solveShadowGraph(overlay, result, constraints);
     return TrackingStatusCode::Ok;
 }
 

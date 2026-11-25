@@ -160,25 +160,34 @@ bool CandidateSelector::prefers(const TrackingPoseAttempt& candidate,
                                 const TrackingPoseAttempt& current,
                                 const TrackingAcceptedState& acceptedState) const noexcept
 {
+    return compare(candidate, current, acceptedState).prefersCandidate;
+}
+
+CandidatePreference CandidateSelector::compare(
+    const TrackingPoseAttempt& candidate,
+    const TrackingPoseAttempt& current,
+    const TrackingAcceptedState& acceptedState) const noexcept
+{
+    using Reason = CandidatePreferenceReason;
     if (!accepted(candidate)) {
-        return false;
+        return {false, Reason::Validation};
     }
     if (!accepted(current)) {
-        return true;
+        return {true, Reason::Validation};
     }
     const double candidateFit = fitScore(candidate);
     const double currentFit = fitScore(current);
     if (!std::isfinite(candidateFit)) {
-        return false;
+        return {false, Reason::NonFiniteFit};
     }
     if (!std::isfinite(currentFit)) {
-        return true;
+        return {true, Reason::NonFiniteFit};
     }
     if (candidateFit * kFitDominanceRatio + kScoreEpsilon < currentFit) {
-        return true;
+        return {true, Reason::FitDominance};
     }
     if (currentFit * kFitDominanceRatio + kScoreEpsilon < candidateFit) {
-        return false;
+        return {false, Reason::FitDominance};
     }
 
     const bool candidateUsesRaycastCoarse = usesRaycastCoarseReference(candidate);
@@ -187,33 +196,33 @@ bool CandidateSelector::prefers(const TrackingPoseAttempt& candidate,
     const bool currentUsesDirectParticle = usesDirectParticlePrior(current);
     if (candidateUsesDirectParticle && currentUsesRaycastCoarse &&
         candidateFit + kScoreEpsilon < currentFit) {
-        return true;
+        return {true, Reason::ParticleRaycastFit};
     }
     if (currentUsesDirectParticle && candidateUsesRaycastCoarse &&
         currentFit + kScoreEpsilon < candidateFit) {
-        return false;
+        return {false, Reason::ParticleRaycastFit};
     }
 
     const double candidateContinuity = continuityScore(candidate, acceptedState);
     const double currentContinuity = continuityScore(current, acceptedState);
     if (candidateContinuity + kScoreEpsilon < currentContinuity) {
-        return true;
+        return {true, Reason::Continuity};
     }
     if (currentContinuity + kScoreEpsilon < candidateContinuity) {
-        return false;
+        return {false, Reason::Continuity};
     }
     if (candidateUsesRaycastCoarse != currentUsesRaycastCoarse) {
         if (candidateUsesRaycastCoarse) {
-            return candidateFit <= currentFit + kScoreEpsilon &&
-                   raycastCoarseCanBreakFitTie(candidate, current);
+            return {candidateFit <= currentFit + kScoreEpsilon &&
+                        raycastCoarseCanBreakFitTie(candidate, current),
+                    Reason::RaycastFitTie};
         }
         if (currentFit <= candidateFit + kScoreEpsilon &&
             raycastCoarseCanBreakFitTie(current, candidate)) {
-            return false;
+            return {false, Reason::RaycastFitTie};
         }
-        return candidateFit + kScoreEpsilon < currentFit;
     }
-    return candidateFit + kScoreEpsilon < currentFit;
+    return {candidateFit + kScoreEpsilon < currentFit, Reason::FitTie};
 }
 
 } // namespace aidite::slam::tracking_v3

@@ -258,6 +258,10 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
     }
 
     const Eigen::Matrix3f rotation = request.frameToMapPose.block<3, 3>(0, 0);
+    const bool packedPositions = positionTensor.value->rank() == 2;
+    // Keep the arrays aligned, but do not turn missing packed normals into
+    // point-to-plane measurements. Preserve the ordered input convention.
+    const Eigen::Vector3f missingNormal(0.0F, 0.0F, packedPositions ? 0.0F : 1.0F);
     const std::size_t oldSize = vertices_.size();
     vertices_.reserve(oldSize + positionLayout.value.pointCount);
     colors_.reserve(oldSize + positionLayout.value.pointCount);
@@ -290,11 +294,11 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
             if (norm > 1.0e-6F && isFiniteVector(mappedNormal)) {
                 mappedNormal /= norm;
             } else {
-                mappedNormal = Eigen::Vector3f(0.0F, 0.0F, 1.0F);
+                mappedNormal = missingNormal;
             }
             normals_.push_back(mappedNormal);
         } else {
-            normals_.emplace_back(0.0F, 0.0F, 1.0F);
+            normals_.push_back(missingNormal);
         }
     }
 

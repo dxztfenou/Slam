@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 namespace aidite::slam::tracking_v3 {
 
@@ -15,6 +16,8 @@ enum class SurfaceAttributeKey : uint8_t {
     Labels,
     Validity,
     Uv,
+    EventIds,
+    InputIndices,
 };
 
 enum class SurfaceScalarType : uint8_t {
@@ -23,6 +26,7 @@ enum class SurfaceScalarType : uint8_t {
     Int32,
     Float32,
     Float64,
+    UInt32,
 };
 
 enum class SurfaceSourceKind : uint8_t {
@@ -31,6 +35,7 @@ enum class SurfaceSourceKind : uint8_t {
     SurfaceTensor,
     LegacyPointImage,
     LegacyRangeImage,
+    PackedSparse,
 };
 
 struct SurfaceExtent {
@@ -65,6 +70,8 @@ struct SurfaceSource {
     const void* legacyFrame = nullptr;
     const void* legacyPointImageFrame = nullptr;
     const void* ownerToken = nullptr;
+    uint64_t burstId = 0;
+    std::string calibrationReference;
 };
 
 struct SurfaceFrameDescriptor {
@@ -83,6 +90,7 @@ constexpr std::size_t surfaceScalarTypeSize(SurfaceScalarType type) noexcept
     case SurfaceScalarType::UInt8:
         return 1;
     case SurfaceScalarType::Int32:
+    case SurfaceScalarType::UInt32:
     case SurfaceScalarType::Float32:
         return 4;
     case SurfaceScalarType::Float64:

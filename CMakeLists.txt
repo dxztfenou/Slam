@@ -155,7 +155,29 @@ find_package(VTK 9.3 REQUIRED COMPONENTS
     IOLegacy
     IOPLY
 )
+option(SLAM_BUILD_GTSAM_DIAGNOSTICS "Build standalone frozen Tracking V3 graph diagnostics" OFF)
+if(SLAM_BUILD_GTSAM_DIAGNOSTICS)
+    find_package(GTSAM 4.2.0 EXACT CONFIG REQUIRED)
+    add_executable(TrackingV3GtsamReplay tests/TrackingV3GtsamReplay.cpp)
+    target_include_directories(TrackingV3GtsamReplay PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+    target_link_libraries(TrackingV3GtsamReplay PRIVATE gtsam)
+    if(WIN32)
+        target_link_libraries(TrackingV3GtsamReplay PRIVATE bcrypt)
+    endif()
+    if(MSVC)
+        # GTSAM's Eigen objects cross the static-library ABI. Match the package's
+        # default x64 SSE2 alignment; the product's /arch:AVX2 would change it.
+        set_property(TARGET TrackingV3GtsamReplay PROPERTY COMPILE_OPTIONS /fp:precise /utf-8)
+        set_property(TARGET TrackingV3GtsamReplay PROPERTY VS_GLOBAL_VcpkgEnabled false)
+        target_compile_definitions(TrackingV3GtsamReplay PRIVATE NOMINMAX BOOST_ALL_NO_LIB)
+    endif()
+endif()
 find_package(PCL 1.14.1 REQUIRED COMPONENTS registration)
+if(SLAM_BUILD_GTSAM_DIAGNOSTICS)
+    # PCL's config adds its own Eigen include at directory scope. Only the
+    # Eigen target exported by the chosen GTSAM package belongs in this tool.
+    set_property(TARGET TrackingV3GtsamReplay PROPERTY INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/src)
+endif()
 if(SLAM_ENABLE_CUDA)
     find_package(CUDAToolkit REQUIRED)
 endif()
@@ -214,6 +236,7 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Metrics/CollectingTrackingMetricsSink.cpp
     src/TrackingV3/Metrics/StreamingTrackingMetricsSink.cpp
     src/TrackingV3/Optimization/GraphTypes.cpp
+    src/TrackingV3/Optimization/FrozenPoseGraph.cpp
     src/TrackingV3/Optimization/LoopClosureTypes.cpp
     src/TrackingV3/Optimization/OptimizationScheduler.cpp
     src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
@@ -248,6 +271,7 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Surface/LegacyPointImageTensorBuilder.cpp
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.cpp
     src/TrackingV3/Surface/FrameStorage.cpp
+    src/TrackingV3/Surface/SparseFrameInput.cpp
     src/TrackingV3/Surface/OrderedSurfaceAccess.cpp
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.cpp
     src/TrackingV3/Surface/SurfaceFrame.cpp
@@ -584,6 +608,7 @@ set(SOURCE_FILES
     src/TrackingV3/Surface/LegacyPointImageTensorBuilder.h
     src/TrackingV3/Surface/LegacyRangeImageSurfaceAdapter.h
     src/TrackingV3/Surface/FrameStorage.h
+    src/TrackingV3/Surface/SparseFrameInput.h
     src/TrackingV3/Surface/OrderedSurfaceAccess.h
     src/TrackingV3/Surface/ScannerSurfaceFrameAdapter.h
     src/TrackingV3/Surface/SurfaceFrame.h
@@ -845,6 +870,11 @@ copy_slam_runtime_dlls(${PROJECT_NAME})
 
 option(SLAM_BUILD_CONTRACT_TESTS "Build lightweight Slam contract tests" ON)
 
+set(TRACKING_V3_REVISIT_DIAGNOSTIC_SOURCES
+    src/TrackingV3/Optimization/RevisitSubmaps.cpp
+    src/TrackingV3/Optimization/SubmapRevisitVerifier.cpp
+)
+
 if(SLAM_BUILD_CONTRACT_TESTS)
     set(TRACKING_V3_CONTRACT_SOURCES
         ${TRACKING_V3_LEGACY_DEPENDENCY_SOURCES}
@@ -853,6 +883,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
 
     add_executable(TrackingV3ContractTest
         ${TRACKING_V3_CONTRACT_SOURCES}
+        ${TRACKING_V3_REVISIT_DIAGNOSTIC_SOURCES}
         tests/TrackingV3ContractTest.cpp
         tests/TrackingV3AcceptedFrameStoreContract.cpp
         tests/TrackingV3BackendResourceContract.cpp
@@ -1052,7 +1083,7 @@ if(SLAMSAMPLE_SOURCES)
     message(STATUS "GoogleTest libraries: ${GTEST_LIBRARIES}")
 
     # --- Create SlamSample Executable ---
-    add_executable(SlamSample ${SLAMSAMPLE_SOURCES})
+    add_executable(SlamSample ${SLAMSAMPLE_SOURCES} ${TRACKING_V3_REVISIT_DIAGNOSTIC_SOURCES})
 
     # --- SlamSample Include Directories ---
     # ONLY include the public API header from dist/include
@@ -1098,6 +1129,9 @@ if(SLAMSAMPLE_SOURCES)
         $<IF:$<CONFIG:Debug>,spdlogd,spdlog>
         $<IF:$<CONFIG:Debug>,Log_d,Log>
     )
+    if(WIN32)
+        target_link_libraries(SlamSample PRIVATE bcrypt)
+    endif()
     if(SLAM_ENABLE_CUDA)
         target_link_libraries(SlamSample PRIVATE CUDA::cudart TrackingV3CudaKernels)
         target_compile_definitions(SlamSample PRIVATE
@@ -1119,6 +1153,7 @@ if(SLAMSAMPLE_SOURCES)
     target_compile_definitions(SlamSample PRIVATE
         _USE_MATH_DEFINES
         AIDITE_SLAM_TRACKING_V3_HAS_PCL=1
+        AIDITE_SLAM_SAMPLE_SELECTION_REPLAY=1
         _CONSOLE
     )
 

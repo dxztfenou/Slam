@@ -76,7 +76,11 @@ public:
         ResultPublisher& resultPublisher,
         OptimizationScheduler& optimizationScheduler,
         StreamingTrackingMetricsSink* streamingMetricsSink = nullptr,
-        StreamingResultPublisher* streamingResultPublisher = nullptr);
+        StreamingResultPublisher* streamingResultPublisher = nullptr,
+        MotionPriorEstimator* motionPriorOverride = nullptr);
+
+    // The optional override is caller-owned for the installed session.
+    MotionPriorEstimator& defaultMotionPrior() noexcept { return *activeMotionPrior_; }
 
     const TrackingV3ComponentGraphOptions& options() const noexcept;
     TrackingStatusCode cudaStartupStatus() const noexcept;

@@ -35,4 +35,9 @@ private:
     FrameHandle handle_{};
 };
 
+// Complete frame construction before exposing any view to asynchronous consumers.
+TrackingResult<SurfaceFrame> makeOwnedSurfaceFrame(SurfaceFrameDescriptor descriptor,
+                                                   std::shared_ptr<const void> payloadOwner,
+                                                   SurfaceStorage storage);
+
 } // namespace aidite::slam::tracking_v3

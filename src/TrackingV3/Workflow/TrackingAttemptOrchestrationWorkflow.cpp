@@ -215,9 +215,25 @@ TrackingAttemptOrchestrationWorkflow::execute(
         std::optional<TrackingPoseAttempt> priorAttempt =
             attemptExecutor_.executeAlternatePriorHypothesis(selectedAttempt,
                                                              executionContext);
-        if (priorAttempt.has_value() &&
-            selector_.prefers(*priorAttempt, selectedAttempt, accepted)) {
-            selectedAttempt = std::move(*priorAttempt);
+        if (priorAttempt) {
+            const auto preference = selector_.compare(*priorAttempt, selectedAttempt, accepted);
+            if (input.options.observeAlternatePriorComparison) {
+                input.options.observeAlternatePriorComparison(input.frameId, accepted,
+                                                              selectedAttempt, *priorAttempt,
+                                                              preference);
+            }
+            bool keepPrimary = false;
+#if defined(AIDITE_SLAM_SAMPLE_SELECTION_REPLAY)
+            keepPrimary = preference.prefersCandidate &&
+                preference.reason == CandidatePreferenceReason::Continuity &&
+                attemptAccepted(selectedAttempt) && attemptAccepted(*priorAttempt) &&
+                input.options.keepPrimaryForSelectionReplay &&
+                input.options.keepPrimaryForSelectionReplay(
+                    input.frameId, accepted, selectedAttempt, *priorAttempt);
+#endif
+            if (preference.prefersCandidate && !keepPrimary) {
+                selectedAttempt = std::move(*priorAttempt);
+            }
         }
         attemptExecutor_.recordSelectedAttemptTelemetry(selectedAttempt,
                                                         executionContext);

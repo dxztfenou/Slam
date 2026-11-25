@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <opencv2/core.hpp>
 #include <stdexcept>
 #include <utility>
@@ -178,22 +179,21 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
     descriptor.source.sourceFrame = frame.depth.data;
     descriptor.source.legacyFrame = frame.depth.data;
     descriptor.source.legacyPointImageFrame = nullptr;
-    descriptor.source.ownerToken = payload.get();
 
-    SurfaceFrame ownedSurfaceFrame(descriptor, payload);
+    SurfaceStorage storage;
     const auto image3 = SurfaceTensorShape::image(rows, cols, 3);
     const auto image1 = SurfaceTensorShape::image(rows, cols, 1);
     const bool tensorsAttached =
-        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+        storage.setTensor(SurfaceTensor::external(
             SurfaceAttributeKey::Positions, SurfaceScalarType::Float32, image3,
             frame.depth.ptr<void>(0), FrameResidency::HostOnly)) == TrackingStatusCode::Ok &&
-        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+        storage.setTensor(SurfaceTensor::external(
             SurfaceAttributeKey::Normals, SurfaceScalarType::Float32, image3,
             frame.normal.ptr<void>(0), FrameResidency::HostOnly)) == TrackingStatusCode::Ok &&
-        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+        storage.setTensor(SurfaceTensor::external(
             SurfaceAttributeKey::Colors, SurfaceScalarType::UInt8, image3,
             frame.colorsRgb.data(), FrameResidency::HostOnly)) == TrackingStatusCode::Ok &&
-        ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+        storage.setTensor(SurfaceTensor::external(
             SurfaceAttributeKey::Validity, SurfaceScalarType::UInt8, image1,
             frame.validity.data(), FrameResidency::HostOnly)) == TrackingStatusCode::Ok;
     if (!tensorsAttached) {
@@ -201,16 +201,17 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
         return false;
     }
     if (!frame.mask.empty()) {
-        (void)ownedSurfaceFrame.storage().setTensor(SurfaceTensor::external(
+        (void)storage.setTensor(SurfaceTensor::external(
             SurfaceAttributeKey::Labels, SurfaceScalarType::UInt8, image1,
             frame.mask.ptr<void>(0), FrameResidency::HostOnly));
     }
-    if (ownedSurfaceFrame.captureStorage(payload) != TrackingStatusCode::Ok) {
+    auto ownedSurfaceFrame = makeOwnedSurfaceFrame(std::move(descriptor), payload, std::move(storage));
+    if (!ownedSurfaceFrame) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=frame_handle_capture_failed", id);
         return false;
     }
 
-    surfaceFrame = std::move(ownedSurfaceFrame);
+    surfaceFrame = std::move(ownedSurfaceFrame.value);
     LogDebug("TRACKING_V3_INTERFACE_FRAME_BUILT frameId={} rawValid={} filteredValid={} removed={}",
         id, rawValidCount, islandResult.value.outputValidCount,
         islandResult.value.removedPointCount);
@@ -594,6 +595,75 @@ TrackingStatusCode TrackingV3Runtime::requestGlobalOptimization()
                                           facade.scheduler()
                                               ->currentEpoch()
                                               .needsResync);
+}
+
+bool TrackingV3Runtime::runBatchEndOptimizationShadow()
+{
+    std::optional<OptimizationScheduler> shadow;
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        const auto mode = optimizationScheduler.mode();
+        const bool paused = facade.lifecycleState() == ScanLifecycleState::Paused;
+        const auto queued = optimizationScheduler.requestQueueSize();
+        if (!paused || mode != OptimizationMode::Mode01 || queued != 0U) {
+            LogInfo("TRACKING_V3_BATCH_END_SHADOW status=skipped mode={} paused={} queued={}",
+                static_cast<int>(mode), paused, queued);
+            return false;
+        }
+        // Frozen graph snapshots share owned frame handles. Solve independently
+        // of the runtime lock and leave the session's graph and projections intact.
+        shadow.emplace(optimizationScheduler);
+    }
+
+    const auto begin = std::chrono::steady_clock::now();
+    const auto epoch = shadow->currentEpoch();
+    LogInfo("TRACKING_V3_BATCH_END_SHADOW status=started generation={} snapshots={} deferred={}",
+        epoch.generation, shadow->snapshots().size(), shadow->pendingRoutineRevisits());
+    const auto request = shadow->requestOptimization(
+        OptimizationRequestKind::BatchEnd, epoch.generation, epoch.needsResync);
+    if (!isOk(request)) {
+        LogWarn("TRACKING_V3_BATCH_END_SHADOW status=requestFailed code={}",
+            static_cast<int>(request));
+        return false;
+    }
+
+    const auto cycle = shadow->runNextOptimizationCycle();
+    if (!cycle || !cycle.value) {
+        LogWarn("TRACKING_V3_BATCH_END_SHADOW status=noResult code={}",
+            static_cast<int>(cycle.code));
+        return false;
+    }
+
+    const auto& result = *cycle.value;
+    const auto& overlay = shadow->lastOptimizedPoseOverlay();
+    const PoseGraphEdgeDiagnostic* longestEdge = nullptr;
+    int maxFrameGap = 0;
+    if (overlay) {
+        for (const auto& edge : overlay->edgeDiagnostics) {
+            if (edge.kind == PoseGraphEdgeKind::SurfaceRevisit && edge.usedInGraph && !edge.switchedOut) {
+                const int gap = std::abs(edge.to.frameId - edge.from.frameId);
+                if (gap > maxFrameGap) {
+                    maxFrameGap = gap;
+                    longestEdge = &edge;
+                }
+            }
+        }
+    }
+    const double elapsedSeconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - begin).count();
+    LogInfo("TRACKING_V3_BATCH_END_SHADOW status=finished code={} generation={} version={} "
+        "backend={} admissibility={} refusionGate={} nodes={} sequential={} usedRevisits={} "
+        "rejectedRevisits={} switchedRevisits={} changedPoses={} maxDeltaMm={:.6f} "
+        "maxDeltaRad={:.9f} maxFrameGap={} edgeFrom={} edgeTo={} seconds={:.3f}",
+        static_cast<int>(result.status), result.baseEpoch.generation, result.globalVersion,
+        toString(result.backend), toString(result.graphAdmissibility), toString(result.refusionGate),
+        result.nodeCount, result.sequentialEdgeCount, result.surfaceRevisitEdgeCount,
+        result.rejectedSurfaceRevisitEdgeCount, result.switchedSurfaceRevisitEdgeCount,
+        result.changedPoseCount, result.poseDeltaMaxMm, result.poseRotationDeltaMaxRad,
+        maxFrameGap, longestEdge ? longestEdge->from.frameId : -1,
+        longestEdge ? longestEdge->to.frameId : -1, elapsedSeconds);
+    LogOptimizationSchedulerTiming(*shadow);
+    return isOk(result.status);
 }
 
 TrackingV3Runtime::FrameProcessingResult

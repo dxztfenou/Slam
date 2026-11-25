@@ -38,6 +38,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
 
@@ -78,6 +79,17 @@ struct BasicTrackingPipelineOptions {
     int lostRecoveryLightweightReacquisitionMinDeferredFrames = 16;
     int legacyIcpFailureRelocThreshold = 2;
     std::size_t legacyIcpFailureRelocMinValidPoints = 10000;
+    // Optional synchronous observation of the unmodified selector decision.
+    std::function<void(int,
+                       const TrackingAcceptedState&,
+                       const TrackingPoseAttempt&,
+                       const TrackingPoseAttempt&,
+                       CandidatePreference)> observeAlternatePriorComparison;
+    // Only invoked by the separately compiled SlamSample replay.
+    std::function<bool(int,
+                       const TrackingAcceptedState&,
+                       const TrackingPoseAttempt&,
+                       const TrackingPoseAttempt&)> keepPrimaryForSelectionReplay;
 };
 
 struct BasicTrackingPipelineRuntimeSummary {

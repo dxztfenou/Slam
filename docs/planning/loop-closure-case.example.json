@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "templateOnly": true,
+  "caseId": null,
+  "inputKind": null,
+  "split": null,
+  "jaw": null,
+  "sequenceRoot": null,
+  "observationManifestSha256": null,
+  "sourceIdRangeInclusive": [null, null],
+  "calibrationPath": null,
+  "calibrationSha256": null,
+  "sdkRevision": null,
+  "xyzFrame": null,
+  "lengthUnit": null,
+  "label": {
+    "kind": null,
+    "firstPassSourceIds": [],
+    "revisitPassSourceIds": [],
+    "evidenceRef": null,
+    "heldOutRoiRef": null,
+    "protectedRoiRef": null
+  },
+  "acceptance": {
+    "protocolRevision": null,
+    "budgetSource": null,
+    "targetMachine": null,
+    "minTargetImprovementMm": null,
+    "maxProtectedWorseningMm": null,
+    "maxCoverageLossFraction": null,
+    "maxFrontendP99Ms": null,
+    "maxVisibleClosureP95Ms": null
+  }
+}

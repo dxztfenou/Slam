@@ -193,6 +193,38 @@ void runTrackingV3SurfaceMapContract()
     assert(pointMapIndexStats.nearestQueryCount >= 2U);
     assert(pointMapIndexStats.nearestHitCount >= 2U);
 
+    SurfaceFrame packedFrame;
+    float packedPositions[] = {1.0F, 2.0F, 12.0F};
+    unsigned char packedColors[] = {255U, 64U, 0U};
+    const auto packedShape = SurfaceTensorShape::packed(1, 3);
+    assert(packedFrame.storage().setTensor(SurfaceTensor::external(
+               SurfaceAttributeKey::Positions, SurfaceScalarType::Float32,
+               packedShape, packedPositions, FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    assert(packedFrame.storage().setTensor(SurfaceTensor::external(
+               SurfaceAttributeKey::Colors, SurfaceScalarType::UInt8,
+               packedShape, packedColors, FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+
+    SurfaceMapIntegrationRequest packedRequest = mapIntegrationRequest;
+    packedRequest.frame = &packedFrame;
+    PointCloudSurfaceMap packedMap;
+    const auto packedUpdate = packedMap.integrate(packedRequest);
+    assert(packedUpdate && packedUpdate.value.integratedPointCount == 1U);
+    const auto packedSnapshot = packedMap.snapshot();
+    const Eigen::Vector3f expectedPackedPoint(11.0F, 2.0F, 12.0F);
+    assert(packedSnapshot.vertices.size() == 1U);
+    assert(packedSnapshot.vertices.front().isApprox(expectedPackedPoint));
+    assert(packedSnapshot.colors.size() == 1U);
+    assert(packedSnapshot.colors.front().isApprox(Eigen::Vector3f(1.0F, 64.0F / 255.0F, 0.0F)));
+    assert(packedSnapshot.normals.size() == 1U && packedSnapshot.normals.front().isZero());
+    const auto pointSet = packedMap.pointSetSnapshot(1U);
+    assert(pointSet.vertices.size() == 1U);
+    assert(pointSet.normals.size() == 1U && pointSet.normals.front().isZero());
+    SurfaceCorrespondenceQuery packedQuery;
+    packedQuery.mapPoint = expectedPackedPoint;
+    packedQuery.maxDistanceMm = 0.5;
+    const auto packedMatch = packedMap.queryCorrespondence(packedQuery);
+    assert(packedMatch && packedMatch.value.found && !packedMatch.value.normalAvailable);
+
     PointCloudSurfaceMap boundedPointMap;
     boundedPointMap.setRetentionLimits(2U, 10U);
     SurfaceMapIntegrationRequest boundedRequest = mapIntegrationRequest;

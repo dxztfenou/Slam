@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compatibility wrapper for the project-local mesh reference comparison skill."""
+"""Entry point for the checked-in mesh reference comparison tools."""
 
 from __future__ import annotations
 
@@ -9,8 +9,7 @@ from pathlib import Path
 
 
 def main() -> int:
-    repo_root = Path(__file__).resolve().parents[1]
-    script_dir = repo_root / ".agent" / "skills" / "mesh-reference-comparison" / "scripts"
+    script_dir = Path(__file__).resolve().parent / "mesh_reference"
     script_path = script_dir / "compare_ply_to_reference.py"
     sys.path.insert(0, str(script_dir))
     runpy.run_path(str(script_path), run_name="__main__")

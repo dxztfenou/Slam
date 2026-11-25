@@ -87,6 +87,10 @@ public:
     bool Finish(int timeout_ms = -1);
     bool Stop();
     bool GlobalOptimization();
+
+    // Runs one batchEnd diagnostic solve on a paused Tracking V3 graph.
+    // May take time; call on a worker. Does not change poses, fusion or callbacks.
+    bool RunBatchEndOptimizationShadow();
     bool IsPaused();
     static constexpr int kDefaultFficpSimpleRate = 4;
     static constexpr double kDefaultFficpMaxDistance = 10.0;

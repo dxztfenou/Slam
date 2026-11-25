@@ -10,6 +10,7 @@
 namespace aidite::slam::tracking_v3 {
 
 struct AcceptedFrameRecord;
+struct FrozenPoseGraph;
 
 struct OptimizationSchedulerTiming {
     double snapshotSeconds = 0.0;
@@ -51,6 +52,7 @@ public:
                                            bool fullResync = false);
     TrackingResult<OptionalOptimizationRequest> pollRequest();
     TrackingResult<OptionalOptimizationResult> runNextOptimizationCycle();
+    TrackingResult<OptionalOptimizationResult> runNextOptimizationCycle(FrozenPoseGraph* frozen);
     TrackingStatusCode markOptimizationStarted(const OptimizationRequest& request);
     TrackingStatusCode markOptimizationFinished(const OptimizationResult& result);
 
@@ -83,7 +85,8 @@ private:
     TrackingStatusCode enqueueRequest(OptimizationRequest request);
     TrackingStatusCode buildShadowOverlay(const OptimizationRequest& request,
                                           OptimizedPoseOverlay& overlay,
-                                          OptimizationResult& result);
+                                          OptimizationResult& result,
+                                          FrozenPoseGraph* frozen);
 
     OptimizationMode mode_ = OptimizationMode::Mode00;
     std::size_t maxQueuedSnapshots_ = 1024U;

@@ -155,6 +155,7 @@ public:
     bool snapshotRealtimeChunks(SurfaceMeshChunks& chunks, Eigen::Matrix4f& pose);
     TrackingStatusCode setOptimizationMode(OptimizationMode mode);
     TrackingStatusCode requestGlobalOptimization();
+    bool runBatchEndOptimizationShadow();
     FrameProcessingResult processInterfaceMats(cv::Mat& imgDepth,
                                                cv::Mat& imgColor,
                                                cv::Mat& imgNorm,

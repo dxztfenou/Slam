@@ -5,6 +5,7 @@
 #include "TrackingV3/Reference/CudaResidentReferenceQuality.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Reference/TrackingResidentMapBackend.h"
+#include "TrackingV3/Surface/SparseFrameInput.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
@@ -13,6 +14,7 @@
 #endif
 #include <cassert>
 #include <cmath>
+#include <iostream>
 #include <vector>
 
 namespace aidite::slam::tracking_v3::tests {
@@ -165,6 +167,55 @@ void runCudaTsdfSurfaceStateFailureValueContract()
     assert(disabledReference.value.status == TrackingStatusCode::NotImplemented);
     assert(disabledReference.value.orderedReferenceFrame == nullptr);
     assert(!disabledReference.value.orderedReferencePoseValid);
+}
+
+SurfaceFrame makePackedResidentMapContractFrame()
+{
+    const SparsePoint points[] = {
+        {-1.0F, 0.0F, 100.0F, 10.0F, 20.0F, 1U},
+        { 1.0F, 0.5F, 100.0F, 12.0F, 24.0F, 2U},
+    };
+    SparseFrameInput input{};
+    input.points = points;
+    input.pointCount = 2U;
+    input.sourceId = 78;
+    input.burstId = 123U;
+    input.calibrationReference = "packed-ray-contract";
+    auto built = buildSparseSurfaceFrame(input);
+    assert(built);
+    assert(!built.value.frame.storage().tensor(SurfaceAttributeKey::Normals));
+    return std::move(built.value.frame);
+}
+
+void runPackedPositionsOnlyCudaTsdfContract()
+{
+    const auto frame = makePackedResidentMapContractFrame();
+    CudaTsdfSurfaceStateOptions options;
+    options.useCudaTsdfSurfaceState = true;
+    options.voxelSizeMm = 0.25F;
+    options.truncationDistanceMm = 0.5F;
+    options.gridDimX = 32;
+    options.gridDimY = 32;
+    options.gridDimZ = 32;
+    CudaTsdfSurfaceState state(options);
+    const auto allocated = state.ensureAllocated();
+    if (allocated == TrackingStatusCode::DeviceUnavailable) {
+        std::cout << "Packed positions-only CUDA TSDF contract: skipped (no CUDA device)\n";
+        return;
+    }
+    assert(allocated == TrackingStatusCode::Ok);
+    CudaTsdfSurfaceStateIntegrationInput request;
+    request.frame = &frame;
+    request.poseValid = true;
+    assert(state.integrateAcceptedFrame(request) == TrackingStatusCode::Ok);
+    const auto& stats = state.stats();
+    assert(stats.integrationSuccessCount == 1);
+    assert(stats.uploadedPointCount == 2U && stats.uploadedNormalCount == 0U);
+    assert(stats.integratedPointCount == 2U && stats.droppedPointCount == 0U);
+    assert(stats.updatedVoxelCount > 0U);
+    std::cout << "Packed positions-only CUDA TSDF contract: frames=1 points="
+              << stats.integratedPointCount << " normals=" << stats.uploadedNormalCount
+              << " voxelUpdates=" << stats.updatedVoxelCount << '\n';
 }
 
 class CountingSurfaceMap final : public SurfaceMap {
@@ -341,12 +392,50 @@ public:
     std::vector<SurfaceMapIntegrationMode> integrationModes;
 };
 
+void runPackedTrackingReferenceContract()
+{
+    const auto frame = makePackedResidentMapContractFrame();
+    PointCloudSurfaceMap pointMap;
+    CountingSurfaceMap orderedMap;
+    CapturingResidentMapBackend resident;
+    resident.supportTrackingReferenceQuery = true;
+    TrackingReferenceSurfaceMapServiceOptions options;
+    options.preferResidentCudaReference = true;
+    options.allowResidentCudaReferenceAsPrimaryTsdf = true;
+    TrackingReferenceSurfaceMapService service(pointMap, orderedMap, {}, options, &resident);
+
+    SurfaceMapReferenceRequest referenceRequest;
+    referenceRequest.frame = &frame;
+    referenceRequest.frameId = frame.frameId();
+    referenceRequest.referenceSource = ReferenceSource::TsdfRaycast;
+    const auto bootstrap = service.acquireReference(referenceRequest);
+    assert(bootstrap && bootstrap.value.source == ReferenceSource::Cached);
+
+    TrackingReferenceUpdateRequest updateRequest;
+    updateRequest.mapRequest.frame = &frame;
+    updateRequest.mapRequest.poseValid = true;
+    const auto update = service.updateAcceptedFrame(updateRequest);
+    assert(update && update.value.integrated && update.value.integratedPointCount == 2U);
+    assert(pointMap.vertexCount() == 2U);
+    assert(resident.integrateCount == 1 && orderedMap.integrateCount == 0);
+
+    const auto reference = service.acquireReference(referenceRequest);
+    assert(reference && reference.value.surfaceMap == &pointMap);
+    assert(reference.value.source == ReferenceSource::ProjectiveMapAssociation);
+    assert(!reference.value.orderedReferenceFrame && !reference.value.nativeReferenceView);
+    referenceRequest.requireNativeLegacyReference = true;
+    assert(service.acquireReference(referenceRequest).code == TrackingStatusCode::NotImplemented);
+    assert(resident.referenceCount == 0);
+}
+
 } // namespace
 
 void runTrackingV3ResidentMapContract()
 {
     runCudaResidentReferenceQualityContract();
     runCudaTsdfSurfaceStateFailureValueContract();
+    runPackedPositionsOnlyCudaTsdfContract();
+    runPackedTrackingReferenceContract();
 
     SurfaceFrame surfaceFrame = makeResidentMapContractFrame();
     SurfaceMapIntegrationRequest mapIntegrationRequest;

@@ -1,5 +1,9 @@
 #include "SlamInterface.h"
+#include "TrackingV3GoFreeze.h"
+#include "TrackingV3GoFusion.h"
 #include "TrackingV3PacedReplay.h"
+#include "TrackingV3RevisitReplay.h"
+#include "TrackingV3SparseReplay.h"
 
 #include "Log.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
@@ -174,11 +178,15 @@ private:
 constexpr const char *kLegacyWorldPoseSummaryJson =
     "LegacyWorldPoseSummary.json";
 constexpr int kTrackingV3SmokeFrameCount = 20;
+constexpr const char *kTrackingV3GoPairManifest = "TrackingV3GoPair.json";
 
 struct TrackingV3SmokeOutputOptions {
   bool exportDiagnosticPointClouds = false;
   bool exportPointCloudSurfaceMap = false;
   bool exportOctreeTsdfMesh = false;
+  bool exportGoMeshPair = false;
+  std::optional<std::array<int, 2>> reviewedGoEdgeSources;
+  std::optional<tracking_v3_go::FreezeSource> freeze;
 };
 
 cv::Mat BuildLegacySlamSampleCameraMatrix() {
@@ -457,7 +465,8 @@ std::string LowerAscii(std::string value) {
 bool IsTrackingV3SmokeMode(const std::string &endMode) {
   const std::string mode = LowerAscii(endMode);
   return mode == "v3-smoke" || mode == "v3-smoke20" ||
-         mode == "tracking-v3-smoke" || mode == "tracking-v3-smoke20";
+         mode == "tracking-v3-smoke" || mode == "tracking-v3-smoke20" ||
+         mode == "v3-go-pair" || mode == "v3-go-freeze";
 }
 
 bool IsTrackingV3Smoke20Mode(const std::string &endMode) {
@@ -3177,6 +3186,13 @@ std::string TrackingV3Go4ShadowRefusionFileName(uint64_t globalVersion,
   return name.str();
 }
 
+aidite::slam::tracking_v3::SurfaceMapIntegrationRequest
+MakeTrackingV3ShadowRefusionRequest(
+    const aidite::slam::tracking_v3::AcceptedFrameRecord &record,
+    const Eigen::Matrix4f &pose) {
+  return tracking_v3_go::MakeRefusionRequest(record, pose);
+}
+
 TrackingV3Go4ShadowRefusionExport ExportTrackingV3Go4ShadowRefusionMesh(
     const aidite::slam::tracking_v3::OptimizationResult *result,
     const std::optional<aidite::slam::tracking_v3::OptimizedPoseOverlay>
@@ -3236,17 +3252,7 @@ TrackingV3Go4ShadowRefusionExport ExportTrackingV3Go4ShadowRefusionMesh(
     }
 
     const AcceptedFrameRecord &record = recordResult.value.value();
-    SurfaceMapIntegrationRequest request = record.mapRequest;
-    request.frame = &record.frame;
-    request.frameToMapPose = patch.globalPose;
-    request.poseValid = true;
-    request.integrationMode = SurfaceMapIntegrationMode::Full;
-    request.attribution = SurfaceMapIntegrationAttribution::FinalFusion;
-    request.orderedReferenceFrame = nullptr;
-    request.orderedReferencePose = Eigen::Matrix4f::Identity();
-    request.orderedReferencePoseValid = false;
-    request.orderedReferenceNativeView = nullptr;
-    request.orderedReferenceNativeViewKind = ReferenceNativeViewKind::None;
+    const auto request = MakeTrackingV3ShadowRefusionRequest(record, patch.globalPose);
 
     const auto update = refusionMap.integrate(request);
     if (!update) {
@@ -3289,6 +3295,180 @@ TrackingV3Go4ShadowRefusionExport ExportTrackingV3Go4ShadowRefusionMesh(
   return exportResult;
 }
 
+// Sensitivity test for one visually reviewed edge, using the original
+// verifier fact, nodes, odometry, solver and refusion gate.
+bool SolveTrackingV3ReviewedGoEdge(
+    const aidite::slam::tracking_v3::OptimizationScheduler &original,
+    const std::vector<TrackingV3SmokeFrameInfo> &frames,
+    const std::array<int, 2> &sources,
+    aidite::slam::tracking_v3::OptimizationScheduler &reviewed,
+    nlohmann::json &evidence) {
+  using namespace aidite::slam::tracking_v3;
+  evidence = {{"sourceIndices", sources}, {"selected", false}};
+  const auto lookup = [&](int source) {
+    return std::find_if(frames.begin(), frames.end(), [&](const auto &frame) {
+      return frame.sourceIndex == source;
+    });
+  };
+  const auto a = lookup(sources[0]);
+  const auto b = lookup(sources[1]);
+  if (a == frames.end() || b == frames.end() || original.currentEpoch().needsResync) {
+    return false;
+  }
+  const auto &edges = original.surfaceRevisitEdges();
+  const auto edge = std::find_if(edges.begin(), edges.end(), [&](const auto &fact) {
+    return fact.from.frameId == b->frameId && fact.to.frameId == a->frameId &&
+           fact.status == SurfaceRevisitEdgeStatus::Accepted &&
+           fact.relativePoseValid && !fact.recoveryContext;
+  });
+  if (edge == edges.end()) {
+    return false;
+  }
+
+  reviewed.setOptimizationMode(original.mode());
+  for (auto snapshot : original.snapshots()) {
+    // Replay frozen node/odometry facts; expose no surfaces for discovering
+    // additional revisit factors in this sensitivity test.
+    snapshot.retainedFrame = SurfaceFrame{};
+    snapshot.retainedFrameHasOwnedStorage = false;
+    if (isFailure(reviewed.publishSnapshot(std::move(snapshot)))) {
+      return false;
+    }
+  }
+  if (reviewed.sequentialEdges().size() != original.sequentialEdges().size() ||
+      isFailure(reviewed.publishSurfaceRevisitEdgeFact(*edge)) ||
+      isFailure(reviewed.requestOptimization(OptimizationRequestKind::BatchEnd))) {
+    return false;
+  }
+  evidence = {{"sourceIndices", sources},
+              {"frameIds", {a->frameId, b->frameId}},
+              {"selected", true},
+              {"residualMm", edge->residual},
+              {"overlap", edge->overlap},
+              {"correspondences", edge->correspondenceCount}};
+  return static_cast<bool>(reviewed.runNextOptimizationCycle());
+}
+
+// Offline A/B: build fresh volumes from one committed sequence. Only the
+// integration pose varies between the two meshes; the live map is never used.
+bool ExportTrackingV3GoMeshPair(
+    const aidite::slam::tracking_v3::OptionalOptimizationResult &result,
+    const std::optional<aidite::slam::tracking_v3::OptimizedPoseOverlay> &overlay,
+    const aidite::slam::tracking_v3::AcceptedFrameStore &store,
+    const aidite::slam::tracking_v3::LegacyOctreeTsdfBackendOptions &options,
+    std::size_t loadedFrames, std::size_t requestedFrames,
+    const nlohmann::json &reviewedEdge = nullptr,
+    const char *automaticGraphGate = nullptr) {
+  using namespace aidite::slam::tracking_v3;
+  constexpr const char *beforeFile = "TrackingV3GoPairBefore.ply";
+  constexpr const char *afterFile = "TrackingV3GoPairAfter.ply";
+  constexpr const char *anchorFile = "TrackingV3GoPairAnchor.ply";
+  constexpr std::size_t anchorFrameLimit = 20;
+  nlohmann::json manifest = {
+      {"schemaVersion", 1},
+      {"loadedFrames", loadedFrames},
+      {"requestedFrames", requestedFrames},
+      {"committedFrames", store.summary().committedCount},
+      {"acceptedSequenceFingerprint",
+       std::to_string(store.summary().acceptedSequenceFingerprint)},
+      {"refusionGate", result ? toString(result->refusionGate) : "NoResult"},
+      {"edgePolicy", reviewedEdge.is_null() ? "automatic" : "reviewed-single-edge"}};
+  if (!reviewedEdge.is_null()) {
+    manifest["reviewedEdge"] = reviewedEdge;
+    manifest["automaticGraphGate"] = automaticGraphGate;
+  }
+  if (result) {
+    manifest["globalVersion"] = result->globalVersion;
+    manifest["baseGeneration"] = result->baseEpoch.generation;
+    manifest["surfaceRevisitEdges"] = result->surfaceRevisitEdgeCount;
+    manifest["changedPoses"] = result->changedPoseCount;
+    manifest["maxDeltaMm"] = result->poseDeltaMaxMm;
+    manifest["maxDeltaRad"] = result->poseRotationDeltaMaxRad;
+  }
+  const auto finish = [&](bool success, const char *reason) {
+    manifest["status"] = success ? "ready" : "blocked";
+    manifest["reason"] = reason;
+    std::ofstream file(kTrackingV3GoPairManifest);
+    file << manifest.dump(2) << '\n';
+    file.close();
+    const bool written = static_cast<bool>(file);
+    LogInfo("TRACKING_V3_GO_PAIR status={} reason={} manifest={}",
+            success && written ? "ready" : "blocked", reason,
+            written ? kTrackingV3GoPairManifest : "none");
+    return success && written;
+  };
+  if (loadedFrames != requestedFrames) {
+    return finish(false, "IncompleteReplay");
+  }
+  if (!reviewedEdge.is_null() && !result) {
+    return finish(false, "ReviewedEdgeOrSolveUnavailable");
+  }
+  if (!result || !result->refusionReady ||
+      result->refusionGate != OptimizationRefusionGate::Ready ||
+      !result->se3BackendValidationPassed || result->surfaceRevisitEdgeCount == 0) {
+    return finish(false, "RefusionGateRejected");
+  }
+
+  const auto records = store.committedRecords();
+  if (!overlay || !overlay->ready || records.empty() ||
+      overlay->poses.size() != records.size() ||
+      overlay->globalVersion != result->globalVersion ||
+      overlay->baseEpoch.generation != result->baseEpoch.generation ||
+      overlay->baseEpoch.sessionEpoch != result->baseEpoch.sessionEpoch) {
+    return finish(false, "OverlayDoesNotCoverCommittedSequence");
+  }
+  for (std::size_t i = 0; i < records.size(); ++i) {
+    const auto &record = records[i];
+    const auto &patch = overlay->poses[i];
+    if (record.commitOrdinal != patch.node.commitOrdinal ||
+        record.frameId != patch.node.frameId || !patch.poseValid ||
+        !record.pose.isApprox(patch.trackingPose, 1.e-5f)) {
+      return finish(false, "OverlayRecordMismatch");
+    }
+  }
+  // A single scan-to-reference transform is valid only in a shared gauge.
+  if (!records.front().pose.isApprox(overlay->poses.front().globalPose, 1.e-5f)) {
+    return finish(false, "AnchorPoseChanged");
+  }
+  if (std::any_of(records.begin(), records.end(), [&](const auto &record) {
+        return !record.pose.allFinite();
+      })) {
+    return finish(false, "NonFiniteTrackingPose");
+  }
+
+  const auto exportMesh = [&](const char *name, std::size_t count, bool optimized) {
+    LogInfo("TRACKING_V3_GO_PAIR_REFUSION file={} frames={}", name, count);
+    try {
+      auto mesh = tracking_v3_go::BuildFusionMesh(
+          records, options, count, optimized ? &*overlay : nullptr, false);
+      return ExportPlyFile(
+          MeshData{std::move(mesh.vertices), std::move(mesh.colors),
+                   std::move(mesh.normals), std::move(mesh.faces)}, name);
+    } catch (const std::exception &error) {
+      LogWarn("TRACKING_V3_GO_PAIR_REFUSION_FAILED file={} reason={}", name, error.what());
+      return false;
+    }
+  };
+
+  const auto anchorCount = std::min(anchorFrameLimit, records.size());
+  if (!exportMesh(beforeFile, records.size(), false) ||
+      !exportMesh(afterFile, records.size(), true) ||
+      !exportMesh(anchorFile, anchorCount, false)) {
+    return finish(false, "StrictRefusionFailed");
+  }
+  manifest["before"] = beforeFile;
+  manifest["after"] = afterFile;
+  manifest["anchor"] = anchorFile;
+  manifest["integratedFramesPerMesh"] = records.size();
+  manifest["anchorFrames"] = anchorCount;
+  manifest["frames"] = nlohmann::json::array();
+  for (const auto &record : records) {
+    manifest["frames"].push_back({{"ordinal", record.commitOrdinal},
+                                  {"frameId", record.frameId}});
+  }
+  return finish(true, "Complete");
+}
+
 int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                        int step, bool force20Frames,
                        const aidite::slam::tracking_v3::
@@ -3302,6 +3482,18 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
                        const TrackingV3SmokeOutputOptions &outputOptions) {
   using namespace aidite::slam::tracking_v3;
 
+  if (outputOptions.exportGoMeshPair &&
+      (step <= 0 || startIdx > endIdx ||
+       std::filesystem::exists(kTrackingV3GoPairManifest))) {
+    LogError("v3-go-pair requires a valid range and a fresh output directory.");
+    return 7;
+  }
+  if (outputOptions.freeze &&
+      (step != 1 || startIdx < 0 || endIdx < startIdx ||
+       optimizationMode != OptimizationMode::Mode01 || std::filesystem::exists("frozen"))) {
+    LogError("v3-go-freeze requires a contiguous range, batchEnd mode and a fresh frozen directory.");
+    return 7;
+  }
   const auto &legacyOctreeOptions = graphOptions.legacyOctreeOptions;
   const auto &cudaTsdfStateOptions = graphOptions.cudaTsdfSurfaceStateOptions;
   const auto &poseProviderOptions = graphOptions.poseProviderOptions;
@@ -3639,7 +3831,12 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           relocAdapterOptions.flareTangentRadiusInMeshResolution);
   StreamingTrackingMetricsSink sessionMetricsSink;
   StreamingResultPublisher sessionResultPublisher;
-  OptimizationScheduler sessionScheduler;
+  // A freeze must keep a scheduler snapshot for every accepted frame in the
+  // requested range. Keep the regular smoke and runtime backlog limit.
+  auto sessionScheduler = outputOptions.freeze
+      ? OptimizationScheduler(static_cast<std::size_t>(endIdx) -
+                              static_cast<std::size_t>(startIdx) + 1U)
+      : OptimizationScheduler{};
   (void)sessionScheduler.setOptimizationMode(optimizationMode);
   sessionScheduler.setDeferRoutineRevisits(deferRoutineRevisits);
   CollectingTrackingMetricsSink diagnosticMetricsSink;
@@ -3721,11 +3918,13 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   TrackingStatusCode shadowCycleStatus = TrackingStatusCode::NotImplemented;
   TrackingStatusCode shadowResultStatus = TrackingStatusCode::NotImplemented;
   bool shadowHasResult = false;
+  FrozenPoseGraph freezeGraph;
   const auto shadowStartTime = std::chrono::steady_clock::now();
   if (runShadowEvidence) {
     shadowRequestStatus =
         sessionScheduler.requestOptimization(OptimizationRequestKind::BatchEnd);
-    const auto shadowCycle = sessionScheduler.runNextOptimizationCycle();
+    const auto shadowCycle = sessionScheduler.runNextOptimizationCycle(
+        outputOptions.freeze ? &freezeGraph : nullptr);
     shadowCycleStatus = shadowCycle.code;
     shadowHasResult = shadowCycle && shadowCycle.value.has_value();
     if (shadowHasResult) {
@@ -3735,6 +3934,30 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   const auto shadowEndTime = std::chrono::steady_clock::now();
   const auto &shadowOverlay = sessionScheduler.lastOptimizedPoseOverlay();
   const auto &shadowResult = sessionScheduler.lastOptimizationResult();
+  if (outputOptions.freeze) {
+    try {
+      if (!shadowOverlay || !shadowResult || !isOk(shadowRequestStatus) || !isOk(shadowCycleStatus)) {
+        LogError("TRACKING_V3_GO_FREEZE_GRAPH requestStatus={} cycleStatus={} "
+                 "resultStatus={} snapshots={} generation={} overflow={} needsResync={}",
+                 static_cast<int>(shadowRequestStatus), static_cast<int>(shadowCycleStatus),
+                 static_cast<int>(shadowResultStatus), sessionScheduler.snapshots().size(),
+                 sessionScheduler.currentEpoch().generation, sessionScheduler.backlogOverflowCount(),
+                 sessionScheduler.currentEpoch().needsResync);
+        throw std::runtime_error("Batch-end InternalPoseGraph result unavailable");
+      }
+      tracking_v3_go::SubmittedFrames submitted;
+      submitted.reserve(frameInfos.size());
+      for (const auto &frame : frameInfos) submitted.emplace_back(frame.sourceIndex, frame.frameId);
+      tracking_v3_go::Freeze(*outputOptions.freeze, submitted, facade.acceptedFrames(),
+                            legacyOctreeOptions, freezeGraph, sessionScheduler,
+                            {*shadowOverlay, *shadowResult}, ExportPlyFile);
+      return 0;
+    } catch (const std::exception &error) {
+      LogError("TRACKING_V3_GO_FREEZE_FAILED reason={}", error.what());
+      std::cerr << "GO freeze failed: " << error.what() << '\n';
+      return 7;
+    }
+  }
   std::size_t shadowOverlayChangedPoses = 0U;
   std::size_t shadowOverlayUsedSurfaceEdges = 0U;
   std::size_t shadowOverlaySwitchedSurfaceEdges = 0U;
@@ -3939,6 +4162,35 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           shadowOverlayRejectedSurfaceEdges,
           shadowMaxPoseMismatchMm,
           shadowMinNonZeroRobustWeight);
+  if (outputOptions.exportGoMeshPair) {
+    const auto requested = 1 + (static_cast<int64_t>(endIdx) - startIdx) / step;
+    if (outputOptions.reviewedGoEdgeSources) {
+      OptimizationScheduler reviewed;
+      nlohmann::json edgeEvidence;
+      SolveTrackingV3ReviewedGoEdge(sessionScheduler, frameInfos,
+                                   *outputOptions.reviewedGoEdgeSources,
+                                   reviewed, edgeEvidence);
+      const auto &candidate = reviewed.lastOptimizationResult();
+      const auto &candidateOverlay = reviewed.lastOptimizedPoseOverlay();
+      if (candidateOverlay) {
+        WriteTrackingV3OptimizedPoseOverlayCsv(
+            *candidateOverlay, "TrackingV3ReviewedOptimizedPoseOverlay.csv");
+        WriteTrackingV3PoseGraphEdgeDiagnosticsCsv(
+            *candidateOverlay, "TrackingV3ReviewedPoseGraphEdgeDiagnostics.csv");
+      }
+      return ExportTrackingV3GoMeshPair(
+                 candidate, candidateOverlay, facade.acceptedFrames(),
+                 legacyOctreeOptions, frameInfos.size(),
+                 static_cast<std::size_t>(requested), edgeEvidence,
+                 shadowResult ? toString(shadowResult->refusionGate) : "NoResult")
+                 ? 0 : 7;
+    }
+    return ExportTrackingV3GoMeshPair(
+               shadowResult, shadowOverlay, facade.acceptedFrames(),
+               legacyOctreeOptions, frameInfos.size(),
+               static_cast<std::size_t>(requested))
+               ? 0 : 7;
+  }
   const uint64_t go4ShadowOutputCursorBefore =
       outputFusionProjection.stats().consumedCommitOrdinal;
   const auto go4ShadowRefusion = ExportTrackingV3Go4ShadowRefusionMesh(
@@ -5755,14 +6007,15 @@ void ShowMeshVTK(const MeshData &mesh,
   LogInfo("[VTK] Visualization window finalized and closed");
 }
 
-bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
+static bool WritePlyFile(const MeshData &mesh, const std::string &fileName,
+                         bool logDiagnostics) {
   const auto &vertices = std::get<0>(mesh);
   const auto &colors = std::get<1>(mesh);
   const auto &normals = std::get<2>(mesh);
   const auto &faces = std::get<3>(mesh);
 
   if (vertices.empty()) {
-    LogError("ExportPlyFile {} Error: No vertices to export.", fileName);
+    if (logDiagnostics) LogError("ExportPlyFile {} Error: No vertices to export.", fileName);
     return false;
   }
 
@@ -5771,7 +6024,7 @@ bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
 
   std::ofstream file(fileName, std::ios::binary);
   if (!file.is_open()) {
-    LogError("Error: Cannot open file {} ", fileName);
+    if (logDiagnostics) LogError("Error: Cannot open file {} ", fileName);
     return false;
   }
 
@@ -5840,6 +6093,8 @@ bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
     }
 
     file.close();
+    if (!file) return false;
+    if (!logDiagnostics) return true;
     const auto pcaExtents = ComputePcaBoundingBoxExtents(vertices);
     LogInfo(
         "PLY_EXPORT_SUMMARY file={} vertices={} faces={} pcaBBoxMm={:.3f}x{:.3f}x{:.3f}",
@@ -5853,14 +6108,77 @@ bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
     return true;
 
   } catch (const std::exception &e) {
-    LogError("Error writing binary PLY file {} ", fileName);
+    if (logDiagnostics) LogError("Error writing binary PLY file {} ", fileName);
     file.close();
     return false;
   }
   return true;
 }
 
+bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
+  return WritePlyFile(mesh, fileName, true);
+}
+
 int main(int argc, char *argv[]) {
+  if (argc > 1 && std::string(argv[1]) == "--revisit-submaps") {
+    if (argc != 4 && argc != 5) {
+      std::cerr << "Usage: SlamSample --revisit-submaps <frozen-scan.json> <new-report.json> [proposals.json]\n";
+      return 8;
+    }
+    if (argc == 5) {
+      return tracking_v3_revisit::Run(argv[2], argv[3], std::filesystem::path(argv[4]));
+    }
+    return tracking_v3_revisit::Run(argv[2], argv[3]);
+  }
+  if (argc > 1 && std::string(argv[1]) == "--sparse-replay") {
+    int next = 5;
+    const char* priorPath = "";
+    const char* traceSourceIds = "";
+    const char* recoveryProbePath = "";
+    const char* selectionReplayPath = "";
+    if (next < argc && std::string_view(argv[next]).substr(0, 2) != "--") {
+      priorPath = argv[next++];
+    }
+    while (next + 1 < argc && argv[next + 1][0] != '\0') {
+      const std::string_view option = argv[next];
+      if (option == "--trace" && traceSourceIds[0] == '\0') {
+        traceSourceIds = argv[next + 1];
+      } else if (option == "--recovery-probe" && recoveryProbePath[0] == '\0') {
+        recoveryProbePath = argv[next + 1];
+      } else if (option == "--selection-replay" && selectionReplayPath[0] == '\0') {
+        selectionReplayPath = argv[next + 1];
+      } else {
+        break;
+      }
+      next += 2;
+    }
+    if (next != argc || (priorPath[0] != '\0' && recoveryProbePath[0] != '\0') ||
+        (selectionReplayPath[0] != '\0' && priorPath[0] == '\0')) {
+      std::cerr << "Usage: SlamSample --sparse-replay <manifest.json> <algPara.json> <report.json>"
+                   " [one-shot-prior.json | --recovery-probe probe.json] [--trace sourceId,sourceId,...]"
+                   " [--selection-replay binding.json]\n";
+      return 2;
+    }
+    if (!InitializeLog(LogLevel::Info, 10, "v3_sparse_replay")) {
+      return 2;
+    }
+    return tracking_v3_sparse::RunReplay(argv[2], argv[3], argv[4], priorPath, traceSourceIds, recoveryProbePath, selectionReplayPath);
+  }
+  if (argc > 1 && std::string(argv[1]) == "--go-refusion") {
+    if (argc != 5) {
+      std::cerr << "Usage: SlamSample --go-refusion <manifest.json> <solutions/index.json> <output-dir>\n";
+      return 7;
+    }
+    return tracking_v3_go::RefuseFrozen(argv[2], argv[3], argv[4],
+        [](const MeshData &mesh, std::string path) { return WritePlyFile(mesh, path, false); });
+  }
+  if (argc > 1 && std::string(argv[1]) == "--go-check-frozen") {
+    if (argc != 3) {
+      std::cerr << "Usage: SlamSample --go-check-frozen <manifest.json>\n";
+      return 7;
+    }
+    return tracking_v3_go::CheckFrozen(argv[2]);
+  }
   const auto processStartTime = std::chrono::steady_clock::now();
   const auto secondsBetween = [](const std::chrono::steady_clock::time_point &a,
                                  const std::chrono::steady_clock::time_point &b) {
@@ -5903,7 +6221,8 @@ int main(int argc, char *argv[]) {
   if (argc >= 8) {
     finishTimeoutMs = std::atoi(argv[7]);
   }
-  if (argc >= 9) {
+  const bool freezeGo = LowerAscii(endMode) == "v3-go-freeze";
+  if (argc >= 9 && LowerAscii(endMode) != "v3-go-pair" && !freezeGo) {
     legacyFeedSleepMsOverride = std::atoi(argv[8]);
   }
 
@@ -5942,6 +6261,33 @@ int main(int argc, char *argv[]) {
   const bool enableVtkDisplay = GetEnvFlagOrDefault("SLAM_SAMPLE_ENABLE_VTK", false);
   const bool exportMeshArtifacts = GetEnvFlagOrDefault("SLAM_SAMPLE_EXPORT_MESH", false);
   TrackingV3SmokeOutputOptions trackingV3SmokeOutputOptions;
+  trackingV3SmokeOutputOptions.exportGoMeshPair = LowerAscii(endMode) == "v3-go-pair";
+  if ((trackingV3SmokeOutputOptions.exportGoMeshPair || freezeGo) && argc > 8) {
+    if (argc != 10) {
+      LogError("{} expects both reviewed source frame IDs when a pair is specified.", endMode);
+      return 7;
+    }
+    std::array<int, 2> sources{};
+    try {
+      for (std::size_t i = 0; i < sources.size(); ++i) {
+        const std::string raw = argv[8 + i];
+        std::size_t parsed = 0;
+        sources[i] = std::stoi(raw, &parsed);
+        if (parsed != raw.size()) {
+          LogError("Invalid reviewed source frame ID: {}", raw);
+          return 7;
+        }
+      }
+    } catch (const std::exception &error) {
+      LogError("Invalid reviewed source frame IDs: {}", error.what());
+      return 7;
+    }
+    if (sources[0] < startIdx || sources[1] > endIdx || sources[0] >= sources[1]) {
+      LogError("Reviewed source IDs must be ordered and inside the replay range.");
+      return 7;
+    }
+    trackingV3SmokeOutputOptions.reviewedGoEdgeSources = sources;
+  }
   trackingV3SmokeOutputOptions.exportDiagnosticPointClouds =
       GetEnvFlagOrDefault(
           "SLAM_SAMPLE_EXPORT_TRACKING_V3_DIAGNOSTIC_POINTCLOUDS", false);
@@ -5959,8 +6305,21 @@ int main(int argc, char *argv[]) {
           legacyFeedSleepMsOverride);
 
   cv::Mat cameraParamsQ = BuildLegacySlamSampleCameraMatrix();
-  const std::string calibParamsPath =
+  std::string calibParamsPath =
       GetEnvStringOrDefault("SLAM_SAMPLE_CALIB_PARAMS", "");
+  if (freezeGo) {
+    const auto caseCalibration = std::filesystem::path(path) / "calibParams.yml";
+    std::error_code error;
+    if (jsonConfig.empty() || !std::filesystem::is_regular_file(caseCalibration, error) ||
+        (!calibParamsPath.empty() && !std::filesystem::equivalent(caseCalibration, calibParamsPath, error))) {
+      LogError("v3-go-freeze requires an explicit config and the case-local calibParams.yml.");
+      return 7;
+    }
+    calibParamsPath = caseCalibration.string();
+    trackingV3SmokeOutputOptions.freeze = tracking_v3_go::FreezeSource{
+        path, caseCalibration, jsonConfigPath, exeDir / "SlamSample.exe", startIdx, endIdx, step,
+        trackingV3SmokeOutputOptions.reviewedGoEdgeSources};
+  }
   if (!calibParamsPath.empty()) {
     cv::FileStorage calibParams(calibParamsPath, cv::FileStorage::READ);
     if (!calibParams.isOpened()) {

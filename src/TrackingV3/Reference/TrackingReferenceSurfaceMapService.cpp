@@ -4,6 +4,7 @@
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 #include "TrackingV3/Reference/TrackingReferenceOctreeWorker.h"
 #include "TrackingV3/Reference/TrackingResidentMapBackend.h"
+#include "TrackingV3/Surface/SurfaceFrame.h"
 
 #include <algorithm>
 #include <chrono>
@@ -11,6 +12,11 @@
 
 namespace aidite::slam::tracking_v3 {
 namespace {
+
+bool isPackedObservation(const SurfaceFrame* frame)
+{
+    return frame != nullptr && frame->source().kind == SurfaceSourceKind::PackedSparse;
+}
 
 class ScopedServiceSeconds {
 public:
@@ -275,6 +281,29 @@ TrackingReferenceSurfaceMapService::updateAcceptedFrame(
         return makeSkippedUpdate(mapRequest, trackingMap_.backendKind());
     }
 
+    if (isPackedObservation(mapRequest.frame)) {
+        // Packed measurements cannot drive the ordered CPU octree. The resident
+        // CUDA volume accepts XYZ rays, while the point map supplies tracking
+        // correspondences without fabricating a raycast guide or normals.
+        if (residentMapBackend_ != nullptr &&
+            options_.preferResidentCudaReference &&
+            residentMapBackend_->support().acceptedFrameIntegration) {
+            ScopedServiceSeconds residentTimer(stats_.residentUpdateSeconds);
+            auto residentUpdate = residentMapBackend_->integrateAcceptedFrame(mapRequest);
+            if (!residentUpdate) {
+                return residentUpdate;
+            }
+        }
+        ++stats_.trackingMapUpdateSkippedCount;
+        ++stats_.pointMapUpdateAttemptCount;
+        ScopedServiceSeconds pointMapTimer(stats_.pointMapUpdateSeconds);
+        auto pointUpdate = pointMap_.integrate(mapRequest);
+        if (pointUpdate && pointUpdate.value.integrated) {
+            ++stats_.pointMapUpdateSuccessCount;
+        }
+        return pointUpdate;
+    }
+
     const FusionEligibilityDecision eligibility =
         fusionEligibility_.decide(mapRequest);
     TrackingResult<SurfaceMapUpdateResult> residentUpdate;
@@ -463,6 +492,35 @@ TrackingReferenceSurfaceMapService::acquireReference(
         referenceFrameDiagnostics_.push_back(diagnostic);
         return result;
     };
+
+    if (isPackedObservation(request.frame)) {
+        if (request.requireNativeLegacyReference) {
+            auto failure = TrackingResult<ReferenceResult>::failure(
+                TrackingStatusCode::NotImplemented, name(),
+                "packed observations have no ordered native reference");
+            failure.value.frameId = request.frameId;
+            return finishWithDiagnostic(std::move(failure), TrackingFusionReferenceCandidate::None);
+        }
+        if (pointMap_.vertexCount() == 0U) {
+            ++stats_.bootstrapReferenceAcquireCount;
+            return finishWithDiagnostic(
+                TrackingResult<ReferenceResult>::success(makeBootstrapReference(pointMap_, request)),
+                TrackingFusionReferenceCandidate::None);
+        }
+        auto packedRequest = request;
+        packedRequest.referenceSource = ReferenceSource::ProjectiveMapAssociation;
+        auto reference = [&]() {
+            ScopedServiceSeconds pointMapTimer(stats_.pointMapFallbackAcquireSeconds);
+            return pointMap_.buildReference(packedRequest);
+        }();
+        auto result = reference
+            ? TrackingResult<ReferenceResult>::success(std::move(reference.value.reference))
+            : TrackingResult<ReferenceResult>::failure(reference.code, name(), reference.error.reason);
+        recordReferenceAttempt(diagnostic, TrackingFusionReferenceCandidate::PointMap,
+            result.code, result.value, result ? TrackingFusionReferenceDecision::Adopted
+                                             : TrackingFusionReferenceDecision::CandidateFailed);
+        return finishWithDiagnostic(std::move(result), TrackingFusionReferenceCandidate::PointMap);
+    }
 
     if (!request.requireNativeLegacyReference &&
         residentMapBackend_ != nullptr &&

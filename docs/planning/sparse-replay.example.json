@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "inputKind": "simulated_static",
+  "xyzDomain": "original_left_camera_mm",
+  "uvDomain": "original_left_distorted_pixels",
+  "calibration": "../../../groupcodedmultiline3d/config/calibParams.yml",
+  "frames": [
+    {
+      "sourceId": 0,
+      "burstId": 1,
+      "points": "../../../groupcodedmultiline3d/build/regression/crowns_noise/points.csv"
+    }
+  ]
+}

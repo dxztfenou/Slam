@@ -661,6 +661,12 @@ bool SlamInterface::Stop()
 /*---------------------------------------
  * 触发全局优化
  ---------------------------------------*/
+bool SlamInterface::RunBatchEndOptimizationShadow()
+{
+    return _trackingV3Runtime &&
+        _trackingV3Runtime->runBatchEndOptimizationShadow();
+}
+
 bool SlamInterface::GlobalOptimization()
 {
     if (_trackingV3Runtime) {

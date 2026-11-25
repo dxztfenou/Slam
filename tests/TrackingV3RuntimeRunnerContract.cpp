@@ -1,23 +1,29 @@
 #include "TrackingV3RuntimeRunnerContract.h"
 
 #include "TrackingV3/FrameIngressStage.h"
+#include "TrackingV3/Metrics/CollectingTrackingMetricsSink.h"
 #include "TrackingV3/Pipeline/TrackingPipeline.h"
 #include "TrackingV3/Runner/TrackingV3ContractRunner.h"
 #include "TrackingV3/Runner/TrackingV3ContractRunnerCli.h"
 #include "TrackingV3/Runtime/SourceDrivenTrackingRuntime.h"
+#include "TrackingV3/Runtime/TrackingV3ComponentGraph.h"
 #include "TrackingV3/Source/ScannerSurfaceFrameSource.h"
 #include "TrackingV3/Source/SyntheticSurfaceFrameSource.h"
 #include "TrackingV3/Surface/ScannerSurfaceFrameAdapter.h"
+#include "TrackingV3/Surface/SparseFrameInput.h"
 #include "TrackingV3/TrackingFacade.h"
 #include "TrackingV3/TrackingSession.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
+#include <algorithm>
 #include <cassert>
+#include <iostream>
 #include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace aidite::slam::tracking_v3::tests {
@@ -99,10 +105,86 @@ bool hasStageStatus(const std::vector<TrackingPipelineStageStatus>& statuses,
     return false;
 }
 
+// Analytic fixture with known camera motion. No pose is supplied to tracking.
+class MovingPackedFixture final : public SurfaceFrameSource {
+public:
+    TrackingResult<SurfaceFrameSourceOutput> nextFrame() override
+    {
+        using Result = TrackingResult<SurfaceFrameSourceOutput>;
+        if (index_ == 2) {
+            return Result::success({});
+        }
+        const Eigen::Vector3f cameraPosition = static_cast<float>(index_) * cameraStep();
+        std::vector<SparsePoint> points;
+        for (int iy = 0; iy < 10; ++iy) {
+            for (int ix = 0; ix < 14; ++ix) {
+                const auto x = static_cast<float>(ix);
+                const auto y = static_cast<float>(iy);
+                const float px = (x - 6.5F) * 1.35F + 0.012F * x * y - cameraPosition.x();
+                const float py = (y - 4.5F) * 1.42F + 0.009F * x * x - cameraPosition.y();
+                const float pz = 101.0F + 0.019F * x * x + 0.025F * y * y + 0.007F * x * y - cameraPosition.z();
+                points.push_back({px, py, pz, 212.0F + 2000.0F * px / pz,
+                                  200.0F + 2000.0F * py / pz,
+                                  static_cast<uint32_t>(2 + (ix % 4))});
+            }
+        }
+        const int id = 11 + index_++;
+        const SparseFrameInput input{points.data(), points.size(), id,
+                                     static_cast<uint64_t>(1000 + id), "synthetic-packed-motion", false};
+        auto built = buildSparseSurfaceFrame(input);
+        assert(built && built.value.stats.retainedPoints == points.size());
+        return Result::success({std::move(built.value.frame), id});
+    }
+
+    static Eigen::Vector3f cameraStep() { return {0.24F, -0.11F, 0.17F}; }
+
+private:
+    int index_ = 0;
+};
+
+void runMovingPackedFixtureContract()
+{
+    TrackingFacade facade;
+    TrackingV3ComponentGraphOptions options;
+    assert(!options.fineAlignerOptions.fallbackToPointToPoint);
+    TrackingV3ComponentGraph graph(facade, options);
+    CollectingTrackingMetricsSink metrics;
+    StreamingResultPublisher publisher;
+    OptimizationScheduler scheduler;
+    assert(graph.install(facade, metrics, publisher, scheduler, nullptr, &publisher));
+    assert(facade.setOptimizationMode(OptimizationMode::Mode00) == TrackingStatusCode::Ok);
+    MovingPackedFixture source;
+    const auto result = SourceDrivenTrackingRuntime{}.run(facade, source, graph.sessionComputeContext());
+    assert(result && result.value.sourceDiagnostics.frameCount == 2U);
+    const auto records = facade.acceptedFrames().committedRecords();
+    std::cout << "Synthetic packed motion: committed=" << records.size() << std::endl;
+    assert(records.size() == 2U);
+    assert(records[0].frameId == 11 && records[0].mapRequest.bootstrapFrame);
+    const auto& tracked = records[1];
+    assert(tracked.frameId == 12 && tracked.commitOrdinal == 2U && !tracked.mapRequest.bootstrapFrame);
+    assert(tracked.frame.source().burstId == 1012U && tracked.frame.extent().packedCount == 140);
+    assert(!tracked.frame.storage().hasTensor(SurfaceAttributeKey::Normals));
+    assert(tracked.metrics.referenceSource == ReferenceSource::ProjectiveMapAssociation);
+    assert(tracked.metrics.correspondenceCount >= options.poseValidatorOptions.minCorrespondenceCount);
+    const float translationError = (tracked.pose.block<3, 1>(0, 3) - MovingPackedFixture::cameraStep()).norm();
+    assert(translationError < 0.01F);
+    assert((tracked.pose.block<3, 3>(0, 0) - Eigen::Matrix3f::Identity()).norm() < 0.001F);
+    assert(graph.pointMap().integratedFrameCount() == 2);
+    const auto& diagnostics = graph.fineAligner().frameDiagnostics();
+    assert(std::any_of(diagnostics.begin(), diagnostics.end(), [&](const auto& d) {
+        return d.frameId == tracked.frameId && d.iterationCount > 0 &&
+            d.pointToPointFallbackUsed && !d.pointToPlaneUsed;
+    }));
+    std::cout << "Synthetic packed motion: sourceId=" << tracked.frameId
+              << " correspondenceCount=" << tracked.metrics.correspondenceCount
+              << " translationErrorMm=" << translationError << '\n';
+}
+
 } // namespace
 
 void runTrackingV3RuntimeRunnerContract()
 {
+    runMovingPackedFixtureContract();
     ComputeContext context;
     int cpuToken = 0;
     int sourceToken = 0;
