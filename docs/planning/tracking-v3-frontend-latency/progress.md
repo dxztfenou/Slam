@@ -111,6 +111,10 @@ DSSI 网格经过宿主去小岛和退化面清理，legacy 行是 SDK 原始网
 
 Release `SlamSample`、Tracking V3 全合同、公开 API 合同和 DSSI Release 构建均通过。隔离短段对照通过跟踪和绘制门槛，用户复测通过功能和绘制，跟踪未到 24.5 Hz；长段通过排空与同图网格检查，**没有通过吞吐门槛**。先移走首轮恢复必须等待的旧图补齐、定位 1813 的停顿，并在连续失败段限制重复的高成本尝试，再复跑 40 ms 长段和成功重定位。发布还需要稀疏 XYZ+颜色、续扫切颌及真机并发验收。整机通过之前用隔离配置回放，保留现用实扫包。
 
+## 2026-11-22 · 部署到常用路径
+
+`D:/DentalScanner_SlamRefactor_LiveTest_20261121` 已替换为与隔离回放一致的三件 EXE/DLL 和算法配置。原回放仍自动跑上颌 0–999，INI 只新增单帧预读；原标定和解码库哈希未变。旧文件及 SHA-256 保存在该包的 `_backup_frontend_latency_20261122`。从原路径启动时核对了[加载模块和哈希](../../../dist/frontend-latency-implementation/deploy-original-20261122/modules.json)；[日志](../../../dist/frontend-latency-implementation/deploy-original-20261122/run.log)确认 CUDA、增量网格和预读生效，全局优化仍为 off。该轮提前正常退出，退出前 6 帧全部接受、融合并导出网格，用于核对部署；没有形成新的一千帧性能结果。原病例和输出目录已还原。
+
 ## 复跑入口
 
 界面操作、日志检查和真机试扫见[手动验收步骤](manual_verification.md)。

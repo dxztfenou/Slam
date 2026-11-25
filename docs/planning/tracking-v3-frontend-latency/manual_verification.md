@@ -1,6 +1,8 @@
 # Tracking V3 前端性能：手动验收
 
-先用同一份录制跑 488 帧，确认本机确实加载了提速版并能稳定生成牙面。再接设备查长扫、暂停和续扫。两轮都只用隔离包，先退出其他口扫程序。隔离包的 [DentalScanSystem.exe](../../../dist/frontend-latency-implementation/dssi-isolated-runtime/DentalScanSystem.exe) 位于 `D:/code/slam-refactor/dist/frontend-latency-implementation/dssi-isolated-runtime`；`D:/DentalScanner_SlamRefactor_LiveTest_20261121` 是原对照包。
+先用同一份录制跑 488 帧，确认本机加载了提速版并能稳定生成牙面。再接设备查长扫、暂停和续扫。开始前先退出其他口扫程序。以下 488 帧复测使用隔离包的 [DentalScanSystem.exe](../../../dist/frontend-latency-implementation/dssi-isolated-runtime/DentalScanSystem.exe)。
+
+2026-11-22 起，常用路径 `D:/DentalScanner_SlamRefactor_LiveTest_20261121/DentalScanSystem.exe` 也已部署同一套提速工件，保留自动回放 1,000 帧和原标定。旧包的 EXE、DLL 和配置备份在该目录的 `_backup_frontend_latency_20261122`。核对版本用 `Slam.dll` 哈希前缀 `F5ACE43A3B49`；两个路径默认使用同一日志前缀。
 
 ## 1. 回放 488 帧
 
@@ -14,7 +16,7 @@
    Start-Process -FilePath "$pkg\DentalScanSystem.exe" -WorkingDirectory $pkg -ArgumentList '"Comporate Name" V3LatencyManualReplay'
    ```
 
-   如果直接双击 EXE，日志在 `%APPDATA%\AiditeSlamRefactorLive\DentalScanSystem_log`，通过日志开头的运行目录辨别隔离包和原对照包。
+   如果直接双击 EXE，日志在 `%APPDATA%\AiditeSlamRefactorLive\DentalScanSystem_log`，通过日志开头的运行目录辨别隔离回放和常用路径。
 
 4. 程序退出后在 PowerShell 里算实际节拍；如果直接双击，将下面的 `V3LatencyManualReplay` 改成 `AiditeSlamRefactorLive` 并确认新日志来自隔离包。
 
