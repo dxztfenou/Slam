@@ -229,6 +229,25 @@ void runTrackingV3LifecycleConfigContract()
     assert(fullOptimizationConfig.value.optimizationMode() ==
            OptimizationMode::Mode11);
 
+    const auto onlineOnly = TrackingV3ConfigLoader::load(
+        R"({"trackingV3":{"globalOptimization":{"mode":"onlineAuto"}}})");
+    assert(onlineOnly);
+    assert(onlineOnly.value.optimizationMode() == OptimizationMode::Mode10);
+    assert(onlineOnly.value.onlineLoopOptions().enabled);
+    assert(!onlineOnly.value.onlineLoopOptions().finalizeBatchEnd);
+    assert(!batchOptimizationConfig.value.onlineLoopOptions().enabled);
+
+    const auto onlineWithFinalization = TrackingV3ConfigLoader::load(
+        R"({"trackingV3":{"globalOptimization":{"mode":"onlineAutoWithBatchEnd","framesPerSubmap":12,"online":{"minLoopFrameGap":50,"coalesceWindowMs":200,"minPreSurfaceErrorMm":0.8,"maxPostSurfaceErrorMm":1.2},"batchEnd":{"enableFinalTsdfRefusion":false},"visualization":{"enableOptimizationEvents":false}}}})");
+    assert(onlineWithFinalization);
+    const auto& online = onlineWithFinalization.value.onlineLoopOptions();
+    assert(onlineWithFinalization.value.optimizationMode() == OptimizationMode::Mode11);
+    assert(online.enabled && online.finalizeBatchEnd && !online.enableFinalTsdfRefusion);
+    assert(online.framesPerSubmap == 12U && online.minLoopFrameGap == 50);
+    assert(online.coalesceWindowMs == 200 && online.minLoopSurfaceErrorMm == 0.8);
+    assert(online.maxPostSurfaceErrorMm == 0.5);
+    assert(!online.enableOptimizationEvents);
+
     const auto referenceTrackingV3Config = TrackingV3ConfigLoader::load(
         R"({"trackingV3":{"reference":{"selectTsdfRaycastReference":true,"maxAsyncFusionMapQueueSize":0}}})");
     assert(referenceTrackingV3Config);

@@ -2,6 +2,8 @@
 
 #include "CommonParameter.h"
 #include "Log.h"
+#include "TrackingV3/Fcgf/FcgfJson.h"
+#include "TrackingV3/Optimization/BatchEndLoopClosure.h"
 #include "TrackingV3/Runtime/TrackingV3SessionFactory.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 
@@ -281,7 +283,28 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     : componentGraph(facade, TrackingV3ComponentGraph::makeOptions(common, config))
     , islandFilterOptions(MakeIslandFilterOptions(config))
     , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(config))
+    , onlineLoopOptions(config.onlineLoopOptions())
 {
+    if (const auto* v3 = config.trackingV3()) {
+        const auto revisitFcgf = v3->find("revisitFcgf");
+        if (revisitFcgf != v3->end() && revisitFcgf->is_object()) {
+            try {
+                fcgfRevisitOptions = readFcgfOptions(*revisitFcgf);
+            } catch (const std::exception& error) {
+                LogWarn("TRACKING_V3_REVISIT_FCGF_CONFIG_IGNORED reason={}", error.what());
+            }
+        }
+    }
+    if (!fcgfRevisitOptions.has_value()) {
+        fcgfRevisitOptions = config.fcgfRelocOptions();
+    }
+    if (fcgfRevisitOptions) fcgfRevisitOptions->preferHighPriority = false;
+    BatchEndLoopClosureOptions onlineBatchOptions;
+    onlineBatchOptions.framesPerSubmap = onlineLoopOptions.framesPerSubmap;
+    onlineBatchOptions.submapVoxelMm = onlineLoopOptions.submapVoxelMm;
+    onlineBatchOptions.fcgfOptions = fcgfRevisitOptions;
+    onlineBatchOptions.enableRefusion = false;
+    onlineLoop = std::make_unique<TrackingV3OnlineLoop>(onlineLoopOptions, std::move(onlineBatchOptions));
     const auto& graphOptions = componentGraph.options();
     const auto& cudaTsdfState = componentGraph.cudaTsdfState();
     const bool cudaRequested = componentGraph.cudaRequested();
@@ -325,6 +348,7 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
             "TrackingV3Runtime failed to configure optimization mode");
     }
     optimizationScheduler.setDeferRoutineRevisits(config.deferRoutineRevisits());
+    optimizationScheduler.setOnlineLoopOwnsContinuous(onlineLoopOptions.enabled);
     LogInfo("TRACKING_V3_GLOBAL_OPTIMIZATION mode={} deferRoutineRevisits={}",
         static_cast<int>(config.optimizationMode()), config.deferRoutineRevisits());
     pipeline = factoryResult.value.pipeline;
@@ -436,6 +460,7 @@ bool TrackingV3Runtime::start(const CommonParameter* common)
     }
     componentGraph.resumeRecovery();
     inputPauseRequested.store(false);
+    onlineLoop->resume();
     LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Start status=running processed={} accepted={} rejected={}",
         processedFrameCount, acceptedFrameCount, rejectedFrameCount);
     return true;
@@ -457,11 +482,14 @@ TrackingStatusCode TrackingV3Runtime::pause()
         std::chrono::steady_clock::now() - requested).count();
     LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=Pause status=paused requestToFreezeMs={:.3f}",
         freezeMs);
+    (void)onlineLoop->suspend();
     auto& service = componentGraph.trackingReferenceService();
     const auto mapStatus = service.drainTrackingMap();
     if (isFailure(mapStatus)) return mapStatus;
+    (void)runBatchEndLoopClosureLocked();
     service.flushRealtimeChunks(lastAcceptedFrameId, lastAcceptedPose);
     lock.unlock();
+    if (!onlineLoop->drainFinal()) return TrackingStatusCode::Cancelled;
     return service.drainMeshCallbacks();
 }
 
@@ -471,6 +499,7 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     std::unique_lock<std::mutex> lock(mutex);
     const auto begin = std::chrono::steady_clock::now();
     const auto remaining = [&] {
+        if (timeoutMs < 0) return -1;
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - begin).count();
         return static_cast<int>(std::max<int64_t>(0, timeoutMs - elapsed));
@@ -478,8 +507,12 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     auto& service = componentGraph.trackingReferenceService();
     result.status = facade.finish(timeoutMs);
     if (isOk(result.status)) {
-        result.status = service.drainTrackingMap(remaining());
-        if (isOk(result.status)) service.flushRealtimeChunks(lastAcceptedFrameId, lastAcceptedPose);
+        result.status = onlineLoop->suspend(remaining()) ? service.drainTrackingMap(remaining()) :
+            TrackingStatusCode::Timeout;
+        if (isOk(result.status)) {
+            (void)runBatchEndLoopClosureLocked();
+            service.flushRealtimeChunks(lastAcceptedFrameId, lastAcceptedPose);
+        }
     }
     result.facadeSummary = facade.snapshotSummary();
     result.snapshot = componentGraph.pointMap().snapshot();
@@ -490,6 +523,9 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     result.mapVertices = componentGraph.pointMap().vertexCount();
     LogOptimizationSchedulerTiming(optimizationScheduler);
     lock.unlock();
+    if (isOk(result.status) && !onlineLoop->drainFinal(remaining())) {
+        result.status = TrackingStatusCode::Timeout;
+    }
     if (isOk(result.status)) result.status = service.drainMeshCallbacks(remaining());
     LogInfo("TRACKING_V3_INTERFACE_SUMMARY stage=Finish status={} processed={} accepted={} rejected={} mapFrames={} mapVertices={} acceptingInput={} drainCount={} flushCount={} cancelCount={} lastFinishTimeoutMs={}",
         static_cast<int>(result.status),
@@ -514,6 +550,7 @@ TrackingV3Runtime::StopResult TrackingV3Runtime::stop()
     componentGraph.cancelRecovery();
     std::unique_lock<std::mutex> lock(mutex);
     result.status = facade.stop();
+    onlineLoop->cancel();
     auto& service = componentGraph.trackingReferenceService();
     service.setMeshCallback({});
     if (isOk(result.status)) {
@@ -557,6 +594,21 @@ void TrackingV3Runtime::setRealtimeMeshCallback(SurfaceMeshCallback callback)
     }
 }
 
+void TrackingV3Runtime::setFramePointCloudCallback(mastercontrol::FramePointCloudCallbackPtr callback)
+{
+    onlineLoop->setFrameCallback(std::move(callback));
+}
+
+void TrackingV3Runtime::setOptimizationVisualCallback(mastercontrol::OptimizationVisualCallbackPtr callback)
+{
+    onlineLoop->setOptimizationCallback(std::move(callback));
+}
+
+void TrackingV3Runtime::copyOnlineLoopCallbacksTo(TrackingV3Runtime& target) const
+{
+    onlineLoop->copyCallbacksTo(*target.onlineLoop);
+}
+
 bool TrackingV3Runtime::snapshotRealtimeChunks(SurfaceMeshChunks& chunks, Eigen::Matrix4f& pose)
 {
     auto& service = componentGraph.trackingReferenceService();
@@ -581,7 +633,11 @@ bool TrackingV3Runtime::snapshotRealtimeChunks(SurfaceMeshChunks& chunks, Eigen:
 TrackingStatusCode TrackingV3Runtime::setOptimizationMode(OptimizationMode mode)
 {
     std::lock_guard<std::mutex> lock(mutex);
-    return facade.setOptimizationMode(mode);
+    const auto status = facade.setOptimizationMode(mode);
+    if (isOk(status)) {
+        onlineLoop->setModeEnabled(isContinuousOptimizationEnabled(mode));
+    }
+    return status;
 }
 
 TrackingStatusCode TrackingV3Runtime::requestGlobalOptimization()
@@ -595,6 +651,55 @@ TrackingStatusCode TrackingV3Runtime::requestGlobalOptimization()
                                           facade.scheduler()
                                               ->currentEpoch()
                                               .needsResync);
+}
+
+bool TrackingV3Runtime::runBatchEndLoopClosureLocked()
+{
+    if (!isBatchEndOptimizationEnabled(optimizationScheduler.mode())) {
+        return false;
+    }
+    const auto committed = facade.acceptedFrames().committedRecords();
+    if (committed.empty()) {
+        return false;
+    }
+    const uint64_t latestOrdinal = committed.back().commitOrdinal;
+    if (latestOrdinal <= lastBatchEndOptimizedOrdinal) {
+        return batchEndRefusedMesh.has_value();
+    }
+    lastBatchEndOptimizedOrdinal = latestOrdinal;
+
+    BatchEndLoopClosureOptions options;
+    options.framesPerSubmap = onlineLoopOptions.framesPerSubmap;
+    options.submapVoxelMm = onlineLoopOptions.submapVoxelMm;
+    options.fcgfOptions = fcgfRevisitOptions;
+    options.refusionOctreeOptions = componentGraph.options().legacyOctreeOptions;
+    options.refusionOctreeOptions.useFrameConsistencyFilter =
+        componentGraph.options().referenceOptions.useTrackingReferenceTsdfConsistencyFilter;
+    options.refusionOctreeOptions.useRaycastReferenceMapQuality = false;
+    options.enableRefusion = !onlineLoopOptions.enabled || onlineLoopOptions.enableFinalTsdfRefusion;
+
+    auto result = runBatchEndLoopClosure(committed, options);
+    const bool publishFinal = result.optimized;
+    if (onlineLoopOptions.enabled && options.enableRefusion && !result.refusionSucceeded && !result.optimized) {
+        onlineLoop->copyLastOnlinePoses(committed, result);
+        if (!result.optimizedPoses.empty()) {
+            LogInfo("TRACKING_V3_BATCH_END_ONLINE_FALLBACK status=refusing_last_published frames={}",
+                result.optimizedPoses.size());
+            refusionFromCommittedPoses(committed, options.refusionOctreeOptions, result);
+        }
+    }
+    if (result.optimized && !result.optimizedPoses.empty()) {
+        if (!onlineLoopOptions.enabled) lastAcceptedPose = result.optimizedPoses.back().second;
+        hasLastAcceptedPose = true;
+    }
+    const bool haveMesh = result.refusionSucceeded && result.refusedMesh &&
+        !result.refusedMesh->vertices.empty() && !result.refusedMesh->faces.empty();
+    if (haveMesh) {
+        batchEndRefusedMesh = std::move(result.refusedMesh);
+        if (!result.optimizedPoses.empty()) batchEndResumePose = result.optimizedPoses.back().second;
+    }
+    if (publishFinal) onlineLoop->publishFinal(std::move(result));
+    return haveMesh;
 }
 
 bool TrackingV3Runtime::runBatchEndOptimizationShadow()
@@ -733,14 +838,31 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
         return result;
     }
 
+    const auto& store = facade.acceptedFrames();
+    const auto previousOrdinal = store.summary().committedOrdinal;
     const auto frameResult = facade.processFrame(surfaceFrame, context);
     result.accepted =
         frameResult.value.decision.type == TrackingDecisionType::Accepted &&
         frameResult.value.decision.poseValid;
 
+    if (onlineLoopOptions.enabled) {
+        onlineLoop->notifyTrackingOutcome(result.accepted, hasLastAcceptedPose);
+    }
+    if (store.summary().committedOrdinal != previousOrdinal && onlineLoop->wantsFrames()) {
+        // One recovery confirmation can publish two committed frames.
+        for (auto ordinal = previousOrdinal + 1; ordinal <= store.summary().committedOrdinal; ++ordinal) {
+            auto committed = store.record(ordinal);
+            if (committed && committed.value && committed.value->state == AcceptedFrameRecordState::Committed) {
+                onlineLoop->enqueue(std::move(*committed.value));
+            }
+        }
+    }
+
     ++processedFrameCount;
     if (result.accepted) {
         ++acceptedFrameCount;
+        batchEndRefusedMesh.reset();
+        batchEndResumePose.reset();
         result.realtimePose = frameResult.value.decision.pose;
         lastAcceptedPose = result.realtimePose;
         lastAcceptedFrameId = frameId;
@@ -890,7 +1012,7 @@ bool TrackingV3Runtime::getResumePose(Eigen::Matrix4f& pose)
         return true;
     }
     if (hasLastAcceptedPose) {
-        pose = lastAcceptedPose;
+        pose = batchEndResumePose.value_or(lastAcceptedPose);
         return true;
     }
     return false;
@@ -906,6 +1028,24 @@ bool TrackingV3Runtime::getFusionData(TrackingV3RuntimeMeshData& outData,
 
     std::lock_guard<std::mutex> lock(mutex);
     if (isMesh) {
+        if (batchEndRefusedMesh &&
+            !batchEndRefusedMesh->vertices.empty() &&
+            !batchEndRefusedMesh->faces.empty()) {
+            SurfaceMapMeshResult copy = *batchEndRefusedMesh;
+            const int integratedFrames = copy.integratedFrameCount;
+            const std::size_t vertexCount = copy.vertices.size();
+            const std::size_t normalCount = copy.normals.size();
+            const std::size_t colorCount = copy.colors.size();
+            const std::size_t faceCount = copy.faces.size();
+            outData = BuildTrackingV3RuntimeMeshData(std::move(copy));
+            LogInfo("TRACKING_V3_INTERFACE_OUTPUT kind=mesh source=batchEndLoopRefusion vertices={} normals={} colors={} faces={} integratedFrames={}",
+                vertexCount,
+                normalCount,
+                colorCount,
+                faceCount,
+                integratedFrames);
+            return true;
+        }
         if (hasLoadedMeshCache &&
             componentGraph.pointMap().integratedFrameCount() == 0 &&
             HasRuntimeMeshFaces(loadedMeshCache)) {
@@ -983,14 +1123,20 @@ bool TrackingV3Runtime::snapshotMeshCacheForSave(
     resumePose = Eigen::Matrix4f::Identity();
 
     std::lock_guard<std::mutex> lock(mutex);
-    auto mesh = componentGraph.extractFinalMesh();
-    if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
-        meshData = BuildTrackingV3RuntimeMeshData(std::move(mesh.value));
-    } else if (hasLoadedMeshCache) {
-        meshData = loadedMeshCache;
+    if (batchEndRefusedMesh &&
+        !batchEndRefusedMesh->vertices.empty() &&
+        !batchEndRefusedMesh->faces.empty()) {
+        meshData = BuildTrackingV3RuntimeMeshData(*batchEndRefusedMesh);
+    } else {
+        auto mesh = componentGraph.extractFinalMesh();
+        if (mesh && !mesh.value.vertices.empty() && !mesh.value.faces.empty()) {
+            meshData = BuildTrackingV3RuntimeMeshData(std::move(mesh.value));
+        } else if (hasLoadedMeshCache) {
+            meshData = loadedMeshCache;
+        }
     }
     if (hasLastAcceptedPose) {
-        resumePose = lastAcceptedPose;
+        resumePose = batchEndResumePose.value_or(lastAcceptedPose);
     } else if (hasLoadedResumePose) {
         resumePose = loadedResumePose;
     }

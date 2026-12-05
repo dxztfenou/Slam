@@ -18,6 +18,7 @@
 #include "TrackingV3/Publish/StreamingResultPublisher.h"
 #include "TrackingV3/Quality/StaticFrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/LegacyFeatureReLOCAdapter.h"
+#include "TrackingV3/Recovery/FcgfReLOCAdapter.h"
 #include "TrackingV3/Reference/CudaResidentTrackingMapBackend.h"
 #include "TrackingV3/Reference/SurfaceMapReferenceProvider.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
@@ -44,6 +45,7 @@ struct TrackingV3ComponentGraphOptions {
     CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions{};
     bool pauseCancellableReloc = false;
     int relocFeatureBudgetMs = 0;
+    std::optional<FcgfOptions> fcgfRelocOptions;
 };
 
 struct TrackingV3OutputFusionProjectionCapability {
@@ -167,6 +169,7 @@ private:
     SurfacePoseValidator poseValidator_;
     LegacyFeatureReLOCAdapterOptions relocAdapterOptions_{};
     LegacyFeatureReLOCAdapter relocAdapter_;
+    std::unique_ptr<FcgfReLOCAdapter> fcgfRelocAdapter_;
     BasicTrackingPipeline* pipeline_ = nullptr;
 };
 

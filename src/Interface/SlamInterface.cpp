@@ -1148,6 +1148,20 @@ void SlamInterface::SetGlobalOptimizationFrameRtCallback(mastercontrol::GlobalOp
 	_globalOptimizationFrameRtCallback = cb;
 }
 
+bool SlamInterface::SetFramePointCloudCallback(mastercontrol::FramePointCloudCallbackPtr cb)
+{
+    if (!_trackingV3Runtime) return false;
+    _trackingV3Runtime->setFramePointCloudCallback(std::move(cb));
+    return true;
+}
+
+bool SlamInterface::SetOptimizationVisualCallback(mastercontrol::OptimizationVisualCallbackPtr cb)
+{
+    if (!_trackingV3Runtime) return false;
+    _trackingV3Runtime->setOptimizationVisualCallback(std::move(cb));
+    return true;
+}
+
 /*---------------------------------------
  * 主动读取前台场或者后台场SLAM数据
  * outData:输出的数据  isMesh:网格或点云  isFront:前台场或者后台场
@@ -1264,8 +1278,10 @@ bool SlamInterface::ClearTsdfVolume()
             LogError("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=ClearTsdfVolume status=failed reason=invalid_tracking_v3_config");
             return false;
         }
-        _trackingV3Runtime = std::make_unique<tracking_v3::TrackingV3Runtime>(
+        auto nextRuntime = std::make_unique<tracking_v3::TrackingV3Runtime>(
             *_commonParam, trackingV3Config.value);
+        _trackingV3Runtime->copyOnlineLoopCallbacksTo(*nextRuntime);
+        _trackingV3Runtime = std::move(nextRuntime);
         _resumePendingAfterLoad = false;
         LogInfo("SLAM_INTERFACE_TRACKING_BACKEND backend=TrackingV3 stage=ClearTsdfVolume status=runtime_recreated");
         return true;

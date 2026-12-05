@@ -1,7 +1,9 @@
 #include "TrackingV3/Runtime/TrackingV3Config.h"
+#include "TrackingV3/Fcgf/FcgfJson.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <thread>
@@ -386,6 +388,47 @@ OptimizationMode readOptimizationMode(const nlohmann::json& root)
         }
     }
     return OptimizationMode::Mode00;
+}
+
+OnlineLoopOptions readOnlineLoopOptions(const nlohmann::json& optimization)
+{
+    OnlineLoopOptions options;
+    const auto mode = optimization.find("mode");
+    if (mode != optimization.end() && mode->is_string()) {
+        const auto token = normalizeToken(mode->get<std::string>());
+        options.finalizeBatchEnd = token == "onlineautowithbatchend";
+        options.enabled = options.finalizeBatchEnd || token == "onlineauto";
+    }
+    readSize(optimization, "framesPerSubmap", options.framesPerSubmap, 4);
+    options.framesPerSubmap = std::min<std::size_t>(options.framesPerSubmap, 128);
+
+    const auto readRange = [](const nlohmann::json& object, const char* key,
+                              double& value, double min, double max) {
+        double parsed = value;
+        readDouble(object, key, parsed);
+        if (std::isfinite(parsed)) value = std::clamp(parsed, min, max);
+    };
+    readRange(optimization, "submapVoxelMm", options.submapVoxelMm, 0.05, 5.0);
+    if (const auto* online = objectMember(optimization, "online")) {
+        readBool(*online, "enableLoopClosureTrigger", options.enableLoopClosureTrigger);
+        readInt(*online, "minLoopFrameGap", options.minLoopFrameGap, 1);
+        readSize(*online, "minNewEdgesToTrigger", options.minNewEdgesToTrigger, 1);
+        readInt(*online, "coalesceWindowMs", options.coalesceWindowMs, 0);
+        readInt(*online, "cooldownMs", options.cooldownMs, 0);
+        readRange(*online, "minPreSurfaceErrorMm", options.minLoopSurfaceErrorMm, 0.0, 100.0);
+        readRange(*online, "urgentSurfaceErrorMm", options.emergencySurfaceErrorMm, 0.0, 100.0);
+        readRange(*online, "maxPostSurfaceErrorMm", options.maxPostSurfaceErrorMm, 0.01, 0.5);
+    }
+    if (const auto* final = objectMember(optimization, "batchEnd")) {
+        bool enableFinalSolve = true;
+        readBool(*final, "enableFinalSolve", enableFinalSolve);
+        options.finalizeBatchEnd = options.finalizeBatchEnd && enableFinalSolve;
+        readBool(*final, "enableFinalTsdfRefusion", options.enableFinalTsdfRefusion);
+    }
+    if (const auto* visuals = objectMember(optimization, "visualization")) {
+        readBool(*visuals, "enableOptimizationEvents", options.enableOptimizationEvents);
+    }
+    return options;
 }
 
 void applyFallbackPolicy(TrackingV3FallbackPolicy policy,
@@ -1017,6 +1060,11 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
     config.optimizationMode_ = readOptimizationMode(config.root_);
     if (const auto* optimization =
             trackingV3Section(config.root_, "globalOptimization")) {
+        config.onlineLoopOptions_ = readOnlineLoopOptions(*optimization);
+        if (config.onlineLoopOptions_.enabled) {
+            config.optimizationMode_ = config.onlineLoopOptions_.finalizeBatchEnd
+                ? OptimizationMode::Mode11 : OptimizationMode::Mode10;
+        }
         const auto defer = optimization->find("deferRoutineRevisits");
         if (defer != optimization->end() && defer->is_boolean()) {
             config.deferRoutineRevisits_ = defer->get<bool>();
@@ -1042,7 +1090,20 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
     config.islandFilterOptions_ = readIslandFilterOptions(config.root_);
     config.legacyOctreeOptions_ = readLegacyOctreeOptions(config.root_);
     config.cudaTsdfSurfaceStateOptions_ = readCudaTsdfSurfaceStateOptions(config.root_);
-    const nlohmann::json componentGraph = {
+    if (const auto* v3 = config.trackingV3()) {
+        const auto reloc = v3->find("reloc");
+        if (reloc != v3->end() && reloc->is_object() &&
+            reloc->contains("mode") && (*reloc)["mode"] == "fcgf") {
+            try {
+                config.fcgfRelocOptions_ = readFcgfOptions(*reloc);
+                config.fcgfRelocOptions_->preferHighPriority = config.onlineLoopOptions_.enabled;
+            } catch (const std::exception& error) {
+                return TrackingResult<TrackingV3Config>::failure(
+                    TrackingStatusCode::InvalidInput, "TrackingV3Config", error.what());
+            }
+        }
+    }
+    nlohmann::json componentGraph = {
         {"session", "TrackingSession"},
         {"pipeline", "BasicTrackingPipeline"},
         {"reference", "TrackingReferenceMapService"},
@@ -1051,10 +1112,13 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
                       : "Sequential"},
         {"fine", "PriorPoseFineAligner"},
         {"validator", "SurfacePoseValidator"},
-        {"reloc", "LegacyFeatureReLOCAdapter"},
+        {"reloc", config.fcgfRelocOptions_ ? "FcgfReLOCAdapter" : "LegacyFeatureReLOCAdapter"},
         {"optimizationMode", static_cast<int>(config.optimizationMode_)},
         {"fallbackPolicy", static_cast<int>(config.fallbackPolicy_)},
     };
+    if (config.onlineLoopOptions_.enabled) {
+        componentGraph["onlineLoopClosure"] = true;
+    }
     config.componentGraphDigest_ = configDigest(componentGraph);
     return TrackingResult<TrackingV3Config>::success(std::move(config));
 }

@@ -3,6 +3,7 @@
 cmake_minimum_required(VERSION 3.15)
 
 option(SLAM_ENABLE_CUDA "Enable the Tracking V3 CUDA backend" ON)
+option(SLAM_ENABLE_FCGF "Enable optional FCGF registration for Tracking V3" OFF)
 
 if(SLAM_ENABLE_CUDA)
     project(Slam LANGUAGES CXX CUDA)
@@ -239,6 +240,10 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Optimization/FrozenPoseGraph.cpp
     src/TrackingV3/Optimization/LoopClosureTypes.cpp
     src/TrackingV3/Optimization/OptimizationScheduler.cpp
+    src/TrackingV3/Optimization/RevisitSubmaps.cpp
+    src/TrackingV3/Optimization/SubmapRevisitVerifier.cpp
+    src/TrackingV3/Optimization/FcgfRevisitProposer.cpp
+    src/TrackingV3/Optimization/BatchEndLoopClosure.cpp
     src/TrackingV3/Pipeline/BasicTrackingPipeline.cpp
     src/TrackingV3/Pipeline/DefaultTrackingPipelineComponents.cpp
     src/TrackingV3/Pose/LegacyParticlePoseAdapter.cpp
@@ -252,6 +257,7 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
     src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
     src/TrackingV3/Recovery/LegacyFeatureReLOCAdapter.cpp
+    src/TrackingV3/Recovery/FcgfReLOCAdapter.cpp
     src/TrackingV3/Reference/CpuSurfaceMapTrackingReferenceMapService.cpp
     src/TrackingV3/Reference/CudaResidentReferenceQuality.cpp
     src/TrackingV3/Reference/CudaResidentTrackingMapBackend.cpp
@@ -263,6 +269,7 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Runtime/SourceDrivenTrackingRuntime.cpp
     src/TrackingV3/Runtime/TrackingV3ComponentGraph.cpp
     src/TrackingV3/Runtime/TrackingV3Config.cpp
+    src/TrackingV3/Runtime/TrackingV3OnlineLoop.cpp
     src/TrackingV3/Runtime/TrackingV3SessionFactory.cpp
     src/TrackingV3/Source/ScannerSurfaceFrameSource.cpp
     src/TrackingV3/Source/SyntheticSurfaceFrameSource.cpp
@@ -694,8 +701,53 @@ if(SLAM_ENABLE_CUDA)
     )
 endif()
 
+# Compile the registration sources against the inference-only SDK.
+add_library(TrackingV3Fcgf STATIC src/TrackingV3/Fcgf/FcgfDescriptorIndex.cpp)
+target_include_directories(TrackingV3Fcgf PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(TrackingV3Fcgf PUBLIC Eigen3::Eigen)
+if(SLAM_ENABLE_FCGF)
+    if(NOT SLAM_ENABLE_CUDA)
+        message(FATAL_ERROR "SLAM_ENABLE_FCGF requires SLAM_ENABLE_CUDA")
+    endif()
+    if(EXISTS "${THIRDPARTY}/tensorrt_fcgf_1103/include/aidite_fcgf/inference.h")
+        set(_fcgf_default_root "${THIRDPARTY}/tensorrt_fcgf_1103")
+    else()
+        set(_fcgf_default_root "${THIRDPARTY}/tensorrt_fcgf")
+    endif()
+    set(AIDITE_FCGF_ROOT "${_fcgf_default_root}" CACHE PATH "Aidite FCGF inference SDK")
+    set(_fcgf_bin "${AIDITE_FCGF_ROOT}/bin")
+    foreach(_fcgf_file IN ITEMS include/aidite_fcgf/inference.h lib/aidite_fcgf.lib
+            bin/aidite_fcgf.dll bin/aidite_fcgf_plugin.dll bin/spconv.dll)
+        if(NOT EXISTS "${AIDITE_FCGF_ROOT}/${_fcgf_file}")
+            message(FATAL_ERROR "Missing FCGF SDK file: ${AIDITE_FCGF_ROOT}/${_fcgf_file}")
+        endif()
+    endforeach()
+    file(GLOB _fcgf_inference_dlls "${_fcgf_bin}/nvinfer_[0-9]*.dll")
+    if(NOT _fcgf_inference_dlls)
+        message(FATAL_ERROR "Missing TensorRT runtime in ${_fcgf_bin}")
+    endif()
+    set(_fcgf_src "${CMAKE_CURRENT_SOURCE_DIR}/src/TrackingV3/Fcgf/Registration")
+    target_sources(TrackingV3Fcgf PRIVATE
+        "${_fcgf_src}/api.cpp"
+        "${_fcgf_src}/FGR.cpp"
+        "${_fcgf_src}/gpu_feature_matching.cu"
+        "${_fcgf_src}/GpuPointSampler.cu"
+        "${_fcgf_src}/GpuVoxelizer.cu")
+    target_include_directories(TrackingV3Fcgf PRIVATE "${_fcgf_src}" "${AIDITE_FCGF_ROOT}/include")
+    target_compile_definitions(TrackingV3Fcgf PRIVATE
+        NOMINMAX AIDITE_TRACKING_V3_WITH_FCGF=1 AIDITE_FCGF_DEFAULT_MODEL_DIR="${_fcgf_bin}/model")
+    target_link_libraries(TrackingV3Fcgf PRIVATE
+        "${AIDITE_FCGF_ROOT}/lib/aidite_fcgf.lib" TBB::tbb CUDA::cudart CUDA::cublas)
+    file(GLOB _fcgf_cuda_dlls "${CUDAToolkit_BIN_DIR}/cudart64*.dll"
+        "${CUDAToolkit_BIN_DIR}/cublas64*.dll" "${CUDAToolkit_BIN_DIR}/cublasLt64*.dll")
+    set(TRACKING_V3_FCGF_RUNTIME_DLLS
+        "${_fcgf_bin}/aidite_fcgf.dll" "${_fcgf_bin}/aidite_fcgf_plugin.dll"
+        "${_fcgf_bin}/spconv.dll" ${_fcgf_inference_dlls} ${_fcgf_cuda_dlls})
+endif()
+
 # --- Library Target ---
 add_library(${PROJECT_NAME} SHARED ${SOURCE_FILES})
+target_link_libraries(${PROJECT_NAME} PRIVATE TrackingV3Fcgf)
 
 # --- Set output library name with debug suffix ---
 set_target_properties(${PROJECT_NAME} PROPERTIES
@@ -827,10 +879,10 @@ if(SLAM_RUNTIME_DLLS)
 endif()
 
 function(copy_slam_runtime_dlls target_name)
-    if(SLAM_RUNTIME_DLLS)
+    if(SLAM_RUNTIME_DLLS OR TRACKING_V3_FCGF_RUNTIME_DLLS)
         add_custom_command(TARGET ${target_name} POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${SLAM_RUNTIME_DLLS}
+                ${SLAM_RUNTIME_DLLS} ${TRACKING_V3_FCGF_RUNTIME_DLLS}
                 "$<TARGET_FILE_DIR:${target_name}>"
             COMMENT "Copying Slam runtime DLL dependencies"
         )
@@ -869,11 +921,15 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 copy_slam_runtime_dlls(${PROJECT_NAME})
 
 option(SLAM_BUILD_CONTRACT_TESTS "Build lightweight Slam contract tests" ON)
+if(SLAM_BUILD_CONTRACT_TESTS AND SLAM_ENABLE_FCGF)
+    add_executable(TrackingV3FcgfContract tests/TrackingV3FcgfContract.cpp)
+    target_include_directories(TrackingV3FcgfContract PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(TrackingV3FcgfContract PRIVATE TrackingV3Fcgf)
+    copy_slam_runtime_dlls(TrackingV3FcgfContract)
+endif()
 
-set(TRACKING_V3_REVISIT_DIAGNOSTIC_SOURCES
-    src/TrackingV3/Optimization/RevisitSubmaps.cpp
-    src/TrackingV3/Optimization/SubmapRevisitVerifier.cpp
-)
+# 已并入 TRACKING_V3_SHARED_SOURCES，保留空变量避免外部引用报错
+set(TRACKING_V3_REVISIT_DIAGNOSTIC_SOURCES)
 
 if(SLAM_BUILD_CONTRACT_TESTS)
     set(TRACKING_V3_CONTRACT_SOURCES
@@ -948,6 +1004,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         )
     endif()
     target_link_libraries(TrackingV3ContractTest PRIVATE
+        TrackingV3Fcgf
         ${OpenCV_LIBS}
         TBB::tbb
         OpenMeshCore
@@ -1002,6 +1059,7 @@ if(SLAM_BUILD_CONTRACT_TESTS)
         AIDITE_SLAM_TRACKING_V3_HAS_PCL=1
     )
     target_link_libraries(TrackingV3ContractRunner PRIVATE
+        TrackingV3Fcgf
         ${OpenCV_LIBS}
         TBB::tbb
         OpenMeshCore
@@ -1053,6 +1111,9 @@ install(
     FILES src/Interface/SlamInterface.h
     DESTINATION include/Slam
 )
+if(SLAM_ENABLE_FCGF)
+    install(FILES ${TRACKING_V3_FCGF_RUNTIME_DLLS} DESTINATION bin)
+endif()
 
 # ============================================================================
 # --- SlamSample Executable Project (Integrated) ---
@@ -1119,6 +1180,7 @@ if(SLAMSAMPLE_SOURCES)
 
     # --- SlamSample Link Libraries ---
     target_link_libraries(SlamSample PRIVATE
+        TrackingV3Fcgf
         ${PROJECT_NAME}    # Link to Slam library
         ${OpenCV_LIBS}     # Link to OpenCV libraries
         TBB::tbb

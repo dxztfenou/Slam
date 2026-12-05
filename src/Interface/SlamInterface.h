@@ -16,6 +16,7 @@
 #define SLAMDLL_API __declspec(dllimport)
 #endif
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <map>
@@ -65,6 +66,53 @@ namespace mastercontrol
     using   GlobalOptimizationPointCloudCallbackPtr = std::function<void(std::vector<Eigen::Vector3f>& vertices, std::vector<Eigen::Vector3f>& normals)>;
 
     using   GlobalOptimizationFrameRtCallbackPtr = std::function<void(std::vector<int>& frameIds, std::vector<Eigen::Matrix4f>& frameRts)>;
+
+    struct FramePointCloudEvent {
+        std::uint64_t sessionEpoch = 0;
+        std::uint64_t globalVersion = 0;
+        std::uint64_t commitOrdinal = 0;
+        int frameId = -1;
+        Eigen::Matrix4f worldPose = Eigen::Matrix4f::Identity();
+        std::vector<Eigen::Vector3f> pointsCam;
+        std::vector<Eigen::Vector3f> normalsCam; // Empty if unavailable.
+        std::vector<Eigen::Vector3f> colorsRgb;  // Empty if unavailable; otherwise RGB in [0, 1].
+        bool isRecoveryFrame = false;
+    };
+
+    struct LoopEdgeVisual {
+        int anchorFrameId = -1;
+        int currentFrameId = -1;
+        Eigen::Vector3f anchorCentroidWorld = Eigen::Vector3f::Zero();
+        Eigen::Vector3f currentCentroidWorld = Eigen::Vector3f::Zero();
+        float preSurfaceErrorMm = 0.0f;
+        float postSurfaceErrorMm = 0.0f;
+    };
+
+    struct FrameOptimizationDelta {
+        std::uint64_t commitOrdinal = 0;
+        int frameId = -1;
+        Eigen::Matrix4f oldPose = Eigen::Matrix4f::Identity();
+        Eigen::Matrix4f newPose = Eigen::Matrix4f::Identity();
+        float surfaceDeltaMm = 0.0f;
+        float normalizedOrderRank = 0.0f;
+        float normalizedWaveRank = 0.0f;
+    };
+
+    struct OptimizationVisualEvent {
+        std::uint64_t sessionEpoch = 0;
+        std::uint64_t oldGlobalVersion = 0;
+        std::uint64_t newGlobalVersion = 0;
+        std::uint64_t snapshotCommitOrdinal = 0;
+        std::string triggerReason;
+        std::vector<LoopEdgeVisual> loopEdges;
+        std::vector<FrameOptimizationDelta> frameUpdates;
+        float preMaxSurfaceErrMm = 0.0f;
+        float postMaxSurfaceErrMm = 0.0f;
+        float solverTimeMs = 0.0f;
+    };
+
+    using FramePointCloudCallbackPtr = std::function<void(const FramePointCloudEvent&)>;
+    using OptimizationVisualCallbackPtr = std::function<void(const OptimizationVisualEvent&)>;
 
 }
 
@@ -135,6 +183,13 @@ public:
     bool EmitFullChunkColorMeshSnapshot();
     void SetGlobalOptimizationPointCloudCallback(mastercontrol::GlobalOptimizationPointCloudCallbackPtr cb);
     void SetGlobalOptimizationFrameRtCallback(mastercontrol::GlobalOptimizationFrameRtCallbackPtr cb);
+
+    // Register after Init() with the Tracking V3 backend. Registration survives ClearTsdfVolume().
+    // Pass an empty callback to unsubscribe.
+    // Callbacks may run on worker threads; copy or enqueue data before returning. The event
+    // reference expires on return. Use sessionEpoch/globalVersion when consuming across threads.
+    bool SetFramePointCloudCallback(mastercontrol::FramePointCloudCallbackPtr cb);
+    bool SetOptimizationVisualCallback(mastercontrol::OptimizationVisualCallbackPtr cb);
 
     //主动读取前台场或者后台场SLAM数据
     bool GetFusionData(mastercontrol::MeshData& outData, bool isMesh, bool isFront);

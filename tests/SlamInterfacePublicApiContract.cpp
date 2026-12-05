@@ -100,7 +100,11 @@ int main()
 {
     ScopedContractLog log;
     SlamInterface slam;
+    assert(!slam.SetFramePointCloudCallback({}));
+    assert(!slam.SetOptimizationVisualCallback({}));
     assert(slam.Init(trackingV3SlamInterfaceConfig(), false));
+    assert(slam.SetFramePointCloudCallback([](const auto&) {}));
+    assert(slam.SetOptimizationVisualCallback([](const auto&) {}));
 
     assert(slam.Start());
     assert(slam.Pause());

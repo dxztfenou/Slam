@@ -5,6 +5,7 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -209,11 +210,20 @@ int RunTrackingV3PacedReplay(const std::string& path, int first, int last,
     if (first < 0 || last < first || periodMs <= 0) return 2;
     bool accepted = false;
     bool sawFullSync = false;
+    std::atomic<int> latestSubmitted{first - 1};
     mastercontrol::ScanChunkMesh chunks;
     SlamInterface slam;
     if (!slam.Init(jsonConfig)) return 3;
     slam.SetCameraMatrix(cameraQ);
     slam.SetTrackingStatusCallback([&](bool ok) { accepted = ok; });
+    slam.SetOptimizationVisualCallback([&](const mastercontrol::OptimizationVisualEvent& event) {
+        LogInfo("TRACKING_V3_PACED_OPTIMIZATION_VISUAL reason={} epoch={} version={} cursor={} "
+                "latestSubmittedSource={} edges={} updatedFrames={} preMm={:.3f} postMm={:.3f} solveMs={:.3f}",
+            event.triggerReason, event.sessionEpoch, event.newGlobalVersion,
+            event.snapshotCommitOrdinal, latestSubmitted.load(), event.loopEdges.size(),
+            event.frameUpdates.size(), event.preMaxSurfaceErrMm,
+            event.postMaxSurfaceErrMm, event.solverTimeMs);
+    });
     slam.SetChunkColorMeshCallback([&](auto& updates, auto&, int frameId) {
         if (slowCallbackMs > 0 && frameId >= 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(slowCallbackMs));
@@ -241,6 +251,7 @@ int RunTrackingV3PacedReplay(const std::string& path, int first, int last,
     try {
         while (ingress.take(frame)) {
             accepted = false;
+            latestSubmitted.store(frame.timing.sourceId);
             frame.timing.submitted = Clock::now();
             if (frame.timing.sourceId == last && pauseOnLastFrameMs > 0) {
                 pauseRequest = std::thread([&, due = frame.timing.submitted] {

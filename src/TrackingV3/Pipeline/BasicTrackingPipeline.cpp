@@ -548,8 +548,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
                 alignmentRequest.priorSource,
                 alignmentRequest.referenceSource,
                 alignmentResult.value,
-                referenceResult.value,
-                raycastReferenceForGuideUpdate,
+                relocSummary.nativeAlignment ? ReferenceResult{} : referenceResult.value,
+                relocSummary.nativeAlignment ? std::nullopt : raycastReferenceForGuideUpdate,
                 runtimeSummary_,
                 acceptedFrameOrdinalBeforeCommit,
                 hadAcceptedPoseBeforeCommit,
@@ -584,6 +584,9 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             transaction.acceptedTrackingMapIntegrated;
         committed = transaction.committed;
         commitResult = transaction.commitResult;
+        if (committed && transaction.commit && !currentFrameStartsPendingRecovery) {
+            relocAdapter_.onFrameCommitted(transaction.commit.value);
+        }
 
         for (std::size_t i = 0; i < transaction.stageStatusCount; ++i) {
             appendStageStatus(result,
