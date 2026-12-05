@@ -275,6 +275,8 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
     relocRequest.priorSource = context.alignmentRequest.priorSource;
     relocRequest.frame = context.frame;
     relocRequest.surfaceMap = context.recoverySurfaceMap;
+    relocRequest.frameQuality = context.frameQuality;
+    relocRequest.lastAcceptedFrameId = featureRelocEpisodeAnchorFrameId;
     if (committedAccepted != nullptr) {
         relocRequest.lastAcceptedPose = committedAccepted->pose;
         relocRequest.lastAcceptedPoseValid =
@@ -343,6 +345,10 @@ ReLOCRecoveryWorkflowOutcome ReLOCRecoveryWorkflow::execute(
         outcome.accepted = true;
         context.pipelineResult.decision.type = TrackingDecisionType::Accepted;
         context.pipelineResult.decision.reason = TrackingRiskReason::None;
+        if (outcome.summary.nativeAlignment) {
+            context.alignmentResult = *outcome.summary.nativeAlignment;
+            context.alignmentRequest.referenceSource = ReferenceSource::ProjectiveMapAssociation;
+        }
         if (outcome.summary.poseValid) {
             context.pipelineResult.decision.pose = outcome.summary.pose;
             context.pipelineResult.decision.poseValid = true;

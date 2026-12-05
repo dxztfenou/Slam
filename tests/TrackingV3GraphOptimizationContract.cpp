@@ -1,12 +1,16 @@
 #include "TrackingV3GraphOptimizationContract.h"
 
 #include "TrackingV3/Commit/AcceptedFrameStore.h"
+#include "TrackingV3/Optimization/BatchEndLoopClosure.h"
 #include "TrackingV3/Optimization/FrozenPoseGraph.h"
 #include "TrackingV3/Optimization/GraphTypes.h"
 #include "TrackingV3/Optimization/LoopClosureTypes.h"
 #include "TrackingV3/Optimization/OptimizationScheduler.h"
 #include "TrackingV3/Optimization/RevisitSubmaps.h"
 #include "TrackingV3/Optimization/SubmapRevisitVerifier.h"
+#include "TrackingV3/Runtime/OnlineLoopPoseOverlay.h"
+#include "TrackingV3/Runtime/TrackingV3Config.h"
+#include "TrackingV3/Runtime/TrackingV3OnlineLoop.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
 #include <Eigen/Geometry>
@@ -19,10 +23,12 @@
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -360,6 +366,206 @@ void addRevisitWindow(std::vector<RevisitFrame>& frames, int firstSource,
     }
 }
 
+AcceptedFrameRecord makeIncrementalRevisitRecord(const RevisitFrame& input)
+{
+    struct SurfaceBuffers {
+        std::vector<float> xyz;
+        std::vector<std::uint8_t> validity;
+    };
+    auto buffers = std::make_shared<SurfaceBuffers>();
+    buffers->xyz.reserve(input.points.size() * 3U);
+    buffers->validity.resize(input.points.size(), 1);
+    for (const auto& point : input.points) {
+        buffers->xyz.insert(buffers->xyz.end(), point.data(), point.data() + 3);
+    }
+    SurfaceFrameDescriptor descriptor;
+    descriptor.frameId = input.sourceId;
+    descriptor.extent.width = static_cast<int>(input.points.size());
+    descriptor.extent.height = 1;
+    descriptor.residency = FrameResidency::HostOnly;
+    AcceptedFrameRecord record;
+    record.commitOrdinal = input.commitOrdinal;
+    record.frameId = input.sourceId;
+    record.pose = input.worldFromFrame;
+    record.decision = makeAcceptedDecision(record.frameId, record.pose);
+    record.state = AcceptedFrameRecordState::Committed;
+    record.frame = SurfaceFrame(descriptor, buffers);
+    assert(record.frame.storage().setTensor(SurfaceTensor::external(
+        SurfaceAttributeKey::Positions, SurfaceScalarType::Float32,
+        SurfaceTensorShape::image(1, descriptor.extent.width, 3),
+        buffers->xyz.data(), FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    assert(record.frame.storage().setTensor(SurfaceTensor::external(
+        SurfaceAttributeKey::Validity, SurfaceScalarType::UInt8,
+        SurfaceTensorShape::image(1, descriptor.extent.width, 1),
+        buffers->validity.data(), FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    assert(record.frame.captureStorage(buffers) == TrackingStatusCode::Ok);
+    return record;
+}
+
+void checkIncrementalRevisit(const std::vector<RevisitFrame>& frames)
+{
+    BatchEndLoopClosureOptions options;
+    options.framesPerSubmap = 4U;
+    options.enableRefusion = false;
+    IncrementalLoopClosureWorker worker(options);
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const auto record = makeIncrementalRevisitRecord(frames[i]);
+        const auto newEdges = worker.ingest(record);
+        assert(worker.sealedSubmapCount() == (i + 1U) / 4U);
+        if (i + 1U == frames.size()) {
+            assert(newEdges.size() == 1U);
+            assert(newEdges.front().anchorCommitOrdinal == frames.front().commitOrdinal);
+            assert(newEdges.front().currentCommitOrdinal == frames[i - 3U].commitOrdinal);
+            assert(newEdges.front().observableDof == 6);
+        } else {
+            assert(newEdges.empty());
+        }
+        // Retry cannot count toward a window or republish a previously admitted edge.
+        assert(worker.ingest(record).empty());
+        assert(worker.sealedSubmapCount() == (i + 1U) / 4U);
+    }
+    const auto solved = worker.solve();
+    assert(solved.optimized && solved.admittedEdges.size() == 1U);
+    assert(solved.postLoopSurfaceErrorMaxMm < solved.preLoopSurfaceErrorMaxMm);
+    assert(solved.optimizedPoses.size() == frames.size());
+    assert(solved.optimizedPoses.back().first == frames.back().commitOrdinal);
+}
+
+void checkOnlineWorkerPublication(const std::vector<RevisitFrame>& frames)
+{
+    std::mutex mutex;
+    std::condition_variable ready;
+    mastercontrol::FramePointCloudEvent lastFrame;
+    std::vector<mastercontrol::OptimizationVisualEvent> events;
+    constexpr auto timeout = std::chrono::seconds(5);
+    auto recoveryBlockedFrame = frames.back();
+    ++recoveryBlockedFrame.commitOrdinal;
+    ++recoveryBlockedFrame.sourceId;
+
+    OnlineLoopOptions settings;
+    settings.enabled = true;
+    settings.minNewEdgesToTrigger = 1U;
+    settings.coalesceWindowMs = 1000;
+    settings.cooldownMs = 0;
+    BatchEndLoopClosureOptions batch;
+    batch.framesPerSubmap = 4U;
+    TrackingV3OnlineLoop loop(settings, batch);
+    loop.setFrameCallback([&](const auto& frame) {
+        if (frame.commitOrdinal == recoveryBlockedFrame.commitOrdinal) {
+            // The preceding sealing frame was already processed; pause new
+            // FCGF discovery while the admitted edge is in its coalescing window.
+            loop.notifyTrackingOutcome(false, true);
+        }
+        const std::lock_guard<std::mutex> lock(mutex);
+        lastFrame = frame;
+        ready.notify_all();
+    });
+    loop.setOptimizationCallback([&](const auto& event) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        events.push_back(event);
+        ready.notify_all();
+    });
+    const auto awaitOptimization = [&](std::size_t count) {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(ready.wait_for(lock, timeout, [&] { return events.size() >= count; }));
+        return events[count - 1U];
+    };
+
+    loop.resume();
+    for (const auto& frame : frames) loop.enqueue(makeIncrementalRevisitRecord(frame));
+    loop.enqueue(makeIncrementalRevisitRecord(recoveryBlockedFrame));
+
+    const auto optimized = awaitOptimization(1U);
+    assert(optimized.triggerReason == "LoopClosureAuto");
+    assert(optimized.oldGlobalVersion == 0U && optimized.newGlobalVersion == 1U);
+    assert(optimized.snapshotCommitOrdinal == frames.back().commitOrdinal);
+    assert(optimized.loopEdges.size() == 1U);
+    assert(optimized.postMaxSurfaceErrMm < optimized.preMaxSurfaceErrMm);
+    assert(optimized.frameUpdates.size() == frames.size() + 1U);
+    assert(optimized.frameUpdates.back().commitOrdinal == recoveryBlockedFrame.commitOrdinal);
+    const auto& cursor = optimized.frameUpdates[frames.size() - 1U];
+    assert(cursor.oldPose.isApprox(frames.back().worldFromFrame, 1.e-5F));
+    assert(cursor.surfaceDeltaMm > 0.05F);
+
+    auto tail = recoveryBlockedFrame;
+    ++tail.commitOrdinal;
+    ++tail.sourceId;
+    const auto localMotion = revisitFixturePose(
+        {1.3F, 0.4F, -0.8F}, {1.0F, 0.0F, 0.0F}, -0.1F);
+    tail.worldFromFrame = (Eigen::Isometry3f(cursor.oldPose) * localMotion).matrix();
+    const Eigen::Matrix4f expectedTail = (Eigen::Isometry3f(cursor.newPose) * localMotion).matrix();
+    loop.enqueue(makeIncrementalRevisitRecord(tail));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(ready.wait_for(lock, timeout, [&] { return lastFrame.commitOrdinal == tail.commitOrdinal; }));
+        assert(lastFrame.sessionEpoch == optimized.sessionEpoch && lastFrame.globalVersion == 1U);
+        assert(lastFrame.worldPose.isApprox(expectedTail, 1.e-5F));
+        assert(!lastFrame.pointsCam.empty());
+    }
+
+    assert(loop.suspend(5000));
+    BatchEndLoopClosureResult final;
+    final.optimized = true;
+    for (const auto& frame : optimized.frameUpdates) {
+        final.optimizedPoses.emplace_back(frame.commitOrdinal, frame.newPose);
+    }
+    Eigen::Matrix4f finalTail = expectedTail;
+    finalTail(0, 3) += 0.4F;
+    final.optimizedPoses.emplace_back(tail.commitOrdinal, finalTail);
+    loop.publishFinal(std::move(final));
+    assert(loop.drainFinal(5000));
+    const auto finalized = awaitOptimization(2U);
+    assert(finalized.triggerReason == "BatchEnd");
+    assert(finalized.sessionEpoch == optimized.sessionEpoch);
+    assert(finalized.oldGlobalVersion == 1U && finalized.newGlobalVersion == 2U);
+    assert(finalized.snapshotCommitOrdinal == tail.commitOrdinal);
+    assert(finalized.frameUpdates.back().oldPose.isApprox(expectedTail, 1.e-5F));
+    assert(finalized.frameUpdates.back().newPose.isApprox(finalTail, 1.e-5F));
+
+    TrackingV3OnlineLoop cleared(OnlineLoopOptions{}, BatchEndLoopClosureOptions{});
+    loop.copyCallbacksTo(cleared);
+    cleared.resume();
+    cleared.enqueue(makeIncrementalRevisitRecord(frames.front()));
+    {
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(ready.wait_for(lock, timeout, [&] {
+            return lastFrame.commitOrdinal == frames.front().commitOrdinal &&
+                lastFrame.sessionEpoch != optimized.sessionEpoch;
+        }));
+        assert(lastFrame.globalVersion == 0U);
+    }
+}
+
+void checkOnlinePosePublication()
+{
+    const OnlineLoopSolveStamp solve{3U, 5U, 2U, 40U};
+    assert(canPublishOnlineLoop(solve, {3U, 5U, 2U, 46U}));
+    assert(!canPublishOnlineLoop(solve, {4U, 5U, 2U, 46U})); // New scan, same frame IDs.
+    assert(!canPublishOnlineLoop(solve, {3U, 6U, 2U, 46U})); // Lifecycle invalidation.
+    assert(!canPublishOnlineLoop(solve, {3U, 5U, 3U, 46U})); // Already superseded.
+    assert(!canPublishOnlineLoop(solve, {3U, 5U, 2U, 39U}));
+    assert(!canPublishOnlineLoop({3U, 5U, 2U, 0U}, {3U, 5U, 2U, 46U}));
+
+    const auto localCursor = revisitFixturePose(
+        {4.0F, -2.0F, 7.0F}, {0.0F, 1.0F, 0.0F}, 0.3F);
+    const auto publishedCursor = revisitFixturePose(
+        {1.0F, 2.0F, 3.0F}, {0.0F, 0.0F, 1.0F}, 0.6F);
+    const auto motionAfterCursor = revisitFixturePose(
+        {1.3F, 0.4F, -0.8F}, {1.0F, 0.0F, 0.0F}, -0.1F);
+    const auto localTail = localCursor * motionAfterCursor;
+    const auto expectedTail = publishedCursor * motionAfterCursor;
+    const Eigen::Matrix4f correction = onlineLoopTailCorrection(
+        localCursor.matrix(), publishedCursor.matrix());
+    assert((correction * localTail.matrix()).isApprox(expectedTail.matrix(), 1.0e-5F));
+
+    const auto nextPublishedCursor = revisitFixturePose(
+        {-3.0F, 5.0F, 2.0F}, {1.0F, 0.0F, 0.0F}, 0.4F);
+    const auto nextExpectedTail = nextPublishedCursor * motionAfterCursor;
+    const Eigen::Matrix4f nextCorrection = onlineLoopTailCorrection(
+        localCursor.matrix(), nextPublishedCursor.matrix());
+    assert((nextCorrection * localTail.matrix()).isApprox(nextExpectedTail.matrix(), 1.0e-5F));
+}
+
 void runSubmapRevisitContract()
 {
     checkSubmapOwnership();
@@ -452,6 +658,7 @@ void runSubmapRevisitContract()
     const auto continuous = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
     assert(continuous.size() == 1U && continuous.front().accepted);
     assert(std::string_view{continuous.front().chronologyStatus} == "continuous_support");
+    assert(!continuous.front().admittedFactor);
     assert(continuous.front().interveningWindows == 4U && continuous.front().jointlyVisibleWindows == 4U);
 
     // Loss of valid observations cannot manufacture positive departure evidence.
@@ -461,7 +668,42 @@ void runSubmapRevisitContract()
     const auto unknown = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
     assert(unknown.size() == 1U && unknown.front().accepted);
     assert(std::string_view{unknown.front().chronologyStatus} == "departure_unproven");
+    assert(!unknown.front().admittedFactor);
     assert(unknown.front().interveningWindows == 4U && unknown.front().jointlyVisibleWindows == 3U);
+
+    // 真实离开至远处其他牙区采集表面并重返原牙冠时，判定 departed_and_returned 并准入因子
+    frames.clear();
+    addRevisitWindow(frames, 101, anchor, identity, FixtureSurface::SameCrown);
+    for (int k = 0; k < 3; ++k) {
+        const Eigen::Vector3f worldShift{24.0F + 6.0F * static_cast<float>(k), -4.0F, 2.0F};
+        auto awayPose = anchor;
+        awayPose.translation() += worldShift;
+        const std::size_t before = frames.size();
+        addRevisitWindow(frames, 105 + 4 * k, awayPose, identity, FixtureSurface::OtherCrown);
+        // 将中间窗口观测到的表面同样平移至远处牙区，模拟扫描头真正拍到其他区域硬组织
+        for (std::size_t idx = before; idx < frames.size(); ++idx) {
+            const Eigen::Isometry3f camPose(frames[idx].worldFromFrame);
+            for (auto& pt : frames[idx].points) {
+                pt = camPose.inverse() * (camPose * pt + worldShift);
+            }
+        }
+    }
+    addRevisitWindow(frames, 121, current, drift, FixtureSurface::SameCrown);
+    const auto departed = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    bool foundAdmittedReturn = false;
+    for (const auto& cand : departed) {
+        if (cand.anchorId == 0 && cand.currentId == 4) {
+            assert(cand.accepted && cand.admittedFactor);
+            assert(std::string_view{cand.chronologyStatus} == "departed_and_returned");
+            assert(cand.awayObservedWindows >= 2U && cand.maxInterveningExcursionMm >= 15.0);
+            foundAdmittedReturn = true;
+        } else {
+            assert(!cand.admittedFactor);
+        }
+    }
+    assert(foundAdmittedReturn);
+    checkIncrementalRevisit(frames);
+    checkOnlineWorkerPublication(frames);
 
     frames.clear();
     addRevisitWindow(frames, 101, anchor, identity, FixtureSurface::SameCrown);
@@ -508,6 +750,7 @@ void runSubmapRevisitContract()
 void runTrackingV3GraphOptimizationContract()
 {
     runSubmapRevisitContract();
+    checkOnlinePosePublication();
     const AcceptedFrameRecord first = makeRecord(1U, 101, 0.0F);
     const GraphFrameSnapshot firstSnapshot =
         makeGraphFrameSnapshot(first, nullptr);

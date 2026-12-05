@@ -144,7 +144,26 @@
 		"slamInterfaceBackend": "trackingV3",
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
 		"globalOptimization": {
-			"mode": "off"
+			"mode": "off",
+			"framesPerSubmap": 8,
+			"submapVoxelMm": 0.45,
+			"online": {
+				"enableLoopClosureTrigger": true,
+				"minLoopFrameGap": 40,
+				"minPreSurfaceErrorMm": 0.6,
+				"minNewEdgesToTrigger": 2,
+				"urgentSurfaceErrorMm": 3.0,
+				"coalesceWindowMs": 350,
+				"cooldownMs": 1800,
+				"maxPostSurfaceErrorMm": 0.5
+			},
+			"batchEnd": {
+				"enableFinalSolve": true,
+				"enableFinalTsdfRefusion": true
+			},
+			"visualization": {
+				"enableOptimizationEvents": true
+			}
 		},
 		"legacyOctreeTsdf": {
 			"codeNum": 1,
@@ -251,6 +270,10 @@
 			"legacyProjectiveMaxStepFromLastAcceptedRotationRad": 0.035,
 			"legacyProjectiveMaxStepFromLastAcceptedFrameGap": 1
 		},
+		"reloc": {
+			"mode": "legacy"
+		},
+		"revisitFcgf": {},
 		"poseValidator": {
 			"minLargeStepCorrespondenceCount": 3000,
 			"largeStepLowCorrespondenceTranslationMm": 8.0,

@@ -815,6 +815,11 @@ void OptimizationScheduler::setDeferRoutineRevisits(bool defer) noexcept
     deferRoutineRevisits_ = defer;
 }
 
+void OptimizationScheduler::setOnlineLoopOwnsContinuous(bool enabled) noexcept
+{
+    onlineLoopOwnsContinuous_ = enabled;
+}
+
 std::size_t OptimizationScheduler::pendingRoutineRevisits() const noexcept
 {
     return deferredRoutineRevisits_.size();
@@ -840,7 +845,7 @@ TrackingStatusCode OptimizationScheduler::notifyFrameAccepted(const TrackingFram
                                                               const TrackingMetrics&)
 {
     recordEvent(OptimizationEventType::FrameAccepted, frame.frameId, TrackingRiskReason::None);
-    if (isContinuousOptimizationEnabled(mode_)) {
+    if (isContinuousOptimizationEnabled(mode_) && !onlineLoopOwnsContinuous_) {
         return requestOptimization(OptimizationRequestKind::Continuous,
                                    currentEpoch_.generation,
                                    false);
@@ -913,7 +918,9 @@ TrackingStatusCode OptimizationScheduler::publishSnapshot(
 
     if (!snapshots_.empty()) {
         const auto recoveryObservation = recordGraphFacts(snapshot);
-        if (deferRoutineRevisits_ && !isContinuousOptimizationEnabled(mode_) &&
+        if (onlineLoopOwnsContinuous_) {
+            // The submap worker verifies its own independent holdouts off-thread.
+        } else if (deferRoutineRevisits_ && !isContinuousOptimizationEnabled(mode_) &&
             !LoopCueDetector::isRecoveryRevisit(snapshot)) {
             deferredRoutineRevisits_.push_back(
                 {snapshots_.size(), surfaceRevisitEdges_.size()});

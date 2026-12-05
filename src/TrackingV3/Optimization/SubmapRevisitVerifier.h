@@ -2,7 +2,13 @@
 
 #include "TrackingV3/Optimization/RevisitSubmaps.h"
 
+#include <deque>
+#include <memory>
+
 namespace aidite::slam::tracking_v3 {
+
+inline constexpr int kRevisitMinInterveningSources = 16;
+inline constexpr std::size_t kRevisitMaxProposals = 4;
 
 struct RevisitDirectionStats {
     std::size_t samples = 0;
@@ -48,13 +54,18 @@ struct RevisitCandidateResult {
     int currentId = -1;
     std::size_t rank = 0;
     double coarseOverlap = 0.0;
+    const char* seedSource = "tracking_prediction";
     bool accepted = false;
+    bool admittedFactor = false;
     const char* reason = "not_verified";
     // A geometric measurement alone never proves that the scanner left and
     // returned. A missing observation is not evidence of a departure.
     const char* chronologyStatus = "not_checked";
     std::size_t interveningWindows = 0;
     std::size_t jointlyVisibleWindows = 0;
+    std::size_t awayObservedWindows = 0;
+    double maxInterveningExcursionMm = 0.0;
+    double maxInterveningExcursionDeg = 0.0;
     bool fitAvailable = false;
     Eigen::Matrix4d anchorFromCurrent = Eigen::Matrix4d::Identity();
     Eigen::Matrix4d predictedAnchorFromCurrent = Eigen::Matrix4d::Identity();
@@ -88,5 +99,19 @@ struct RevisitGeometryProposal {
 std::vector<RevisitCandidateResult> evaluateRevisitProposals(
     const std::vector<RevisitSubmap>& submaps,
     const std::vector<RevisitGeometryProposal>& proposals);
+
+// Submaps in this sequence are appended in place and never moved or edited.
+// Keep their geometric indices across new windows and verify only the tail.
+class IncrementalRevisitVerifier final {
+public:
+    explicit IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& submaps);
+    ~IncrementalRevisitVerifier();
+    std::vector<RevisitCandidateResult> verifyWindow(
+        std::size_t current, const std::vector<RevisitGeometryProposal>& proposals, bool allowRelief);
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
 
 } // namespace aidite::slam::tracking_v3

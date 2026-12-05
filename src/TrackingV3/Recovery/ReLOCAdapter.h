@@ -5,6 +5,8 @@
 
 namespace aidite::slam::tracking_v3 {
 
+struct AcceptedFrameRecord;
+
 class ReLOCAdapter {
 public:
     virtual ~ReLOCAdapter() = default;
@@ -15,6 +17,7 @@ public:
     }
 
     virtual TrackingResult<ReLOCResult> tryRecover(const ReLOCRequest& request) = 0;
+    virtual void onFrameCommitted(const AcceptedFrameRecord&) {}
 };
 
 } // namespace aidite::slam::tracking_v3

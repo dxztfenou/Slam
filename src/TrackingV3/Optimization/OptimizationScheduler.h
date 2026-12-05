@@ -30,6 +30,7 @@ public:
 
     OptimizationMode mode() const noexcept;
     TrackingStatusCode setOptimizationMode(OptimizationMode mode) noexcept;
+    void setOnlineLoopOwnsContinuous(bool enabled) noexcept;
     void setDeferRoutineRevisits(bool defer) noexcept;
     void materializeDeferredRoutineRevisits();
     std::size_t pendingRoutineRevisits() const noexcept;
@@ -106,6 +107,7 @@ private:
     // Shares the already bounded, owned snapshot history. No copies of frame payloads.
     std::vector<DeferredRoutineRevisit> deferredRoutineRevisits_;
     bool deferRoutineRevisits_ = false;
+    bool onlineLoopOwnsContinuous_ = false;
     OptimizationSchedulerTiming timing_{};
     std::deque<OptimizationRequest> requests_;
     uint64_t nextGlobalVersion_ = 1U;

@@ -9,13 +9,16 @@
 #include "TrackingV3/Publish/StreamingResultPublisher.h"
 #include "TrackingV3/Runtime/TrackingV3ComponentGraph.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
+#include "TrackingV3/Runtime/TrackingV3OnlineLoop.h"
 #include "TrackingV3/TrackingFacade.h"
 
 #include <Eigen/Core>
 
 #include <cstddef>
 #include <atomic>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <tuple>
 #include <vector>
 
@@ -152,6 +155,9 @@ public:
     StopResult stop();
     bool isPaused();
     void setRealtimeMeshCallback(SurfaceMeshCallback callback);
+    void setFramePointCloudCallback(mastercontrol::FramePointCloudCallbackPtr callback);
+    void setOptimizationVisualCallback(mastercontrol::OptimizationVisualCallbackPtr callback);
+    void copyOnlineLoopCallbacksTo(TrackingV3Runtime& target) const;
     bool snapshotRealtimeChunks(SurfaceMeshChunks& chunks, Eigen::Matrix4f& pose);
     TrackingStatusCode setOptimizationMode(OptimizationMode mode);
     TrackingStatusCode requestGlobalOptimization();
@@ -174,6 +180,7 @@ private:
     bool canAcceptFrameInput(int frameId);
     FrameProcessingResult recordRejectedInputFrame(int frameId);
     FrameProcessingResult processInterfaceFrame(const SurfaceFrame& surfaceFrame);
+    bool runBatchEndLoopClosureLocked();
 
     std::mutex mutex;
     std::atomic_bool inputPauseRequested{false};
@@ -186,8 +193,13 @@ private:
     ComputeContext context;
     SurfaceFrameIslandFilterOptions islandFilterOptions;
     TrackingV3RealtimeMeshOptions realtimeMeshOptions;
+    std::optional<FcgfOptions> fcgfRevisitOptions;
+    OnlineLoopOptions onlineLoopOptions;
     bool incrementalRealtimeMesh = false;
     TrackingV3RuntimeMeshData loadedMeshCache;
+    std::optional<SurfaceMapMeshResult> batchEndRefusedMesh;
+    std::optional<Eigen::Matrix4f> batchEndResumePose;
+    uint64_t lastBatchEndOptimizedOrdinal = 0;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     Eigen::Matrix4f loadedResumePose = Eigen::Matrix4f::Identity();
     bool hasLastAcceptedPose = false;
@@ -197,7 +209,7 @@ private:
     std::size_t processedFrameCount = 0;
     std::size_t acceptedFrameCount = 0;
     std::size_t rejectedFrameCount = 0;
-
+    std::unique_ptr<TrackingV3OnlineLoop> onlineLoop;
 };
 
 } // namespace aidite::slam::tracking_v3

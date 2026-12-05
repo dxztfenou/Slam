@@ -2,13 +2,17 @@
 
 #include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
+#include <Eigen/SVD>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 
@@ -22,13 +26,21 @@ using NormalMatrix = Eigen::Matrix<double, 6, 6>;
 using Points = std::vector<Eigen::Vector3f>;
 using Cell = std::array<int, 3>;
 constexpr std::size_t kMissing = (std::numeric_limits<std::size_t>::max)();
-constexpr std::size_t kTopK = 4;
-constexpr int kMinInterveningSources = 16;
+constexpr std::size_t kTopK = kRevisitMaxProposals;
+constexpr int kMinInterveningSources = kRevisitMinInterveningSources;
 constexpr std::size_t kMinPairs = 80;
 constexpr double kCoarseRadius = 2.0;
 constexpr double kCheckRadius = 0.50;
 constexpr double kFitFootprintRadius = 0.75;
 constexpr double kMinCoverage = 0.75;
+constexpr double kMinPartialWindowCoverage = 0.50;
+constexpr double kMinCommonFootprintCoverage = 0.88;
+constexpr double kMaxPartialHoldoutP95Mm = 0.43;
+constexpr double kMaxCommonFootprintP95Mm = 0.42;
+constexpr double kMinDepartureSurfaceExcursionMm = 15.0;
+constexpr double kMinDepartureCombinedExcursionMm = 10.0;
+constexpr double kMinDepartureAngleDeg = 25.0;
+constexpr double kMaxAwayWitnessCoverage = 0.05;
 constexpr double kCellMm = 1.25;
 constexpr double kRankFraction = 0.02;
 
@@ -113,7 +125,6 @@ public:
         return eigen.eigenvectors().col(0);
     }
 
-private:
     template<class Visit>
     void visit(const Vec& p, double radius, Visit visitPoint) const
     {
@@ -134,6 +145,7 @@ private:
         }
     }
 
+private:
     const Points& points_;
     std::unordered_map<Cell, std::vector<std::size_t>, CellHash> buckets_;
     std::vector<Vec> planes_;
@@ -345,6 +357,381 @@ bool sufficientHoldout(const RevisitDirectionStats& stats, const RevisitDirectio
     return sufficientHoldout(stats) && stats.coverage + 0.06 >= seed.coverage;
 }
 
+// 允许重访时存在部分视野偏移裁切，但要求整窗有充足有效重叠，且在两侧偶帧共同可见脚印内
+// 独立奇帧留出具备高覆盖率、低残差和二维空间跨度，防止异牙局部小片巧合匹配。
+bool sufficientCovisibleHoldout(const RevisitSubmap& anchor, const RevisitSubmap& current,
+                                const RevisitDirectionStats& forward, const RevisitDirectionStats& reverse,
+                                const RevisitDirectionStats& predictedForward,
+                                const RevisitDirectionStats& predictedReverse,
+                                const RevisitCommonSupportStats& commonSupport)
+{
+    if (sufficientHoldout(forward, predictedForward) && sufficientHoldout(reverse, predictedReverse)) {
+        return true;
+    }
+    const auto partialDirOk = [](const RevisitDirectionStats& stats, const RevisitDirectionStats& seed) {
+        return stats.correspondences >= kMinPairs && stats.coverage >= kMinPartialWindowCoverage &&
+            stats.p95MatchedMm <= kMaxPartialHoldoutP95Mm &&
+            stats.spanMajorMm >= 1.5 && stats.spanMinorMm >= 1.0 &&
+            stats.coverage + 0.06 >= seed.coverage;
+    };
+    if (!partialDirOk(forward, predictedForward) || !partialDirOk(reverse, predictedReverse)) {
+        return false;
+    }
+    const std::size_t minSites = std::min<std::size_t>(
+        200U, std::max<std::size_t>(60U, std::min(anchor.fitPoints.size(), current.fitPoints.size()) / 3U));
+    const auto commonDirOk = [](const RevisitDirectionStats& stats) {
+        return stats.correspondences >= kMinPairs && stats.coverage >= kMinCommonFootprintCoverage &&
+            stats.p95MatchedMm <= kMaxCommonFootprintP95Mm &&
+            stats.spanMajorMm >= 1.5 && stats.spanMinorMm >= 1.0;
+    };
+    return commonSupport.fitPairedSites >= minSites &&
+        commonDirOk(commonSupport.forward) && commonDirOk(commonSupport.reverse);
+}
+
+// ---------------- 无位姿依赖的内蕴三维局部起伏特征召回（仅读取偶帧拟合观测） ----------------
+using ReliefDesc = Eigen::Matrix<double, 21, 1>;
+
+struct ReliefLandmarkSet {
+    std::vector<Vec> points;
+    std::vector<ReliefDesc> descriptors;
+};
+
+double linearQuantile(std::vector<double>& sorted, double q)
+{
+    if (sorted.empty()) return 0.0;
+    if (sorted.size() == 1U) return sorted.front();
+    const double pos = q * static_cast<double>(sorted.size() - 1U);
+    const auto lo = static_cast<std::size_t>(std::floor(pos));
+    const auto hi = std::min(sorted.size() - 1U, lo + 1U);
+    const double frac = pos - static_cast<double>(lo);
+    return sorted[lo] * (1.0 - frac) + sorted[hi] * frac;
+}
+
+ReliefLandmarkSet extractReliefLandmarks(const Points& observation, const Vec& cameraOriginInSubmap)
+{
+    ReliefLandmarkSet result;
+    if (observation.size() < kMinPairs) return result;
+    const PointIndex fullIndex(observation);
+    const auto centers = sampleRevisitObservation(observation, 0.60);
+    std::vector<Vec> fine, ring;
+    std::vector<double> scaledHeights;
+    for (const auto& rawCenter : centers) {
+        const Vec p = rawCenter.cast<double>();
+        fine.clear();
+        std::vector<std::pair<double, Vec>> neighbors;
+        fullIndex.visit(p, 1.75, [&](std::size_t idx, double sqDist) {
+            const Vec diff = fullIndex.point(idx) - p;
+            const double r = std::sqrt(sqDist);
+            neighbors.emplace_back(r, diff);
+            if (r <= 0.60) fine.push_back(diff);
+        });
+        if (fine.size() < 12U) continue;
+        Vec fineMean = Vec::Zero();
+        Eigen::Matrix3d fineSecond = Eigen::Matrix3d::Zero();
+        for (const auto& q : fine) {
+            fineMean += q;
+            fineSecond.noalias() += q * q.transpose();
+        }
+        fineMean /= static_cast<double>(fine.size());
+        const Eigen::Matrix3d fineCov = fineSecond / static_cast<double>(fine.size()) - fineMean * fineMean.transpose();
+        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> fineEigen(fineCov);
+        if (fineEigen.info() != Eigen::Success) continue;
+        const auto& fineVals = fineEigen.eigenvalues();
+        if (fineVals[1] < 0.012 || fineVals[0] > 0.18 * fineVals[1]) continue;
+
+        Vec normal = fineEigen.eigenvectors().col(0);
+        const Vec ray = p - cameraOriginInSubmap;
+        const double rayNorm = ray.norm();
+        if (rayNorm < 1.0) continue;
+        if (normal.dot(ray) > 0.0) normal = -normal;
+        if (-normal.dot(ray) / rayNorm < 0.24) continue;
+
+        const Vec axisU = fineEigen.eigenvectors().col(1);
+        const Vec axisV = fineEigen.eigenvectors().col(2);
+        ReliefDesc sig = ReliefDesc::Zero();
+        constexpr std::array<std::pair<double, double>, 3> kShells{{{0.27, 0.68}, {0.68, 1.10}, {1.10, 1.70}}};
+        bool validAllShells = true;
+        int offset = 0;
+        for (const auto& [innerR, outerR] : kShells) {
+            std::array<int, 4> quadCounts{0, 0, 0, 0};
+            ring.clear();
+            scaledHeights.clear();
+            for (const auto& [r, q] : neighbors) {
+                if (r <= innerR || r > outerR) continue;
+                const int quad = (q.dot(axisU) >= 0.0 ? 1 : 0) + (q.dot(axisV) >= 0.0 ? 2 : 0);
+                ++quadCounts[quad];
+                ring.push_back(q);
+                scaledHeights.push_back(q.dot(normal) / outerR);
+            }
+            if (*std::min_element(quadCounts.begin(), quadCounts.end()) < 2 || ring.size() < 8U) {
+                validAllShells = false;
+                break;
+            }
+            std::sort(scaledHeights.begin(), scaledHeights.end());
+            sig[offset + 0] = linearQuantile(scaledHeights, 0.10);
+            sig[offset + 1] = linearQuantile(scaledHeights, 0.30);
+            sig[offset + 2] = linearQuantile(scaledHeights, 0.50);
+            sig[offset + 3] = linearQuantile(scaledHeights, 0.70);
+            sig[offset + 4] = linearQuantile(scaledHeights, 0.90);
+
+            Vec ringMean = Vec::Zero();
+            Eigen::Matrix3d ringSecond = Eigen::Matrix3d::Zero();
+            for (const auto& q : ring) {
+                ringMean += q;
+                ringSecond.noalias() += q * q.transpose();
+            }
+            ringMean /= static_cast<double>(ring.size());
+            const Eigen::Matrix3d ringCov = ringSecond / static_cast<double>(ring.size()) - ringMean * ringMean.transpose();
+            const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> ringEigen(ringCov, Eigen::EigenvaluesOnly);
+            if (ringEigen.info() != Eigen::Success || ringEigen.eigenvalues()[2] <= 1e-9) {
+                validAllShells = false;
+                break;
+            }
+            const auto& rv = ringEigen.eigenvalues();
+            sig[offset + 5] = std::sqrt(std::max(0.0, rv[0])) / outerR;
+            sig[offset + 6] = 0.2 * std::sqrt(std::max(0.0, rv[1]) / rv[2]);
+            offset += 7;
+        }
+        if (validAllShells) {
+            result.points.push_back(p);
+            result.descriptors.push_back(sig);
+        }
+    }
+    return result;
+}
+
+Pose fitRigidUmeyama(const std::vector<Vec>& sourcePts, const std::vector<Vec>& targetPts)
+{
+    Vec srcMean = Vec::Zero(), dstMean = Vec::Zero();
+    const double invN = 1.0 / static_cast<double>(sourcePts.size());
+    for (std::size_t i = 0; i < sourcePts.size(); ++i) {
+        srcMean += sourcePts[i];
+        dstMean += targetPts[i];
+    }
+    srcMean *= invN;
+    dstMean *= invN;
+    Eigen::Matrix3d cov = Eigen::Matrix3d::Zero();
+    for (std::size_t i = 0; i < sourcePts.size(); ++i) {
+        cov.noalias() += (targetPts[i] - dstMean) * (sourcePts[i] - srcMean).transpose();
+    }
+    const Eigen::JacobiSVD<Eigen::Matrix3d> svd(cov, Eigen::ComputeFullU | Eigen::ComputeFullV);
+    Eigen::Matrix3d diag = Eigen::Matrix3d::Identity();
+    if ((svd.matrixU() * svd.matrixV().transpose()).determinant() < 0.0) {
+        diag(2, 2) = -1.0;
+    }
+    Pose pose = Pose::Identity();
+    pose.linear() = svd.matrixU() * diag * svd.matrixV().transpose();
+    pose.translation() = dstMean - pose.linear() * srcMean;
+    return pose;
+}
+
+struct ReliefHypothesis {
+    bool valid = false;
+    std::size_t matchedSites = 0;
+    double residualP90Mm = std::numeric_limits<double>::infinity();
+    double meanDescDist = std::numeric_limits<double>::infinity();
+    Pose targetFromSource = Pose::Identity();
+};
+
+ReliefHypothesis matchReliefPair(const ReliefLandmarkSet& target, const ReliefLandmarkSet& source)
+{
+    ReliefHypothesis best;
+    if (target.points.size() < 7U || source.points.size() < 7U) return best;
+
+    const auto top3Neighbors = [](const std::vector<ReliefDesc>& queries, const std::vector<ReliefDesc>& refs) {
+        std::vector<std::array<std::pair<double, std::size_t>, 3>> all(queries.size());
+        for (std::size_t i = 0; i < queries.size(); ++i) {
+            all[i].fill({std::numeric_limits<double>::infinity(), kMissing});
+            for (std::size_t j = 0; j < refs.size(); ++j) {
+                const double d = (queries[i] - refs[j]).norm();
+                for (std::size_t k = 0; k < 3U; ++k) {
+                    if (d < all[i][k].first) {
+                        for (std::size_t s = 2U; s > k; --s) all[i][s] = all[i][s - 1U];
+                        all[i][k] = {d, j};
+                        break;
+                    }
+                }
+            }
+        }
+        return all;
+    };
+
+    // 双向互为 top-3 描述子近邻，抑制平滑重复牙面的单向误匹配
+    const auto fwdTop3 = top3Neighbors(target.descriptors, source.descriptors);
+    const auto revTop3 = top3Neighbors(source.descriptors, target.descriptors);
+    struct MatchEdge {
+        std::size_t targetIdx = 0;
+        std::size_t sourceIdx = 0;
+        double descDist = 0.0;
+    };
+    std::vector<MatchEdge> edges;
+    for (std::size_t i = 0; i < fwdTop3.size(); ++i) {
+        for (const auto& [dist, j] : fwdTop3[i]) {
+            if (j == kMissing) continue;
+            bool mutual = false;
+            for (const auto& [revDist, backIdx] : revTop3[j]) {
+                (void)revDist;
+                if (backIdx == i) {
+                    mutual = true;
+                    break;
+                }
+            }
+            if (mutual) edges.push_back({i, j, dist});
+        }
+    }
+    if (edges.size() < 7U) return best;
+
+    const std::size_t m = edges.size();
+    std::vector<std::vector<unsigned char>> compat(m, std::vector<unsigned char>(m, 0U));
+    std::vector<int> degree(m, 0);
+    for (std::size_t u = 0; u < m; ++u) {
+        for (std::size_t v = u + 1U; v < m; ++v) {
+            if (edges[u].targetIdx == edges[v].targetIdx || edges[u].sourceIdx == edges[v].sourceIdx) continue;
+            const double dT = (target.points[edges[u].targetIdx] - target.points[edges[v].targetIdx]).norm();
+            const double dS = (source.points[edges[u].sourceIdx] - source.points[edges[v].sourceIdx]).norm();
+            if (dT >= 1.5 && dS >= 1.5 && std::abs(dT - dS) <= 0.25) {
+                compat[u][v] = compat[v][u] = 1U;
+                ++degree[u];
+                ++degree[v];
+            }
+        }
+    }
+
+    std::vector<std::size_t> starts(m);
+    for (std::size_t u = 0; u < m; ++u) starts[u] = u;
+    std::sort(starts.begin(), starts.end(), [&](std::size_t a, std::size_t b) {
+        if (degree[a] != degree[b]) return degree[a] > degree[b];
+        if (edges[a].descDist != edges[b].descDist) return edges[a].descDist < edges[b].descDist;
+        return a < b;
+    });
+    if (starts.size() > 120U) starts.resize(120U);
+
+    std::vector<std::size_t> neighbors, avail;
+    std::vector<std::pair<double, std::size_t>> residuals;
+    for (const std::size_t i : starts) {
+        if (degree[i] < 5) break;
+        neighbors.clear();
+        for (std::size_t j = 0; j < m; ++j) {
+            if (compat[i][j]) neighbors.push_back(j);
+        }
+        std::sort(neighbors.begin(), neighbors.end(), [&](std::size_t a, std::size_t b) {
+            if (edges[a].descDist != edges[b].descDist) return edges[a].descDist < edges[b].descDist;
+            return a < b;
+        });
+        if (neighbors.size() > 28U) neighbors.resize(28U);
+
+        for (std::size_t na = 0; na < neighbors.size(); ++na) {
+            const std::size_t j = neighbors[na];
+            for (std::size_t nb = na + 1U; nb < neighbors.size(); ++nb) {
+                const std::size_t k = neighbors[nb];
+                if (!compat[j][k]) continue;
+                const double doubleAreaT = ((target.points[edges[j].targetIdx] - target.points[edges[i].targetIdx])
+                    .cross(target.points[edges[k].targetIdx] - target.points[edges[i].targetIdx])).norm();
+                const double doubleAreaS = ((source.points[edges[j].sourceIdx] - source.points[edges[i].sourceIdx])
+                    .cross(source.points[edges[k].sourceIdx] - source.points[edges[i].sourceIdx])).norm();
+                if (doubleAreaT < 2.0 || doubleAreaS < 2.0) continue;
+
+                avail.clear();
+                avail.push_back(i);
+                avail.push_back(j);
+                avail.push_back(k);
+                for (std::size_t z = 0; z < m; ++z) {
+                    if (compat[i][z] && compat[j][z] && compat[k][z]) avail.push_back(z);
+                }
+                if (avail.size() < 7U) continue;
+
+                const Pose triPose = fitRigidUmeyama(
+                    {source.points[edges[i].sourceIdx], source.points[edges[j].sourceIdx], source.points[edges[k].sourceIdx]},
+                    {target.points[edges[i].targetIdx], target.points[edges[j].targetIdx], target.points[edges[k].targetIdx]});
+
+                residuals.clear();
+                for (const std::size_t z : avail) {
+                    const double err = (triPose * source.points[edges[z].sourceIdx] - target.points[edges[z].targetIdx]).norm();
+                    if (err <= 0.36) residuals.emplace_back(err, z);
+                }
+                if (residuals.size() < 7U) continue;
+                std::sort(residuals.begin(), residuals.end());
+
+                std::set<std::size_t> usedT, usedS;
+                std::vector<Vec> inlierSrc, inlierDst;
+                std::vector<std::size_t> chosen;
+                for (const auto& [err, z] : residuals) {
+                    (void)err;
+                    if (usedT.count(edges[z].targetIdx) || usedS.count(edges[z].sourceIdx)) continue;
+                    usedT.insert(edges[z].targetIdx);
+                    usedS.insert(edges[z].sourceIdx);
+                    chosen.push_back(z);
+                    inlierSrc.push_back(source.points[edges[z].sourceIdx]);
+                    inlierDst.push_back(target.points[edges[z].targetIdx]);
+                }
+                if (chosen.size() < 7U) continue;
+
+                const Pose refined = fitRigidUmeyama(inlierSrc, inlierDst);
+                Vec meanS = Vec::Zero();
+                for (const auto& ps : inlierSrc) meanS += ps;
+                meanS /= static_cast<double>(inlierSrc.size());
+                Eigen::Matrix3d covS = Eigen::Matrix3d::Zero();
+                std::vector<double> finalRes;
+                finalRes.reserve(chosen.size());
+                double descSum = 0.0;
+                for (std::size_t cIdx = 0; cIdx < chosen.size(); ++cIdx) {
+                    const Vec d = inlierSrc[cIdx] - meanS;
+                    covS.noalias() += d * d.transpose();
+                    finalRes.push_back((refined * inlierSrc[cIdx] - inlierDst[cIdx]).norm());
+                    descSum += edges[chosen[cIdx]].descDist;
+                }
+                covS /= static_cast<double>(inlierSrc.size());
+                const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> spanEig(covS, Eigen::EigenvaluesOnly);
+                if (spanEig.info() != Eigen::Success || std::sqrt(std::max(0.0, spanEig.eigenvalues()[1])) < 1.0) {
+                    continue;
+                }
+                std::sort(finalRes.begin(), finalRes.end());
+                const double p90 = linearQuantile(finalRes, 0.90);
+                if (p90 > 0.36) continue;
+                const double meanDesc = descSum / static_cast<double>(chosen.size());
+
+                const bool better = !best.valid ||
+                    chosen.size() > best.matchedSites ||
+                    (chosen.size() == best.matchedSites && p90 < best.residualP90Mm - 1e-9) ||
+                    (chosen.size() == best.matchedSites && std::abs(p90 - best.residualP90Mm) <= 1e-9 &&
+                     meanDesc < best.meanDescDist);
+                if (better) {
+                    best.valid = true;
+                    best.matchedSites = chosen.size();
+                    best.residualP90Mm = p90;
+                    best.meanDescDist = meanDesc;
+                    best.targetFromSource = refined;
+                }
+            }
+        }
+    }
+    return best;
+}
+
+std::vector<ReliefLandmarkSet> buildSubmapReliefViews(const RevisitSubmap& submap)
+{
+    std::vector<ReliefLandmarkSet> views;
+    std::size_t fitIdx = 0;
+    for (const auto& member : submap.members) {
+        if (member.holdout) continue;
+        if (fitIdx < submap.fitObservations.size()) {
+            if (fitIdx == 0U || fitIdx == 2U) {
+                const Vec camOrigin = member.submapFromFrame.block<3, 1>(0, 3).cast<double>();
+                auto landmarks = extractReliefLandmarks(submap.fitObservations[fitIdx], camOrigin);
+                if (landmarks.points.size() >= 7U) {
+                    views.push_back(std::move(landmarks));
+                }
+            }
+            ++fitIdx;
+        }
+    }
+    if (views.empty() && submap.fitPoints.size() >= kMinPairs) {
+        auto fallback = extractReliefLandmarks(submap.fitPoints, Vec::Zero());
+        if (fallback.points.size() >= 7U) views.push_back(std::move(fallback));
+    }
+    return views;
+}
+
 Points commonWitnesses(const Points& source, const PointIndex& sourceIndex,
                       const PointIndex& targetIndex, const Pose& targetFromSource)
 {
@@ -410,7 +797,8 @@ bool hasVisibleWitness(const RevisitDirectionStats& stats)
         stats.spanMajorMm >= 1.0 && stats.spanMinorMm >= 0.5;
 }
 
-void checkChronology(RevisitCandidateResult& result, const std::vector<RevisitSubmap>& submaps,
+template<class Submaps>
+void checkChronology(RevisitCandidateResult& result, const Submaps& submaps,
                      const std::vector<PointIndex>& fits, const std::vector<PointIndex>& holdouts,
                      std::size_t i, std::size_t j)
 {
@@ -423,29 +811,76 @@ void checkChronology(RevisitCandidateResult& result, const std::vector<RevisitSu
     if (past.size() < kMinPairs || recent.size() < kMinPairs) return;
     const Pose worldFromPast(submaps[i].worldFromSubmap.cast<double>());
     const Pose worldFromRecent(submaps[j].worldFromSubmap.cast<double>());
+    const Vec focusCurrent = center(submaps[j].fitPoints);
+    const Vec worldTargetPast = worldFromPast * (anchorFromCurrent * focusCurrent);
+    const Vec worldTargetRecent = worldFromRecent * focusCurrent;
+
     bool coversTimeline = true;
     int previousSource = submaps[i].members.back().sourceId;
+    std::size_t consecutiveAway = 0;
+    std::size_t maxConsecutiveAway = 0;
     for (auto k = i + 1U; k < j; ++k) {
         const auto& middle = submaps[k];
         if (middle.members.empty()) {
             coversTimeline = false;
+            consecutiveAway = 0;
             continue;
         }
         coversTimeline = coversTimeline && middle.members.front().sourceId - previousSource == 1;
         previousSource = middle.members.back().sourceId;
-        const Pose middleFromWorld = Pose(middle.worldFromSubmap.cast<double>()).inverse();
+        const Pose worldFromMiddle(middle.worldFromSubmap.cast<double>());
+        const Pose middleFromWorld = worldFromMiddle.inverse();
         const Pose middleFromPast = middleFromWorld * worldFromPast;
         const Pose middleFromRecent = middleFromWorld * worldFromRecent;
-        if (hasVisibleWitness(checkHoldout(past, fits[k], middleFromPast)) &&
-            hasVisibleWitness(checkHoldout(recent, fits[k], middleFromRecent)) &&
-            hasVisibleWitness(checkHoldout(past, holdouts[k], middleFromPast)) &&
-            hasVisibleWitness(checkHoldout(recent, holdouts[k], middleFromRecent))) {
+
+        const auto pastFitVis = checkHoldout(past, fits[k], middleFromPast);
+        const auto recentFitVis = checkHoldout(recent, fits[k], middleFromRecent);
+        const auto pastHoldVis = checkHoldout(past, holdouts[k], middleFromPast);
+        const auto recentHoldVis = checkHoldout(recent, holdouts[k], middleFromRecent);
+        if (hasVisibleWitness(pastFitVis) && hasVisibleWitness(recentFitVis) &&
+            hasVisibleWitness(pastHoldVis) && hasVisibleWitness(recentHoldVis)) {
             ++result.jointlyVisibleWindows;
+        }
+
+        // 仅当中间窗口自身包含充足的真实三维表面观测（排除丢帧/空窗口）时，才检验正面的离开证据
+        if (middle.fitPoints.size() >= kMinPairs && middle.holdoutPoints.size() >= kMinPairs) {
+            const double maxWitnessCov = std::max({pastFitVis.coverage, recentFitVis.coverage,
+                                                   pastHoldVis.coverage, recentHoldVis.coverage});
+            const Vec worldMiddleSurface = worldFromMiddle * center(middle.fitPoints);
+            const double surfaceExcursionMm = std::min((worldMiddleSurface - worldTargetPast).norm(),
+                                                       (worldMiddleSurface - worldTargetRecent).norm());
+            const double angleFromPastDeg = Eigen::AngleAxisd(
+                worldFromPast.linear().transpose() * worldFromMiddle.linear()).angle() * 180.0 / 3.141592653589793;
+            const double angleFromRecentDeg = Eigen::AngleAxisd(
+                worldFromRecent.linear().transpose() * worldFromMiddle.linear()).angle() * 180.0 / 3.141592653589793;
+            const double minAngleExcursionDeg = std::min(angleFromPastDeg, angleFromRecentDeg);
+
+            result.maxInterveningExcursionMm = std::max(result.maxInterveningExcursionMm, surfaceExcursionMm);
+            result.maxInterveningExcursionDeg = std::max(result.maxInterveningExcursionDeg, minAngleExcursionDeg);
+
+            const bool clearlyDeparted = maxWitnessCov <= kMaxAwayWitnessCoverage &&
+                (surfaceExcursionMm >= kMinDepartureSurfaceExcursionMm ||
+                 (surfaceExcursionMm >= kMinDepartureCombinedExcursionMm &&
+                  minAngleExcursionDeg >= kMinDepartureAngleDeg));
+            if (clearlyDeparted) {
+                ++result.awayObservedWindows;
+                ++consecutiveAway;
+                maxConsecutiveAway = std::max(maxConsecutiveAway, consecutiveAway);
+            } else {
+                consecutiveAway = 0;
+            }
+        } else {
+            consecutiveAway = 0;
         }
     }
     if (coversTimeline && submaps[j].members.front().sourceId - previousSource == 1 &&
         result.jointlyVisibleWindows == result.interveningWindows) {
         result.chronologyStatus = "continuous_support";
+        return;
+    }
+    if ((maxConsecutiveAway >= 2U || result.awayObservedWindows >= 3U) &&
+        result.jointlyVisibleWindows * 2U <= result.interveningWindows) {
+        result.chronologyStatus = "departed_and_returned";
     }
 }
 
@@ -481,8 +916,9 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
         result.reason = "direction_disagreement";
         return;
     }
-    if (!sufficientHoldout(result.forward, result.predictedForward) ||
-        !sufficientHoldout(result.reverse, result.predictedReverse)) {
+    if (!sufficientCovisibleHoldout(anchor, current, result.forward, result.reverse,
+                                    result.predictedForward, result.predictedReverse,
+                                    result.commonSupport)) {
         result.reason = "insufficient_independent_holdout";
         return;
     }
@@ -516,29 +952,60 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
 }
 
 struct VerificationIndex {
-    explicit VerificationIndex(const std::vector<RevisitSubmap>& submaps)
-        : fitTargetPoints(submaps.size()), recurring(submaps.size())
+    template<class Submaps>
+    void update(const Submaps& submaps)
     {
-        coarse.reserve(submaps.size());
-        fits.reserve(submaps.size());
-        holdouts.reserve(submaps.size());
-        for (std::size_t i = 0; i < submaps.size(); ++i) {
+        for (std::size_t i = coarse.size(); i < submaps.size(); ++i) {
             const auto& submap = submaps[i];
+            auto& fitTarget = fitTargetPoints.emplace_back();
             coarse.emplace_back(submap.fitPoints);
-            fits.push_back(makeFitTarget(submap, fitTargetPoints[i]));
+            fits.push_back(makeFitTarget(submap, fitTarget));
             holdouts.emplace_back(submap.holdoutPoints);
-            recurring[i] = recurringFitSites(submap);
+            recurring.push_back(recurringFitSites(submap));
+            Vec worldCenter = Vec::Zero();
+            if (!submap.fitPoints.empty()) {
+                worldCenter = Pose(submap.worldFromSubmap.cast<double>()) * center(submap.fitPoints);
+            }
+            worldCenters.push_back(worldCenter);
+            reliefViews.push_back(buildSubmapReliefViews(submap));
         }
     }
 
-    double overlap(const std::vector<RevisitSubmap>& submaps, std::size_t i, std::size_t j,
+    template<class Submaps>
+    double overlap(const Submaps& submaps, std::size_t i, std::size_t j,
                    const Pose& seed) const
     {
         return std::min(coarseCoverage(submaps[j].fitPoints, coarse[i], seed),
                         coarseCoverage(submaps[i].fitPoints, coarse[j], seed.inverse()));
     }
 
-    void measure(RevisitCandidateResult& result, const std::vector<RevisitSubmap>& submaps,
+    template<class Submaps>
+    std::optional<Pose> recallReliefSeed(const Submaps& submaps,
+                                         std::size_t i, std::size_t j,
+                                         double& bestOverlap) const
+    {
+        std::optional<Pose> chosen;
+        bestOverlap = 0.0;
+        if (reliefViews[i].empty() || reliefViews[j].empty()) return chosen;
+        std::size_t bestSites = 0;
+        for (const auto& targetView : reliefViews[i]) {
+            for (const auto& sourceView : reliefViews[j]) {
+                const auto hyp = matchReliefPair(targetView, sourceView);
+                if (!hyp.valid) continue;
+                const double ov = overlap(submaps, i, j, hyp.targetFromSource);
+                if (ov > bestOverlap + 1e-6 ||
+                    (std::abs(ov - bestOverlap) <= 1e-6 && hyp.matchedSites > bestSites)) {
+                    bestOverlap = ov;
+                    bestSites = hyp.matchedSites;
+                    chosen = hyp.targetFromSource;
+                }
+            }
+        }
+        return chosen;
+    }
+
+    template<class Submaps>
+    void measure(RevisitCandidateResult& result, const Submaps& submaps,
                  std::size_t i, std::size_t j, const Pose& seed) const
     {
         verify(result, submaps[i], submaps[j], recurring[i], recurring[j], fits[i], fits[j],
@@ -546,10 +1013,15 @@ struct VerificationIndex {
         if (result.fitAvailable && result.cycleAtTargetMm <= 0.35 && result.cycleAngleDeg <= 3.0) {
             checkChronology(result, submaps, coarse, holdouts, i, j);
         }
+        result.admittedFactor = result.accepted &&
+            std::string_view{result.chronologyStatus} == "departed_and_returned";
     }
 
-    std::vector<Points> fitTargetPoints, recurring;
+    std::deque<Points> fitTargetPoints; // PointIndex borrows each Points object.
+    std::vector<Points> recurring;
     std::vector<PointIndex> coarse, fits, holdouts;
+    std::vector<Vec> worldCenters;
+    std::vector<std::vector<ReliefLandmarkSet>> reliefViews;
 };
 
 bool eligibleWindow(const RevisitSubmap& submap)
@@ -625,25 +1097,48 @@ FixedRevisitPoseCheck checkFixedRevisitPose(
     return result;
 }
 
-std::vector<RevisitCandidateResult> evaluateRevisitCandidates(const std::vector<RevisitSubmap>& submaps)
+namespace {
+
+template<class Submaps>
+std::vector<RevisitCandidateResult> evaluateCandidates(
+    const Submaps& submaps, const VerificationIndex& index, std::size_t firstCurrent,
+    std::size_t endCurrent, bool allowRelief)
 {
     std::vector<RevisitCandidateResult> results;
-    const VerificationIndex index(submaps);
-    for (std::size_t j = 0; j < submaps.size(); ++j) {
+    std::vector<Pose> activeSeeds;
+    for (std::size_t j = firstCurrent; j < endCurrent; ++j) {
         const auto& current = submaps[j];
         if (!eligibleWindow(current)) continue;
         std::vector<std::pair<std::size_t, std::size_t>> ranked;
         for (std::size_t i = 0; i < j; ++i) {
             const auto& anchor = submaps[i];
             if (!eligibleWindow(anchor) || !separatedWindows(anchor, current)) continue;
+            const double worldCenterDist = (index.worldCenters[i] - index.worldCenters[j]).norm();
+            if (!allowRelief && worldCenterDist > 32.0) continue;
             RevisitCandidateResult result;
             result.anchorId = anchor.id;
             result.currentId = current.id;
-            const Pose seed = predictedTransform(anchor, current);
-            result.predictedAnchorFromCurrent = seed.matrix();
-            result.coarseOverlap = index.overlap(submaps, i, j, seed);
+            const Pose predictedSeed = predictedTransform(anchor, current);
+            result.predictedAnchorFromCurrent = predictedSeed.matrix();
+            Pose chosenSeed = predictedSeed;
+            result.coarseOverlap = index.overlap(submaps, i, j, predictedSeed);
+            result.seedSource = "tracking_prediction";
+
+            // 当预测位姿重叠偏低（例如累积漂移或失跟后重定位）时，对空间邻近或失跟后窗口触发无位姿依赖的 3D 起伏召回
+            const bool afterGap = (j > 0U && !submaps[j - 1U].members.empty() &&
+                                   current.members.front().sourceId - submaps[j - 1U].members.back().sourceId > 1);
+            if (allowRelief && result.coarseOverlap < 0.75 && (worldCenterDist <= 32.0 || afterGap)) {
+                double reliefOverlap = 0.0;
+                const auto reliefSeed = index.recallReliefSeed(submaps, i, j, reliefOverlap);
+                if (reliefSeed && reliefOverlap >= 0.35 && reliefOverlap > result.coarseOverlap + 0.05) {
+                    chosenSeed = *reliefSeed;
+                    result.coarseOverlap = reliefOverlap;
+                    result.seedSource = "intrinsic_xyz_relief";
+                }
+            }
             ranked.emplace_back(i, results.size());
             results.push_back(result);
+            activeSeeds.push_back(chosenSeed);
         }
         std::stable_sort(ranked.begin(), ranked.end(), [&](const auto& a, const auto& b) {
             return results[a.second].coarseOverlap > results[b.second].coarseOverlap;
@@ -657,17 +1152,18 @@ std::vector<RevisitCandidateResult> evaluateRevisitCandidates(const std::vector<
             } else if (result.coarseOverlap < 0.15) {
                 result.reason = "low_coarse_overlap";
             } else {
-                index.measure(result, submaps, i, j, Pose(result.predictedAnchorFromCurrent));
+                index.measure(result, submaps, i, j, activeSeeds[resultIndex]);
             }
         }
     }
     return results;
 }
 
-std::vector<RevisitCandidateResult> evaluateRevisitProposals(
-    const std::vector<RevisitSubmap>& submaps,
-    const std::vector<RevisitGeometryProposal>& proposals)
+template<class Submaps>
+std::vector<RevisitCandidateResult> evaluateProposals(
+    const Submaps& submaps, const std::vector<RevisitGeometryProposal>& proposals, VerificationIndex& index)
 {
+    if (proposals.empty()) return {};
     using Member = std::pair<std::size_t, const RevisitSubmapMember*>;
     std::unordered_map<int, Member> membership;
     for (std::size_t i = 0; i < submaps.size(); ++i) {
@@ -678,7 +1174,6 @@ std::vector<RevisitCandidateResult> evaluateRevisitProposals(
         }
     }
 
-    std::optional<VerificationIndex> index;
     std::vector<RevisitCandidateResult> results;
     results.reserve(proposals.size());
     for (const auto& proposal : proposals) {
@@ -713,14 +1208,56 @@ std::vector<RevisitCandidateResult> evaluateRevisitProposals(
         }
         const Pose seed = Pose(anchorMember->submapFromFrame.cast<double>()) *
             Pose(proposal.anchorFrameFromCurrentFrame) * Pose(currentMember->submapFromFrame.cast<double>()).inverse();
-        if (!index) index.emplace(submaps);
-        result.coarseOverlap = index->overlap(submaps, i, j, seed);
+        result.seedSource = "external_proposal";
+        index.update(submaps);
+        result.coarseOverlap = index.overlap(submaps, i, j, seed);
         if (result.coarseOverlap < 0.15) {
             result.reason = "low_coarse_overlap";
             continue;
         }
-        index->measure(result, submaps, i, j, seed);
+        index.measure(result, submaps, i, j, seed);
     }
+    return results;
+}
+
+} // namespace
+
+std::vector<RevisitCandidateResult> evaluateRevisitCandidates(const std::vector<RevisitSubmap>& submaps)
+{
+    VerificationIndex index;
+    index.update(submaps);
+    return evaluateCandidates(submaps, index, 0, submaps.size(), true);
+}
+
+std::vector<RevisitCandidateResult> evaluateRevisitProposals(
+    const std::vector<RevisitSubmap>& submaps, const std::vector<RevisitGeometryProposal>& proposals)
+{
+    VerificationIndex index;
+    return evaluateProposals(submaps, proposals, index);
+}
+
+class IncrementalRevisitVerifier::Impl {
+public:
+    explicit Impl(const std::deque<RevisitSubmap>& sequence) : submaps(sequence) {}
+    const std::deque<RevisitSubmap>& submaps;
+    VerificationIndex index;
+};
+
+IncrementalRevisitVerifier::IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& sequence)
+    : impl_(std::make_unique<Impl>(sequence)) {}
+
+IncrementalRevisitVerifier::~IncrementalRevisitVerifier() = default;
+
+std::vector<RevisitCandidateResult> IncrementalRevisitVerifier::verifyWindow(
+    std::size_t current, const std::vector<RevisitGeometryProposal>& proposals, bool allowRelief)
+{
+    const auto& submaps = impl_->submaps;
+    if (current >= submaps.size()) return {};
+    auto results = evaluateProposals(submaps, proposals, impl_->index);
+    impl_->index.update(submaps);
+    auto geometric = evaluateCandidates(submaps, impl_->index, current, current + 1U, allowRelief);
+    results.insert(results.end(), std::make_move_iterator(geometric.begin()),
+        std::make_move_iterator(geometric.end()));
     return results;
 }
 

@@ -1,5 +1,9 @@
 #pragma once
 
+#include "TrackingV3/Fcgf/FcgfDescriptorIndex.h"
+
+#include <optional>
+
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Map/FusionEligibilityPolicy.h"
@@ -14,6 +18,7 @@
 #include "TrackingV3/Validate/SurfacePoseValidator.h"
 #include "Utils/json.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -28,6 +33,23 @@ enum class TrackingV3FallbackPolicy {
 
 const char* trackingV3FallbackPolicyName(TrackingV3FallbackPolicy policy) noexcept;
 
+struct OnlineLoopOptions {
+    bool enabled = false;
+    bool finalizeBatchEnd = false;
+    bool enableFinalTsdfRefusion = true;
+    bool enableLoopClosureTrigger = true;
+    bool enableOptimizationEvents = true;
+    std::size_t framesPerSubmap = 8;
+    double submapVoxelMm = 0.45;
+    int minLoopFrameGap = 40;
+    double minLoopSurfaceErrorMm = 0.6;
+    std::size_t minNewEdgesToTrigger = 2;
+    int coalesceWindowMs = 350;
+    int cooldownMs = 1800;
+    double emergencySurfaceErrorMm = 3.0;
+    double maxPostSurfaceErrorMm = 0.5;
+};
+
 // Immutable parsed configuration shared by every Tracking V3 host.
 class TrackingV3Config final {
 public:
@@ -38,6 +60,7 @@ public:
     const std::string& componentGraphDigest() const noexcept;
     bool usesSlamInterface() const noexcept;
     OptimizationMode optimizationMode() const noexcept;
+    const OnlineLoopOptions& onlineLoopOptions() const noexcept { return onlineLoopOptions_; }
     bool deferRoutineRevisits() const noexcept;
     TrackingV3FallbackPolicy fallbackPolicy() const noexcept;
     const FusionEligibilityOptions& fusionEligibilityOptions() const noexcept;
@@ -51,6 +74,7 @@ public:
     const SurfaceFrameIslandFilterOptions& islandFilterOptions() const noexcept;
     const LegacyOctreeTsdfBackendOptions& legacyOctreeOptions() const noexcept;
     const CudaTsdfSurfaceStateOptions& cudaTsdfSurfaceStateOptions() const noexcept;
+    const std::optional<FcgfOptions>& fcgfRelocOptions() const noexcept { return fcgfRelocOptions_; }
 
 private:
     friend class TrackingV3ConfigLoader;
@@ -61,6 +85,7 @@ private:
     std::string componentGraphDigest_;
     bool usesSlamInterface_ = false;
     OptimizationMode optimizationMode_ = OptimizationMode::Mode00;
+    OnlineLoopOptions onlineLoopOptions_{};
     bool deferRoutineRevisits_ = true;
     TrackingV3FallbackPolicy fallbackPolicy_ = TrackingV3FallbackPolicy::Default;
     FusionEligibilityOptions fusionEligibilityOptions_{};
@@ -74,6 +99,7 @@ private:
     SurfaceFrameIslandFilterOptions islandFilterOptions_{};
     LegacyOctreeTsdfBackendOptions legacyOctreeOptions_{};
     CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions_{};
+    std::optional<FcgfOptions> fcgfRelocOptions_;
 };
 
 class TrackingV3ConfigLoader final {

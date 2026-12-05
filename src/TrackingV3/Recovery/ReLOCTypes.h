@@ -2,12 +2,15 @@
 
 #include "TrackingV3/TrackingStatusCode.h"
 #include "TrackingV3/TrackingTypes.h"
+#include "TrackingV3/Quality/FrameQualityTypes.h"
+#include "TrackingV3/Align/AlignmentTypes.h"
 
 #include <Eigen/LU>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
@@ -232,6 +235,8 @@ struct ReLOCRequest {
     MotionPriorSource priorSource = MotionPriorSource::None;
     const SurfaceFrame* frame = nullptr;
     SurfaceMap* surfaceMap = nullptr;
+    FrameQuality frameQuality{};
+    int lastAcceptedFrameId = -1;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid = false;
     Eigen::Matrix4f rejectedPose = Eigen::Matrix4f::Identity();
@@ -322,6 +327,8 @@ struct ReLOCResult {
     ReLOCRefinementInputDiagnostics refinementInput{};
     ReLOCFineHypothesisDiagnostics featurePoseFine{};
     ReLOCPoseChainDiagnostics poseChain{};
+    // Native refined geometry for the confirmed pipeline transaction.
+    std::optional<AlignmentResult> nativeAlignment;
     std::vector<ReLOCCandidate> candidates;
     ReLOCLogRecord log{};
 };

@@ -73,6 +73,10 @@ TrackingV3ComponentGraph::TrackingV3ComponentGraph(
     activeMotionPrior_ = options_.useDiagnosticLkMotionPrior
         ? static_cast<MotionPriorEstimator*>(&diagnosticMotionPrior_)
         : static_cast<MotionPriorEstimator*>(&motionPrior_);
+    if (options_.fcgfRelocOptions) {
+        fcgfRelocAdapter_ = std::make_unique<FcgfReLOCAdapter>(
+            *options_.fcgfRelocOptions, pointMap_, options_.poseValidatorOptions, relocAdapter_);
+    }
 }
 
 TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
@@ -102,6 +106,7 @@ TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
     options.poseValidatorOptions = config.poseValidatorOptions();
     options.pipelineOptions = config.pipelineOptions();
     options.cudaTsdfSurfaceStateOptions = config.cudaTsdfSurfaceStateOptions();
+    options.fcgfRelocOptions = config.fcgfRelocOptions();
     if (const auto* v3 = config.trackingV3()) {
         const auto reloc = v3->find("reloc");
         if (reloc != v3->end() && reloc->is_object()) {
@@ -159,7 +164,7 @@ TrackingResult<TrackingV3SessionFactoryResult> TrackingV3ComponentGraph::install
          poseInitializer_,
          fineAligner_,
          poseValidator_,
-         relocAdapter_,
+         fcgfRelocAdapter_ ? static_cast<ReLOCAdapter&>(*fcgfRelocAdapter_) : relocAdapter_,
          nullptr,
          metricsSink,
          resultPublisher,
@@ -197,6 +202,7 @@ void TrackingV3ComponentGraph::cancelRecovery() noexcept
     if (options_.pauseCancellableReloc) {
         recoveryMapProjection_.setCancelled(true);
         relocAdapter_.cancel();
+        if (fcgfRelocAdapter_) fcgfRelocAdapter_->setCancelled(true);
     }
 }
 
@@ -204,6 +210,7 @@ void TrackingV3ComponentGraph::resumeRecovery() noexcept
 {
     recoveryMapProjection_.setCancelled(false);
     relocAdapter_.resume();
+    if (fcgfRelocAdapter_) fcgfRelocAdapter_->setCancelled(false);
 }
 
 bool TrackingV3ComponentGraph::cudaRequested() const noexcept

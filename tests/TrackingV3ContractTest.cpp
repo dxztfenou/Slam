@@ -1,3 +1,4 @@
+#include "Log.h"
 #include "TrackingV3AcceptedFrameStoreContract.h"
 #include "TrackingV3BackendResourceContract.h"
 #include "TrackingV3CoarseValidationContract.h"
@@ -26,6 +27,9 @@
 #include "TrackingV3WorkflowContract.h"
 
 #include <cstring>
+
+#include <memory>
+#include <spdlog/sinks/null_sink.h>
 
 namespace {
 
@@ -131,6 +135,8 @@ bool runContractGroup(const char* group)
 
 int main(int argc, char* argv[])
 {
+    aftercure::Log::SetLog(std::make_unique<spdlog::logger>(
+        "tracking-v3-contract", std::make_shared<spdlog::sinks::null_sink_mt>()));
     if (argc == 1) {
         runAllContracts();
         return 0;
