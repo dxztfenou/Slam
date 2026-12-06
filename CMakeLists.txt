@@ -4,6 +4,7 @@ cmake_minimum_required(VERSION 3.15)
 
 option(SLAM_ENABLE_CUDA "Enable the Tracking V3 CUDA backend" ON)
 option(SLAM_ENABLE_FCGF "Enable optional FCGF registration for Tracking V3" OFF)
+option(BUILD_SLAM_VIEWER "Build the standalone OpenGL point cloud viewer" OFF)
 
 if(SLAM_ENABLE_CUDA)
     project(Slam LANGUAGES CXX CUDA)
@@ -1242,4 +1243,8 @@ if(SLAMSAMPLE_SOURCES)
     message(STATUS " - Link dirs: ${DIST_LIB_DIR}")
     message(STATUS " - Output: ${DIST_BIN_DIR}")
     message(STATUS " - Accessible headers: SlamInterface.h plus internal TrackingV3 smoke headers")
+endif()
+
+if(BUILD_SLAM_VIEWER)
+    add_subdirectory(apps/SlamViewer)
 endif()

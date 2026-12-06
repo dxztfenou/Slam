@@ -411,6 +411,9 @@ OnlineLoopOptions readOnlineLoopOptions(const nlohmann::json& optimization)
     readRange(optimization, "submapVoxelMm", options.submapVoxelMm, 0.05, 5.0);
     if (const auto* online = objectMember(optimization, "online")) {
         readBool(*online, "enableLoopClosureTrigger", options.enableLoopClosureTrigger);
+        readBool(*online, "enablePostRelocTrigger", options.enablePostRelocTrigger);
+        readBool(*online, "enableDriftBudgetTrigger", options.enableDriftBudgetTrigger);
+        readBool(*online, "enableIdleOpportunisticTrigger", options.enableIdleOpportunisticTrigger);
         readInt(*online, "minLoopFrameGap", options.minLoopFrameGap, 1);
         readSize(*online, "minNewEdgesToTrigger", options.minNewEdgesToTrigger, 1);
         readInt(*online, "coalesceWindowMs", options.coalesceWindowMs, 0);
@@ -418,6 +421,13 @@ OnlineLoopOptions readOnlineLoopOptions(const nlohmann::json& optimization)
         readRange(*online, "minPreSurfaceErrorMm", options.minLoopSurfaceErrorMm, 0.0, 100.0);
         readRange(*online, "urgentSurfaceErrorMm", options.emergencySurfaceErrorMm, 0.0, 100.0);
         readRange(*online, "maxPostSurfaceErrorMm", options.maxPostSurfaceErrorMm, 0.01, 0.5);
+        readSize(*online, "postRelocStableFrames", options.postRelocStableFrames, 1);
+        readSize(*online, "driftBudgetFrames", options.driftBudgetFrames, 1);
+        readRange(*online, "driftBudgetPathMm", options.driftBudgetPathMm, 0.01, 10000.0);
+        readRange(*online, "driftBudgetRotationDeg", options.driftBudgetRotationDeg, 0.01, 10000.0);
+        readSize(*online, "idleConsecutiveFrames", options.idleConsecutiveFrames, 1);
+        readRange(*online, "idleMaxStepTranslationMm", options.idleMaxStepTranslationMm, 0.0, 100.0);
+        readRange(*online, "idleMaxStepRotationDeg", options.idleMaxStepRotationDeg, 0.0, 180.0);
     }
     if (const auto* final = objectMember(optimization, "batchEnd")) {
         bool enableFinalSolve = true;
@@ -1096,7 +1106,9 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
             reloc->contains("mode") && (*reloc)["mode"] == "fcgf") {
             try {
                 config.fcgfRelocOptions_ = readFcgfOptions(*reloc);
-                config.fcgfRelocOptions_->preferHighPriority = config.onlineLoopOptions_.enabled;
+                // Frontend FCGF priority is independent of an optional online
+                // detector; its lower-priority stream is configured separately.
+                config.fcgfRelocOptions_->preferHighPriority = true;
             } catch (const std::exception& error) {
                 return TrackingResult<TrackingV3Config>::failure(
                     TrackingStatusCode::InvalidInput, "TrackingV3Config", error.what());

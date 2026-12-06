@@ -59,7 +59,8 @@ public:
     // diverse applies the recovery keyframe spacing rule, not the submap rule.
     std::vector<FcgfMatch> query(const float* xyz, std::size_t count,
                                  int maxReferenceId, bool diverse,
-                                 std::vector<FcgfRecall>* recall = nullptr);
+                                 std::vector<FcgfRecall>* recall = nullptr,
+                                 std::size_t candidateLimit = 0);
 
 private:
     class Impl;

@@ -184,6 +184,7 @@ private:
 
     std::mutex mutex;
     std::atomic_bool inputPauseRequested{false};
+    std::atomic<std::int64_t> inputAssemblyNs{0};
     TrackingFacade facade;
     StreamingTrackingMetricsSink metricsSink;
     StreamingResultPublisher resultPublisher;

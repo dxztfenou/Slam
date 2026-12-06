@@ -38,6 +38,9 @@ struct OnlineLoopOptions {
     bool finalizeBatchEnd = false;
     bool enableFinalTsdfRefusion = true;
     bool enableLoopClosureTrigger = true;
+    bool enablePostRelocTrigger = true;
+    bool enableDriftBudgetTrigger = true;
+    bool enableIdleOpportunisticTrigger = true;
     bool enableOptimizationEvents = true;
     std::size_t framesPerSubmap = 8;
     double submapVoxelMm = 0.45;
@@ -48,6 +51,13 @@ struct OnlineLoopOptions {
     int cooldownMs = 1800;
     double emergencySurfaceErrorMm = 3.0;
     double maxPostSurfaceErrorMm = 0.5;
+    std::size_t postRelocStableFrames = 8;
+    std::size_t driftBudgetFrames = 80;
+    double driftBudgetPathMm = 80.0;
+    double driftBudgetRotationDeg = 90.0;
+    std::size_t idleConsecutiveFrames = 15;
+    double idleMaxStepTranslationMm = 0.3;
+    double idleMaxStepRotationDeg = 0.5;
 };
 
 // Immutable parsed configuration shared by every Tracking V3 host.

@@ -7,6 +7,7 @@
 
 #include <Eigen/Core>
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -103,6 +104,22 @@ void refusionFromCommittedPoses(const std::vector<AcceptedFrameRecord>& committe
                               const LegacyOctreeTsdfBackendOptions& options,
                               BatchEndLoopClosureResult& result);
 
+struct OnlineRevisitWindow {
+    std::size_t submapIndex = 0;
+    uint64_t sealOrdinal = 0;
+    int sealFrame = -1;
+    std::chrono::steady_clock::time_point submitted{};
+    int postRelocBeforeSource = -1;
+    bool driftProbe = false;
+    std::size_t skippedWindows = 0;
+    std::vector<BatchEndLoopEdgeSummary> edges;
+};
+
+struct OnlineRevisitIngest {
+    bool appended = false;
+    bool recoveryWindowQueued = false;
+};
+
 // A session-scoped processing state. Ingest and solve on the same background
 // worker. Camera geometry and odometry stay in tracking coordinates; published
 // poses initialize the online solve and can be replaced after a version switch.
@@ -111,9 +128,13 @@ public:
     explicit IncrementalLoopClosureWorker(BatchEndLoopClosureOptions options);
     ~IncrementalLoopClosureWorker();
 
-    std::vector<BatchEndLoopEdgeSummary> ingest(const AcceptedFrameRecord& record);
-    std::vector<BatchEndLoopEdgeSummary> ingest(const AcceptedFrameRecord& record,
-                                                const Eigen::Matrix4f& publishedPose);
+    // Reports whether a valid record joined the pose graph. Sealing does not
+    // perform recall or verification, so the caller can first catch up to the live tail.
+    OnlineRevisitIngest ingest(const AcceptedFrameRecord& record, const Eigen::Matrix4f& publishedPose,
+        std::chrono::steady_clock::time_point submitted = {},
+        bool beginRecoveryWindow = false, int postRelocBeforeSource = -1);
+    bool hasPendingVerification() const noexcept;
+    std::optional<OnlineRevisitWindow> verifyPending(bool driftProbe = false, std::size_t detectQueued = 0);
     BatchEndLoopClosureResult solve() const;
     void updatePoses(const std::vector<std::pair<uint64_t, Eigen::Matrix4f>>& poses);
     std::size_t sealedSubmapCount() const noexcept;

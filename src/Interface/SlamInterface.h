@@ -161,6 +161,7 @@ public:
 
     // ===== 数据输入/输出,相机参数设置 =====
     void SetCameraMatrix(cv::Mat& cameraparam);
+    // Tracking V3 accepts an empty imgNorm and derives normals from ordered XYZ.
     bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, cv::Mat& imgMask, int id); // 有AI FLAG版本
     bool InputFrameMat(cv::Mat& imgDepth, cv::Mat& imgColor, cv::Mat& imgNorm, int id); // Overload
     void OutputPointClouds(std::vector<Eigen::Vector3f>& points,
@@ -186,8 +187,9 @@ public:
 
     // Register after Init() with the Tracking V3 backend. Registration survives ClearTsdfVolume().
     // Pass an empty callback to unsubscribe.
-    // Callbacks may run on worker threads; copy or enqueue data before returning. The event
-    // reference expires on return. Use sessionEpoch/globalVersion when consuming across threads.
+    // One delivery thread per session invokes both callbacks in sequence. The version change
+    // is delivered before any point cloud at the new version. Copy or enqueue before returning;
+    // the reference expires on return. Use sessionEpoch/globalVersion when consuming across threads.
     bool SetFramePointCloudCallback(mastercontrol::FramePointCloudCallbackPtr cb);
     bool SetOptimizationVisualCallback(mastercontrol::OptimizationVisualCallbackPtr cb);
 

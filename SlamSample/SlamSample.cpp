@@ -6,6 +6,7 @@
 #include "TrackingV3SparseReplay.h"
 
 #include "Log.h"
+#include "Utils/ReplayCameraConfig.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 #include "TrackingV3/Backend/CudaRuntimeAvailability.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
@@ -6336,7 +6337,20 @@ int main(int argc, char *argv[]) {
     LogInfo("Loaded camera Q matrix from calibration params: {}",
             calibParamsPath);
   }
-  if (endMode == "v3-paced" || endMode == "v3-paced-slow-ui" || endMode == "v3-paced-pause") {
+  const bool paced = endMode == "v3-paced" || endMode == "v3-paced-slow-ui" || endMode == "v3-paced-pause";
+  const bool initReplayCamera = trackingV3Config.value.usesSlamInterface() &&
+      (paced || !calibParamsPath.empty());
+  if (initReplayCamera) {
+    try {
+      auto effectiveConfig = trackingV3Config.value.root();
+      slam_replay::applyCameraQ(effectiveConfig, cameraParamsQ);
+      jsonConfig = effectiveConfig.dump();
+    } catch (const std::exception& error) {
+      LogError("Invalid Tracking V3 replay calibration: {}", error.what());
+      return 2;
+    }
+  }
+  if (paced) {
     if (!trackingV3Config.value.usesSlamInterface()) {
       LogError("v3-paced requires the Tracking V3 SlamInterface backend");
       return 2;
@@ -6344,7 +6358,7 @@ int main(int argc, char *argv[]) {
     const int periodMs = legacyFeedSleepMsOverride > 0 ? legacyFeedSleepMsOverride : 40;
     MeshData mesh, chunks, resync;
     const int result = RunTrackingV3PacedReplay(
-        path, startIdx, endIdx, jsonConfig, cameraParamsQ, periodMs,
+        path, startIdx, endIdx, jsonConfig, periodMs,
         finishTimeoutMs, exportMeshArtifacts ? &mesh : nullptr,
         exportMeshArtifacts ? &chunks : nullptr, exportMeshArtifacts ? &resync : nullptr,
         endMode == "v3-paced-slow-ui" ? 120 : 0, endMode == "v3-paced-pause" ? 350 : 0);
@@ -6389,7 +6403,7 @@ int main(int argc, char *argv[]) {
     return -1;
   }
   // 可选1.1 设置相机内参矩阵（如果需要实时配置，而不是从默认json文件读取）
-  slam.SetCameraMatrix(cameraParamsQ);
+  if (!initReplayCamera) slam.SetCameraMatrix(cameraParamsQ);
 
   if (!trackingV3Config.value.usesSlamInterface()) {
     const bool useDirectImplOptimization = true;

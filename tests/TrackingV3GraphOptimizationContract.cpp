@@ -1,6 +1,7 @@
 #include "TrackingV3GraphOptimizationContract.h"
 
 #include "TrackingV3/Commit/AcceptedFrameStore.h"
+#include "TrackingV3/Fcgf/FcgfDescriptorIndex.h"
 #include "TrackingV3/Optimization/BatchEndLoopClosure.h"
 #include "TrackingV3/Optimization/FrozenPoseGraph.h"
 #include "TrackingV3/Optimization/GraphTypes.h"
@@ -9,6 +10,7 @@
 #include "TrackingV3/Optimization/RevisitSubmaps.h"
 #include "TrackingV3/Optimization/SubmapRevisitVerifier.h"
 #include "TrackingV3/Runtime/OnlineLoopPoseOverlay.h"
+#include "TrackingV3/Runtime/OnlineLoopTriggers.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
 #include "TrackingV3/Runtime/TrackingV3OnlineLoop.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
@@ -26,6 +28,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -33,6 +36,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace aidite::slam::tracking_v3::tests {
@@ -410,18 +414,22 @@ void checkIncrementalRevisit(const std::vector<RevisitFrame>& frames)
     IncrementalLoopClosureWorker worker(options);
     for (std::size_t i = 0; i < frames.size(); ++i) {
         const auto record = makeIncrementalRevisitRecord(frames[i]);
-        const auto newEdges = worker.ingest(record);
+        assert(worker.ingest(record, record.pose).appended);
+        auto window = worker.verifyPending();
         assert(worker.sealedSubmapCount() == (i + 1U) / 4U);
+        assert(bool(window) == ((i + 1U) % 4U == 0));
         if (i + 1U == frames.size()) {
+            const auto& newEdges = window->edges;
             assert(newEdges.size() == 1U);
             assert(newEdges.front().anchorCommitOrdinal == frames.front().commitOrdinal);
             assert(newEdges.front().currentCommitOrdinal == frames[i - 3U].commitOrdinal);
             assert(newEdges.front().observableDof == 6);
         } else {
-            assert(newEdges.empty());
+            assert(!window || window->edges.empty());
         }
         // Retry cannot count toward a window or republish a previously admitted edge.
-        assert(worker.ingest(record).empty());
+        assert(!worker.ingest(record, record.pose).appended);
+        assert(!worker.verifyPending());
         assert(worker.sealedSubmapCount() == (i + 1U) / 4U);
     }
     const auto solved = worker.solve();
@@ -431,6 +439,231 @@ void checkIncrementalRevisit(const std::vector<RevisitFrame>& frames)
     assert(solved.optimizedPoses.back().first == frames.back().commitOrdinal);
 }
 
+void checkBackloggedRevisit(std::vector<RevisitFrame> frames)
+{
+    BatchEndLoopClosureOptions options;
+    options.framesPerSubmap = 4U;
+    options.enableRefusion = false;
+    IncrementalLoopClosureWorker newest(options), batchFallback(options);
+    std::vector<AcceptedFrameRecord> committed;
+    const auto append = [&](const RevisitFrame& frame) {
+        committed.push_back(makeIncrementalRevisitRecord(frame));
+        const auto& record = committed.back();
+        assert(batchFallback.ingest(record, record.pose).appended);
+        return record;
+    };
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        const auto record = append(frames[i]);
+        assert(newest.ingest(record, record.pose).appended);
+        if (i < 12U) (void)newest.verifyPending();
+    }
+    {
+        const FcgfRecoveryActivity inRecovery;
+        assert(!newest.verifyPending());
+    }
+    // At two pending windows, the newest still finds the historical anchor.
+    const auto current = newest.verifyPending();
+    assert(current && current->submapIndex == 4U && current->skippedWindows == 1U);
+    assert(current->edges.size() == 1U && current->edges[0].anchorSubmapId == 0 &&
+           current->edges[0].currentSubmapId == 4 && current->edges[0].observableDof == 6);
+    assert(!newest.hasPendingVerification() && newest.solve().optimized);
+
+    // An extra window makes the known return window stale online. T6 still
+    // independently seals and admits the skipped pair from all original frames.
+    const auto tailPose = revisitFixturePose({70.0F, 10.0F, 0.F}, {0.F, 1.F, 0.F}, 0.F);
+    const auto before = frames.size();
+    addRevisitWindow(frames, frames.back().sourceId + 1, tailPose,
+        Eigen::Isometry3f::Identity(), FixtureSurface::OtherCrown);
+    for (std::size_t i = before; i < frames.size(); ++i) (void)append(frames[i]);
+    const auto latest = batchFallback.verifyPending();
+    assert(latest && latest->submapIndex == 5U && latest->skippedWindows == 5U);
+    const auto final = runBatchEndLoopClosure(committed, options);
+    assert(final.optimized && final.submapCount == batchFallback.sealedSubmapCount());
+    assert(std::any_of(final.admittedEdges.begin(), final.admittedEdges.end(), [](const auto& edge) {
+        return edge.anchorSubmapId == 0 && edge.currentSubmapId == 4;
+    }));
+
+    IncrementalLoopClosureWorker recoveryQueue(options);
+    for (std::size_t i = 0; i < committed.size(); ++i) {
+        const auto& record = committed[i];
+        const int cutoff = (i == 15U || i == 19U) ? record.frameId - 4 : -1;
+        const auto ingested = recoveryQueue.ingest(record, record.pose, {}, false, cutoff);
+        assert(ingested.appended && ingested.recoveryWindowQueued == (cutoff >= 0));
+    }
+    // A second recovery cannot push the first one out of the online queue.
+    const auto firstRecovery = recoveryQueue.verifyPending();
+    const auto secondRecovery = recoveryQueue.verifyPending();
+    assert(firstRecovery && firstRecovery->submapIndex == 3U && firstRecovery->skippedWindows == 3U);
+    assert(secondRecovery && secondRecovery->submapIndex == 4U && secondRecovery->skippedWindows == 0U);
+    assert(recoveryQueue.verifyPending()->submapIndex == 5U && !recoveryQueue.hasPendingVerification());
+}
+
+void checkTriggerPolicy()
+{
+    using Reason = OnlineTriggerReason;
+    OnlineLoopOptions options;
+    OnlineLoopMotion motion;
+    AcceptedFrameRecord record;
+    record.frameId = 101;
+    motion.observe(record, false, options);
+    record.frameId += 2;
+    record.metrics.priorSource = MotionPriorSource::Reloc;
+    assert(motion.observe(record, true, options).postRelocBeforeSource == -1);
+    const auto breakSource = record.frameId;
+    record.metrics.priorSource = MotionPriorSource::None;
+    for (std::size_t i = 1; i <= options.postRelocStableFrames; ++i) {
+        ++record.frameId;
+        const auto hints = motion.observe(record, false, options);
+        assert(hints.beginRecoveryWindow == (i == 1U));
+        assert(hints.postRelocBeforeSource == (i == options.postRelocStableFrames ? breakSource : -1));
+    }
+    motion.recoveryWindowQueued();
+    ++record.frameId;
+    assert(motion.observe(record, false, options).postRelocBeforeSource == -1);
+    record.recoveryEpisodeId = 123;
+    ++record.frameId;
+    assert(!motion.observe(record, false, options).beginRecoveryWindow); // no loss before routine marker
+    record.recoveryEpisodeId = 0;
+    ++record.frameId;
+    assert(!motion.observe(record, false, options).beginRecoveryWindow);
+    record.recoveryEpisodeId = 124;
+    record.metrics.priorSource = MotionPriorSource::ParticleFallback;
+    record.frameId += 2;
+    motion.observe(record, true, options);
+    record.recoveryEpisodeId = 0;
+    record.metrics.priorSource = MotionPriorSource::None;
+    for (std::size_t i = 0; i < options.postRelocStableFrames; ++i) {
+        ++record.frameId;
+        const auto hints = motion.observe(record, false, options);
+        assert(!hints.beginRecoveryWindow && hints.postRelocBeforeSource == -1);
+    }
+    record.metrics.priorSource = MotionPriorSource::Reloc;
+    record.frameId += 2;
+    motion.observe(record, true, options);
+    record.metrics.priorSource = MotionPriorSource::None;
+    record.frameId += 2; // interrupted before a stable recovery window
+    assert(!motion.observe(record, true, options).beginRecoveryWindow);
+
+    options.driftBudgetFrames = 3U;
+    options.driftBudgetPathMm = 10.0;
+    options.driftBudgetRotationDeg = 45.0;
+    options.idleConsecutiveFrames = 2U;
+    motion = {};
+    record.frameId = 1;
+    motion.observe(record, false, options);
+    assert(!motion.idle(options) && !motion.wantsDriftProbe(options));
+    ++record.frameId;
+    motion.observe(record, false, options);
+    assert(!motion.idle(options) && !motion.wantsDriftProbe(options));
+    ++record.frameId;
+    motion.observe(record, false, options);
+    assert(motion.idle(options) && motion.wantsDriftProbe(options));
+    motion.probed();
+    assert(!motion.wantsDriftProbe(options));
+    motion.published();
+    ++record.frameId;
+    record.pose(0, 3) = 11.F;
+    motion.observe(record, false, options);
+    assert(!motion.idle(options) && motion.wantsDriftProbe(options)); // distance alone
+    motion.published();
+    ++record.frameId;
+    record.pose.topLeftCorner<3, 3>() = Eigen::AngleAxisf(1.0F, Eigen::Vector3f::UnitZ()).toRotationMatrix();
+    motion.observe(record, false, options);
+    assert(!motion.idle(options) && motion.wantsDriftProbe(options)); // rotation alone
+    motion.published();
+    record.frameId += 2;
+    record.pose = Eigen::Matrix4f::Identity();
+    motion.observe(record, true, options);
+    assert(!motion.idle(options) && !motion.wantsDriftProbe(options)); // don't budget pose jumps over loss
+
+    using namespace std::chrono_literals;
+    OnlineLoopTrigger trigger;
+    const auto now = OnlineLoopTrigger::Time{} + 10s;
+    OnlineRevisitWindow window;
+    window.driftProbe = true;
+    trigger.retain(window, options, now);
+    assert(trigger.reason(options, true) == Reason::None); // probe/idle alone never solve
+    auto& edge = window.edges.emplace_back();
+    edge.anchorFrameId = 100;
+    edge.currentFrameId = 160;
+    edge.preSurfaceErrorMm = 0.2;
+    window.driftProbe = false;
+    trigger.retain(window, options, now);
+    assert(trigger.reason(options, false) == Reason::None);
+    assert(trigger.reason(options, true) == Reason::IdleOpportunistic);
+    assert(trigger.due(Reason::IdleOpportunistic, options) == now + 350ms);
+    trigger.attempted(now + 350ms);
+    assert(trigger.reason(options, true) == Reason::None);
+    window.driftProbe = true;
+    trigger.retain(window, options, now + 400ms);
+    assert(trigger.reason(options, true) == Reason::DriftBudgetProbe);
+    assert(trigger.due(Reason::DriftBudgetProbe, options) == now + 2150ms);
+    window.driftProbe = false;
+    window.postRelocBeforeSource = 150;
+    edge.preSurfaceErrorMm = 3.5;
+    trigger.retain(window, options, now + 450ms);
+    assert(trigger.reason(options, true) == Reason::PostRelocStitch);
+    assert(trigger.due(Reason::PostRelocStitch, options) == now + 750ms); // urgent, still coalesces
+}
+
+void checkOnlineTriggerPublication(const std::vector<RevisitFrame>& frames, OnlineTriggerReason reason)
+{
+    OnlineLoopOptions settings;
+    settings.enabled = true;
+    settings.framesPerSubmap = 4U;
+    settings.enableLoopClosureTrigger = false;
+    settings.enablePostRelocTrigger = reason == OnlineTriggerReason::PostRelocStitch;
+    settings.enableDriftBudgetTrigger = reason == OnlineTriggerReason::DriftBudgetProbe;
+    settings.enableIdleOpportunisticTrigger = reason == OnlineTriggerReason::IdleOpportunistic;
+    settings.postRelocStableFrames = 4U;
+    settings.driftBudgetFrames = 17U;
+    settings.idleConsecutiveFrames = 3U;
+    settings.coalesceWindowMs = 0;
+    BatchEndLoopClosureOptions batch;
+    batch.framesPerSubmap = settings.framesPerSubmap;
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::vector<mastercontrol::OptimizationVisualEvent> events;
+    TrackingV3OnlineLoop loop(settings, batch);
+    loop.setOptimizationCallback([&](const auto& event) {
+        const std::lock_guard<std::mutex> lock(mutex);
+        events.push_back(event);
+        ready.notify_all();
+    });
+
+    loop.resume();
+    for (std::size_t i = 0; i < frames.size(); ++i) {
+        auto record = makeIncrementalRevisitRecord(frames[i]);
+        if (settings.enablePostRelocTrigger && i == frames.size() - 4U) {
+            auto recoveryFrame = frames[i];
+            --recoveryFrame.sourceId;
+            auto recovered = makeIncrementalRevisitRecord(recoveryFrame);
+            loop.notifyTrackingOutcome(false, true);
+            recovered.metrics.priorSource = MotionPriorSource::Reloc;
+            loop.notifyTrackingOutcome(true, true);
+            loop.enqueue(std::move(recovered));
+        }
+        if (settings.enablePostRelocTrigger && i >= frames.size() - 4U) ++record.commitOrdinal;
+        loop.notifyTrackingOutcome(true, i > 0);
+        loop.enqueue(std::move(record));
+    }
+    if (settings.enableIdleOpportunisticTrigger) {
+        auto still = frames.back();
+        for (std::size_t i = 0; i < settings.idleConsecutiveFrames; ++i) {
+            ++still.sourceId;
+            ++still.commitOrdinal;
+            loop.enqueue(makeIncrementalRevisitRecord(still));
+        }
+    }
+    std::unique_lock<std::mutex> lock(mutex);
+    const bool published = ready.wait_for(lock, std::chrono::seconds(5), [&] { return !events.empty(); });
+    if (!published) std::fprintf(stderr, "No online event for %s\n", onlineTriggerName(reason));
+    assert(published);
+    assert(events.front().triggerReason == onlineTriggerName(reason));
+    assert(events.front().loopEdges.size() == 1U);
+    assert(events.front().postMaxSurfaceErrMm < events.front().preMaxSurfaceErrMm);
+}
+
 void checkOnlineWorkerPublication(const std::vector<RevisitFrame>& frames)
 {
     std::mutex mutex;
@@ -438,30 +671,38 @@ void checkOnlineWorkerPublication(const std::vector<RevisitFrame>& frames)
     mastercontrol::FramePointCloudEvent lastFrame;
     std::vector<mastercontrol::OptimizationVisualEvent> events;
     constexpr auto timeout = std::chrono::seconds(5);
-    auto recoveryBlockedFrame = frames.back();
-    ++recoveryBlockedFrame.commitOrdinal;
-    ++recoveryBlockedFrame.sourceId;
+    bool releaseFirstCallback = false;
+    bool firstCallbackEntered = false;
+    std::vector<AcceptedFrameRecord> records;
+    for (const auto& frame : frames) records.push_back(makeIncrementalRevisitRecord(frame));
 
     OnlineLoopOptions settings;
     settings.enabled = true;
     settings.minNewEdgesToTrigger = 1U;
-    settings.coalesceWindowMs = 1000;
+    settings.coalesceWindowMs = 0;
     settings.cooldownMs = 0;
     BatchEndLoopClosureOptions batch;
     batch.framesPerSubmap = 4U;
     TrackingV3OnlineLoop loop(settings, batch);
     loop.setFrameCallback([&](const auto& frame) {
-        if (frame.commitOrdinal == recoveryBlockedFrame.commitOrdinal) {
-            // The preceding sealing frame was already processed; pause new
-            // FCGF discovery while the admitted edge is in its coalescing window.
-            loop.notifyTrackingOutcome(false, true);
+        std::unique_lock<std::mutex> lock(mutex);
+        if (!firstCallbackEntered) {
+            firstCallbackEntered = true;
+            ready.notify_all();
+            assert(ready.wait_for(lock, timeout * 2, [&] { return releaseFirstCallback; }));
         }
-        const std::lock_guard<std::mutex> lock(mutex);
+        if (lastFrame.sessionEpoch == frame.sessionEpoch) {
+            assert(frame.commitOrdinal > lastFrame.commitOrdinal);
+            assert(frame.globalVersion >= lastFrame.globalVersion);
+        }
         lastFrame = frame;
         ready.notify_all();
     });
     loop.setOptimizationCallback([&](const auto& event) {
         const std::lock_guard<std::mutex> lock(mutex);
+        assert(lastFrame.sessionEpoch == event.sessionEpoch);
+        assert(lastFrame.globalVersion == event.oldGlobalVersion);
+        assert(lastFrame.commitOrdinal >= event.snapshotCommitOrdinal);
         events.push_back(event);
         ready.notify_all();
     });
@@ -472,8 +713,31 @@ void checkOnlineWorkerPublication(const std::vector<RevisitFrame>& frames)
     };
 
     loop.resume();
-    for (const auto& frame : frames) loop.enqueue(makeIncrementalRevisitRecord(frame));
-    loop.enqueue(makeIncrementalRevisitRecord(recoveryBlockedFrame));
+    {
+        // Frame delivery must start even when a foreground FCGF recovery
+        // prevents the detector from consuming its first record.
+        FcgfRecoveryActivity recovery;
+        loop.enqueue(records.front());
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(ready.wait_for(lock, timeout, [&] { return firstCallbackEntered; }));
+    }
+    for (std::size_t i = 1; i < records.size(); ++i) loop.enqueue(records[i]);
+    // The real verifier and solver must run even though the publisher has not
+    // finished delivering the first frame. The version is queued behind all old frames.
+    BatchEndLoopClosureResult whilePublisherBlocked;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    do {
+        loop.copyLastOnlinePoses(records, whilePublisherBlocked);
+        if (!whilePublisherBlocked.optimizedPoses.empty()) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    } while (std::chrono::steady_clock::now() < deadline);
+    assert(whilePublisherBlocked.optimizedPoses.size() == records.size());
+    {
+        const std::lock_guard<std::mutex> lock(mutex);
+        assert(events.empty());
+        releaseFirstCallback = true;
+        ready.notify_all();
+    }
 
     const auto optimized = awaitOptimization(1U);
     assert(optimized.triggerReason == "LoopClosureAuto");
@@ -481,13 +745,13 @@ void checkOnlineWorkerPublication(const std::vector<RevisitFrame>& frames)
     assert(optimized.snapshotCommitOrdinal == frames.back().commitOrdinal);
     assert(optimized.loopEdges.size() == 1U);
     assert(optimized.postMaxSurfaceErrMm < optimized.preMaxSurfaceErrMm);
-    assert(optimized.frameUpdates.size() == frames.size() + 1U);
-    assert(optimized.frameUpdates.back().commitOrdinal == recoveryBlockedFrame.commitOrdinal);
+    assert(optimized.frameUpdates.size() == frames.size());
+    assert(optimized.frameUpdates.back().commitOrdinal == frames.back().commitOrdinal);
     const auto& cursor = optimized.frameUpdates[frames.size() - 1U];
     assert(cursor.oldPose.isApprox(frames.back().worldFromFrame, 1.e-5F));
     assert(cursor.surfaceDeltaMm > 0.05F);
 
-    auto tail = recoveryBlockedFrame;
+    auto tail = frames.back();
     ++tail.commitOrdinal;
     ++tail.sourceId;
     const auto localMotion = revisitFixturePose(
@@ -512,7 +776,7 @@ void checkOnlineWorkerPublication(const std::vector<RevisitFrame>& frames)
     Eigen::Matrix4f finalTail = expectedTail;
     finalTail(0, 3) += 0.4F;
     final.optimizedPoses.emplace_back(tail.commitOrdinal, finalTail);
-    loop.publishFinal(std::move(final));
+    loop.publishFinal(std::move(final), tail.worldFromFrame);
     assert(loop.drainFinal(5000));
     const auto finalized = awaitOptimization(2U);
     assert(finalized.triggerReason == "BatchEnd");
@@ -655,21 +919,32 @@ void runSubmapRevisitContract()
     for (int source = 101; source < 125; source += 4) {
         addRevisitWindow(frames, source, anchor, identity, FixtureSurface::SameCrown);
     }
-    const auto continuous = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    const auto verifyOnline = [](const auto& submaps) {
+        const std::deque<RevisitSubmap> live(submaps.begin(), submaps.end());
+        IncrementalRevisitVerifier verifier(live);
+        return verifier.verifyWindow(live.size() - 1U, {}, true);
+    };
+    const auto continuousSubmaps = sealRevisitSubmaps(frames, 4U);
+    const auto continuous = evaluateRevisitCandidates(continuousSubmaps);
     assert(continuous.size() == 1U && continuous.front().accepted);
     assert(std::string_view{continuous.front().chronologyStatus} == "continuous_support");
     assert(!continuous.front().admittedFactor);
     assert(continuous.front().interveningWindows == 4U && continuous.front().jointlyVisibleWindows == 4U);
+    const auto continuousOnline = verifyOnline(continuousSubmaps);
+    assert(continuousOnline.size() == 1U && !continuousOnline.front().admittedFactor);
 
     // Loss of valid observations cannot manufacture positive departure evidence.
     for (auto& frame : frames) {
         if (frame.sourceId >= 109 && frame.sourceId <= 112) frame.points.clear();
     }
-    const auto unknown = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    const auto unknownSubmaps = sealRevisitSubmaps(frames, 4U);
+    const auto unknown = evaluateRevisitCandidates(unknownSubmaps);
     assert(unknown.size() == 1U && unknown.front().accepted);
     assert(std::string_view{unknown.front().chronologyStatus} == "departure_unproven");
     assert(!unknown.front().admittedFactor);
     assert(unknown.front().interveningWindows == 4U && unknown.front().jointlyVisibleWindows == 3U);
+    const auto unknownOnline = verifyOnline(unknownSubmaps);
+    assert(unknownOnline.size() == 1U && !unknownOnline.front().admittedFactor);
 
     // 真实离开至远处其他牙区采集表面并重返原牙冠时，判定 departed_and_returned 并准入因子
     frames.clear();
@@ -689,13 +964,23 @@ void runSubmapRevisitContract()
         }
     }
     addRevisitWindow(frames, 121, current, drift, FixtureSurface::SameCrown);
-    const auto departed = evaluateRevisitCandidates(sealRevisitSubmaps(frames, 4U));
+    const auto departedSubmaps = sealRevisitSubmaps(frames, 4U);
+    const auto departed = evaluateRevisitCandidates(departedSubmaps);
+    const auto departedOnline = verifyOnline(departedSubmaps);
     bool foundAdmittedReturn = false;
     for (const auto& cand : departed) {
         if (cand.anchorId == 0 && cand.currentId == 4) {
             assert(cand.accepted && cand.admittedFactor);
             assert(std::string_view{cand.chronologyStatus} == "departed_and_returned");
             assert(cand.awayObservedWindows >= 2U && cand.maxInterveningExcursionMm >= 15.0);
+            const auto live = std::find_if(departedOnline.begin(), departedOnline.end(), [&](const auto& edge) {
+                return edge.anchorId == cand.anchorId && edge.currentId == cand.currentId;
+            });
+            assert(live != departedOnline.end() && live->admittedFactor);
+            assert(live->observableDof == cand.observableDof &&
+                   live->anchorFromCurrent.isApprox(cand.anchorFromCurrent, 1e-12) &&
+                   std::abs(live->forward.p95MatchedMm - cand.forward.p95MatchedMm) < 1e-12 &&
+                   std::abs(live->reverse.p95MatchedMm - cand.reverse.p95MatchedMm) < 1e-12);
             foundAdmittedReturn = true;
         } else {
             assert(!cand.admittedFactor);
@@ -703,6 +988,11 @@ void runSubmapRevisitContract()
     }
     assert(foundAdmittedReturn);
     checkIncrementalRevisit(frames);
+    checkBackloggedRevisit(frames);
+    checkTriggerPolicy();
+    checkOnlineTriggerPublication(frames, OnlineTriggerReason::PostRelocStitch);
+    checkOnlineTriggerPublication(frames, OnlineTriggerReason::DriftBudgetProbe);
+    checkOnlineTriggerPublication(frames, OnlineTriggerReason::IdleOpportunistic);
     checkOnlineWorkerPublication(frames);
 
     frames.clear();

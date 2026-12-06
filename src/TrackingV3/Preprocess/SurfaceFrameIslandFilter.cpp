@@ -152,19 +152,13 @@ TrackingResult<SurfaceFrameIslandFilterResult> filterSurfaceFrameIslands(
                 continue;
             }
 
-            for (int dy = -radius; dy <= radius; ++dy) {
+            // Each undirected neighbor pair is visited once, in the same
+            // order as its first visit in the symmetric scan.
+            for (int dy = 0; dy <= std::min(radius, height - 1 - y); ++dy) {
                 const int ny = y + dy;
-                if (ny < 0 || ny >= height) {
-                    continue;
-                }
-                for (int dx = -radius; dx <= radius; ++dx) {
-                    if (dx == 0 && dy == 0) {
-                        continue;
-                    }
+                for (int dx = dy == 0 ? 1 : -std::min(radius, x);
+                     dx <= std::min(radius, width - 1 - x); ++dx) {
                     const int nx = x + dx;
-                    if (nx < 0 || nx >= width) {
-                        continue;
-                    }
                     const auto neighbor = static_cast<std::size_t>(ny) *
                                               static_cast<std::size_t>(width) +
                                           static_cast<std::size_t>(nx);

@@ -235,10 +235,16 @@ void runTrackingV3LifecycleConfigContract()
     assert(onlineOnly.value.optimizationMode() == OptimizationMode::Mode10);
     assert(onlineOnly.value.onlineLoopOptions().enabled);
     assert(!onlineOnly.value.onlineLoopOptions().finalizeBatchEnd);
+    const auto& defaults = onlineOnly.value.onlineLoopOptions();
+    assert(defaults.enablePostRelocTrigger && defaults.enableDriftBudgetTrigger && defaults.enableIdleOpportunisticTrigger);
+    assert(defaults.postRelocStableFrames == 8U && defaults.driftBudgetFrames == 80U);
+    assert(defaults.driftBudgetPathMm == 80.0 && defaults.driftBudgetRotationDeg == 90.0);
+    assert(defaults.idleConsecutiveFrames == 15U &&
+           defaults.idleMaxStepTranslationMm == 0.3 && defaults.idleMaxStepRotationDeg == 0.5);
     assert(!batchOptimizationConfig.value.onlineLoopOptions().enabled);
 
     const auto onlineWithFinalization = TrackingV3ConfigLoader::load(
-        R"({"trackingV3":{"globalOptimization":{"mode":"onlineAutoWithBatchEnd","framesPerSubmap":12,"online":{"minLoopFrameGap":50,"coalesceWindowMs":200,"minPreSurfaceErrorMm":0.8,"maxPostSurfaceErrorMm":1.2},"batchEnd":{"enableFinalTsdfRefusion":false},"visualization":{"enableOptimizationEvents":false}}}})");
+        R"({"trackingV3":{"globalOptimization":{"mode":"onlineAutoWithBatchEnd","framesPerSubmap":12,"online":{"minLoopFrameGap":50,"coalesceWindowMs":200,"minPreSurfaceErrorMm":0.8,"maxPostSurfaceErrorMm":1.2,"enablePostRelocTrigger":false,"postRelocStableFrames":10,"enableDriftBudgetTrigger":false,"driftBudgetFrames":40,"driftBudgetPathMm":60.5,"driftBudgetRotationDeg":100.5,"enableIdleOpportunisticTrigger":false,"idleConsecutiveFrames":20,"idleMaxStepTranslationMm":0.4,"idleMaxStepRotationDeg":0.6},"batchEnd":{"enableFinalTsdfRefusion":false},"visualization":{"enableOptimizationEvents":false}}}})");
     assert(onlineWithFinalization);
     const auto& online = onlineWithFinalization.value.onlineLoopOptions();
     assert(onlineWithFinalization.value.optimizationMode() == OptimizationMode::Mode11);
@@ -247,6 +253,11 @@ void runTrackingV3LifecycleConfigContract()
     assert(online.coalesceWindowMs == 200 && online.minLoopSurfaceErrorMm == 0.8);
     assert(online.maxPostSurfaceErrorMm == 0.5);
     assert(!online.enableOptimizationEvents);
+    assert(!online.enablePostRelocTrigger && online.postRelocStableFrames == 10U);
+    assert(!online.enableDriftBudgetTrigger && online.driftBudgetFrames == 40U &&
+           online.driftBudgetPathMm == 60.5 && online.driftBudgetRotationDeg == 100.5);
+    assert(!online.enableIdleOpportunisticTrigger && online.idleConsecutiveFrames == 20U &&
+           online.idleMaxStepTranslationMm == 0.4 && online.idleMaxStepRotationDeg == 0.6);
 
     const auto referenceTrackingV3Config = TrackingV3ConfigLoader::load(
         R"({"trackingV3":{"reference":{"selectTsdfRaycastReference":true,"maxAsyncFusionMapQueueSize":0}}})");

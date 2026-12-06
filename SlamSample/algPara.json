@@ -149,13 +149,23 @@
 			"submapVoxelMm": 0.45,
 			"online": {
 				"enableLoopClosureTrigger": true,
+				"enablePostRelocTrigger": true,
+				"enableDriftBudgetTrigger": true,
+				"enableIdleOpportunisticTrigger": true,
 				"minLoopFrameGap": 40,
 				"minPreSurfaceErrorMm": 0.6,
 				"minNewEdgesToTrigger": 2,
 				"urgentSurfaceErrorMm": 3.0,
 				"coalesceWindowMs": 350,
 				"cooldownMs": 1800,
-				"maxPostSurfaceErrorMm": 0.5
+				"maxPostSurfaceErrorMm": 0.5,
+				"postRelocStableFrames": 8,
+				"driftBudgetFrames": 80,
+				"driftBudgetPathMm": 80.0,
+				"driftBudgetRotationDeg": 90.0,
+				"idleConsecutiveFrames": 15,
+				"idleMaxStepTranslationMm": 0.3,
+				"idleMaxStepRotationDeg": 0.5
 			},
 			"batchEnd": {
 				"enableFinalSolve": true,

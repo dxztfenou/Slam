@@ -86,6 +86,40 @@ bool IsValidXyz(const cv::Vec3f& xyz)
         std::isfinite(xyz[2]) && xyz[2] > 0.0f;
 }
 
+cv::Mat EstimateOrderedNormals(const cv::Mat& xyz,
+    const std::vector<unsigned char>& validity, float maxNeighborDistanceMm)
+{
+    cv::Mat normals = cv::Mat::zeros(xyz.size(), CV_32FC3);
+    const float maxDistanceSquared = maxNeighborDistanceMm * maxNeighborDistanceMm;
+    for (int v = 0; v < xyz.rows; ++v) {
+        auto* normalRow = normals.ptr<cv::Vec3f>(v);
+        for (int u = 0; u < xyz.cols; ++u) {
+            if (validity[static_cast<std::size_t>(v) * xyz.cols + u] == 0U) {
+                continue;
+            }
+            const cv::Vec3f point = xyz.ptr<cv::Vec3f>(v)[u];
+            const auto step = [&](int x, int y) -> cv::Vec3f {
+                if (x < 0 || x >= xyz.cols || y < 0 || y >= xyz.rows ||
+                    validity[static_cast<std::size_t>(y) * xyz.cols + x] == 0U) {
+                    return {};
+                }
+                const cv::Vec3f delta = xyz.ptr<cv::Vec3f>(y)[x] - point;
+                return delta.dot(delta) <= maxDistanceSquared ? delta : cv::Vec3f{};
+            };
+            const auto dx = step(u + 1, v) - step(u - 1, v);
+            const auto dy = step(u, v + 1) - step(u, v - 1);
+            auto normal = dx.cross(dy);
+            const float lengthSquared = normal.dot(normal);
+            if (lengthSquared > 1.0e-12f) {
+                // The normal faces the scanner in camera coordinates.
+                const float sign = normal.dot(point) > 0.0f ? -1.0f : 1.0f;
+                normalRow[u] = normal * (sign / std::sqrt(lengthSquared));
+            }
+        }
+    }
+    return normals;
+}
+
 bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
     aidite::slam::tracking_v3::SurfaceFrame& surfaceFrame,
     cv::Mat& imgDepth,
@@ -101,24 +135,24 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
     payload = std::make_shared<TrackingV3FramePayload>();
     auto& frame = *payload;
 
-    if (imgDepth.empty() || imgColor.empty() || imgNorm.empty()) {
+    const bool hasInputNormals = !imgNorm.empty();
+    if (imgDepth.empty() || imgColor.empty()) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=empty_input", id);
         return false;
     }
-    if (imgDepth.type() != CV_32FC3 || imgNorm.type() != CV_32FC3 ||
+    if (imgDepth.type() != CV_32FC3 || (hasInputNormals && imgNorm.type() != CV_32FC3) ||
         imgColor.type() != CV_8UC3) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=unsupported_mat_type depthType={} normalType={} colorType={}",
             id, imgDepth.type(), imgNorm.type(), imgColor.type());
         return false;
     }
-    if (imgDepth.rows != imgNorm.rows || imgDepth.cols != imgNorm.cols ||
-        imgDepth.rows != imgColor.rows || imgDepth.cols != imgColor.cols) {
+    if ((hasInputNormals && imgDepth.size() != imgNorm.size()) ||
+        imgDepth.size() != imgColor.size()) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=extent_mismatch", id);
         return false;
     }
 
     frame.depth = imgDepth.clone();
-    frame.normal = imgNorm.clone();
     frame.color = imgColor.clone();
     if (!imgMask.empty() && imgMask.type() == CV_8UC1 &&
         imgMask.rows == imgDepth.rows && imgMask.cols == imgDepth.cols) {
@@ -167,6 +201,8 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
             id, static_cast<int>(islandResult.code), islandResult.error.reason);
         return false;
     }
+    frame.normal = hasInputNormals ? imgNorm.clone() :
+        EstimateOrderedNormals(frame.depth, frame.validity, islandOptions.distanceThresholdMm);
 
     const SurfaceCameraModel cameraModel = CameraModelFromCommon(common);
     SurfaceFrameDescriptor descriptor;
@@ -522,6 +558,15 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     result.mapFrames = componentGraph.pointMap().integratedFrameCount();
     result.mapVertices = componentGraph.pointMap().vertexCount();
     LogOptimizationSchedulerTiming(optimizationScheduler);
+    const auto& stages = pipeline->runtimeSummary();
+    LogInfo("TRACKING_V3_FRONTEND_TIMING frames={} accepted={} inputAssemblyMs={:.3f} pipelineMs={:.3f} "
+            "qualityMs={:.3f} motionPriorMs={:.3f} referenceMs={:.3f} coarseMs={:.3f} initializerMs={:.3f} "
+            "fineMs={:.3f} relocMs={:.3f} stateCommitMs={:.3f} mapMs={:.3f} schedulerMs={:.3f}",
+        processedFrameCount, acceptedFrameCount, inputAssemblyNs.load(std::memory_order_relaxed) * 1.e-6,
+        stages.totalProcessSeconds * 1000.0, stages.frameQualitySeconds * 1000.0,
+        stages.motionPriorSeconds * 1000.0, stages.referenceSeconds * 1000.0, stages.coarseSeconds * 1000.0,
+        stages.initializerSeconds * 1000.0, stages.fineAlignSeconds * 1000.0, stages.relocSeconds * 1000.0,
+        stages.stateCommitSeconds * 1000.0, stages.mapUpdateSeconds * 1000.0, stages.schedulerSeconds * 1000.0);
     lock.unlock();
     if (isOk(result.status) && !onlineLoop->drainFinal(remaining())) {
         result.status = TrackingStatusCode::Timeout;
@@ -676,7 +721,7 @@ bool TrackingV3Runtime::runBatchEndLoopClosureLocked()
     options.refusionOctreeOptions.useFrameConsistencyFilter =
         componentGraph.options().referenceOptions.useTrackingReferenceTsdfConsistencyFilter;
     options.refusionOctreeOptions.useRaycastReferenceMapQuality = false;
-    options.enableRefusion = !onlineLoopOptions.enabled || onlineLoopOptions.enableFinalTsdfRefusion;
+    options.enableRefusion = onlineLoopOptions.enableFinalTsdfRefusion;
 
     auto result = runBatchEndLoopClosure(committed, options);
     const bool publishFinal = result.optimized;
@@ -698,7 +743,14 @@ bool TrackingV3Runtime::runBatchEndLoopClosureLocked()
         batchEndRefusedMesh = std::move(result.refusedMesh);
         if (!result.optimizedPoses.empty()) batchEndResumePose = result.optimizedPoses.back().second;
     }
-    if (publishFinal) onlineLoop->publishFinal(std::move(result));
+    if (publishFinal && !result.optimizedPoses.empty()) {
+        const auto ordinal = result.optimizedPoses.back().first;
+        const auto cursor = std::lower_bound(committed.begin(), committed.end(), ordinal,
+            [](const auto& record, uint64_t value) { return record.commitOrdinal < value; });
+        if (cursor != committed.end() && cursor->commitOrdinal == ordinal) {
+            onlineLoop->publishFinal(std::move(result), cursor->pose);
+        }
+    }
     return haveMesh;
 }
 
@@ -787,7 +839,8 @@ TrackingV3Runtime::processInterfaceMats(cv::Mat& imgDepth,
 
     std::shared_ptr<TrackingV3FramePayload> payload;
     SurfaceFrame surfaceFrame;
-    if (!BuildTrackingV3Frame(payload,
+    const auto assemblyStart = std::chrono::steady_clock::now();
+    const bool ready = BuildTrackingV3Frame(payload,
                               surfaceFrame,
                               imgDepth,
                               imgColor,
@@ -795,9 +848,10 @@ TrackingV3Runtime::processInterfaceMats(cv::Mat& imgDepth,
                               imgMask,
                               frameId,
                               common,
-                              islandFilterOptions)) {
-        return recordRejectedInputFrame(frameId);
-    }
+                              islandFilterOptions);
+    inputAssemblyNs.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - assemblyStart).count(), std::memory_order_relaxed);
+    if (!ready) return recordRejectedInputFrame(frameId);
     return processInterfaceFrame(surfaceFrame);
 }
 

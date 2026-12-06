@@ -18,6 +18,7 @@
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -426,6 +427,29 @@ struct VerifiedLoop {
 
 using VerifiedLoops = std::map<std::pair<int, int>, VerifiedLoop>;
 
+std::string packedPose(const Eigen::Matrix4d& pose)
+{
+    const Eigen::Quaterniond q(pose.topLeftCorner<3, 3>());
+    const auto t = pose.topRightCorner<3, 1>();
+    return fmt::format("{:.9f},{:.9f},{:.9f},{:.9f},{:.9f},{:.9f},{:.9f}",
+        t.x(), t.y(), t.z(), q.x(), q.y(), q.z(), q.w());
+}
+
+// Record which raw frames were held out, so the external audit can compare
+// the original XYZ without using either side's fit points or correspondences.
+void logHoldoutWindow(const char* route, const RevisitSubmap& submap, std::unordered_set<int>& logged)
+{
+    if (!logged.emplace(submap.id).second) return;
+    std::string members;
+    for (const auto& member : submap.members) {
+        if (!member.holdout) continue;
+        if (!members.empty()) members.push_back(';');
+        members += fmt::format("{}:{}", member.sourceId, packedPose(member.submapFromFrame.cast<double>()));
+    }
+    LogInfo("TRACKING_V3_LOOP_HOLDOUT_WINDOW route={} anchorFrame={} frames={}",
+        route, submap.members.front().sourceId, members);
+}
+
 VerifiedLoop makeVerifiedLoop(const RevisitCandidateResult& candidate,
                               const RevisitSubmap& anchor, const RevisitSubmap& current)
 {
@@ -531,10 +555,10 @@ void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops
     for (std::size_t i = 0; i < edges.size(); ++i) {
         auto& edge = edges[i];
         const auto& f = factors[odomCount + i];
-        const auto pre = measureError(f.Z_i_from_j,
-            invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose, f.pivotInJ);
-        const auto post = measureError(f.Z_i_from_j,
-            invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ], f.pivotInJ);
+        const Eigen::Matrix4d prePose = invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose;
+        const Eigen::Matrix4d postPose = invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ];
+        const auto pre = measureError(f.Z_i_from_j, prePose, f.pivotInJ);
+        const auto post = measureError(f.Z_i_from_j, postPose, f.pivotInJ);
         edge.preSurfaceErrorMm = pre.first;
         edge.preRotationErrorDeg = pre.second;
         edge.postSurfaceErrorMm = post.first;
@@ -543,13 +567,18 @@ void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops
         summary.postLoopSurfaceErrorMaxMm = std::max(summary.postLoopSurfaceErrorMaxMm, post.first);
         summary.preLoopRotationErrorMaxDeg = std::max(summary.preLoopRotationErrorMaxDeg, pre.second);
         summary.postLoopRotationErrorMaxDeg = std::max(summary.postLoopRotationErrorMaxDeg, post.second);
+        LogInfo("TRACKING_V3_LOOP_HOLDOUT_POSES route={} cursor={} anchorFrame={} currentFrame={} "
+                "measured={} before={} after={}", online ? "online" : "batch", nodes.back().ordinal,
+            edge.anchorFrameId, edge.currentFrameId, packedPose(f.Z_i_from_j),
+            packedPose(prePose), packedPose(postPose));
         if (!online) {
             LogInfo("TRACKING_V3_BATCH_END_LOOP_EDGE anchorSubmap={} currentSubmap={} "
                     "anchorFrame={} currentFrame={} seed={} dof={} holdoutFwdP95Mm={:.4f} holdoutRevP95Mm={:.4f} "
-                    "preSurfErrMm={:.3f} postSurfErrMm={:.3f} preRotErrDeg={:.2f} postRotErrDeg={:.2f}",
+                    "preSurfErrMm={:.3f} postSurfErrMm={:.3f} preRotErrDeg={:.2f} postRotErrDeg={:.2f} "
+                    "anchorFromCurrent={}",
                 edge.anchorSubmapId, edge.currentSubmapId, edge.anchorFrameId, edge.currentFrameId, edge.seedSource,
                 edge.observableDof, edge.holdoutForwardP95Mm, edge.holdoutReverseP95Mm,
-                pre.first, post.first, pre.second, post.second);
+                pre.first, post.first, pre.second, post.second, packedPose(f.Z_i_from_j));
         }
     }
     summary.admittedEdges = std::move(edges);
@@ -754,11 +783,14 @@ BatchEndLoopClosureResult runBatchEndLoopClosure(
             computeCentroid(revisitFrames[i].points)});
     }
     VerifiedLoops loops;
+    std::unordered_set<int> loggedHoldouts;
     for (const auto& [pair, candidate] : admittedByPair) {
         const auto& anchor = submaps[static_cast<std::size_t>(candidate.anchorId)];
         const auto& current = submaps[static_cast<std::size_t>(candidate.currentId)];
         if (!anchor.members.empty() && !current.members.empty()) {
             loops.emplace(pair, makeVerifiedLoop(candidate, anchor, current));
+            logHoldoutWindow("batch", anchor, loggedHoldouts);
+            logHoldoutWindow("batch", current, loggedHoldouts);
         }
     }
     solveLoopGraph(nodes, loops, summary, false);
@@ -844,6 +876,11 @@ void refusionFromCommittedPoses(const std::vector<AcceptedFrameRecord>& committe
 
 class IncrementalLoopClosureWorker::Impl {
 public:
+    struct VerifyJob {
+        std::size_t index;
+        int postRelocBeforeSource;
+    };
+
     explicit Impl(BatchEndLoopClosureOptions settings)
         : options(std::move(settings)), verifier(submaps)
     {
@@ -858,38 +895,87 @@ public:
         }
     }
 
-    void sealPending()
+    bool sealPending(int postRelocBeforeSource = -1)
     {
-        if (pending.empty()) return;
+        if (pending.empty()) return false;
         auto sealed = sealRevisitSubmaps(pending, options.framesPerSubmap, options.submapVoxelMm);
         pending.clear();
         auto& submap = submaps.emplace_back(std::move(sealed.front()));
         submap.id = static_cast<int>(submaps.size() - 1U);
-        if (submap.fitPoints.empty() || submap.holdoutPoints.empty()) return;
+        if (submap.members.size() < 4U || submap.fitPoints.empty() || submap.holdoutPoints.empty()) return false;
         ++eligibleSubmaps;
+        verifyJobs.push_back({submaps.size() - 1U, postRelocBeforeSource});
+        return postRelocBeforeSource >= 0;
     }
 
-    void verifyPending(std::vector<BatchEndLoopEdgeSummary>& added)
+    std::optional<OnlineRevisitWindow> verifyPending(bool driftProbe, std::size_t queued)
     {
-        while (verifiedWindows < submaps.size() && !FcgfRecoveryActivity::active()) {
-            const auto& submap = submaps[verifiedWindows];
-            if (!submap.fitPoints.empty() && !submap.holdoutPoints.empty() && !verifyWindow(submap, added)) return;
-            ++verifiedWindows;
+        if (verifyJobs.empty() || FcgfRecoveryActivity::active()) return std::nullopt;
+        // Recovery gets first pick. Otherwise, do not make the live closure
+        // wait behind a long line of older queries. T6 reads the original records
+        // and does its own chronological sweep, including these skipped windows.
+        const auto recovery = std::find_if(verifyJobs.begin(), verifyJobs.end(),
+            [](const auto& job) { return job.postRelocBeforeSource >= 0; });
+        // Even one older query can add a whole verification cycle. Keep
+        // recovery queries in order; only discard routine queries ahead of them.
+        const auto job = recovery != verifyJobs.end() ? recovery : std::prev(verifyJobs.end());
+        const auto& submap = submaps[job->index];
+        const auto& last = submap.members.back();
+        const auto submitted = submissionTimes[nodeByOrdinal.at(last.commitOrdinal)];
+        OnlineRevisitWindow window;
+        window.submapIndex = job->index;
+        window.sealOrdinal = last.commitOrdinal;
+        window.sealFrame = last.sourceId;
+        window.submitted = submitted;
+        window.postRelocBeforeSource = job->postRelocBeforeSource;
+        window.driftProbe = driftProbe && window.postRelocBeforeSource < 0 &&
+            submap.members.front().sourceId - submaps.front().members.back().sourceId > kRevisitMinInterveningSources;
+        window.skippedWindows = static_cast<std::size_t>(job - verifyJobs.begin());
+        if (!verifyWindow(submap, window, queued)) return std::nullopt;
+        verifyJobs.erase(verifyJobs.begin(), std::next(job));
+        if (window.skippedWindows && submitted != std::chrono::steady_clock::time_point{}) {
+            LogInfo("TRACKING_V3_ONLINE_VERIFY status=skipped_history submap={} sealOrdinal={} skippedWindows={} "
+                    "remainingWindows={} detectQueued={}", submap.id, last.commitOrdinal, window.skippedWindows,
+                verifyJobs.size(), queued);
         }
+        return window;
     }
 
-    bool verifyWindow(const RevisitSubmap& submap, std::vector<BatchEndLoopEdgeSummary>& added)
+    bool verifyWindow(const RevisitSubmap& submap, OnlineRevisitWindow& window, std::size_t queued)
     {
+        const auto submitted = window.submitted;
+        const bool trace = submitted != std::chrono::steady_clock::time_point{};
+        const auto started = std::chrono::steady_clock::now();
+        const RevisitRecallOptions recall{window.postRelocBeforeSource, window.driftProbe};
+        if (trace) {
+            LogInfo("TRACKING_V3_ONLINE_VERIFY status=started submap={} sealOrdinal={} sealFrame={} submitToStartMs={:.3f} "
+                    "detectQueued={} verifyQueued={} postRelocBefore={} driftProbe={} coarseLimit={} spatialRadiusMm={}",
+                submap.id, window.sealOrdinal, window.sealFrame, 1000.0 * elapsedSec(submitted), queued,
+                verifyJobs.size(), recall.anchorBeforeSource, recall.boosted, recall.proposalLimit(), recall.spatialRadiusMm());
+        }
         FcgfRevisitProposals fcgf;
         if (proposer) {
-            if (!proposer->append(submap, fcgf, true)) return false;
+            // Even if an old query is skipped, index its fit geometry before a
+            // newer window can search for anchors. Never index with holdout points.
+            while (nextFcgfIndex < window.submapIndex) {
+                if (!proposer->indexOnly(submaps[nextFcgfIndex])) return false;
+                ++nextFcgfIndex;
+            }
+            if (!proposer->append(submap, fcgf, true, recall)) {
+                if (trace) LogInfo("TRACKING_V3_ONLINE_VERIFY status=deferred submap={} sealOrdinal={} ms={:.3f}",
+                    submap.id, window.sealOrdinal, 1000.0 * elapsedSec(started));
+                return false;
+            }
+            nextFcgfIndex = std::max(nextFcgfIndex, window.submapIndex + 1U);
             if (!fcgf.available && !reportedFcgfUnavailable) {
                 LogWarn("TRACKING_V3_ONLINE_LOOP_FCGF_UNAVAILABLE reason={}", fcgf.error);
                 reportedFcgfUnavailable = true;
             }
         }
+        if (FcgfRecoveryActivity::active()) return false;
         fcgfAvailable = fcgf.available;
-        const auto candidates = verifier.verifyWindow(verifiedWindows, fcgf.proposals, !fcgf.available);
+        const auto geometryStarted = std::chrono::steady_clock::now();
+        const auto candidates = verifier.verifyWindow(window.submapIndex, fcgf.proposals, !fcgf.available, recall);
         std::map<std::pair<int, int>, const RevisitCandidateResult*> accepted;
         for (const auto& candidate : candidates) {
             if (!candidate.admittedFactor || candidate.anchorId < 0 || candidate.anchorId >= submap.id ||
@@ -911,7 +997,25 @@ public:
             verified.summary.preSurfaceErrorMm = pre.first;
             verified.summary.preRotationErrorDeg = pre.second;
             const auto [it, inserted] = loops.try_emplace(key, std::move(verified));
-            if (inserted) added.push_back(it->second.summary);
+            if (inserted) {
+                window.edges.push_back(it->second.summary);
+                if (trace) {
+                    logHoldoutWindow("online", anchor, loggedHoldouts);
+                    logHoldoutWindow("online", submap, loggedHoldouts);
+                    LogInfo("TRACKING_V3_ONLINE_EDGE anchorFrame={} currentFrame={} sealOrdinal={} source={} "
+                            "holdoutForwardMm={:.6f} holdoutReverseMm={:.6f} dof={} anchorFromCurrent={}",
+                        a.sourceId, c.sourceId, window.sealOrdinal, it->second.summary.seedSource,
+                        it->second.summary.holdoutForwardP95Mm, it->second.summary.holdoutReverseP95Mm,
+                        it->second.summary.observableDof, packedPose(it->second.measured));
+                }
+            }
+        }
+        if (trace) {
+            LogInfo("TRACKING_V3_ONLINE_VERIFY status=completed submap={} sealOrdinal={} sealFrame={} "
+                    "fcgfMs={:.3f} geometryMs={:.3f} submitToEndMs={:.3f} newEdges={} detectQueued={}",
+                submap.id, window.sealOrdinal, window.sealFrame,
+                std::chrono::duration<double, std::milli>(geometryStarted - started).count(),
+                1000.0 * elapsedSec(geometryStarted), 1000.0 * elapsedSec(submitted), window.edges.size(), queued);
         }
         return true;
     }
@@ -922,10 +1026,13 @@ public:
     IncrementalRevisitVerifier verifier;
     std::optional<FcgfRevisitProposer> proposer;
     std::vector<LoopGraphNode> nodes;
+    std::vector<std::chrono::steady_clock::time_point> submissionTimes;
     std::unordered_map<uint64_t, std::size_t> nodeByOrdinal;
     VerifiedLoops loops;
+    std::unordered_set<int> loggedHoldouts;
+    std::deque<VerifyJob> verifyJobs;
     std::size_t eligibleSubmaps = 0;
-    std::size_t verifiedWindows = 0;
+    std::size_t nextFcgfIndex = 0;
     bool fcgfAvailable = false;
     bool reportedFcgfUnavailable = false;
 };
@@ -935,38 +1042,50 @@ IncrementalLoopClosureWorker::IncrementalLoopClosureWorker(BatchEndLoopClosureOp
 
 IncrementalLoopClosureWorker::~IncrementalLoopClosureWorker() = default;
 
-std::vector<BatchEndLoopEdgeSummary> IncrementalLoopClosureWorker::ingest(const AcceptedFrameRecord& record)
-{
-    return ingest(record, record.pose);
-}
-
-std::vector<BatchEndLoopEdgeSummary> IncrementalLoopClosureWorker::ingest(
-    const AcceptedFrameRecord& record, const Eigen::Matrix4f& publishedPose)
+OnlineRevisitIngest IncrementalLoopClosureWorker::ingest(
+    const AcceptedFrameRecord& record, const Eigen::Matrix4f& publishedPose,
+    std::chrono::steady_clock::time_point submitted, bool beginRecoveryWindow, int postRelocBeforeSource)
 {
     auto& p = *impl_;
-    std::vector<BatchEndLoopEdgeSummary> added;
     if (record.state != AcceptedFrameRecordState::Committed || !record.decision.poseValid ||
         record.commitOrdinal == 0 || record.frameId < 0 ||
         (!p.nodes.empty() && (record.commitOrdinal <= p.nodes.back().ordinal ||
-                            record.frameId <= p.nodes.back().sourceId))) return added;
+                            record.frameId <= p.nodes.back().sourceId))) return {};
     const Eigen::Matrix4d tracking = record.pose.cast<double>();
     const Eigen::Matrix4d published = publishedPose.cast<double>();
-    if (!isValidRigid(tracking) || !isValidRigid(published)) return added;
+    if (!isValidRigid(tracking) || !isValidRigid(published)) return {};
 
     auto points = extractCameraXyzPoints(record.frame);
     p.nodeByOrdinal.emplace(record.commitOrdinal, p.nodes.size());
     p.nodes.push_back({record.commitOrdinal, record.frameId, record.recoveryEpisodeId,
         tracking, published, computeCentroid(points)});
+    p.submissionTimes.push_back(submitted);
 
-    if (!p.pending.empty() && (record.frameId - p.pending.back().sourceId != 1 || points.size() < 64U)) {
+    if (!p.pending.empty() &&
+        (beginRecoveryWindow || record.frameId - p.pending.back().sourceId != 1 || points.size() < 64U)) {
         p.sealPending();
     }
+    bool recoveryWindowQueued = false;
     if (points.size() >= 64U) {
         p.pending.push_back({record.frameId, record.commitOrdinal, record.pose, std::move(points)});
-        if (p.pending.size() == p.options.framesPerSubmap) p.sealPending();
+        if (p.pending.size() == p.options.framesPerSubmap ||
+            (postRelocBeforeSource >= 0 && p.pending.size() >= 4U)) {
+            // Only the window wholly after the break can carry the T2 hint.
+            const auto cutoff = p.pending.front().sourceId > postRelocBeforeSource ? postRelocBeforeSource : -1;
+            recoveryWindowQueued = p.sealPending(cutoff);
+        }
     }
-    p.verifyPending(added);
-    return added;
+    return {true, recoveryWindowQueued};
+}
+
+bool IncrementalLoopClosureWorker::hasPendingVerification() const noexcept
+{
+    return !impl_->verifyJobs.empty();
+}
+
+std::optional<OnlineRevisitWindow> IncrementalLoopClosureWorker::verifyPending(bool driftProbe, std::size_t detectQueued)
+{
+    return impl_->verifyPending(driftProbe, detectQueued);
 }
 
 BatchEndLoopClosureResult IncrementalLoopClosureWorker::solve() const

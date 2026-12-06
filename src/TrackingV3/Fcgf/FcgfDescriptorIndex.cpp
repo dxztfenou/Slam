@@ -174,7 +174,8 @@ bool FcgfDescriptorIndex::insert(int id, const Eigen::Matrix4f& pose,
 
 std::vector<FcgfMatch> FcgfDescriptorIndex::query(const float* xyz, std::size_t count,
                                                  int maxReferenceId, bool diverse,
-                                                 std::vector<FcgfRecall>* recall)
+                                                 std::vector<FcgfRecall>* recall,
+                                                 std::size_t candidateLimit)
 {
     std::vector<FcgfMatch> matches;
 #ifdef AIDITE_TRACKING_V3_WITH_FCGF
@@ -205,8 +206,9 @@ std::vector<FcgfMatch> FcgfDescriptorIndex::query(const float* xyz, std::size_t 
         return a.first > b.first;
     });
     std::vector<const Impl::Entry*> selected;
+    const auto limit = candidateLimit == 0 ? impl_->options.maxCandidates : candidateLimit;
     for (const auto& [similarity, entry] : ranked) {
-        if (selected.size() >= impl_->options.maxCandidates) {
+        if (selected.size() >= limit) {
             break;
         }
         const bool repeated = diverse && std::any_of(selected.begin(), selected.end(), [&](const auto* other) {
