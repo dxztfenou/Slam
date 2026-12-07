@@ -40,10 +40,16 @@ bool FcgfRevisitProposer::process(const RevisitSubmap& current, FcgfRevisitPropo
     if (yieldToForegroundRecovery && FcgfRecoveryActivity::active()) return false;
     if (result && candidateLimit_ != 0) {
         int lastReference = first - kRevisitMinInterveningSources - 1;
+        // 若已有更早的历史锚点（跨度 >= 40 帧），直接对齐最小回环帧距排除刚扫过的顺扫近邻，避免占满 Top-K 名额.
+        const bool hasLongRangeHistory = std::any_of(anchorByLastSource_.begin(), anchorByLastSource_.end(),
+            [first](const auto& kv) { return kv.first <= first - 40; });
+        if (hasLongRangeHistory) {
+            lastReference = std::min(lastReference, first - 40);
+        }
         if (settings.anchorBeforeSource >= 0) lastReference = std::min(lastReference, settings.anchorBeforeSource - 1);
         std::vector<FcgfRecall> recall;
         const auto limit = settings.boosted ? 2 * candidateLimit_ : candidateLimit_;
-        const auto matches = index_.query(xyz.data(), xyz.size() / 3, lastReference, false, &recall, limit);
+        const auto matches = index_.query(xyz.data(), xyz.size() / 3, lastReference, true, &recall, limit, 16);
         if (yieldToForegroundRecovery && FcgfRecoveryActivity::active()) return false;
         for (std::size_t i = 0; i < recall.size(); ++i) {
             result->recall.push_back({anchorByLastSource_.at(recall[i].id).first, current.id, i + 1, recall[i].similarity});
@@ -54,7 +60,7 @@ bool FcgfRevisitProposer::process(const RevisitSubmap& current, FcgfRevisitPropo
         }
     }
     if (anchorByLastSource_.find(last) != anchorByLastSource_.end()) return true;
-    if (index_.insert(last, Eigen::Matrix4f::Identity(), xyz.data(), xyz.size() / 3)) {
+    if (index_.insert(last, current.worldFromSubmap, xyz.data(), xyz.size() / 3)) {
         if (result) ++result->indexed;
         anchorByLastSource_.emplace(last, std::make_pair(current.id, first));
     } else if (result) {

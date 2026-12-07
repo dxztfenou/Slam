@@ -1,5 +1,7 @@
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 
+#include <Eigen/Eigenvalues>
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -123,36 +125,23 @@ int samplingStride(std::size_t pointCount, int maxPoints) noexcept
 }
 
 Eigen::Vector3f readColor(const SurfaceTensor* colorTensor,
+                          const TensorPointLayout& layout,
                           std::size_t pointIndex)
 {
-    if (colorTensor == nullptr || colorTensor->data() == nullptr) {
+    if (colorTensor == nullptr || layout.pointCount <= pointIndex) {
         return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
     }
 
     if (colorTensor->scalarType() == SurfaceScalarType::UInt8) {
-        const auto colorLayout = describePointTensor(*colorTensor,
-                                                     SurfaceScalarType::UInt8,
-                                                     3,
-                                                     "PointCloudSurfaceMap");
-        if (!colorLayout || colorLayout.value.pointCount <= pointIndex) {
-            return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
-        }
         const auto* values = static_cast<const unsigned char*>(colorTensor->data());
-        const std::size_t base = pointIndex * static_cast<std::size_t>(colorLayout.value.channels);
+        const std::size_t base = pointIndex * static_cast<std::size_t>(layout.channels);
         return Eigen::Vector3f(values[base] / 255.0F,
                                values[base + 1U] / 255.0F,
                                values[base + 2U] / 255.0F);
     }
 
     if (colorTensor->scalarType() == SurfaceScalarType::Float32) {
-        const auto colorLayout = describePointTensor(*colorTensor,
-                                                     SurfaceScalarType::Float32,
-                                                     3,
-                                                     "PointCloudSurfaceMap");
-        if (!colorLayout || colorLayout.value.pointCount <= pointIndex) {
-            return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
-        }
-        return readFloat3(*colorTensor, colorLayout.value, pointIndex).cwiseMax(0.0F).cwiseMin(1.0F);
+        return readFloat3(*colorTensor, layout, pointIndex).cwiseMax(0.0F).cwiseMin(1.0F);
     }
 
     return Eigen::Vector3f(0.8F, 0.8F, 0.8F);
@@ -252,9 +241,17 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
     }
 
     const SurfaceTensor* colorTensor = nullptr;
+    TensorPointLayout colorLayout;
     const auto colorResult = request.frame->storage().tensor(SurfaceAttributeKey::Colors);
-    if (colorResult) {
-        colorTensor = colorResult.value;
+    if (colorResult && colorResult.value->data() != nullptr) {
+        const auto scalarType = colorResult.value->scalarType();
+        if (scalarType == SurfaceScalarType::UInt8 || scalarType == SurfaceScalarType::Float32) {
+            const auto layout = describePointTensor(*colorResult.value, scalarType, 3, name());
+            if (layout) {
+                colorTensor = colorResult.value;
+                colorLayout = layout.value;
+            }
+        }
     }
 
     const Eigen::Matrix3f rotation = request.frameToMapPose.block<3, 3>(0, 0);
@@ -286,7 +283,7 @@ TrackingResult<SurfaceMapUpdateResult> PointCloudSurfaceMap::integrate(
         }
 
         vertices_.push_back(mappedPoint);
-        colors_.push_back(readColor(colorTensor, pointIndex));
+        colors_.push_back(readColor(colorTensor, colorLayout, pointIndex));
 
         if (normalTensor != nullptr) {
             Eigen::Vector3f mappedNormal = rotation * readFloat3(*normalTensor, normalLayout, pointIndex);
@@ -502,6 +499,71 @@ TrackingResult<SurfaceCorrespondence> PointCloudSurfaceMap::queryCorrespondence(
         if (norm > 1.0e-6F && isFiniteVector(normal)) {
             correspondence.normal = normal / norm;
             correspondence.normalAvailable = true;
+        } else {
+            // 无源法向目标点：仅在局部三维邻域支持充分时按需估计平面法向并缓存，不污染 normals_
+            if (derivedTargetNormals_.size() != vertices_.size()) {
+                derivedTargetNormals_.assign(vertices_.size(), Eigen::Vector3f::Zero());
+            }
+            const Eigen::Vector3f& cached = derivedTargetNormals_[nearest.pointIndex];
+            if (isFiniteVector(cached)) {
+                const float cachedNorm = cached.norm();
+                if (cachedNorm > 1.0e-6F) {
+                    correspondence.normal = cached / cachedNorm;
+                    correspondence.normalAvailable = true;
+                } else {
+                    ensureSpatialIndex();
+                    constexpr double kPlaneRadiusMm = 0.85;
+                    constexpr double kMaxSqDist = kPlaneRadiusMm * kPlaneRadiusMm;
+                    constexpr std::size_t kMinSupport = 12U;
+                    constexpr std::size_t kMaxSupport = 24U;
+                    const double voxelSize = std::max(spatialIndexVoxelSizeMm_, 1.0e-6);
+                    const int vRadius = static_cast<int>(std::ceil(kPlaneRadiusMm / voxelSize));
+                    const VoxelKey centerKey = voxelKeyFor(nearest.point);
+                    std::vector<Eigen::Vector3d> neighbors;
+                    neighbors.reserve(kMaxSupport);
+                    for (int dz = -vRadius; dz <= vRadius && neighbors.size() < kMaxSupport; ++dz) {
+                        for (int dy = -vRadius; dy <= vRadius && neighbors.size() < kMaxSupport; ++dy) {
+                            for (int dx = -vRadius; dx <= vRadius && neighbors.size() < kMaxSupport; ++dx) {
+                                const auto it = spatialIndex_.find({centerKey.x + dx, centerKey.y + dy, centerKey.z + dz});
+                                if (it == spatialIndex_.end()) continue;
+                                for (const std::size_t idx : it->second) {
+                                    if (idx >= vertices_.size()) continue;
+                                    const Eigen::Vector3f& cand = vertices_[idx];
+                                    if (!isFiniteVector(cand)) continue;
+                                    if (static_cast<double>((cand - nearest.point).squaredNorm()) <= kMaxSqDist) {
+                                        neighbors.push_back((cand - nearest.point).cast<double>());
+                                        if (neighbors.size() >= kMaxSupport) break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Eigen::Vector3f estimated(std::numeric_limits<float>::quiet_NaN(), 0.0F, 0.0F);
+                    if (neighbors.size() >= kMinSupport) {
+                        Eigen::Vector3d sum = Eigen::Vector3d::Zero();
+                        Eigen::Matrix3d second = Eigen::Matrix3d::Zero();
+                        for (const auto& v : neighbors) {
+                            sum += v;
+                            second.noalias() += v * v.transpose();
+                        }
+                        const Eigen::Vector3d mean = sum / static_cast<double>(neighbors.size());
+                        const Eigen::Matrix3d cov = second / static_cast<double>(neighbors.size()) - mean * mean.transpose();
+                        const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eigen(cov);
+                        if (eigen.info() == Eigen::Success) {
+                            const auto& vals = eigen.eigenvalues();
+                            if (vals[1] >= 0.025 && vals[1] >= 0.13 * vals[2] && vals[0] <= 0.10 * vals[1]) {
+                                const Eigen::Vector3f n = eigen.eigenvectors().col(0).cast<float>().normalized();
+                                if (isFiniteVector(n) && n.norm() > 1.0e-6F) {
+                                    estimated = n;
+                                    correspondence.normal = n;
+                                    correspondence.normalAvailable = true;
+                                }
+                            }
+                        }
+                    }
+                    derivedTargetNormals_[nearest.pointIndex] = estimated;
+                }
+            }
         }
     }
 
@@ -574,6 +636,7 @@ void PointCloudSurfaceMap::trimRetainedFrames()
     erasePrefix(vertices_, removePointCount);
     erasePrefix(colors_, removePointCount);
     erasePrefix(normals_, removePointCount);
+    derivedTargetNormals_.clear();
     markSpatialIndexDirty();
 }
 
@@ -822,6 +885,7 @@ void PointCloudSurfaceMap::replaceWithSnapshot(PointCloudSurfaceMapSnapshot snap
     vertices_ = std::move(snapshot.vertices);
     colors_ = std::move(snapshot.colors);
     normals_ = std::move(snapshot.normals);
+    derivedTargetNormals_.clear();
     integratedFrameCount_ = snapshot.integratedFrameCount;
     retainedFrameSpans_.clear();
     if (!vertices_.empty()) {
@@ -841,6 +905,7 @@ void PointCloudSurfaceMap::clear() noexcept
     vertices_.clear();
     colors_.clear();
     normals_.clear();
+    derivedTargetNormals_.clear();
     retainedFrameSpans_.clear();
     integratedFrameCount_ = 0;
     spatialIndex_.clear();

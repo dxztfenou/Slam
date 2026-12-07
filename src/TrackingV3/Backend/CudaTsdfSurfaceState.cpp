@@ -514,7 +514,7 @@ CudaTsdfSurfaceState::buildGuidedRaycastReference(
     deviceInput.cy = static_cast<float>(request.guideFrame->camera().cy);
     deviceInput.minDepthMm = guideMinDepthMm;
     deviceInput.maxDepthMm = guideMaxDepthMm;
-    deviceInput.tsdf = static_cast<const float*>(impl_->tsdf);
+    deviceInput.tsdf = static_cast<const int*>(impl_->tsdf);
     deviceInput.weight = static_cast<const float*>(impl_->weight);
     deviceInput.voxelCapacity = stats_.voxelCapacity;
     deviceInput.voxelSizeMm = options_.voxelSizeMm;

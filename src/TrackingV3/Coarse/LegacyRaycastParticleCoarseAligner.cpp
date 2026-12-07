@@ -480,4 +480,17 @@ LegacyRaycastParticleCoarseAligner::summary() const noexcept
     return summary_;
 }
 
+CoarseAlignerStats LegacyRaycastParticleCoarseAligner::coarseStats() const noexcept
+{
+    CoarseAlignerStats stats;
+    stats.attemptCount = summary_.attemptCount;
+    stats.successCount = summary_.successCount;
+    stats.failedCount = summary_.failedCount;
+    stats.skippedInputCount = summary_.skippedInputCount;
+    stats.totalAlignSeconds = summary_.totalAlignSeconds;
+    stats.lastResidual = summary_.lastResidual;
+    stats.lastSupportCount = summary_.lastSupportCount;
+    return stats;
+}
+
 } // namespace aidite::slam::tracking_v3

@@ -73,6 +73,7 @@ public:
 
     TrackingResult<CoarseAlignmentResult> align(
         const CoarseAlignmentRequest& request) override;
+    CoarseAlignerStats coarseStats() const noexcept override;
 
     const LegacyRaycastParticleCoarseAlignerOptions& options() const noexcept;
     const LegacyRaycastParticleCoarseAlignerSummary& summary() const noexcept;

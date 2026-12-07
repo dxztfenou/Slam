@@ -106,6 +106,8 @@ private:
     std::vector<Eigen::Vector3f> vertices_;
     std::vector<Eigen::Vector3f> colors_;
     std::vector<Eigen::Vector3f> normals_;
+    // 按需缓存的无源法向目标局部平面法向，不污染 normals_ 与 snapshot()
+    mutable std::vector<Eigen::Vector3f> derivedTargetNormals_;
     std::deque<RetainedFrameSpan> retainedFrameSpans_;
     int integratedFrameCount_ = 0;
     std::size_t maxRetainedFrameCount_ = 0;

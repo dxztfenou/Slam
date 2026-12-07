@@ -544,7 +544,10 @@ TrackingReferenceSurfaceMapService::acquireReference(
 
     SurfaceMap* referenceMap = &trackingMap_;
     bool usedDedicatedNativeReferenceMap = false;
-    if (request.requireNativeLegacyReference && nativeReferenceMap_ != nullptr) {
+    // 当异步八叉树工作线程（octreeWorker_）激活时，trackingMap_ 已实时跟进全部已融合帧；
+    // 复用它只需短暂 drainTrackingMap()，避免触发独立 recoveryMapProjection_ 同步从第 0 帧全量 catchUp 造成数秒卡顿。
+    if (request.requireNativeLegacyReference && nativeReferenceMap_ != nullptr &&
+        !octreeWorker_) {
         referenceMap = nativeReferenceMap_;
         usedDedicatedNativeReferenceMap = true;
     }

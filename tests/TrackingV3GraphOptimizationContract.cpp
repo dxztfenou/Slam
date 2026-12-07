@@ -995,6 +995,80 @@ void runSubmapRevisitContract()
     checkOnlineTriggerPublication(frames, OnlineTriggerReason::IdleOpportunistic);
     checkOnlineWorkerPublication(frames);
 
+    // 验证对称错牙位假回环拦截（端到端 BatchEndLoopClosure）：
+    // 在 50 mm / 32° 对称位置植入相同几何牙冠产生局部验边通过的假边，确认 PCM 精确剔除且真边仍精准收敛。
+    {
+        std::vector<RevisitFrame> symFrames;
+        const Eigen::Isometry3f leftAnchor = anchor;
+        // 构造 +50 mm, 32° 对称位姿，保持相机局部观测点云与左侧完全一致以诱发对称误召回
+        const Eigen::Isometry3f symOffset =
+            revisitFixturePose({50.0F, -5.0F, -4.0F}, {0.0F, 0.0F, 1.0F}, 0.56F);
+
+        addRevisitWindow(symFrames, 201, leftAnchor, identity, FixtureSurface::SameCrown);
+        // 中间离开一段距离
+        for (int k = 0; k < 2; ++k) {
+            auto midPose = leftAnchor;
+            midPose.translation() += Eigen::Vector3f{24.0F + 10.0F * static_cast<float>(k), -6.0F, 2.0F};
+            const std::size_t prevSize = symFrames.size();
+            addRevisitWindow(symFrames, 205 + 4 * k, midPose, identity, FixtureSurface::OtherCrown);
+            for (std::size_t idx = prevSize; idx < symFrames.size(); ++idx) {
+                const Eigen::Isometry3f camPose(symFrames[idx].worldFromFrame);
+                const Eigen::Vector3f shift{24.0F + 10.0F * static_cast<float>(k), -6.0F, 2.0F};
+                for (auto& pt : symFrames[idx].points) {
+                    pt = camPose.inverse() * (camPose * pt + shift);
+                }
+            }
+        }
+        // 植入右侧对称磨牙窗口（局部特征与窗口 0 同源，但世界坐标在 50 mm 外）
+        const std::size_t symStart = symFrames.size();
+        addRevisitWindow(symFrames, 213, leftAnchor, identity, FixtureSurface::SameCrown);
+        for (std::size_t idx = symStart; idx < symFrames.size(); ++idx) {
+            symFrames[idx].worldFromFrame = (symOffset * Eigen::Isometry3f(symFrames[idx].worldFromFrame)).matrix();
+        }
+        // 再离开回到左侧
+        for (int k = 0; k < 2; ++k) {
+            auto backMid = leftAnchor;
+            backMid.translation() += Eigen::Vector3f{28.0F - 6.0F * static_cast<float>(k), 8.0F, -2.0F};
+            const std::size_t prevSize = symFrames.size();
+            addRevisitWindow(symFrames, 217 + 4 * k, backMid, identity, FixtureSurface::OtherCrown);
+            for (std::size_t idx = prevSize; idx < symFrames.size(); ++idx) {
+                const Eigen::Isometry3f camPose(symFrames[idx].worldFromFrame);
+                const Eigen::Vector3f shift{28.0F - 6.0F * static_cast<float>(k), 8.0F, -2.0F};
+                for (auto& pt : symFrames[idx].points) {
+                    pt = camPose.inverse() * (camPose * pt + shift);
+                }
+            }
+        }
+        // 首先检验仅含孤立 50 mm 假回环时，连续轨迹物理先验将其拦截而不强拉变形
+        std::vector<AcceptedFrameRecord> isolatedRecords;
+        isolatedRecords.reserve(symFrames.size());
+        for (const auto& f : symFrames) {
+            isolatedRecords.push_back(makeIncrementalRevisitRecord(f));
+        }
+        BatchEndLoopClosureOptions loopOpts;
+        loopOpts.framesPerSubmap = 4U;
+        loopOpts.enableRefusion = false;
+        const auto isolatedRes = runBatchEndLoopClosure(isolatedRecords, loopOpts);
+        assert(!isolatedRes.optimized);
+        assert(isolatedRes.maxPoseTranslationDeltaMm < 1.0);
+
+        // 追加真实重访左侧锚点（带真实漂移 ~1.5 mm）的两组窗口，确认 PCM 剔除对称假边并精确拉合真回环
+        addRevisitWindow(symFrames, 225, leftAnchor, drift, FixtureSurface::SameCrown);
+        addRevisitWindow(symFrames, 229, leftAnchor, drift, FixtureSurface::SameCrown);
+        std::vector<AcceptedFrameRecord> mixedRecords;
+        mixedRecords.reserve(symFrames.size());
+        for (const auto& f : symFrames) {
+            mixedRecords.push_back(makeIncrementalRevisitRecord(f));
+        }
+        const auto mixedRes = runBatchEndLoopClosure(mixedRecords, loopOpts);
+        assert(mixedRes.optimized);
+        assert(mixedRes.postLoopSurfaceErrorMaxMm < 0.2);
+        assert(mixedRes.maxPoseTranslationDeltaMm < 3.0);
+        for (const auto& edge : mixedRes.admittedEdges) {
+            assert(edge.anchorFrameId != 213 && edge.currentFrameId != 213);
+        }
+    }
+
     frames.clear();
     addRevisitWindow(frames, 101, anchor, identity, FixtureSurface::SameCrown);
     addRevisitWindow(frames, 132, current, drift, FixtureSurface::OtherCrown);

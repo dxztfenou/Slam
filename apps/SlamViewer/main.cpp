@@ -15,12 +15,20 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include "ReplayCameraConfig.h"
 #include <future>
 #include <iomanip>
 #include <iostream>
 #include <numeric>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#endif
 
 namespace slam_viewer {
 namespace {
@@ -696,6 +704,35 @@ int app(GLFWwindow* window, const ReplayOptions& options, const fs::path& record
             return scene.rejectedEvents == 0 ? 0 : 3;
         }
         glfwSwapBuffers(window);
+        // 使用主动高分辨率 60 Hz 步调控制代替驱动阻塞式 VSync, 避免混显笔记本在 DWM 节能或 CUDA 并发时被拖入 4-7 FPS 阻塞.
+        static const auto paceFrame = []() {
+            const auto period = std::chrono::microseconds(16667);
+#ifdef _WIN32
+            struct HighResTimer {
+                HANDLE handle = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+                ~HighResTimer() { if (handle) CloseHandle(handle); }
+            };
+            static HighResTimer timer;
+            return [period](Clock::time_point deadline) {
+                const auto remaining = deadline - Clock::now();
+                if (remaining <= std::chrono::microseconds(200)) return;
+                if (timer.handle) {
+                    LARGE_INTEGER due{};
+                    due.QuadPart = -std::chrono::duration_cast<std::chrono::nanoseconds>(remaining).count() / 100LL;
+                    if (SetWaitableTimer(timer.handle, &due, 0, nullptr, nullptr, FALSE)) {
+                        WaitForSingleObject(timer.handle, INFINITE);
+                        return;
+                    }
+                }
+                std::this_thread::sleep_until(deadline);
+            };
+#else
+            return [period](Clock::time_point deadline) {
+                if (Clock::now() < deadline) std::this_thread::sleep_until(deadline);
+            };
+#endif
+        }();
+        paceFrame(now + std::chrono::microseconds(16667));
     }
     return 0;
 }
@@ -734,7 +771,8 @@ struct Window {
         // pool at 240 Hz while CUDA is tracking. Keep at least 60 Hz where the
         // monitor supports it, with remaining GPU time available to SLAM.
         const auto* mode = glfwGetVideoMode(glfwGetPrimaryMonitor());
-        glfwSwapInterval(mode ? std::max(1,mode->refreshRate/60) : 1);
+        glfwSwapInterval(0);
+        LogInfo("SLAM_VIEWER_DISPLAY refreshHz={} swapInterval=0_paced60", mode ? mode->refreshRate : 0);
         if (!gladLoadGLLoader(reinterpret_cast<GLADloadproc>(glfwGetProcAddress)) || !GLAD_GL_VERSION_4_3) {
             glfwDestroyWindow(handle);
             glfwTerminate();
@@ -770,8 +808,48 @@ int main(int argc, char** argv)
     try {
         ReplayOptions options;
         const auto program = fs::absolute(argv[0]);
-        options.config = program.parent_path() / "slam-viewer-default.json";
+        options.config = program.parent_path() / "algCfg_slam.json";
         fs::path record;
+
+        // 若本地存在 SlamViewer.json，则优先加载作为双击运行的默认参数（命令行参数可覆盖）。
+        auto localCfg = fs::current_path() / "SlamViewer.json";
+        if (!fs::is_regular_file(localCfg)) localCfg = program.parent_path() / "SlamViewer.json";
+        if (fs::is_regular_file(localCfg)) {
+            std::ifstream cfgStream(localCfg);
+            if (cfgStream.is_open()) {
+                const auto cfg = nlohmann::json::parse(cfgStream);
+                const auto cfgDir = localCfg.parent_path();
+                auto resolvePath = [&](const std::string& p) -> fs::path {
+                    fs::path fp(p);
+                    return fp.is_absolute() ? fp : (cfgDir / fp);
+                };
+                if (cfg.contains("scanDir") && cfg["scanDir"].is_string() && !cfg["scanDir"].get<std::string>().empty()) {
+                    options.directory = resolvePath(cfg["scanDir"].get<std::string>());
+                }
+                if (cfg.contains("source") && cfg["source"].is_string()) {
+                    const auto src = cfg["source"].get<std::string>();
+                    if (src == "directory") options.source = InputSource::Directory;
+                    else if (src == "live") options.source = InputSource::SimulatedLive;
+                }
+                if (cfg.contains("first") && cfg["first"].is_number_integer()) options.first = cfg["first"].get<int>();
+                if (cfg.contains("last") && cfg["last"].is_number_integer()) options.last = cfg["last"].get<int>();
+                if (cfg.contains("intervalMs") && cfg["intervalMs"].is_number_integer()) {
+                    options.delayMs = cfg["intervalMs"].get<int>();
+                }
+                if (cfg.contains("config") && cfg["config"].is_string() && !cfg["config"].get<std::string>().empty()) {
+                    options.config = resolvePath(cfg["config"].get<std::string>());
+                    options.useDemoConfig = false;
+                }
+                if (cfg.contains("calibration") && cfg["calibration"].is_string() &&
+                    !cfg["calibration"].get<std::string>().empty()) {
+                    options.calibration = resolvePath(cfg["calibration"].get<std::string>());
+                }
+                if (cfg.contains("recordDir") && cfg["recordDir"].is_string() &&
+                    !cfg["recordDir"].get<std::string>().empty()) {
+                    record = resolvePath(cfg["recordDir"].get<std::string>());
+                }
+            }
+        }
         for (int i = 1; i < argc; ++i) {
             const std::string key = argv[i];
             if (key == "--help") {
@@ -796,6 +874,33 @@ int main(int argc, char** argv)
             else if (key == "--interval") options.delayMs = std::stoi(value);
             else if (key == "--record") record = value;
             else throw std::runtime_error("Unknown option: " + key);
+        }
+        int detectedMin = INT_MAX;
+        int detectedMax = -1;
+        if (!options.directory.empty() && fs::is_directory(options.directory)) {
+            for (const auto& entry : fs::directory_iterator(options.directory)) {
+                if (!entry.is_directory()) continue;
+                const auto name = entry.path().filename().string();
+                if (name.empty() || !std::all_of(name.begin(), name.end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
+                    continue;
+                }
+                if (!fs::is_regular_file(entry.path() / "0.exr")) continue;
+                try {
+                    const int idx = std::stoi(name);
+                    detectedMin = std::min(detectedMin, idx);
+                    detectedMax = std::max(detectedMax, idx);
+                } catch (...) {
+                }
+            }
+            if (detectedMax >= 0) {
+                if (options.first < detectedMin) options.first = detectedMin;
+                if (options.last < 0 || options.last == INT_MAX || options.last > detectedMax) {
+                    options.last = detectedMax;
+                }
+                if (options.last - options.first >= maxFrames) {
+                    options.last = options.first + maxFrames - 1;
+                }
+            }
         }
         if (options.first < 0 || options.last < options.first || options.last == INT_MAX ||
             options.last-options.first >= maxFrames || options.delayMs < 0 || options.delayMs > 250) {

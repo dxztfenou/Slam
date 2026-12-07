@@ -56,5 +56,8 @@ target_link_libraries(SlamViewer PRIVATE Slam glfw glad SlamViewerImGui
     $<IF:$<CONFIG:Debug>,Log_d,Log> $<IF:$<CONFIG:Debug>,spdlogd,spdlog>)
 set_target_properties(SlamViewer PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${DIST_BIN_DIR}")
 add_custom_command(TARGET SlamViewer POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/SlamSample/algPara.json"
-        "$<TARGET_FILE_DIR:SlamViewer>/slam-viewer-default.json")
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${PROJECT_SOURCE_DIR}/SlamSample/algCfg_slam.json"
+        "$<TARGET_FILE_DIR:SlamViewer>/algCfg_slam.json"
+    COMMAND ${CMAKE_COMMAND} -DDST="$<TARGET_FILE_DIR:SlamViewer>/SlamViewer.json" -P "${CMAKE_CURRENT_BINARY_DIR}/copy_viewer_json_if_missing.cmake")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/copy_viewer_json_if_missing.cmake"
+    "if(NOT EXISTS \"\${DST}\")\n  file(COPY_FILE \"${CMAKE_CURRENT_SOURCE_DIR}/SlamViewer.json\" \"\${DST}\")\nendif()\n")

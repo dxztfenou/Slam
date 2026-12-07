@@ -265,8 +265,8 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
                 : OnlineTriggerReason::None;
             const auto due = trigger.due(reason, options);
             const auto now = Clock::now();
-            // Do not start a full verification window ahead of an urgent solve.
-            const bool urgentSolvePending = trigger.emergency && due != Clock::time_point::max();
+            // Do not start a full verification window ahead of a pending online solve.
+            const bool solvePending = due != Clock::time_point::max();
             if (due <= now) {
                 auto frozen = stamp;
                 frozen.snapshotCommitOrdinal = detectionCursor;
@@ -298,7 +298,7 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
                 lock.lock();
                 computing = false;
                 cv.notify_all();
-            } else if (detect && !urgentSolvePending && solver->hasPendingVerification() &&
+            } else if (detect && !solvePending && solver->hasPendingVerification() &&
                        undetected.size() <= options.framesPerSubmap / 4U) {
                 // Catch up to the committed tail before starting a costly window.
                 // A small allowance lets us verify while new frames keep arriving.

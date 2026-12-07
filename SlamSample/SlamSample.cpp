@@ -3555,6 +3555,7 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
   auto &trackingReferenceService = componentGraph.trackingReferenceService();
   auto &poseProvider = componentGraph.poseProvider();
   auto &coarseAligner = componentGraph.coarseAligner();
+  auto &legacyCoarseAligner = componentGraph.legacyCoarseAligner();
   auto &fineAligner = componentGraph.fineAligner();
   auto &poseValidator = componentGraph.poseValidator();
   auto &recoveryMapProjection = componentGraph.recoveryMapProjection();
@@ -4220,7 +4221,8 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           go4ShadowOutputCursorBefore,
           go4ShadowOutputCursorAfter);
   const auto &poseSummary = poseProvider.summary();
-  const auto &coarseSummary = coarseAligner.summary();
+  const auto &coarseSummary = legacyCoarseAligner.summary();
+  const auto coarseStats = coarseAligner.coarseStats();
   const auto &pipelineRuntimeSummary = surfaceMapPipeline->runtimeSummary();
   const auto &trackingReferenceServiceStats = trackingReferenceService.stats();
   const auto &alignSummary = fineAligner.summary();
@@ -4399,6 +4401,19 @@ int RunTrackingV3Smoke(const std::string &path, int startIdx, int endIdx,
           coarseSummary.lastParticleResampleCount,
           coarseSummary.lastParticleResampleSelectedCount,
           coarseSummary.lastParticleFineCount);
+  LogInfo("TRACKING_V3_ACTIVE_COARSE_SUMMARY mode={} attempts={} success={} failed={} skipped={} ndtSuccess={} ndtFallback={} fcgfSuccess={} totalSec={:.3f} lastResidualMm={:.3f} lastSupport={} lastInlierRatio={:.3f}",
+          componentGraph.activeCoarseAlignerModeName(),
+          coarseStats.attemptCount,
+          coarseStats.successCount,
+          coarseStats.failedCount,
+          coarseStats.skippedInputCount,
+          coarseStats.ndtSuccessCount,
+          coarseStats.ndtFallbackCount,
+          coarseStats.fcgfSuccessCount,
+          coarseStats.totalAlignSeconds,
+          coarseStats.lastResidual,
+          coarseStats.lastSupportCount,
+          coarseStats.lastInlierRatio);
   LogInfo("TRACKING_V3_PIPELINE_RUNTIME_SUMMARY frames={} referenceBuilds={} coarseCalls={} fineCalls={} validationCalls={} mapUpdates={} retainedSnapshots={} lostRecoveryFrames={} lostRecoveryEscalationsAllowed={} featureRelocAttemptsAllowed={} featureRelocAttemptsDeferred={} lostRecoveryLightweightSkipped={} lostRecoveryLightweightReacquisitionAllowed={} totalSec={:.3f} preprocessSec={:.3f} qualitySec={:.3f} motionPriorSec={:.3f} referenceSec={:.3f} coarseSec={:.3f} initializerSec={:.3f} fineSec={:.3f} validationSec={:.3f} relocSec={:.3f} stateCommitSec={:.3f} mapUpdateSec={:.3f} retainSnapshotSec={:.3f} motionPriorNotifySec={:.3f} schedulerSec={:.3f} metricsSec={:.3f} publishSec={:.3f}",
           pipelineRuntimeSummary.processCount,
           pipelineRuntimeSummary.referenceBuildCount,
@@ -6122,9 +6137,14 @@ bool ExportPlyFile(const MeshData &mesh, std::string fileName) {
 
 int main(int argc, char *argv[]) {
   if (argc > 1 && std::string(argv[1]) == "--revisit-submaps") {
-    if (argc != 4 && argc != 5) {
-      std::cerr << "Usage: SlamSample --revisit-submaps <frozen-scan.json> <new-report.json> [proposals.json]\n";
+    const bool fcgf = argc >= 5 && std::string(argv[4]) == "--fcgf";
+    if (argc < 4 || argc > (fcgf ? 6 : 5)) {
+      std::cerr << "Usage: SlamSample --revisit-submaps <frozen-scan.json> <new-report.json> [proposals.json | --fcgf [algPara.json]]\n";
       return 8;
+    }
+    if (fcgf) {
+      return tracking_v3_revisit::Run(argv[2], argv[3], std::nullopt, true,
+          argc == 6 ? std::optional<std::filesystem::path>(argv[5]) : std::nullopt);
     }
     if (argc == 5) {
       return tracking_v3_revisit::Run(argv[2], argv[3], std::filesystem::path(argv[4]));
@@ -6193,7 +6213,7 @@ int main(int argc, char *argv[]) {
     exeDir = std::filesystem::canonical(argv[0]).parent_path();
   } catch (const std::exception &) {
   }
-  std::string jsonConfigPath = (exeDir / "algPara.json").string(); // 算法参数配置文件路径
+  std::string jsonConfigPath = (exeDir / "algCfg_slam.json").string(); // 算法参数配置文件路径
   std::string endMode = "finish";
   std::string logTag;
   int finishTimeoutMs = 60000;
@@ -6309,11 +6329,14 @@ int main(int argc, char *argv[]) {
   std::string calibParamsPath =
       GetEnvStringOrDefault("SLAM_SAMPLE_CALIB_PARAMS", "");
   if (freezeGo) {
-    const auto caseCalibration = std::filesystem::path(path) / "calibParams.yml";
+    auto caseCalibration = std::filesystem::path(path) / "calibParams.json";
     std::error_code error;
+    if (!std::filesystem::is_regular_file(caseCalibration, error)) {
+      caseCalibration = std::filesystem::path(path) / "calibParams.yml";
+    }
     if (jsonConfig.empty() || !std::filesystem::is_regular_file(caseCalibration, error) ||
         (!calibParamsPath.empty() && !std::filesystem::equivalent(caseCalibration, calibParamsPath, error))) {
-      LogError("v3-go-freeze requires an explicit config and the case-local calibParams.yml.");
+      LogError("v3-go-freeze requires an explicit config and the case-local calibParams.json/.yml.");
       return 7;
     }
     calibParamsPath = caseCalibration.string();
@@ -6322,12 +6345,34 @@ int main(int argc, char *argv[]) {
         trackingV3SmokeOutputOptions.reviewedGoEdgeSources};
   }
   if (!calibParamsPath.empty()) {
-    cv::FileStorage calibParams(calibParamsPath, cv::FileStorage::READ);
-    if (!calibParams.isOpened()) {
-      LogError("Failed to open calibration params: {}", calibParamsPath);
-      return -1;
+    auto ext = std::filesystem::path(calibParamsPath).extension().string();
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (ext == ".json") {
+      std::ifstream calibFile(calibParamsPath);
+      if (!calibFile.is_open()) {
+        LogError("Failed to open calibration params: {}", calibParamsPath);
+        return -1;
+      }
+      const auto j = nlohmann::json::parse(calibFile);
+      if (j.contains("Q") && j["Q"].is_array()) {
+        const auto& qArr = j["Q"];
+        if (qArr.size() == 4 && qArr[0].is_array()) {
+          cameraParamsQ = cv::Mat(4, 4, CV_64F);
+          for (int r = 0; r < 4; ++r)
+            for (int c = 0; c < 4; ++c) cameraParamsQ.at<double>(r, c) = qArr[r][c].get<double>();
+        } else if (qArr.size() == 16 && qArr[0].is_number()) {
+          cameraParamsQ = cv::Mat(4, 4, CV_64F);
+          for (int idx = 0; idx < 16; ++idx) cameraParamsQ.at<double>(idx / 4, idx % 4) = qArr[idx].get<double>();
+        }
+      }
+    } else {
+      cv::FileStorage calibParams(calibParamsPath, cv::FileStorage::READ);
+      if (!calibParams.isOpened()) {
+        LogError("Failed to open calibration params: {}", calibParamsPath);
+        return -1;
+      }
+      calibParams["Q"] >> cameraParamsQ;
     }
-    calibParams["Q"] >> cameraParamsQ;
     if (cameraParamsQ.empty() || cameraParamsQ.rows != 4 ||
         cameraParamsQ.cols != 4) {
       LogError("Calibration params missing 4x4 Q matrix: {}",

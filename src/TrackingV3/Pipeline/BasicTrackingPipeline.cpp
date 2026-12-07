@@ -354,7 +354,8 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
             input.frame->frameId(),
             input.frame,
             committedAccepted,
-            options_);
+            options_,
+            &orchestrationPreflight);
     auto priorResult = [&]() {
         ScopedPipelineSeconds timer(runtimeSummary_.motionPriorSeconds);
         return motionPrior_.estimate(priorRequest);

@@ -39,9 +39,11 @@ constexpr double kLoopSigmaSurfMm = 0.15;
 constexpr double kLoopSigmaRotRad = 0.004;
 constexpr double kLoopHuberDelta = 12.0; // 白化残差门限，防止极端异常边拉崩全局图
 
-// 优化后合法性门控
-constexpr double kMaxAcceptedPostLoopSurfErrMm = 1.0;
+// 优化后合法性门控（在线与批末统一执行同一严格安全水准）
+constexpr double kMaxAcceptedPostLoopSurfErrMm = 0.5;
 constexpr double kMaxAcceptedPostLoopRotErrDeg = 2.0;
+constexpr double kMaxContiguousStepTransDeltaMm = 0.6;
+constexpr double kMaxContiguousStepRotDeltaDeg = 2.0;
 
 using Matrix6d = Eigen::Matrix<double, 6, 6>;
 using Vector6d = Eigen::Matrix<double, 6, 1>;
@@ -483,6 +485,274 @@ bool contiguous(const LoopGraphNode& left, const LoopGraphNode& right)
     return right.sourceId - left.sourceId == 1 && right.recoveryEpisode == left.recoveryEpisode;
 }
 
+Eigen::Vector3d worldCentroidOf(const LoopGraphNode& node) noexcept
+{
+    return node.trackingPose.block<3, 3>(0, 0) * node.centroid +
+           node.trackingPose.block<3, 1>(0, 3);
+}
+
+// 预计算节点前缀连续段编号与轨迹累计弧长（毫米），支持 O(1) 区间连续性与路径长查询
+struct ChainPrefixInfo {
+    std::vector<std::size_t> continuousComponent;
+    std::vector<double> prefixArcMm;
+};
+
+ChainPrefixInfo buildChainPrefixInfo(const std::vector<LoopGraphNode>& nodes)
+{
+    ChainPrefixInfo info;
+    const std::size_t n = nodes.size();
+    info.continuousComponent.resize(n, 0U);
+    info.prefixArcMm.resize(n, 0.0);
+    if (n == 0U) {
+        return info;
+    }
+    Eigen::Vector3d prevCentroid = worldCentroidOf(nodes.front());
+    for (std::size_t i = 1U; i < n; ++i) {
+        const Eigen::Vector3d currCentroid = worldCentroidOf(nodes[i]);
+        const bool cont = contiguous(nodes[i - 1U], nodes[i]);
+        info.continuousComponent[i] =
+            cont ? info.continuousComponent[i - 1U] : (info.continuousComponent[i - 1U] + 1U);
+        const double stepMm = (currCentroid - prevCentroid).norm();
+        info.prefixArcMm[i] = info.prefixArcMm[i - 1U] + (std::isfinite(stepMm) ? stepMm : 0.0);
+        prevCentroid = currCentroid;
+    }
+    return info;
+}
+
+bool sameContinuousSegment(const ChainPrefixInfo& chain, std::size_t idxA, std::size_t idxB) noexcept
+{
+    return chain.continuousComponent[idxA] == chain.continuousComponent[idxB];
+}
+
+struct MappedLoopCandidate {
+    std::size_t idxI = 0U;
+    std::size_t idxJ = 0U;
+    BatchEndLoopEdgeSummary summary;
+    Eigen::Matrix4d measured = Eigen::Matrix4d::Identity();
+    Eigen::Vector3d currentPivot = Eigen::Vector3d::Zero();
+    double preSurfErrMm = 0.0;
+    double preRotErrDeg = 0.0;
+    double holdoutMaxP95Mm = 0.0;
+    bool continuousAnchorToCurrent = false;
+    double continuousArcMm = 0.0;
+};
+
+enum class PairwiseConsistency : uint8_t {
+    Unknown = 0,
+    Consistent,
+    Conflicting,
+};
+
+// 利用两端无断口里程计闭环检验两条回环边的几何自洽性
+PairwiseConsistency checkPairwiseConsistency(const std::vector<LoopGraphNode>& nodes,
+                                             const ChainPrefixInfo& chain,
+                                             const MappedLoopCandidate& u,
+                                             const MappedLoopCandidate& v)
+{
+    if (!sameContinuousSegment(chain, u.idxI, v.idxI) ||
+        !sameContinuousSegment(chain, u.idxJ, v.idxJ)) {
+        return PairwiseConsistency::Unknown;
+    }
+    const Eigen::Matrix4d odomI = invertRigid(nodes[u.idxI].trackingPose) * nodes[v.idxI].trackingPose;
+    const Eigen::Matrix4d odomJ = invertRigid(nodes[u.idxJ].trackingPose) * nodes[v.idxJ].trackingPose;
+    const Eigen::Matrix4d viaU = u.measured * odomJ;
+    const Eigen::Matrix4d viaV = odomI * v.measured;
+
+    const auto errAtV = measureError(viaU, viaV, v.currentPivot);
+    const auto errAtU = measureError(invertRigid(viaU), invertRigid(viaV), u.currentPivot);
+    const double surfDiffMm = std::max(errAtV.first, errAtU.first);
+    const double rotDiffDeg = std::max(errAtV.second, errAtU.second);
+
+    const double localArcMm =
+        std::abs(chain.prefixArcMm[v.idxI] - chain.prefixArcMm[u.idxI]) +
+        std::abs(chain.prefixArcMm[v.idxJ] - chain.prefixArcMm[u.idxJ]);
+    const std::size_t gapI = u.idxI > v.idxI ? u.idxI - v.idxI : v.idxI - u.idxI;
+    const std::size_t gapJ = u.idxJ > v.idxJ ? u.idxJ - v.idxJ : v.idxJ - u.idxJ;
+    const std::size_t spanSteps = gapI + gapJ;
+    const std::size_t maxEndGap = std::max(gapI, gapJ);
+    const double tolSurfMm = std::min(12.0, 1.8 + 0.04 * localArcMm + 0.02 * static_cast<double>(spanSteps));
+    const double tolRotDeg = std::min(15.0, 3.0 + 0.05 * static_cast<double>(spanSteps));
+
+    if (surfDiffMm <= tolSurfMm && rotDiffDeg <= tolRotDeg) {
+        return PairwiseConsistency::Consistent;
+    }
+    // 两端相距较远的长程候选之间可能承载渐进累计前端漂移，超出刚性核但在物理渐进包络内的互标 Unknown，
+    // 保留各自局部邻域一致性仲裁，避免早段无漂移簇群组团误杀尾段真实拉回边.
+    const double maxDriftSurfMm = 1.8 + 0.12 * localArcMm + 0.08 * static_cast<double>(spanSteps);
+    const double maxDriftRotDeg = std::min(35.0, 3.5 + 0.18 * static_cast<double>(spanSteps));
+    if (maxEndGap >= 32U && surfDiffMm <= maxDriftSurfMm && rotDiffDeg <= maxDriftRotDeg) {
+        return PairwiseConsistency::Unknown;
+    }
+    return PairwiseConsistency::Conflicting;
+}
+
+void logPcmPruned(const char* route, uint64_t cursor, const MappedLoopCandidate& c,
+                  const char* reason, int consistentCount, int conflictCount)
+{
+    if (aftercure::Log::GetLog() != nullptr) {
+        LogWarn("TRACKING_V3_LOOP_PCM_PRUNED route={} cursor={} anchorFrame={} currentFrame={} "
+                "reason={} consistentPeers={} conflictingPeers={} preSurfErrMm={:.3f} preRotErrDeg={:.2f} "
+                "holdoutMaxP95Mm={:.4f}",
+            route, cursor, c.summary.anchorFrameId, c.summary.currentFrameId,
+            reason, consistentCount, conflictCount, c.preSurfErrMm, c.preRotErrDeg, c.holdoutMaxP95Mm);
+    }
+}
+
+// 图级成对一致性（PCM）外点剔除与连续轨迹物理先验过滤
+std::vector<MappedLoopCandidate> filterConsistentLoopCandidates(
+    const std::vector<LoopGraphNode>& nodes,
+    const ChainPrefixInfo& chain,
+    std::vector<MappedLoopCandidate> candidates,
+    const char* route,
+    uint64_t cursor)
+{
+    if (candidates.empty()) {
+        return candidates;
+    }
+
+    // 1. 连续无断口物理极限上限检查：防止极端翻转或跨弓长程错配
+    std::vector<MappedLoopCandidate> physicalFiltered;
+    physicalFiltered.reserve(candidates.size());
+    for (auto& c : candidates) {
+        if (c.continuousAnchorToCurrent) {
+            const double absSurfLimit = std::max(30.0, 0.35 * c.continuousArcMm);
+            if (c.preRotErrDeg > 45.0 || c.preSurfErrMm > absSurfLimit) {
+                logPcmPruned(route, cursor, c, "continuous_physical_limit", 0, 0);
+                continue;
+            }
+        }
+        physicalFiltered.push_back(std::move(c));
+    }
+    candidates = std::move(physicalFiltered);
+    const std::size_t m = candidates.size();
+    if (m == 0U) {
+        return candidates;
+    }
+
+    // 2. 多边成对一致性检验（PCM）与冲突图剪枝
+    std::vector<std::vector<PairwiseConsistency>> matrix(
+        m, std::vector<PairwiseConsistency>(m, PairwiseConsistency::Unknown));
+    std::vector<bool> alive(m, true);
+    for (std::size_t i = 0U; i < m; ++i) {
+        for (std::size_t j = i + 1U; j < m; ++j) {
+            const auto rel = checkPairwiseConsistency(nodes, chain, candidates[i], candidates[j]);
+            matrix[i][j] = rel;
+            matrix[j][i] = rel;
+        }
+    }
+
+    auto countDegree = [&](std::size_t idx) -> std::pair<int, int> {
+        int consistent = 0;
+        int conflicting = 0;
+        for (std::size_t k = 0U; k < m; ++k) {
+            if (k == idx || !alive[k]) {
+                continue;
+            }
+            if (matrix[idx][k] == PairwiseConsistency::Consistent) {
+                ++consistent;
+            } else if (matrix[idx][k] == PairwiseConsistency::Conflicting) {
+                ++conflicting;
+            }
+        }
+        return {consistent, conflicting};
+    };
+
+    while (true) {
+        std::size_t worstIdx = m;
+        int worstConsistent = 0;
+        int worstConflicting = 0;
+        for (std::size_t i = 0U; i < m; ++i) {
+            if (!alive[i]) {
+                continue;
+            }
+            const auto [con, conf] = countDegree(i);
+            if (conf <= 0) {
+                continue;
+            }
+            if (worstIdx == m) {
+                worstIdx = i;
+                worstConsistent = con;
+                worstConflicting = conf;
+                continue;
+            }
+            const auto& candA = candidates[i];
+            const auto& candB = candidates[worstIdx];
+            // 优先剔除：完全孤立且与多边冲突 > 净冲突差更大 > 连续极大异常跳变 > 前误差更大
+            const bool aIsolatedMulti = (con == 0 && conf >= 2);
+            const bool bIsolatedMulti = (worstConsistent == 0 && worstConflicting >= 2);
+            if (aIsolatedMulti != bIsolatedMulti) {
+                if (aIsolatedMulti) {
+                    worstIdx = i;
+                    worstConsistent = con;
+                    worstConflicting = conf;
+                }
+                continue;
+            }
+            const int netA = conf - con;
+            const int netB = worstConflicting - worstConsistent;
+            if (netA != netB) {
+                if (netA > netB) {
+                    worstIdx = i;
+                    worstConsistent = con;
+                    worstConflicting = conf;
+                }
+                continue;
+            }
+            const bool aExtremeJump = candA.continuousAnchorToCurrent &&
+                (candA.preSurfErrMm > 15.0 || candA.preRotErrDeg > 15.0);
+            const bool bExtremeJump = candB.continuousAnchorToCurrent &&
+                (candB.preSurfErrMm > 15.0 || candB.preRotErrDeg > 15.0);
+            if (aExtremeJump != bExtremeJump) {
+                if (aExtremeJump) {
+                    worstIdx = i;
+                    worstConsistent = con;
+                    worstConflicting = conf;
+                }
+                continue;
+            }
+            const double scoreA = 20.0 * candA.holdoutMaxP95Mm + 0.05 * candA.preSurfErrMm + 0.02 * candA.preRotErrDeg;
+            const double scoreB = 20.0 * candB.holdoutMaxP95Mm + 0.05 * candB.preSurfErrMm + 0.02 * candB.preRotErrDeg;
+            if (scoreA > scoreB) {
+                worstIdx = i;
+                worstConsistent = con;
+                worstConflicting = conf;
+            }
+        }
+        if (worstIdx == m) {
+            break;
+        }
+        alive[worstIdx] = false;
+        logPcmPruned(route, cursor, candidates[worstIdx], "pcm_pairwise_conflict",
+                     worstConsistent, worstConflicting);
+    }
+
+    // 3. 孤立连续大幅跳变保护：无其他一致边佐证时，拒绝孤立高风险大跳变边（保留正常 ~8mm/8deg 闭合与短合成测试）
+    std::size_t remainingCount = 0U;
+    for (std::size_t i = 0U; i < m; ++i) {
+        if (alive[i]) {
+            ++remainingCount;
+        }
+    }
+    std::vector<MappedLoopCandidate> result;
+    result.reserve(remainingCount);
+    for (std::size_t i = 0U; i < m; ++i) {
+        if (!alive[i]) {
+            continue;
+        }
+        const auto [con, conf] = countDegree(i);
+        const auto& c = candidates[i];
+        if (con == 0 && remainingCount <= 2U && c.continuousAnchorToCurrent) {
+            const double singleLimit = std::max(15.0, 0.25 * c.continuousArcMm);
+            if (c.preSurfErrMm > singleLimit || c.preRotErrDeg > 20.0) {
+                logPcmPruned(route, cursor, c, "uncorroborated_continuous_jump", con, conf);
+                continue;
+            }
+        }
+        result.push_back(std::move(candidates[i]));
+    }
+    return result;
+}
+
 void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops& loops,
                     BatchEndLoopClosureResult& summary, bool online)
 {
@@ -491,17 +761,20 @@ void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops
         return;
     }
     const auto start = std::chrono::steady_clock::now();
-    std::vector<Eigen::Matrix4d> solvedPoses;
-    solvedPoses.reserve(nodes.size());
+    const char* route = online ? "online" : "batch";
+    const uint64_t cursorOrdinal = nodes.empty() ? 0ULL : nodes.back().ordinal;
+    const ChainPrefixInfo chain = buildChainPrefixInfo(nodes);
+
     std::unordered_map<uint64_t, std::size_t> index;
     index.reserve(nodes.size());
-    std::vector<PoseGraphFactor> factors;
-    factors.reserve(nodes.size() + loops.size());
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
+    std::vector<PoseGraphFactor> baseOdomFactors;
+    baseOdomFactors.reserve(nodes.size());
+    for (std::size_t i = 0U; i < nodes.size(); ++i) {
         const auto& node = nodes[i];
         index.emplace(node.ordinal, i);
-        solvedPoses.push_back(node.publishedPose);
-        if (i == 0) continue;
+        if (i == 0U) {
+            continue;
+        }
         const auto& prev = nodes[i - 1U];
         const bool consecutive = contiguous(prev, node);
         PoseGraphFactor odom;
@@ -511,64 +784,201 @@ void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops
         odom.pivotInJ = node.centroid;
         odom.invSigmaRot = 1.0 / (consecutive ? kOdomContSigmaRotRad : kOdomGapSigmaRotRad);
         odom.invSigmaTrans = 1.0 / (consecutive ? kOdomContSigmaTransMm : kOdomGapSigmaTransMm);
-        factors.push_back(odom);
+        baseOdomFactors.push_back(odom);
     }
 
-    const auto odomCount = factors.size();
-    std::vector<BatchEndLoopEdgeSummary> edges;
-    edges.reserve(loops.size());
+    std::vector<MappedLoopCandidate> mappedCandidates;
+    mappedCandidates.reserve(loops.size());
     for (const auto& entry : loops) {
         const auto& edge = entry.second.summary;
         const auto a = index.find(edge.anchorCommitOrdinal);
         const auto c = index.find(edge.currentCommitOrdinal);
-        if (a == index.end() || c == index.end() || a == c || !isValidRigid(entry.second.measured)) continue;
-        PoseGraphFactor loop;
-        loop.idxI = a->second;
-        loop.idxJ = c->second;
-        loop.Z_i_from_j = entry.second.measured;
-        loop.pivotInJ = entry.second.currentPivot;
-        loop.invSigmaRot = 1.0 / kLoopSigmaRotRad;
-        loop.invSigmaTrans = 1.0 / kLoopSigmaSurfMm;
-        loop.huberDelta = kLoopHuberDelta;
-        loop.isLoop = true;
-        factors.push_back(loop);
-        edges.push_back(edge);
-        summary.maxLoopFrameGap = std::max(summary.maxLoopFrameGap, edge.currentFrameId - edge.anchorFrameId);
+        if (a == index.end() || c == index.end() || a == c || !isValidRigid(entry.second.measured)) {
+            continue;
+        }
+        MappedLoopCandidate cand;
+        cand.idxI = a->second;
+        cand.idxJ = c->second;
+        cand.summary = edge;
+        cand.measured = entry.second.measured;
+        cand.currentPivot = entry.second.currentPivot;
+        const Eigen::Matrix4d prePose = invertRigid(nodes[cand.idxI].publishedPose) * nodes[cand.idxJ].publishedPose;
+        const auto pre = measureError(cand.measured, prePose, cand.currentPivot);
+        cand.preSurfErrMm = pre.first;
+        cand.preRotErrDeg = pre.second;
+        cand.holdoutMaxP95Mm = std::max(edge.holdoutForwardP95Mm, edge.holdoutReverseP95Mm);
+        cand.continuousAnchorToCurrent = sameContinuousSegment(chain, cand.idxI, cand.idxJ);
+        cand.continuousArcMm = std::abs(chain.prefixArcMm[cand.idxJ] - chain.prefixArcMm[cand.idxI]);
+        mappedCandidates.push_back(std::move(cand));
     }
-    if (edges.empty()) {
+    if (mappedCandidates.empty()) {
         summary.statusReason = "no_mappable_loop_factors";
         return;
     }
-    const bool solved = solveSe3PoseGraphLM(solvedPoses, factors, 35);
-    summary.solveSeconds = elapsedSec(start);
-    if (!solved) {
-        summary.statusReason = "se3_lm_solver_failed";
+
+    auto activeCandidates = filterConsistentLoopCandidates(
+        nodes, chain, std::move(mappedCandidates), route, cursorOrdinal);
+    if (activeCandidates.empty()) {
+        summary.mergedAdmittedEdges = 0U;
+        summary.statusReason = "pcm_pruned_all_loop_edges";
         return;
     }
-    for (const auto& pose : solvedPoses) {
-        if (!isValidRigid(pose)) {
-            summary.statusReason = "invalid_se3_pose_after_solve";
-            return;
+
+    // 执行求解与残差离群边重解剔除（当跨断口边仍引发残差或真边恶化时触发）
+    std::vector<Eigen::Matrix4d> solvedPoses;
+    std::vector<BatchEndLoopEdgeSummary> edges;
+    std::vector<PoseGraphFactor> factors;
+    std::string gateFailureReason;
+    double preSurfMaxMm = 0.0;
+    double postSurfMaxMm = 0.0;
+    double preRotMaxDeg = 0.0;
+    double postRotMaxDeg = 0.0;
+
+    for (std::size_t attempt = 0U; attempt < 4U && !activeCandidates.empty(); ++attempt) {
+        solvedPoses.clear();
+        solvedPoses.reserve(nodes.size());
+        for (const auto& node : nodes) {
+            solvedPoses.push_back(node.publishedPose);
         }
+        factors = baseOdomFactors;
+        factors.reserve(baseOdomFactors.size() + activeCandidates.size());
+        edges.clear();
+        edges.reserve(activeCandidates.size());
+        summary.maxLoopFrameGap = 0;
+
+        for (const auto& cand : activeCandidates) {
+            PoseGraphFactor loop;
+            loop.idxI = cand.idxI;
+            loop.idxJ = cand.idxJ;
+            loop.Z_i_from_j = cand.measured;
+            loop.pivotInJ = cand.currentPivot;
+            loop.invSigmaRot = 1.0 / kLoopSigmaRotRad;
+            loop.invSigmaTrans = 1.0 / kLoopSigmaSurfMm;
+            loop.huberDelta = kLoopHuberDelta;
+            loop.isLoop = true;
+            factors.push_back(loop);
+            edges.push_back(cand.summary);
+            summary.maxLoopFrameGap = std::max(
+                summary.maxLoopFrameGap, cand.summary.currentFrameId - cand.summary.anchorFrameId);
+        }
+
+        const bool solved = solveSe3PoseGraphLM(solvedPoses, factors, 35);
+        if (!solved) {
+            gateFailureReason = "se3_lm_solver_failed";
+            break;
+        }
+        bool allValid = true;
+        for (const auto& pose : solvedPoses) {
+            if (!isValidRigid(pose)) {
+                allValid = false;
+                break;
+            }
+        }
+        if (!allValid) {
+            gateFailureReason = "invalid_se3_pose_after_solve";
+            break;
+        }
+
+        preSurfMaxMm = 0.0;
+        postSurfMaxMm = 0.0;
+        preRotMaxDeg = 0.0;
+        postRotMaxDeg = 0.0;
+        bool hasDegradedTrueEdge = false;
+        std::size_t degradedTrueIdx = activeCandidates.size();
+        std::size_t worstOutlierIdx = activeCandidates.size();
+        double worstOutlierScore = -1.0;
+
+        for (std::size_t i = 0U; i < edges.size(); ++i) {
+            auto& edge = edges[i];
+            const auto& f = factors[baseOdomFactors.size() + i];
+            const Eigen::Matrix4d prePose = invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose;
+            const Eigen::Matrix4d postPose = invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ];
+            const auto pre = measureError(f.Z_i_from_j, prePose, f.pivotInJ);
+            const auto post = measureError(f.Z_i_from_j, postPose, f.pivotInJ);
+            edge.preSurfaceErrorMm = pre.first;
+            edge.preRotationErrorDeg = pre.second;
+            edge.postSurfaceErrorMm = post.first;
+            edge.postRotationErrorDeg = post.second;
+            preSurfMaxMm = std::max(preSurfMaxMm, pre.first);
+            postSurfMaxMm = std::max(postSurfMaxMm, post.first);
+            preRotMaxDeg = std::max(preRotMaxDeg, pre.second);
+            postRotMaxDeg = std::max(postRotMaxDeg, post.second);
+
+            if (pre.first <= 0.45 && (post.first - pre.first) > 0.25 && post.first > 0.35) {
+                hasDegradedTrueEdge = true;
+                degradedTrueIdx = i;
+            }
+            const double outlierScore =
+                post.first + 0.15 * post.second + 0.08 * pre.first + 0.10 * pre.second;
+            if (outlierScore > worstOutlierScore) {
+                worstOutlierScore = outlierScore;
+                worstOutlierIdx = i;
+            }
+        }
+
+        bool hasContiguousDiscontinuity = false;
+        for (std::size_t i = 0U; i < baseOdomFactors.size(); ++i) {
+            const auto& f = baseOdomFactors[i];
+            if (!contiguous(nodes[f.idxI], nodes[f.idxJ])) {
+                continue;
+            }
+            const auto jump = measureError(
+                invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose,
+                invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ], f.pivotInJ);
+            if (jump.first > kMaxContiguousStepTransDeltaMm ||
+                jump.second > kMaxContiguousStepRotDeltaDeg) {
+                hasContiguousDiscontinuity = true;
+                break;
+            }
+        }
+
+        const bool residualAboveGate =
+            postSurfMaxMm > kMaxAcceptedPostLoopSurfErrMm ||
+            postRotMaxDeg > kMaxAcceptedPostLoopRotErrDeg;
+        if (!residualAboveGate && !hasContiguousDiscontinuity && !hasDegradedTrueEdge) {
+            gateFailureReason.clear();
+            break;
+        }
+
+        if (residualAboveGate) {
+            gateFailureReason = "post_loop_residual_above_gate";
+        } else if (hasContiguousDiscontinuity) {
+            gateFailureReason = online ? "discontinuous_online_pose_correction" : "discontinuous_pose_correction";
+        } else {
+            gateFailureReason = "existing_loop_degraded";
+        }
+
+        // 若多条边中出现残差/畸变/已有真边恶化，剥离最可疑离群边后尝试重解
+        if (activeCandidates.size() > 1U && worstOutlierIdx < activeCandidates.size() &&
+            worstOutlierIdx != degradedTrueIdx) {
+            logPcmPruned(route, cursorOrdinal, activeCandidates[worstOutlierIdx],
+                         "solver_outlier_rejected", 0, 0);
+            activeCandidates.erase(activeCandidates.begin() + static_cast<std::ptrdiff_t>(worstOutlierIdx));
+            continue;
+        }
+        break;
     }
 
-    for (std::size_t i = 0; i < edges.size(); ++i) {
-        auto& edge = edges[i];
-        const auto& f = factors[odomCount + i];
+    summary.solveSeconds = elapsedSec(start);
+    summary.mergedAdmittedEdges = edges.size();
+    summary.preLoopSurfaceErrorMaxMm = preSurfMaxMm;
+    summary.postLoopSurfaceErrorMaxMm = postSurfMaxMm;
+    summary.preLoopRotationErrorMaxDeg = preRotMaxDeg;
+    summary.postLoopRotationErrorMaxDeg = postRotMaxDeg;
+
+    if (gateFailureReason == "se3_lm_solver_failed" ||
+        gateFailureReason == "invalid_se3_pose_after_solve") {
+        summary.statusReason = gateFailureReason;
+        return;
+    }
+
+    for (std::size_t i = 0U; i < edges.size(); ++i) {
+        const auto& edge = edges[i];
+        const auto& f = factors[baseOdomFactors.size() + i];
         const Eigen::Matrix4d prePose = invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose;
         const Eigen::Matrix4d postPose = invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ];
-        const auto pre = measureError(f.Z_i_from_j, prePose, f.pivotInJ);
-        const auto post = measureError(f.Z_i_from_j, postPose, f.pivotInJ);
-        edge.preSurfaceErrorMm = pre.first;
-        edge.preRotationErrorDeg = pre.second;
-        edge.postSurfaceErrorMm = post.first;
-        edge.postRotationErrorDeg = post.second;
-        summary.preLoopSurfaceErrorMaxMm = std::max(summary.preLoopSurfaceErrorMaxMm, pre.first);
-        summary.postLoopSurfaceErrorMaxMm = std::max(summary.postLoopSurfaceErrorMaxMm, post.first);
-        summary.preLoopRotationErrorMaxDeg = std::max(summary.preLoopRotationErrorMaxDeg, pre.second);
-        summary.postLoopRotationErrorMaxDeg = std::max(summary.postLoopRotationErrorMaxDeg, post.second);
         LogInfo("TRACKING_V3_LOOP_HOLDOUT_POSES route={} cursor={} anchorFrame={} currentFrame={} "
-                "measured={} before={} after={}", online ? "online" : "batch", nodes.back().ordinal,
+                "measured={} before={} after={}", route, cursorOrdinal,
             edge.anchorFrameId, edge.currentFrameId, packedPose(f.Z_i_from_j),
             packedPose(prePose), packedPose(postPose));
         if (!online) {
@@ -578,39 +988,24 @@ void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops
                     "anchorFromCurrent={}",
                 edge.anchorSubmapId, edge.currentSubmapId, edge.anchorFrameId, edge.currentFrameId, edge.seedSource,
                 edge.observableDof, edge.holdoutForwardP95Mm, edge.holdoutReverseP95Mm,
-                pre.first, post.first, pre.second, post.second, packedPose(f.Z_i_from_j));
+                edge.preSurfaceErrorMm, edge.postSurfaceErrorMm, edge.preRotationErrorDeg,
+                edge.postRotationErrorDeg, packedPose(f.Z_i_from_j));
         }
     }
     summary.admittedEdges = std::move(edges);
 
-    const double surfaceGate = online ? 0.5 : kMaxAcceptedPostLoopSurfErrMm;
-    if (summary.postLoopSurfaceErrorMaxMm > surfaceGate ||
-        summary.postLoopRotationErrorMaxDeg > kMaxAcceptedPostLoopRotErrDeg) {
-        summary.statusReason = "post_loop_residual_above_gate";
+    if (!gateFailureReason.empty()) {
+        summary.statusReason = gateFailureReason;
         return;
     }
-    if (online) {
-        if (summary.postLoopSurfaceErrorMaxMm + 1.e-6 >= summary.preLoopSurfaceErrorMaxMm) {
-            summary.statusReason = "no_loop_surface_improvement";
-            return;
-        }
-        // Relative corrections must not introduce a discontinuity between
-        // consecutive observations. Real tracking gaps have separate priors.
-        for (std::size_t i = 0; i < odomCount; ++i) {
-            const auto& f = factors[i];
-            if (!contiguous(nodes[f.idxI], nodes[f.idxJ])) continue;
-            const auto jump = measureError(invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose,
-                invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ], f.pivotInJ);
-            if (jump.first > 1.0 || jump.second > 3.0) {
-                summary.statusReason = "discontinuous_online_pose_correction";
-                return;
-            }
-        }
+    if (online && summary.postLoopSurfaceErrorMaxMm + 1.e-6 >= summary.preLoopSurfaceErrorMaxMm) {
+        summary.statusReason = "no_loop_surface_improvement";
+        return;
     }
 
     double sumDelta = 0.0;
     summary.optimizedPoses.reserve(nodes.size());
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
+    for (std::size_t i = 0U; i < nodes.size(); ++i) {
         const auto& node = nodes[i];
         const auto delta = measureError(node.publishedPose, solvedPoses[i], node.centroid);
         sumDelta += delta.first;
@@ -743,8 +1138,8 @@ BatchEndLoopClosureResult runBatchEndLoopClosure(
         }
     }
 
-    // 路径 B：当 FCGF 不可用或未准入回环边时，回退至纯 CPU 跟踪预测 + intrinsic_xyz_relief 召回
-    if (admittedByPair.empty()) {
+    // 路径 B：联合运行跟踪预测 + intrinsic_xyz_relief 无位姿依赖召回，补齐跨视角颊侧/舌侧重访回环边.
+    {
         try {
             const auto baseResults = evaluateRevisitCandidates(submaps);
             summary.baselineCandidates = baseResults.size();

@@ -27,6 +27,29 @@ struct CoarseAlignmentRequest {
 enum class CoarseAlignmentSource : uint8_t {
     None,
     ReferenceParticle,
+    GpuNdt,
+    GpuFcgf,
+    GpuNdtThenFcgf,
+};
+
+inline bool isMapReferenceCoarseAlignmentSource(CoarseAlignmentSource source) noexcept
+{
+    return source != CoarseAlignmentSource::None;
+}
+
+// 运行时粗配准统计快照（供各实现与日志汇总统一读取）
+struct CoarseAlignerStats {
+    int attemptCount = 0;
+    int successCount = 0;
+    int failedCount = 0;
+    int skippedInputCount = 0;
+    int ndtSuccessCount = 0;
+    int ndtFallbackCount = 0;
+    int fcgfSuccessCount = 0;
+    double totalAlignSeconds = 0.0;
+    double lastResidual = 0.0;
+    int lastSupportCount = 0;
+    double lastInlierRatio = 0.0;
 };
 
 struct CoarseAlignmentResult {

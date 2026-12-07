@@ -15,6 +15,9 @@ MotionPriorSource motionPriorSourceForCoarse(
 {
     switch (source) {
     case CoarseAlignmentSource::ReferenceParticle:
+    case CoarseAlignmentSource::GpuNdt:
+    case CoarseAlignmentSource::GpuFcgf:
+    case CoarseAlignmentSource::GpuNdtThenFcgf:
         return MotionPriorSource::ParticleFallback;
     case CoarseAlignmentSource::None:
     default:
@@ -41,7 +44,7 @@ TrackingResult<PoseInitializerResult> HighestConfidencePoseInitializer::select(
         usableCoarseCandidate(input.coarseCandidate);
     const bool coarseIsMapReferenceBasin =
         coarseUsable &&
-        input.coarseCandidate.source == CoarseAlignmentSource::ReferenceParticle &&
+        isMapReferenceCoarseAlignmentSource(input.coarseCandidate.source) &&
         (input.coarseCandidate.referenceSource == ReferenceSource::TsdfRaycast ||
          input.coarseCandidate.referenceSource == ReferenceSource::Cached);
 

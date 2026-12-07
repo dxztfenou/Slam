@@ -6,6 +6,7 @@
 
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
+#include "TrackingV3/Coarse/GpuCoarseAligners.h"
 #include "TrackingV3/Map/FusionEligibilityPolicy.h"
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
@@ -84,6 +85,7 @@ public:
     const SurfaceFrameIslandFilterOptions& islandFilterOptions() const noexcept;
     const LegacyOctreeTsdfBackendOptions& legacyOctreeOptions() const noexcept;
     const CudaTsdfSurfaceStateOptions& cudaTsdfSurfaceStateOptions() const noexcept;
+    const GpuCoarseAlignerOptions& gpuCoarseAlignerOptions() const noexcept { return gpuCoarseAlignerOptions_; }
     const std::optional<FcgfOptions>& fcgfRelocOptions() const noexcept { return fcgfRelocOptions_; }
 
 private:
@@ -109,6 +111,7 @@ private:
     SurfaceFrameIslandFilterOptions islandFilterOptions_{};
     LegacyOctreeTsdfBackendOptions legacyOctreeOptions_{};
     CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions_{};
+    GpuCoarseAlignerOptions gpuCoarseAlignerOptions_{};
     std::optional<FcgfOptions> fcgfRelocOptions_;
 };
 

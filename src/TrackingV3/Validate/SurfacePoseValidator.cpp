@@ -29,6 +29,17 @@ bool hasUsableParticleFallbackPrior(const ValidationInput& input) noexcept
     return false;
 }
 
+bool hasUsableRelocPrior(const ValidationInput& input) noexcept
+{
+    for (const auto& candidate : input.priorCandidates) {
+        if (candidate.source == MotionPriorSource::Reloc &&
+            candidate.usable()) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool isParticleFallbackRecovery(const ValidationInput& input) noexcept
 {
     return input.alignment.poseValid && hasUsableParticleFallbackPrior(input);
@@ -223,6 +234,7 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
         input.lastAcceptedFrameId >= 0 ? input.frameId - input.lastAcceptedFrameId : 0;
 
     const bool largeStepLowCorrespondenceGateEnabled =
+        !hasUsableRelocPrior(input) &&
         options_.minLargeStepCorrespondenceCount > 0 &&
         input.alignment.correspondenceCount <
             options_.minLargeStepCorrespondenceCount &&

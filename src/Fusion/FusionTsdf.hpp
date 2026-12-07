@@ -13,6 +13,7 @@
 #include <tbb/partitioner.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -519,17 +520,98 @@ inline bool FusionTsdf<T>::fusion_one_frame_speckle_parallel_teeth(const PointIm
 	}
 	if (!useCudaTsdfContributionPrepass)
 	{
+		// 按 3x3x3 棋盘 27 色桶 + 同中心体素严格有序分组, 消除 CPU 并行写邻域体的自旋锁竞争和更新顺序抖动.
+		const float pointDis = _octreeObject.get_pointDis();
+		const int imageWidth = oneFrame.get_image_width();
+		const int imageHeight = oneFrame.get_image_height();
+		struct CpuPointVolumeTask
+		{
+			std::uint64_t key = 0U;
+			int validId = 0;
+			int pointId = 0;
+			Eigen::Vector3i volumeId = Eigen::Vector3i::Zero();
+		};
+		std::array<std::vector<CpuPointVolumeTask>, 27> colorBuckets;
+		for (int validId = 0; validId < validNum; ++validId)
+		{
+			const int pointId = isVaild[static_cast<size_t>(validId)];
+			if (imageWidth <= 0 || imageHeight <= 0 ||
+				pointId < 0 || pointId >= imageWidth * imageHeight)
+			{
+				continue;
+			}
+			const Eigen::Vector3f loacalPointPosition = rt * oneFrame.get_vCoord(pointId) - treeShift;
+			const Eigen::Vector3i volumeId = (loacalPointPosition / pointDis).cast<int>();
+			if (volumeId(0) <= 2 || volumeId(0) >= vLimit ||
+				volumeId(1) <= 2 || volumeId(1) >= vLimit ||
+				volumeId(2) <= 2 || volumeId(2) >= vLimit)
+			{
+				continue;
+			}
+			const std::uint64_t key =
+				(static_cast<std::uint64_t>(static_cast<unsigned int>(volumeId(0))) << 42U) |
+				(static_cast<std::uint64_t>(static_cast<unsigned int>(volumeId(1))) << 21U) |
+				static_cast<std::uint64_t>(static_cast<unsigned int>(volumeId(2)));
+			const int mx = ((volumeId(0) % 3) + 3) % 3;
+			const int my = ((volumeId(1) % 3) + 3) % 3;
+			const int mz = ((volumeId(2) % 3) + 3) % 3;
+			colorBuckets[static_cast<size_t>((mx * 3 + my) * 3 + mz)].push_back(
+				CpuPointVolumeTask{key, validId, pointId, volumeId});
+		}
+
+		struct VolumeGroup
+		{
+			size_t begin = 0U;
+			size_t end = 0U;
+		};
 		tbb::task_arena threadLimit(_codeNumSet);
 		threadLimit.execute([&]
 		{
-			tbb::parallel_for(0, validNum,
-				[&](size_t validId)
+			for (int color = 0; color < 27; ++color)
+			{
+				auto& bucket = colorBuckets[static_cast<size_t>(color)];
+				if (bucket.empty())
 				{
-					this->integrate_tsdfvolume_speckle_teeth(oneFrame, rt, validId, changeIdTbb, _octreeObject.get_pointDis(),
-						vLimit, isVaild, isIntegrate, colorImage, isImpressionFrame);
-				},
-				tbb::auto_partitioner()
-			);
+					continue;
+				}
+				std::sort(bucket.begin(), bucket.end(),
+					[](const CpuPointVolumeTask& lhs, const CpuPointVolumeTask& rhs)
+					{
+						if (lhs.key != rhs.key)
+						{
+							return lhs.key < rhs.key;
+						}
+						return lhs.validId < rhs.validId;
+					});
+				std::vector<VolumeGroup> groups;
+				groups.reserve(bucket.size());
+				size_t groupStart = 0U;
+				for (size_t idx = 1U; idx < bucket.size(); ++idx)
+				{
+					if (bucket[idx].key != bucket[groupStart].key)
+					{
+						groups.push_back(VolumeGroup{groupStart, idx});
+						groupStart = idx;
+					}
+				}
+				groups.push_back(VolumeGroup{groupStart, bucket.size()});
+
+				const int groupCount = static_cast<int>(groups.size());
+				tbb::parallel_for(0, groupCount,
+					[&](int groupIdx)
+					{
+						const VolumeGroup& g = groups[static_cast<size_t>(groupIdx)];
+						for (size_t idx = g.begin; idx < g.end; ++idx)
+						{
+							const CpuPointVolumeTask& task = bucket[idx];
+							this->integrate_tsdfvolume_speckle_teeth_precomputed(
+								oneFrame, rt, task.pointId, task.volumeId,
+								changeIdTbb, pointDis, isIntegrate, colorImage, isImpressionFrame);
+						}
+					},
+					tbb::auto_partitioner()
+				);
+			}
 		});
 	}
 	_integrationTimingStats.parallelIntegrateSeconds +=
@@ -822,9 +904,24 @@ inline bool FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth_cuda_accumulated(c
 	}
 
 	std::sort(keyed.begin(), keyed.end(),
-		[](const KeyedContribution& lhs, const KeyedContribution& rhs)
+		[&](const KeyedContribution& lhs, const KeyedContribution& rhs)
 		{
-			return lhs.key < rhs.key;
+			if (lhs.key != rhs.key)
+			{
+				return lhs.key < rhs.key;
+			}
+			// 对同体素内的乱序 CUDA 原子贡献按几何属性确定性排序, 消除单精度累加顺序差异.
+			const auto& a = contributions[static_cast<size_t>(lhs.index)];
+			const auto& b = contributions[static_cast<size_t>(rhs.index)];
+			if (a.baseTsdfWeighted != b.baseTsdfWeighted) return a.baseTsdfWeighted < b.baseTsdfWeighted;
+			if (a.weight != b.weight) return a.weight < b.weight;
+			if (a.normalWeighted[0] != b.normalWeighted[0]) return a.normalWeighted[0] < b.normalWeighted[0];
+			if (a.normalWeighted[1] != b.normalWeighted[1]) return a.normalWeighted[1] < b.normalWeighted[1];
+			if (a.normalWeighted[2] != b.normalWeighted[2]) return a.normalWeighted[2] < b.normalWeighted[2];
+			if (a.colorWeight != b.colorWeight) return a.colorWeight < b.colorWeight;
+			if (a.colorWeighted[0] != b.colorWeighted[0]) return a.colorWeighted[0] < b.colorWeighted[0];
+			if (a.colorWeighted[1] != b.colorWeighted[1]) return a.colorWeighted[1] < b.colorWeighted[1];
+			return a.colorWeighted[2] < b.colorWeighted[2];
 		});
 
 	struct CenterAccumulation
@@ -838,18 +935,37 @@ inline bool FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth_cuda_accumulated(c
 		int sampleCount = 0;
 	};
 
+	struct CenterAccumulationDouble
+	{
+		Eigen::Vector3i volumeId = Eigen::Vector3i::Zero();
+		double baseTsdfWeighted = 0.0;
+		Eigen::Vector3d normalWeighted = Eigen::Vector3d::Zero();
+		double weight = 0.0;
+		Eigen::Vector3d colorWeighted = Eigen::Vector3d::Zero();
+		double colorWeight = 0.0;
+		int sampleCount = 0;
+	};
+
 	std::vector<CenterAccumulation> accumulations;
 	accumulations.reserve(keyed.size());
 	std::uint64_t activeKey = keyed.front().key;
-	CenterAccumulation current{};
+	CenterAccumulationDouble current{};
 	bool hasCurrent = false;
 	auto flushCurrent = [&]()
 	{
-		if (hasCurrent && current.weight > 1.0e-6f && current.sampleCount > 0)
+		if (hasCurrent && current.weight > 1.0e-6 && current.sampleCount > 0)
 		{
-			accumulations.push_back(current);
+			CenterAccumulation out{};
+			out.volumeId = current.volumeId;
+			out.baseTsdfWeighted = static_cast<float>(current.baseTsdfWeighted);
+			out.normalWeighted = current.normalWeighted.cast<float>();
+			out.weight = static_cast<float>(current.weight);
+			out.colorWeighted = current.colorWeighted.cast<float>();
+			out.colorWeight = static_cast<float>(current.colorWeight);
+			out.sampleCount = current.sampleCount;
+			accumulations.push_back(out);
 		}
-		current = CenterAccumulation{};
+		current = CenterAccumulationDouble{};
 		hasCurrent = false;
 	};
 
@@ -868,15 +984,17 @@ inline bool FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth_cuda_accumulated(c
 				contribution.volumeId[2]);
 			hasCurrent = true;
 		}
-		current.baseTsdfWeighted += contribution.baseTsdfWeighted;
-		current.normalWeighted += Eigen::Vector3f(contribution.normalWeighted[0],
-			contribution.normalWeighted[1],
-			contribution.normalWeighted[2]);
-		current.weight += contribution.weight;
-		current.colorWeighted += Eigen::Vector3f(contribution.colorWeighted[0],
-			contribution.colorWeighted[1],
-			contribution.colorWeighted[2]);
-		current.colorWeight += contribution.colorWeight;
+		current.baseTsdfWeighted += static_cast<double>(contribution.baseTsdfWeighted);
+		current.normalWeighted += Eigen::Vector3d(
+			static_cast<double>(contribution.normalWeighted[0]),
+			static_cast<double>(contribution.normalWeighted[1]),
+			static_cast<double>(contribution.normalWeighted[2]));
+		current.weight += static_cast<double>(contribution.weight);
+		current.colorWeighted += Eigen::Vector3d(
+			static_cast<double>(contribution.colorWeighted[0]),
+			static_cast<double>(contribution.colorWeighted[1]),
+			static_cast<double>(contribution.colorWeighted[2]));
+		current.colorWeight += static_cast<double>(contribution.colorWeight);
 		current.sampleCount += contribution.sampleCount;
 	}
 	flushCurrent();
@@ -885,59 +1003,79 @@ inline bool FusionTsdf<T>::integrate_tsdfvolume_speckle_teeth_cuda_accumulated(c
 		return false;
 	}
 
-	std::atomic<int> aggregatedWrites{0};
+	// 按 3x3x3 棋盘 27 色划分写入波次: 同色中心间隔 >=3 体素, 邻域更新严格互不相交, 兼顾多线程加速与写入顺序确定性.
+	std::array<std::vector<int>, 27> colorBuckets;
 	const int accumulationCount = static_cast<int>(accumulations.size());
+	for (int accumulationIndex = 0; accumulationIndex < accumulationCount; ++accumulationIndex)
+	{
+		const Eigen::Vector3i& vid = accumulations[static_cast<size_t>(accumulationIndex)].volumeId;
+		const int mx = ((vid(0) % 3) + 3) % 3;
+		const int my = ((vid(1) % 3) + 3) % 3;
+		const int mz = ((vid(2) % 3) + 3) % 3;
+		colorBuckets[static_cast<size_t>((mx * 3 + my) * 3 + mz)].push_back(accumulationIndex);
+	}
+
+	std::atomic<int> aggregatedWrites{0};
 	tbb::task_arena threadLimit(_codeNumSet);
 	threadLimit.execute([&]
 	{
-		tbb::parallel_for(0, accumulationCount,
-			[&](int accumulationIndex)
+		for (int color = 0; color < 27; ++color)
+		{
+			const auto& bucket = colorBuckets[static_cast<size_t>(color)];
+			if (bucket.empty())
 			{
-				const CenterAccumulation& accumulation = accumulations[static_cast<size_t>(accumulationIndex)];
-				bool iscreateFlag(false);
-				int centerLeafId = 0;
-				MiddleTree::middleTreeNode* pCenterMidTree = NULL;
-				typename Leaf<T>::LeafNode* pCenterNode = _octreeObject.get_node_and_midtree_parallel(accumulation.volumeId, iscreateFlag, centerLeafId, &pCenterMidTree);
-				if (pCenterNode == NULL || pCenterMidTree == NULL)
+				continue;
+			}
+			const int bucketSize = static_cast<int>(bucket.size());
+			tbb::parallel_for(0, bucketSize,
+				[&](int bucketIdx)
 				{
-					return;
-				}
-
-				MiddleNodeNeighbors& middleNodeNeighbor = _octreeObject.get_MiddleNodeNeighbors_of_middleNode(pCenterMidTree);
-				typename Leaf<T>::LeafNode* neighbor3NodePtr[3][3][3] = { NULL };
-				MiddleTree::middleTreeNode* neighbor3MiddleNodePtr[3][3][3] = { NULL };
-				_octreeObject.get_neighbors3_of_currentNode_by_octreeMiddleNodesNeighbors(middleNodeNeighbor, accumulation.volumeId, neighbor3NodePtr, neighbor3MiddleNodePtr);
-
-				for (int i = 0; i < 3; ++i)for (int j = 0; j < 3; ++j)for (int k = 0; k < 3; ++k)
-				{
-					T* nodeTemp = neighbor3NodePtr[i][j][k] == NULL ? NULL : &(neighbor3NodePtr[i][j][k]->leafData);
-					MiddleTree::middleTreeNode* middleNode = neighbor3MiddleNodePtr[i][j][k];
-					if (nodeTemp == NULL || middleNode == NULL)
+					const CenterAccumulation& accumulation = accumulations[static_cast<size_t>(bucket[static_cast<size_t>(bucketIdx)])];
+					bool iscreateFlag(false);
+					int centerLeafId = 0;
+					MiddleTree::middleTreeNode* pCenterMidTree = NULL;
+					typename Leaf<T>::LeafNode* pCenterNode = _octreeObject.get_node_and_midtree_parallel(accumulation.volumeId, iscreateFlag, centerLeafId, &pCenterMidTree);
+					if (pCenterNode == NULL || pCenterMidTree == NULL)
 					{
-						continue;
+						return;
 					}
 
-					const int vId = i + j * 3 + k * 9;
-					const float accumulatedTsdfWeighted =
-						accumulation.baseTsdfWeighted +
-						accumulation.normalWeighted.dot(_ShiftLT[vId]);
-					nodeTemp->run_accumulated_prepared_color_and_update(
-						accumulatedTsdfWeighted,
-						accumulation.weight,
-						accumulation.colorWeighted,
-						accumulation.colorWeight,
-						!isImpressionFrame,
-						1,
-						accumulation.sampleCount);
-					if (middleNode->set_update())
+					MiddleNodeNeighbors& middleNodeNeighbor = _octreeObject.get_MiddleNodeNeighbors_of_middleNode(pCenterMidTree);
+					typename Leaf<T>::LeafNode* neighbor3NodePtr[3][3][3] = { NULL };
+					MiddleTree::middleTreeNode* neighbor3MiddleNodePtr[3][3][3] = { NULL };
+					_octreeObject.get_neighbors3_of_currentNode_by_octreeMiddleNodesNeighbors(middleNodeNeighbor, accumulation.volumeId, neighbor3NodePtr, neighbor3MiddleNodePtr);
+
+					for (int i = 0; i < 3; ++i)for (int j = 0; j < 3; ++j)for (int k = 0; k < 3; ++k)
 					{
-						changeIdTbb.push_back(middleNode);
+						T* nodeTemp = neighbor3NodePtr[i][j][k] == NULL ? NULL : &(neighbor3NodePtr[i][j][k]->leafData);
+						MiddleTree::middleTreeNode* middleNode = neighbor3MiddleNodePtr[i][j][k];
+						if (nodeTemp == NULL || middleNode == NULL)
+						{
+							continue;
+						}
+
+						const int vId = i + j * 3 + k * 9;
+						const float accumulatedTsdfWeighted =
+							accumulation.baseTsdfWeighted +
+							accumulation.normalWeighted.dot(_ShiftLT[vId]);
+						nodeTemp->run_accumulated_prepared_color_and_update(
+							accumulatedTsdfWeighted,
+							accumulation.weight,
+							accumulation.colorWeighted,
+							accumulation.colorWeight,
+							!isImpressionFrame,
+							1,
+							accumulation.sampleCount);
+						if (middleNode->set_update())
+						{
+							changeIdTbb.push_back(middleNode);
+						}
+						++aggregatedWrites;
 					}
-					++aggregatedWrites;
-				}
-			},
-			tbb::auto_partitioner()
-		);
+				},
+				tbb::auto_partitioner()
+			);
+		}
 	});
 
 	_integrationTimingStats.cudaTsdfIntegrationPrepassAggregatedWrites += aggregatedWrites.load();

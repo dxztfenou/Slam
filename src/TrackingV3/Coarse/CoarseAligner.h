@@ -11,6 +11,8 @@ public:
 
     virtual TrackingResult<CoarseAlignmentResult> align(
         const CoarseAlignmentRequest& request) = 0;
+
+    virtual CoarseAlignerStats coarseStats() const noexcept { return {}; }
 };
 
 } // namespace aidite::slam::tracking_v3

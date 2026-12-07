@@ -41,12 +41,42 @@ public:
     {
         auto path = calibration_;
         if (path.empty()) {
-            path = directory_ / "calibParams.yml";
-            if (!std::filesystem::is_regular_file(path)) path = directory_.parent_path() / "calibParams.yml";
+            const char* names[] = {"calibParams.json", "calibParams.yml", "calibParams.yaml"};
+            for (const char* name : names) {
+                if (std::filesystem::is_regular_file(directory_ / name)) {
+                    path = directory_ / name;
+                    break;
+                }
+                if (std::filesystem::is_regular_file(directory_.parent_path() / name)) {
+                    path = directory_.parent_path() / name;
+                    break;
+                }
+            }
+            if (path.empty()) path = directory_.parent_path() / "calibParams.json";
         }
         cv::Mat q;
-        cv::FileStorage file(path.string(), cv::FileStorage::READ);
-        if (file.isOpened()) file["Q"] >> q;
+        auto ext = path.extension().string();
+        std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (ext == ".json") {
+            std::ifstream calibFile(path);
+            if (calibFile.is_open()) {
+                const auto j = nlohmann::json::parse(calibFile);
+                if (j.contains("Q") && j["Q"].is_array()) {
+                    const auto& qArr = j["Q"];
+                    if (qArr.size() == 4 && qArr[0].is_array()) {
+                        q = cv::Mat(4, 4, CV_64F);
+                        for (int r = 0; r < 4; ++r)
+                            for (int c = 0; c < 4; ++c) q.at<double>(r, c) = qArr[r][c].get<double>();
+                    } else if (qArr.size() == 16 && qArr[0].is_number()) {
+                        q = cv::Mat(4, 4, CV_64F);
+                        for (int idx = 0; idx < 16; ++idx) q.at<double>(idx / 4, idx % 4) = qArr[idx].get<double>();
+                    }
+                }
+            }
+        } else {
+            cv::FileStorage file(path.string(), cv::FileStorage::READ);
+            if (file.isOpened()) file["Q"] >> q;
+        }
         if (q.rows != 4 || q.cols != 4) {
             throw std::runtime_error("Cannot read a 4x4 Q matrix from " + path.string());
         }
@@ -55,20 +85,25 @@ public:
 
     std::optional<ScanFrame> next(const std::atomic_bool& cancel) override
     {
-        if (cancel || next_ > last_) return std::nullopt;
-        ScanFrame frame;
-        frame.id = next_++;
-        const auto folder = directory_ / std::to_string(frame.id);
-        frame.xyz = cv::imread((folder / "0.exr").string(), cv::IMREAD_UNCHANGED);
-        if (std::filesystem::is_regular_file(folder / "1.exr")) {
-            frame.normals = cv::imread((folder / "1.exr").string(), cv::IMREAD_UNCHANGED);
-            if (frame.normals.type() != CV_32FC3 || frame.normals.size() != frame.xyz.size()) {
-                throw std::runtime_error("Malformed normals: " + folder.string());
+        while (!cancel && next_ <= last_) {
+            const int id = next_++;
+            const auto folder = directory_ / std::to_string(id);
+            if (!std::filesystem::is_regular_file(folder / "0.exr")) continue;
+            ScanFrame frame;
+            frame.id = id;
+            frame.xyz = cv::imread((folder / "0.exr").string(), cv::IMREAD_UNCHANGED);
+            if (frame.xyz.empty()) continue;
+            if (std::filesystem::is_regular_file(folder / "1.exr")) {
+                frame.normals = cv::imread((folder / "1.exr").string(), cv::IMREAD_UNCHANGED);
+                if (frame.normals.type() != CV_32FC3 || frame.normals.size() != frame.xyz.size()) {
+                    throw std::runtime_error("Malformed normals: " + folder.string());
+                }
             }
+            frame.bgr = cv::imread((folder / "2.png").string(), cv::IMREAD_UNCHANGED);
+            frame.mask = readMask(folder / "3.png", frame.xyz.size());
+            return frame;
         }
-        frame.bgr = cv::imread((folder / "2.png").string(), cv::IMREAD_UNCHANGED);
-        frame.mask = readMask(folder / "3.png", frame.xyz.size());
-        return frame;
+        return std::nullopt;
     }
 
 private:

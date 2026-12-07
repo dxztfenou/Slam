@@ -17,11 +17,20 @@ TrackingRecoveryTransitionResult TrackingRecoveryTransitionWorkflow::classify(
         request.contextLastAcceptedPoseValid &&
         request.contextLastAcceptedFrameId >= 0 &&
         request.contextLastAcceptedFrameId + 1 < request.decision.frameId;
+    // GPU 粗配准（NDT / FCGF / NDT->FCGF）属于高置信确定性主路粗对齐，不视作传统低可观测粒子滤波恢复分支，避免误挂起 TSDF 融合
+    const bool selectedAttemptUsesGpuCoarse =
+        request.initializer.coarseAlignmentUsed &&
+        request.initializer.coarseSource != CoarseAlignmentSource::None &&
+        request.initializer.coarseSource !=
+            CoarseAlignmentSource::ReferenceParticle;
+    const bool selectedAttemptUsesLegacyParticleFallback =
+        !selectedAttemptUsesGpuCoarse &&
+        (request.initializer.selectedPriorSource ==
+             MotionPriorSource::ParticleFallback ||
+         request.metrics.priorSource == MotionPriorSource::ParticleFallback);
     const bool selectedAttemptUsesRecoveryPrior =
-        request.initializer.selectedPriorSource ==
-            MotionPriorSource::ParticleFallback ||
+        selectedAttemptUsesLegacyParticleFallback ||
         request.initializer.selectedPriorSource == MotionPriorSource::Reloc ||
-        request.metrics.priorSource == MotionPriorSource::ParticleFallback ||
         request.metrics.priorSource == MotionPriorSource::Reloc;
     const bool selectedAttemptIsRecoveryBranch =
         selectedAttemptBaseKind == attempt_kind::kParticlePriorRetry ||
@@ -31,6 +40,7 @@ TrackingRecoveryTransitionResult TrackingRecoveryTransitionWorkflow::classify(
              attempt_kind::kProvisionalRecoveryConfirmation &&
          currentFrameBridgesMissingFrame && selectedAttemptUsesRecoveryPrior);
     const bool primaryParticleCoarseOrderedRefinementNeedsConfirmation =
+        !selectedAttemptUsesGpuCoarse &&
         selectedAttemptBaseKind == attempt_kind::kPrimaryReference &&
         request.initializer.coarseAlignmentUsed &&
         request.initializer.selectedPriorSource ==
@@ -47,7 +57,8 @@ TrackingRecoveryTransitionResult TrackingRecoveryTransitionWorkflow::classify(
         request.selectedAttemptWasAccepted &&
         (selectedAttemptIsRecoveryBranch ||
          primaryParticleCoarseOrderedRefinementNeedsConfirmation ||
-         (request.stageLowObservableParticleAfterArbiterBypassAsPendingRecovery &&
+         (!selectedAttemptUsesGpuCoarse &&
+          request.stageLowObservableParticleAfterArbiterBypassAsPendingRecovery &&
           request.usePrimaryCoarseArbiter &&
           request.selectedAttemptFollowsPrimaryCoarseArbiterBypass &&
           request.primaryAttemptArbiterReferenceLowObservable &&
