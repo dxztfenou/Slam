@@ -26,19 +26,17 @@ public:
         return parent_[value];
     }
 
-    void unite(std::size_t a, std::size_t b)
+    std::size_t uniteRoots(std::size_t a, std::size_t b)
     {
-        a = find(a);
-        b = find(b);
-        if (a == b) {
-            return;
-        }
         if (size_[a] < size_[b]) {
             std::swap(a, b);
         }
         parent_[b] = a;
         size_[a] += size_[b];
+        return a;
     }
+
+    std::size_t sizeOfRoot(std::size_t root) const { return size_[root]; }
 
 private:
     std::vector<std::size_t> parent_;
@@ -71,15 +69,11 @@ bool finitePositivePointAt(const SurfaceFrameIslandFilterInput& input, std::size
     return std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && z > 0.0F;
 }
 
-float squaredDistanceAt(const SurfaceFrameIslandFilterInput& input,
-                        std::size_t a,
-                        std::size_t b) noexcept
+float squaredDistance(const float* a, const float* b) noexcept
 {
-    const auto baseA = a * static_cast<std::size_t>(input.positionChannels);
-    const auto baseB = b * static_cast<std::size_t>(input.positionChannels);
-    const float dx = input.positions[baseA] - input.positions[baseB];
-    const float dy = input.positions[baseA + 1U] - input.positions[baseB + 1U];
-    const float dz = input.positions[baseA + 2U] - input.positions[baseB + 2U];
+    const float dx = a[0] - b[0];
+    const float dy = a[1] - b[1];
+    const float dz = a[2] - b[2];
     return dx * dx + dy * dy + dz * dz;
 }
 
@@ -140,6 +134,7 @@ TrackingResult<SurfaceFrameIslandFilterResult> filterSurfaceFrameIslands(
 
     UnionFind unionFind(totalPointCount);
     const int radius = input.options.neighborhoodRadius;
+    const auto stride = static_cast<std::size_t>(input.positionChannels);
     const float maxDistanceSq =
         input.options.distanceThresholdMm * input.options.distanceThresholdMm;
 
@@ -151,73 +146,49 @@ TrackingResult<SurfaceFrameIslandFilterResult> filterSurfaceFrameIslands(
             if (active[index] == 0U) {
                 continue;
             }
+            const float* point = input.positions + index * stride;
+            auto root = unionFind.find(index);
 
-            for (int dy = -radius; dy <= radius; ++dy) {
-                const int ny = y + dy;
-                if (ny < 0 || ny >= height) {
-                    continue;
-                }
-                for (int dx = -radius; dx <= radius; ++dx) {
-                    if (dx == 0 && dy == 0) {
-                        continue;
-                    }
-                    const int nx = x + dx;
-                    if (nx < 0 || nx >= width) {
-                        continue;
-                    }
-                    const auto neighbor = static_cast<std::size_t>(ny) *
-                                              static_cast<std::size_t>(width) +
-                                          static_cast<std::size_t>(nx);
+            // No distance measurement is needed once the pair is connected.
+            for (int dy = 0; dy <= std::min(radius, height - 1 - y); ++dy) {
+                const auto row = static_cast<std::size_t>(y + dy) *
+                                 static_cast<std::size_t>(width);
+                for (int dx = dy == 0 ? 1 : -std::min(radius, x);
+                     dx <= std::min(radius, width - 1 - x); ++dx) {
+                    const auto neighbor = row + static_cast<std::size_t>(x + dx);
                     if (active[neighbor] == 0U) {
                         continue;
                     }
-                    if (squaredDistanceAt(input, index, neighbor) < maxDistanceSq) {
-                        unionFind.unite(index, neighbor);
+                    const auto otherRoot = unionFind.find(neighbor);
+                    if (otherRoot != root &&
+                        squaredDistance(point, input.positions + neighbor * stride) < maxDistanceSq) {
+                        root = unionFind.uniteRoots(root, otherRoot);
                     }
                 }
             }
         }
     }
 
-    std::vector<std::size_t> componentSizes(totalPointCount, 0U);
+    const auto minComponentSize = static_cast<std::size_t>(input.options.minComponentSize);
+    auto largestRoot = totalPointCount;
     for (std::size_t index = 0; index < totalPointCount; ++index) {
-        if (active[index] == 0U) {
+        if (active[index] == 0U || unionFind.find(index) != index) {
             continue;
         }
-        ++componentSizes[unionFind.find(index)];
-    }
-
-    result.componentCount = std::count_if(componentSizes.begin(),
-                                          componentSizes.end(),
-                                          [](std::size_t size) { return size > 0U; });
-    result.largestComponentSize =
-        *std::max_element(componentSizes.begin(), componentSizes.end());
-
-    std::vector<unsigned char> keepComponent(totalPointCount, 0U);
-    if (input.options.minComponentSize == 0) {
-        const auto largestIt = std::max_element(componentSizes.begin(), componentSizes.end());
-        if (largestIt != componentSizes.end() && *largestIt > 0U) {
-            keepComponent[static_cast<std::size_t>(std::distance(componentSizes.begin(), largestIt))] = 1U;
+        ++result.componentCount;
+        const auto size = unionFind.sizeOfRoot(index);
+        if (size > result.largestComponentSize) {
+            result.largestComponentSize = size;
+            largestRoot = index;
         }
-    } else {
-        const auto minComponentSize = static_cast<std::size_t>(input.options.minComponentSize);
-        for (std::size_t root = 0; root < componentSizes.size(); ++root) {
-            if (componentSizes[root] >= minComponentSize) {
-                keepComponent[root] = 1U;
-            }
-        }
-    }
-
-    for (std::size_t root = 0; root < componentSizes.size(); ++root) {
-        if (componentSizes[root] == 0U) {
-            continue;
-        }
-        if (keepComponent[root] != 0U) {
+        if (minComponentSize != 0U && size >= minComponentSize) {
             ++result.keptComponentCount;
-        } else {
-            ++result.removedComponentCount;
         }
     }
+    if (minComponentSize == 0U) {
+        result.keptComponentCount = 1U;
+    }
+    result.removedComponentCount = result.componentCount - result.keptComponentCount;
 
     for (std::size_t index = 0; index < totalPointCount; ++index) {
         if (active[index] == 0U) {
@@ -225,7 +196,9 @@ TrackingResult<SurfaceFrameIslandFilterResult> filterSurfaceFrameIslands(
             continue;
         }
         const std::size_t root = unionFind.find(index);
-        const bool keep = keepComponent[root] != 0U;
+        const bool keep = minComponentSize == 0U
+            ? root == largestRoot
+            : unionFind.sizeOfRoot(root) >= minComponentSize;
         setValidAt(input, index, keep);
         if (keep) {
             ++result.outputValidCount;

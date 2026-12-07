@@ -29,6 +29,7 @@ struct TrackingAttemptOrchestrationPreflightInput {
 struct TrackingAttemptOrchestrationPreflight {
     bool continuingLostRecoveryEpisode = false;
     int lostRecoveryEpisodeAnchorFrameId = -1;
+    int lostRecoveryEscalationDeferredCount = 0;
     bool lostRecoveryLightweightReacquisitionActive = false;
     bool sustainedLostRecoveryNeedsDenseLegacyIcp = false;
     bool rejectBeforeAttempt = false;
@@ -82,7 +83,8 @@ public:
         int frameId,
         const SurfaceFrame* frame,
         const TrackingAcceptedState& accepted,
-        const BasicTrackingPipelineOptions& options);
+        const BasicTrackingPipelineOptions& options,
+        const TrackingAttemptOrchestrationPreflight* preflight = nullptr);
 
     TrackingAttemptOrchestrationOutcome execute(
         const TrackingAttemptOrchestrationInput& input);

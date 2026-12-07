@@ -2088,8 +2088,7 @@ bool legacyIcpNeedsCoarseLocalBasinArbitration(
 {
     if (!refinement.usedLegacyIcp ||
         !request.initialFromCoarseAlignment ||
-        request.initialCoarseSource !=
-            CoarseAlignmentSource::ReferenceParticle ||
+        !isMapReferenceCoarseAlignmentSource(request.initialCoarseSource) ||
         request.initialCoarseReferenceSource != ReferenceSource::TsdfRaycast ||
         !request.lastAcceptedPoseValid ||
         options.legacyProjectiveMaxStepFromLastAcceptedRotationRad <= 0.0) {
@@ -4067,8 +4066,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
     const bool coarseInitialGeometryFastAcceptEligible =
         options_.useCoarseInitialGeometryFastAccept &&
         workingRequest.initialFromCoarseAlignment &&
-        workingRequest.initialCoarseSource ==
-            CoarseAlignmentSource::ReferenceParticle &&
+        isMapReferenceCoarseAlignmentSource(workingRequest.initialCoarseSource) &&
         workingRequest.initialCoarseReferenceSource ==
             ReferenceSource::TsdfRaycast &&
         workingRequest.reference.source == ReferenceSource::TsdfRaycast &&

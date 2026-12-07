@@ -9,7 +9,7 @@
 		"currPointOffsetShow": 0.1,
 		"viewBox": [
 			90.0,
-			115.0
+			135.0
 		],
 		"fusionLimitNum": 3000,
 		"fusionLimitNumFeature": 3000,
@@ -144,18 +144,29 @@
 		"slamInterfaceBackend": "trackingV3",
 		"fallbackPolicy": "legacyRaycastParticleReferenceRescue",
 		"globalOptimization": {
-			"mode": "off",
+			"mode": "onlineAutoWithBatchEnd",
+			"deferRoutineRevisits": true,
 			"framesPerSubmap": 8,
 			"submapVoxelMm": 0.45,
 			"online": {
 				"enableLoopClosureTrigger": true,
+				"enablePostRelocTrigger": true,
+				"enableDriftBudgetTrigger": true,
+				"enableIdleOpportunisticTrigger": true,
 				"minLoopFrameGap": 40,
 				"minPreSurfaceErrorMm": 0.6,
 				"minNewEdgesToTrigger": 2,
 				"urgentSurfaceErrorMm": 3.0,
 				"coalesceWindowMs": 350,
 				"cooldownMs": 1800,
-				"maxPostSurfaceErrorMm": 0.5
+				"maxPostSurfaceErrorMm": 0.5,
+				"postRelocStableFrames": 8,
+				"driftBudgetFrames": 80,
+				"driftBudgetPathMm": 80.0,
+				"driftBudgetRotationDeg": 90.0,
+				"idleConsecutiveFrames": 15,
+				"idleMaxStepTranslationMm": 0.3,
+				"idleMaxStepRotationDeg": 0.5
 			},
 			"batchEnd": {
 				"enableFinalSolve": true,
@@ -166,7 +177,7 @@
 			}
 		},
 		"legacyOctreeTsdf": {
-			"codeNum": 1,
+			"codeNum": 24,
 			"useSpaceContributionStats": false
 		},
 		"cudaTsdfSurfaceState": {
@@ -190,11 +201,11 @@
 			"legacyIcpFailureRelocThreshold": 2,
 			"legacyIcpFailureRelocMinValidPoints": 10000,
 			"dropAcceptedPoseOnRelocFailure": false,
-			"deferPrimaryCoarseAlignment": true,
-			"skipLkWhenPrimaryCoarseAlignment": false,
+			"deferPrimaryCoarseAlignment": false,
+			"skipLkWhenPrimaryCoarseAlignment": true,
 			"useLightweightPriorWhenPrimaryCoarseDeferred": true,
-			"usePrimaryCoarseArbiter": true,
-			"useNativePrimaryInitializerArbiter": true,
+			"usePrimaryCoarseArbiter": false,
+			"useNativePrimaryInitializerArbiter": false,
 			"nativePrimaryInitializerMaxConsecutiveBypassAccepted": 8,
 			"validateAcceptedLocalBasinWithCoarseAlignment": false,
 			"validateLowObservableLegacyIcpWithCoarseAlignment": false
@@ -221,6 +232,7 @@
 			"asyncFusionMapIntegration": false,
 			"deferFinalFusionVolumeAfterTrackingReferenceReady": true,
 			"useTrackingReferenceMapForDeferredFinalMesh": true,
+			"asyncTrackingReferenceOctree": true,
 			"maxAsyncFusionMapQueueSize": 3
 		},
 		"fusionEligibility": {
@@ -271,7 +283,15 @@
 			"legacyProjectiveMaxStepFromLastAcceptedFrameGap": 1
 		},
 		"reloc": {
-			"mode": "legacy"
+			"mode": "fcgf",
+			"modelDirectory": "model",
+			"featureBudgetMs": 0,
+			"pauseCancellable": true
+		},
+		"slamInterfaceRealtimeMesh": {
+			"enabled": false,
+			"incremental": true,
+			"intervalAcceptedFrames": 1
 		},
 		"revisitFcgf": {},
 		"poseValidator": {
@@ -284,6 +304,35 @@
 			"maxStaleAcceptedPoseStepFromLastAcceptedTranslationMm": 8.0,
 			"maxStaleAcceptedPoseStepFromLastAcceptedRotationRad": 0.15,
 			"minStaleAcceptedPoseStepFromLastAcceptedFrameGap": 8
+		},
+		"coarseAligner": {
+			"mode": "ndtThenFcgf",
+			"residualConfidenceScaleMm": 4.0,
+			"cascadeNdtMinConfidence": 0.2,
+			"cascadeFcgfFallbackMaxPredictedStepMm": 10.0,
+			"ndt": {
+				"voxelSizesMm": [
+					2.5,
+					1.2
+				],
+				"maxIterationsPerLevel": 12,
+				"maxSourcePoints": 1500,
+				"maxTargetPoints": 30000,
+				"minPointsPerVoxel": 4,
+				"minValidTargetVoxels": 16,
+				"minInlierRatio": 0.45,
+				"maxMeanResidualMm": 0.9,
+				"usePredictedPoseInitialGuess": true
+			},
+			"fcgf": {
+				"modelDirectory": "model",
+				"voxelSizeMm": 0.05,
+				"similarityThreshold": 0.2,
+				"fgrIterations": 20,
+				"geometricInlierDistanceMm": 0.25,
+				"minCorrespondences": 40,
+				"preferHighPriority": true
+			}
 		}
 	},
 	"deleteIsland": {

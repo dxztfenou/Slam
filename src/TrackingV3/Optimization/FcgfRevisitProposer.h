@@ -30,10 +30,15 @@ public:
     // Query previous submaps before indexing this sealed fit-only observation.
     // False defers this complete query/insert until foreground recovery ends.
     bool append(const RevisitSubmap& current, FcgfRevisitProposals& result,
-                bool yieldToForegroundRecovery = false);
+                bool yieldToForegroundRecovery = false, const RevisitRecallOptions& recall = {});
+    // A skipped online window still becomes a historical recall target.
+    bool indexOnly(const RevisitSubmap& submap);
 
 private:
+    bool process(const RevisitSubmap& current, FcgfRevisitProposals* result,
+                 bool yieldToForegroundRecovery, const RevisitRecallOptions& recall);
     FcgfDescriptorIndex index_;
+    std::size_t candidateLimit_;
     std::map<int, std::pair<int, int>> anchorByLastSource_;
 };
 

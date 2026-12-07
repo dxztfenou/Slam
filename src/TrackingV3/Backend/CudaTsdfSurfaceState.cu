@@ -13,6 +13,8 @@ namespace aidite::slam::tracking_v3 {
 
 namespace {
 
+constexpr float kTsdfFixedScale = 524288.0F; // 2^19 定点缩放, 精度 < 2e-6 且与 float 同宽 (0 额外显存).
+
 __device__ bool isFinite3(float x, float y, float z)
 {
     return isfinite(x) && isfinite(y) && isfinite(z);
@@ -79,7 +81,7 @@ __device__ bool voxelIndex3D(int vx,
     return index < voxelCapacity;
 }
 
-__device__ bool averageTsdfAtVoxel(const float* tsdf,
+__device__ bool averageTsdfAtVoxel(const int* tsdf,
                                    const float* weight,
                                    int vx,
                                    int vy,
@@ -102,11 +104,11 @@ __device__ bool averageTsdfAtVoxel(const float* tsdf,
         weight[index] <= 0.0F) {
         return false;
     }
-    value = tsdf[index] / fmaxf(weight[index], 1.0e-6F);
+    value = static_cast<float>(tsdf[index]) / (kTsdfFixedScale * fmaxf(weight[index], 1.0e-6F));
     return isfinite(value);
 }
 
-__device__ bool estimateTsdfGradientMap(const float* tsdf,
+__device__ bool estimateTsdfGradientMap(const int* tsdf,
                                         const float* weight,
                                         float mx,
                                         float my,
@@ -159,7 +161,7 @@ __global__ void integrateAcceptedFrameKernel(const float* positions,
                                              const unsigned char* validity,
                                              std::size_t pointCount,
                                              std::size_t positionStrideFloats,
-                                             float* tsdf,
+                                             int* tsdf,
                                               float* weight,
                                               std::size_t voxelCapacity,
                                               float voxelSizeMm,
@@ -242,7 +244,8 @@ __global__ void integrateAcceptedFrameKernel(const float* positions,
         const float signedDistance = pz - depth;
         const float normalized =
             fmaxf(-1.0F, fminf(1.0F, signedDistance / truncationDistanceMm));
-        atomicAdd(&tsdf[voxelIndex], normalized);
+        // 32 位定点整型加法满足严格交换律, 消除 warp 调度顺序造成的浮点舍入差异 (与 float 同宽, 0 额外显存开销).
+        atomicAdd(&tsdf[voxelIndex], __float2int_rn(normalized * kTsdfFixedScale));
         atomicAdd(&weight[voxelIndex], 1.0F);
         ++updated;
     }
@@ -265,11 +268,11 @@ __global__ void buildResidentReferenceKernel(const float* guidePositions,
                                              bool cameraValid,
                                              float fx,
                                              float fy,
-                                             float cx,
-                                             float cy,
+                                              float cx,
+                                              float cy,
                                               float minDepthMm,
                                               float maxDepthMm,
-                                              const float* tsdf,
+                                              const int* tsdf,
                                               const float* weight,
                                              std::size_t voxelCapacity,
                                              float voxelSizeMm,
@@ -651,7 +654,7 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
             : nullptr,
         input.pointCount,
         input.positionStrideFloats,
-        static_cast<float*>(input.tsdf),
+        static_cast<int*>(input.tsdf),
         static_cast<float*>(input.weight),
         input.voxelCapacity,
         input.voxelSizeMm,

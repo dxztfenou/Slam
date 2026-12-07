@@ -6,8 +6,8 @@
 #include <array>
 #include <cmath>
 #include <limits>
-#include <map>
 #include <stdexcept>
+#include <unordered_map>
 #include <utility>
 
 namespace aidite::slam::tracking_v3 {
@@ -44,7 +44,18 @@ struct Centroid {
     std::size_t count = 0;
 };
 
-using Voxels = std::map<Voxel, Centroid>;
+struct VoxelHash {
+    std::size_t operator()(const Voxel& voxel) const noexcept
+    {
+        std::size_t hash = 0;
+        for (const auto axis : voxel) {
+            hash ^= static_cast<std::size_t>(axis) + 0x9e3779b9U + (hash << 6U) + (hash >> 2U);
+        }
+        return hash;
+    }
+};
+
+using Voxels = std::unordered_map<Voxel, Centroid, VoxelHash>;
 
 void accumulate(Voxels& voxels, const std::vector<Eigen::Vector3f>& cameraPoints,
                 const Eigen::Matrix4f& submapFromFrame, double voxelMm, Voxels* observation = nullptr)
@@ -70,19 +81,19 @@ void accumulate(Voxels& voxels, const std::vector<Eigen::Vector3f>& cameraPoints
 std::vector<Eigen::Vector3f> sampleCentroids(const Voxels& voxels)
 {
     // Stride through all positions when capped, rather than truncating one
-    // side of the lexicographically ordered voxel grid.
+    // side of the grid. Keep the original voxel order and per-voxel sums.
+    std::vector<const Voxels::value_type*> ordered;
+    ordered.reserve(voxels.size());
+    for (const auto& voxel : voxels) ordered.push_back(&voxel);
+    std::sort(ordered.begin(), ordered.end(), [](const auto* a, const auto* b) {
+        return a->first < b->first;
+    });
     const auto count = (std::min)(voxels.size(), kMaxSamplesPerSplit);
     std::vector<Eigen::Vector3f> points;
     points.reserve(count);
-    auto voxel = voxels.begin();
-    std::size_t index = 0;
     for (std::size_t sample = 0; sample < count; ++sample) {
         const auto sampleIndex = sample * (voxels.size() / count) + (sample * (voxels.size() % count)) / count;
-        while (index < sampleIndex) {
-            ++voxel;
-            ++index;
-        }
-        const auto& centroid = voxel->second;
+        const auto& centroid = ordered[sampleIndex]->second;
         points.push_back((centroid.sum / static_cast<double>(centroid.count)).cast<float>());
     }
     return points;

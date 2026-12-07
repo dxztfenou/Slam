@@ -598,9 +598,16 @@ int RefuseFrozen(const fs::path& manifestPath, const fs::path& solutionsIndex,
                 constexpr const char* after = "TrackingV3GoPairAfter.ply";
                 constexpr const char* anchor = "TrackingV3GoPairAnchor.ply";
                 const auto local = entry.at("policy") == "local-refit";
+                const auto submapLoop = entry.at("policy") == "submap-revisit";
                 auto gate = std::string("Ready");
                 if (local) {
                     report["factorSelection"] = "independently measured local pose corrections";
+                } else if (submapLoop) {
+                    const auto loopFactors = entry.at("admittedLoopFactorCount").get<std::size_t>();
+                    report["factorSelection"] = "verified departed-and-returned submap loop closure factors";
+                    report["revisitReportSha256"] = entry.at("revisitReportSha256").get<std::string>();
+                    report["loopEdges"] = loopFactors;
+                    if (loopFactors == 0) gate = "NoUsableSurfaceRevisitEdges";
                 } else {
                     const auto factors = ValidateFactorMask(entry, rawGraph, graph);
                     report["sequentialEdges"] = factors.sequential;

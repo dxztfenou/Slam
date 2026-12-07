@@ -77,6 +77,13 @@ TrackingV3ComponentGraph::TrackingV3ComponentGraph(
         fcgfRelocAdapter_ = std::make_unique<FcgfReLOCAdapter>(
             *options_.fcgfRelocOptions, pointMap_, options_.poseValidatorOptions, relocAdapter_);
     }
+    activeCoarseAligner_ = &coarseAligner_;
+    if (options_.gpuCoarseAlignerOptions.mode != CoarseAlignerMode::LegacyParticle &&
+        gpuSessionSelected_) {
+        gpuCoarseAligner_ = std::make_unique<GpuCoarseAligner>(options_.gpuCoarseAlignerOptions);
+        gpuCoarseAligner_->warmUp();
+        activeCoarseAligner_ = gpuCoarseAligner_.get();
+    }
 }
 
 TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
@@ -103,6 +110,7 @@ TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
     options.fineAlignerOptions = config.fineAlignerOptions();
     options.coarseAlignerOptions =
         makeCoarseAlignerOptions(options.fineAlignerOptions);
+    options.gpuCoarseAlignerOptions = config.gpuCoarseAlignerOptions();
     options.poseValidatorOptions = config.poseValidatorOptions();
     options.pipelineOptions = config.pipelineOptions();
     options.cudaTsdfSurfaceStateOptions = config.cudaTsdfSurfaceStateOptions();
@@ -159,7 +167,7 @@ TrackingResult<TrackingV3SessionFactoryResult> TrackingV3ComponentGraph::install
         {preprocessStage_,
          qualityEvaluator_,
          referenceProvider_,
-         coarseAligner_,
+         coarseAligner(),
          motionPriorOverride != nullptr ? *motionPriorOverride : *activeMotionPrior_,
          poseInitializer_,
          fineAligner_,
@@ -378,16 +386,42 @@ TrackingV3ComponentGraph::diagnosticLkMotionPrior() const noexcept
     return diagnosticLkMotionPrior_;
 }
 
-LegacyRaycastParticleCoarseAligner&
+CoarseAligner&
 TrackingV3ComponentGraph::coarseAligner() noexcept
+{
+    if (activeCoarseAligner_ != nullptr) {
+        return *activeCoarseAligner_;
+    }
+    return coarseAligner_;
+}
+
+const CoarseAligner&
+TrackingV3ComponentGraph::coarseAligner() const noexcept
+{
+    if (activeCoarseAligner_ != nullptr) {
+        return *activeCoarseAligner_;
+    }
+    return coarseAligner_;
+}
+
+LegacyRaycastParticleCoarseAligner&
+TrackingV3ComponentGraph::legacyCoarseAligner() noexcept
 {
     return coarseAligner_;
 }
 
 const LegacyRaycastParticleCoarseAligner&
-TrackingV3ComponentGraph::coarseAligner() const noexcept
+TrackingV3ComponentGraph::legacyCoarseAligner() const noexcept
 {
     return coarseAligner_;
+}
+
+const char*
+TrackingV3ComponentGraph::activeCoarseAlignerModeName() const noexcept
+{
+    return gpuCoarseAligner_ != nullptr && activeCoarseAligner_ == gpuCoarseAligner_.get()
+        ? gpuCoarseAligner_->modeName()
+        : "legacyParticle";
 }
 
 PriorPoseFineAligner& TrackingV3ComponentGraph::fineAligner() noexcept

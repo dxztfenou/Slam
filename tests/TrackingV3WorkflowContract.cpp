@@ -195,6 +195,24 @@ void runTrackingV3WorkflowStateContract()
     assert(nonContinuousPrior.useLkCandidate);
     assert(nonContinuousPrior.allowLargeStepParticleFallback);
     assert(nonContinuousPrior.allowLowConfidenceParticleFallback);
+
+    TrackingAttemptOrchestrationPreflight sustainedLostPreflight;
+    sustainedLostPreflight.continuingLostRecoveryEpisode = true;
+    sustainedLostPreflight.sustainedLostRecoveryNeedsDenseLegacyIcp = true;
+    sustainedLostPreflight.lostRecoveryEscalationDeferredCount = 3;
+    const MotionPriorRequest throttledSustainedLostPrior =
+        TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+            12, &priorFrame, previousAccepted, primaryCoarseHandlesPrior,
+            &sustainedLostPreflight);
+    assert(!throttledSustainedLostPrior.allowParticleFallback);
+    assert(!throttledSustainedLostPrior.allowLargeStepParticleFallback);
+    sustainedLostPreflight.lostRecoveryEscalationDeferredCount = 4;
+    const MotionPriorRequest periodicSustainedLostPrior =
+        TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
+            12, &priorFrame, previousAccepted, primaryCoarseHandlesPrior,
+            &sustainedLostPreflight);
+    assert(periodicSustainedLostPrior.allowParticleFallback);
+    assert(periodicSustainedLostPrior.allowLargeStepParticleFallback);
     assert(!pendingTransitionState.featureRelocAttemptedFor(34));
     pendingTransitionState.recordFeatureRelocAttempt(34);
     assert(pendingTransitionState.featureRelocAttemptedFor(34));

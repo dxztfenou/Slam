@@ -2,10 +2,14 @@
 #include "TrackingV3CoarseValidationContract.h"
 
 #include "DataStructures/PointImage.h"
+#include "TrackingV3/Coarse/GpuCoarseAligners.h"
 #include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
+#include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
+#include "TrackingV3/Runtime/TrackingV3Config.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 #include "TrackingV3/Validate/SurfacePoseValidator.h"
+#include "TrackingV3/Workflow/TrackingRecoveryTransitionWorkflow.h"
 
 #ifdef NDEBUG
 #undef NDEBUG
@@ -613,6 +617,18 @@ void runTrackingV3CoarseValidationContract()
            TrackingRiskReason::LowCorrespondence);
     assert(largeStepCorrValidator.summary().largeStepLowCorrespondenceCount ==
            1);
+    ValidationInput relocLargeStepLowCorr = largeStepLowCorr;
+    MotionPriorCandidate relocPrior;
+    relocPrior.source = MotionPriorSource::Reloc;
+    relocPrior.poseValid = true;
+    relocPrior.confidence = 0.9;
+    relocLargeStepLowCorr.priorCandidates = {relocPrior};
+    auto acceptedRelocLargeStep =
+        largeStepCorrValidator.decide(relocLargeStepLowCorr);
+    assert(acceptedRelocLargeStep);
+    assert(acceptedRelocLargeStep.value.type == TrackingDecisionType::Accepted);
+    assert(largeStepCorrValidator.summary().largeStepLowCorrespondenceCount ==
+           1);
     largeStepLowCorr.alignment.correspondenceCount = 64;
     auto acceptedLargeStepEnoughCorr =
         largeStepCorrValidator.decide(largeStepLowCorr);
@@ -834,6 +850,230 @@ void runTrackingV3CoarseValidationContract()
     assert(std::abs(surfaceValidator.summary()
                         .lastPclGicpRecoveryPoseUpdateTranslationMm -
                     7.0) < 0.01);
+
+    // 验证 GPU 多尺度 NDT 粗配准精度、坐标系复合与确定性（若当前机器启用了 CUDA）以及配置解析。
+    {
+        TestOrderedSurfaceFrame ndtRefFrame;
+        TestOrderedSurfaceFrame ndtCurFrame;
+        buildCoarseParticleSurfaceFrame(ndtRefFrame, 801, 64, 64, Eigen::Vector3f::Zero());
+        buildCoarseParticleSurfaceFrame(ndtCurFrame, 802, 64, 64, Eigen::Vector3f::Zero());
+
+        const Eigen::AngleAxisf trueRot(0.12F, Eigen::Vector3f(0.2F, -0.3F, 0.9F).normalized());
+        Eigen::Matrix4f trueCurrentToRef = Eigen::Matrix4f::Identity();
+        trueCurrentToRef.block<3, 3>(0, 0) = trueRot.toRotationMatrix();
+        trueCurrentToRef.block<3, 1>(0, 3) = Eigen::Vector3f(2.6F, -1.7F, 0.85F);
+        const Eigen::Matrix4f refToCurrent = trueCurrentToRef.inverse();
+        for (std::size_t i = 0; i + 2U < ndtCurFrame.positions.size(); i += 3U) {
+            const Eigen::Vector3f pRef(ndtCurFrame.positions[i],
+                                       ndtCurFrame.positions[i + 1U],
+                                       ndtCurFrame.positions[i + 2U]);
+            const Eigen::Vector3f pCur =
+                refToCurrent.block<3, 3>(0, 0) * pRef + refToCurrent.block<3, 1>(0, 3);
+            ndtCurFrame.positions[i] = pCur.x();
+            ndtCurFrame.positions[i + 1U] = pCur.y();
+            ndtCurFrame.positions[i + 2U] = pCur.z();
+        }
+
+        Eigen::Matrix4f orderedRefPose = Eigen::Matrix4f::Identity();
+        orderedRefPose.block<3, 3>(0, 0) =
+            Eigen::AngleAxisf(0.25F, Eigen::Vector3f::UnitY()).toRotationMatrix();
+        orderedRefPose.block<3, 1>(0, 3) = Eigen::Vector3f(10.0F, -5.0F, 3.0F);
+        const Eigen::Matrix4f expectedWorldFromCurrent = orderedRefPose * trueCurrentToRef;
+
+        CoarseAlignmentRequest ndtReq;
+        ndtReq.frameId = ndtCurFrame.frame.frameId();
+        ndtReq.frame = &ndtCurFrame.frame;
+        ndtReq.reference.frameId = ndtRefFrame.frame.frameId();
+        ndtReq.reference.source = ReferenceSource::TsdfRaycast;
+        ndtReq.reference.orderedReferenceFrame = &ndtRefFrame.frame;
+        ndtReq.reference.orderedReferencePose = orderedRefPose;
+        ndtReq.reference.orderedReferencePoseValid = true;
+        // 故意不给预测位姿（Testing无先验直接对 2.6mm + 7deg 进行全局 NDT 收敛）
+        ndtReq.predictedPoseValid = false;
+
+        GpuCoarseAlignerOptions ndtOpts;
+        ndtOpts.mode = CoarseAlignerMode::GpuNdt;
+        ndtOpts.ndt.voxelSizesMm = {3.0F, 1.5F};
+        ndtOpts.ndt.maxIterationsPerLevel = 16;
+        ndtOpts.ndt.minInlierRatio = 0.50;
+        ndtOpts.ndt.maxMeanResidualMm = 0.60;
+        GpuCoarseAligner gpuNdtAligner(ndtOpts);
+        const auto ndtRes1 = gpuNdtAligner.align(ndtReq);
+        const auto ndtRes2 = gpuNdtAligner.align(ndtReq);
+        if (ndtRes1.code != TrackingStatusCode::DeviceUnavailable) {
+            assert(ndtRes1 && ndtRes2);
+            assert(ndtRes1.value.source == CoarseAlignmentSource::GpuNdt);
+            const float transErr =
+                (ndtRes1.value.pose.block<3, 1>(0, 3) -
+                 expectedWorldFromCurrent.block<3, 1>(0, 3)).norm();
+            const double rotTrace = static_cast<double>(
+                (ndtRes1.value.pose.block<3, 3>(0, 0).transpose() *
+                 expectedWorldFromCurrent.block<3, 3>(0, 0)).trace());
+            const double rotErrRad = std::acos(std::clamp((rotTrace - 1.0) * 0.5, -1.0, 1.0));
+            assert(transErr < 0.25F);
+            assert(rotErrRad < 0.015);
+            const float deterministicDiff =
+                (ndtRes1.value.pose - ndtRes2.value.pose).cwiseAbs().maxCoeff();
+            assert(deterministicDiff < 1.0e-5F);
+            assert(gpuNdtAligner.coarseStats().ndtSuccessCount == 2);
+
+            // 验证模拟口腔扫描 z=100mm 工作距下的质心去中心化 NDT 收敛精度（无先验 & 绕质心小先验两种场景）
+            TestOrderedSurfaceFrame zOffsetRefFrame;
+            TestOrderedSurfaceFrame zOffsetCurFrame;
+            buildCoarseParticleSurfaceFrame(zOffsetRefFrame, 803, 64, 64, Eigen::Vector3f::Zero());
+            buildCoarseParticleSurfaceFrame(zOffsetCurFrame, 804, 64, 64, Eigen::Vector3f::Zero());
+            for (std::size_t i = 0; i + 2U < zOffsetRefFrame.positions.size(); i += 3U) {
+                zOffsetRefFrame.positions[i + 2U] += 100.0F;
+                zOffsetCurFrame.positions[i + 2U] += 100.0F;
+                const Eigen::Vector3f pRef(zOffsetCurFrame.positions[i],
+                                           zOffsetCurFrame.positions[i + 1U],
+                                           zOffsetCurFrame.positions[i + 2U]);
+                const Eigen::Vector3f pCur =
+                    refToCurrent.block<3, 3>(0, 0) * pRef + refToCurrent.block<3, 1>(0, 3);
+                zOffsetCurFrame.positions[i] = pCur.x();
+                zOffsetCurFrame.positions[i + 1U] = pCur.y();
+                zOffsetCurFrame.positions[i + 2U] = pCur.z();
+            }
+            CoarseAlignmentRequest zOffsetReq;
+            zOffsetReq.frameId = zOffsetCurFrame.frame.frameId();
+            zOffsetReq.frame = &zOffsetCurFrame.frame;
+            zOffsetReq.reference.frameId = zOffsetRefFrame.frame.frameId();
+            zOffsetReq.reference.source = ReferenceSource::TsdfRaycast;
+            zOffsetReq.reference.orderedReferenceFrame = &zOffsetRefFrame.frame;
+            zOffsetReq.reference.orderedReferencePose = orderedRefPose;
+            zOffsetReq.reference.orderedReferencePoseValid = true;
+            // 场景A：绕原点 0.12rad 会让 z=150mm 质心实际甩移 ~18mm，无先验时应靠质心初始化一次性拉回
+            zOffsetReq.predictedPoseValid = false;
+            const auto zOffsetNoPriorRes = gpuNdtAligner.align(zOffsetReq);
+            assert(zOffsetNoPriorRes);
+            const float zNoPriorTransErr =
+                (zOffsetNoPriorRes.value.pose.block<3, 1>(0, 3) -
+                 expectedWorldFromCurrent.block<3, 1>(0, 3)).norm();
+            const double zNoPriorRotTrace = static_cast<double>(
+                (zOffsetNoPriorRes.value.pose.block<3, 3>(0, 0).transpose() *
+                 expectedWorldFromCurrent.block<3, 3>(0, 0)).trace());
+            const double zNoPriorRotErrRad =
+                std::acos(std::clamp((zNoPriorRotTrace - 1.0) * 0.5, -1.0, 1.0));
+            assert(zNoPriorTransErr < 0.35F);
+            assert(zNoPriorRotErrRad < 0.015);
+
+            // 场景B：有绕工作中心偏差 ~1.5mm + 0.06rad 的先验初值时，去中心化求解应摆脱 z=150mm 杠杆耦合收敛
+            const Eigen::Matrix3f pertR =
+                Eigen::AngleAxisf(0.06F, Eigen::Vector3f::UnitX()).toRotationMatrix();
+            const Eigen::Vector3f approxWorkCenter(0.0F, 0.0F, 150.0F);
+            Eigen::Matrix4f pertAroundCenter = Eigen::Matrix4f::Identity();
+            pertAroundCenter.block<3, 3>(0, 0) = pertR;
+            pertAroundCenter.block<3, 1>(0, 3) =
+                approxWorkCenter - pertR * approxWorkCenter + Eigen::Vector3f(1.2F, -0.8F, 0.4F);
+            const Eigen::Matrix4f noisyPriorCurrentToRef =
+                pertAroundCenter * trueCurrentToRef;
+            zOffsetReq.predictedPose = orderedRefPose * noisyPriorCurrentToRef;
+            zOffsetReq.predictedPoseValid = true;
+            zOffsetReq.predictedPoseSource = MotionPriorSource::ConstantVelocity;
+            const auto zOffsetRes = gpuNdtAligner.align(zOffsetReq);
+            assert(zOffsetRes);
+            const float zTransErr =
+                (zOffsetRes.value.pose.block<3, 1>(0, 3) -
+                 expectedWorldFromCurrent.block<3, 1>(0, 3)).norm();
+            const double zRotTrace = static_cast<double>(
+                (zOffsetRes.value.pose.block<3, 3>(0, 0).transpose() *
+                 expectedWorldFromCurrent.block<3, 3>(0, 0)).trace());
+            const double zRotErrRad =
+                std::acos(std::clamp((zRotTrace - 1.0) * 0.5, -1.0, 1.0));
+            const Eigen::Vector3f zCenterLocal(0.0F, 0.0F, 150.0F);
+            const Eigen::Vector3f zPredSurfaceCenter =
+                zOffsetRes.value.pose.block<3, 3>(0, 0) * zCenterLocal +
+                zOffsetRes.value.pose.block<3, 1>(0, 3);
+            const Eigen::Vector3f zExpSurfaceCenter =
+                expectedWorldFromCurrent.block<3, 3>(0, 0) * zCenterLocal +
+                expectedWorldFromCurrent.block<3, 1>(0, 3);
+            const float zSurfaceCenterErr =
+                (zPredSurfaceCenter - zExpSurfaceCenter).norm();
+            assert(zSurfaceCenterErr < 0.25F);
+            assert(zRotErrRad < 0.015);
+        }
+
+        // 验证主路使用 GPU 粗配准（非传统 ReferenceParticle）时，不触发 PendingRecovery 阻塞 TSDF 融合
+        {
+            TrackingRecoveryTransitionWorkflow recoveryWorkflow;
+            TrackingDecision decision;
+            decision.type = TrackingDecisionType::Accepted;
+            decision.frameId = 20;
+            decision.poseValid = true;
+            PoseInitializerResult initializer;
+            initializer.poseValid = true;
+            initializer.coarseAlignmentUsed = true;
+            initializer.coarseSource = CoarseAlignmentSource::GpuNdt;
+            initializer.selectedPriorSource = MotionPriorSource::ParticleFallback;
+            AlignmentResult alignment;
+            alignment.orderedReferenceIcpUsed = true;
+            alignment.legacyIcpUsed = false;
+            alignment.orderedReferenceIcpPoseUpdateTranslationMm = 1.2;
+            alignment.orderedReferenceIcpInitialStepTranslationMm = 0.5;
+            TrackingMetrics metrics;
+            metrics.referenceSource = ReferenceSource::TsdfRaycast;
+            metrics.priorSource = MotionPriorSource::ParticleFallback;
+            BasicTrackingPipelineRuntimeSummary summary;
+
+            const auto gpuCoarseTransition = recoveryWorkflow.classify(
+                TrackingRecoveryTransitionRequest{
+                    decision,
+                    initializer,
+                    alignment,
+                    metrics,
+                    summary,
+                    attempt_kind::kPrimaryReference,
+                    true,
+                    false,
+                    true,
+                    18,
+                    false,
+                    false,
+                    true,
+                    true,
+                    true,
+                    true});
+            assert(!gpuCoarseTransition.currentFrameStartsPendingRecovery);
+            assert(summary.primaryCoarseArbiterLowObservableParticlePendingCount == 0);
+
+            initializer.coarseSource = CoarseAlignmentSource::ReferenceParticle;
+            const auto legacyParticleTransition = recoveryWorkflow.classify(
+                TrackingRecoveryTransitionRequest{
+                    decision,
+                    initializer,
+                    alignment,
+                    metrics,
+                    summary,
+                    attempt_kind::kPrimaryReference,
+                    true,
+                    false,
+                    true,
+                    18,
+                    false,
+                    false,
+                    true,
+                    true,
+                    true,
+                    true});
+            assert(legacyParticleTransition.currentFrameStartsPendingRecovery);
+        }
+
+        const auto cfgRes = TrackingV3ConfigLoader::load(R"({
+            "trackingV3": {
+                "coarseAligner": {
+                    "mode": "ndtThenFcgf",
+                    "ndt": { "voxelSizesMm": [2.2, 1.0], "maxIterationsPerLevel": 10 },
+                    "fcgf": { "minCorrespondences": 35, "geometricInlierDistanceMm": 0.30 }
+                }
+            }
+        })");
+        assert(cfgRes);
+        assert(cfgRes.value.gpuCoarseAlignerOptions().mode == CoarseAlignerMode::GpuNdtThenFcgf);
+        assert(cfgRes.value.gpuCoarseAlignerOptions().ndt.voxelSizesMm.size() == 2U);
+        assert(std::abs(cfgRes.value.gpuCoarseAlignerOptions().ndt.voxelSizesMm[0] - 2.2F) < 1e-4F);
+        assert(cfgRes.value.gpuCoarseAlignerOptions().ndt.maxIterationsPerLevel == 10);
+        assert(cfgRes.value.gpuCoarseAlignerOptions().fcgf.minCorrespondences == 35);
+    }
 
 }
 

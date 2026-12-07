@@ -1,6 +1,7 @@
 #pragma once
 
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
+#include "TrackingV3/Coarse/GpuCoarseAligners.h"
 #include "TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h"
 #include "TrackingV3/Commit/AcceptedFrameMapProjections.h"
 #include "TrackingV3/Init/HighestConfidencePoseInitializer.h"
@@ -40,6 +41,7 @@ struct TrackingV3ComponentGraphOptions {
     bool useDiagnosticLkMotionPrior = false;
     PriorPoseFineAlignerOptions fineAlignerOptions{};
     LegacyRaycastParticleCoarseAlignerOptions coarseAlignerOptions{};
+    GpuCoarseAlignerOptions gpuCoarseAlignerOptions{};
     SurfacePoseValidatorOptions poseValidatorOptions{};
     BasicTrackingPipelineOptions pipelineOptions{};
     CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions{};
@@ -113,8 +115,11 @@ public:
     const SequentialSurfacePoseProvider& poseProvider() const noexcept;
     LkMotionPriorEstimator& diagnosticLkMotionPrior() noexcept;
     const LkMotionPriorEstimator& diagnosticLkMotionPrior() const noexcept;
-    LegacyRaycastParticleCoarseAligner& coarseAligner() noexcept;
-    const LegacyRaycastParticleCoarseAligner& coarseAligner() const noexcept;
+    CoarseAligner& coarseAligner() noexcept;
+    const CoarseAligner& coarseAligner() const noexcept;
+    LegacyRaycastParticleCoarseAligner& legacyCoarseAligner() noexcept;
+    const LegacyRaycastParticleCoarseAligner& legacyCoarseAligner() const noexcept;
+    const char* activeCoarseAlignerModeName() const noexcept;
     PriorPoseFineAligner& fineAligner() noexcept;
     const PriorPoseFineAligner& fineAligner() const noexcept;
     SurfacePoseValidator& poseValidator() noexcept;
@@ -165,6 +170,8 @@ private:
     MotionPriorEstimator* activeMotionPrior_ = nullptr;
     HighestConfidencePoseInitializer poseInitializer_;
     LegacyRaycastParticleCoarseAligner coarseAligner_;
+    std::unique_ptr<GpuCoarseAligner> gpuCoarseAligner_;
+    CoarseAligner* activeCoarseAligner_ = nullptr;
     PriorPoseFineAligner fineAligner_;
     SurfacePoseValidator poseValidator_;
     LegacyFeatureReLOCAdapterOptions relocAdapterOptions_{};

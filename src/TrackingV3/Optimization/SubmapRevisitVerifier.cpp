@@ -3,12 +3,18 @@
 #include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 #include <Eigen/SVD>
+#include <tbb/parallel_for.h>
+#include <tbb/parallel_invoke.h>
+#include <tbb/task_arena.h>
 
 #include <algorithm>
 #include <array>
+#include <climits>
 #include <cmath>
+#include <cstdint>
 #include <iterator>
 #include <limits>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -26,7 +32,6 @@ using NormalMatrix = Eigen::Matrix<double, 6, 6>;
 using Points = std::vector<Eigen::Vector3f>;
 using Cell = std::array<int, 3>;
 constexpr std::size_t kMissing = (std::numeric_limits<std::size_t>::max)();
-constexpr std::size_t kTopK = kRevisitMaxProposals;
 constexpr int kMinInterveningSources = kRevisitMinInterveningSources;
 constexpr std::size_t kMinPairs = 80;
 constexpr double kCoarseRadius = 2.0;
@@ -41,6 +46,7 @@ constexpr double kMinDepartureSurfaceExcursionMm = 15.0;
 constexpr double kMinDepartureCombinedExcursionMm = 10.0;
 constexpr double kMinDepartureAngleDeg = 25.0;
 constexpr double kMaxAwayWitnessCoverage = 0.05;
+constexpr double kMinVisibleWitnessCoverage = 0.40;
 constexpr double kCellMm = 1.25;
 constexpr double kRankFraction = 0.02;
 
@@ -75,8 +81,31 @@ public:
     {
         for (std::size_t i = 0; i < points.size(); ++i) {
             if (!insideIndex(point(i))) throw std::invalid_argument("Revisit sample outside usable index range");
-            buckets_[cellOf(point(i))].push_back(i);
+            const auto cell = cellOf(point(i));
+            buckets_[cell].push_back(i);
+            for (std::size_t axis = 0; axis < cell.size(); ++axis) {
+                minCell_[axis] = std::min(minCell_[axis], cell[axis]);
+                maxCell_[axis] = std::max(maxCell_[axis], cell[axis]);
+            }
         }
+        if (buckets_.empty()) return;
+        const auto width = static_cast<std::uint64_t>(maxCell_[0] - minCell_[0] + 1);
+        const auto height = static_cast<std::uint64_t>(maxCell_[1] - minCell_[1] + 1);
+        const auto depth = static_cast<std::uint64_t>(maxCell_[2] - minCell_[2] + 1);
+        const auto volume = width * height * depth;
+        // Most scanner windows are compact. Keep the hash for sparse or very
+        // wide observations so an outlier cannot allocate a huge grid.
+        if (volume > 128U * 1024U || volume > 16U * buckets_.size()) return;
+        rowStride_ = static_cast<std::size_t>(width);
+        planeStride_ = static_cast<std::size_t>(width * height);
+        offsets_.resize(static_cast<std::size_t>(volume) + 1U);
+        for (const auto& [cell, ids] : buckets_) offsets_[flat(cell[0], cell[1], cell[2]) + 1U] = ids.size();
+        std::partial_sum(offsets_.begin(), offsets_.end(), offsets_.begin());
+        indices_.resize(points.size());
+        for (const auto& [cell, ids] : buckets_) {
+            std::copy(ids.begin(), ids.end(), indices_.begin() + offsets_[flat(cell[0], cell[1], cell[2])]);
+        }
+        decltype(buckets_){}.swap(buckets_);
     }
 
     Vec point(std::size_t i) const { return points_[i].cast<double>(); }
@@ -93,6 +122,25 @@ public:
             }
         });
         return best;
+    }
+
+    bool contains(const Vec& p, double radius) const
+    {
+        return visitUntil(p, radius, [](std::size_t, double) { return true; });
+    }
+
+    bool mayOverlap(const Eigen::AlignedBox3d& bounds, const Pose& pose, double radius) const
+    {
+        if (offsets_.empty() && buckets_.empty()) return false;
+        const Vec center = pose * bounds.center();
+        const Vec halfSize = pose.linear().cwiseAbs() * (bounds.sizes() * 0.5);
+        // Expand conservatively at cell and floating-point boundaries.
+        const Vec pad = halfSize.array() + radius + 1e-6;
+        for (int axis = 0; axis < 3; ++axis) {
+            if (center[axis] + pad[axis] < minCell_[axis] * kCellMm ||
+                center[axis] - pad[axis] > (maxCell_[axis] + 1.0) * kCellMm) return false;
+        }
+        return true;
     }
 
     Vec estimatePlane(std::size_t i) const
@@ -128,9 +176,47 @@ public:
     template<class Visit>
     void visit(const Vec& p, double radius, Visit visitPoint) const
     {
-        if (!insideIndex(p)) return;
-        const auto low = cellOf(p.array() - radius);
-        const auto high = cellOf(p.array() + radius);
+        visitUntil(p, radius, [&](std::size_t i, double squared) {
+            visitPoint(i, squared);
+            return false;
+        });
+    }
+
+private:
+    std::size_t flat(int x, int y, int z) const noexcept
+    {
+        return static_cast<std::size_t>(x - minCell_[0]) +
+            rowStride_ * static_cast<std::size_t>(y - minCell_[1]) +
+            planeStride_ * static_cast<std::size_t>(z - minCell_[2]);
+    }
+
+    template<class Visit>
+    bool visitUntil(const Vec& p, double radius, Visit visitPoint) const
+    {
+        if ((offsets_.empty() && buckets_.empty()) || !insideIndex(p)) return false;
+        auto low = cellOf(p.array() - radius);
+        auto high = cellOf(p.array() + radius);
+        for (std::size_t axis = 0; axis < low.size(); ++axis) {
+            low[axis] = std::max(low[axis], minCell_[axis]);
+            high[axis] = std::min(high[axis], maxCell_[axis]);
+            if (low[axis] > high[axis]) return false;
+        }
+        const double radiusSquared = radius * radius;
+        if (!offsets_.empty()) {
+            for (int z = low[2]; z <= high[2]; ++z) {
+                for (int y = low[1]; y <= high[1]; ++y) {
+                    const auto bin = flat(low[0], y, z);
+                    const auto end = bin + static_cast<std::size_t>(high[0] - low[0] + 1);
+                    // Adjacent x buckets are a single contiguous index range.
+                    for (auto k = offsets_[bin]; k < offsets_[end]; ++k) {
+                        const auto i = indices_[k];
+                        const double squared = (point(i) - p).squaredNorm();
+                        if (squared <= radiusSquared && visitPoint(i, squared)) return true;
+                    }
+                }
+            }
+            return false;
+        }
         for (int z = low[2]; z <= high[2]; ++z) {
             for (int y = low[1]; y <= high[1]; ++y) {
                 for (int x = low[0]; x <= high[0]; ++x) {
@@ -138,17 +224,21 @@ public:
                     if (it == buckets_.end()) continue;
                     for (const auto i : it->second) {
                         const double squared = (point(i) - p).squaredNorm();
-                        if (squared <= radius * radius) visitPoint(i, squared);
+                        if (squared <= radiusSquared && visitPoint(i, squared)) return true;
                     }
                 }
             }
         }
+        return false;
     }
 
-private:
     const Points& points_;
     std::unordered_map<Cell, std::vector<std::size_t>, CellHash> buckets_;
+    std::vector<std::size_t> offsets_, indices_;
+    std::size_t rowStride_ = 0, planeStride_ = 0;
     std::vector<Vec> planes_;
+    Cell minCell_ = {INT_MAX, INT_MAX, INT_MAX};
+    Cell maxCell_ = {INT_MIN, INT_MIN, INT_MIN};
 };
 
 void appendPlanarSamples(const Points& observation, Points& points, std::vector<Vec>& normals)
@@ -305,11 +395,12 @@ double coarseCoverage(const Points& source, const PointIndex& target, const Pose
     const std::size_t stride = std::max(std::size_t{1}, (source.size() + 255U) / 256U);
     for (std::size_t i = 0; i < source.size(); i += stride) {
         ++count;
-        hits += target.nearest(pose * source[i].cast<double>(), kCoarseRadius) != kMissing;
+        hits += target.contains(pose * source[i].cast<double>(), kCoarseRadius);
     }
     return static_cast<double>(hits) / static_cast<double>(count);
 }
 
+template<bool MeasureResidual = true>
 RevisitDirectionStats checkHoldout(const Points& source, const PointIndex& target, const Pose& pose)
 {
     RevisitDirectionStats stats;
@@ -322,21 +413,29 @@ RevisitDirectionStats checkHoldout(const Points& source, const PointIndex& targe
     for (const auto& p : source) {
         const Vec local = p.cast<double>();
         const Vec transformed = pose * local;
-        const auto i = target.nearest(transformed, kCheckRadius);
-        if (i == kMissing) continue;
-        distances.push_back((target.point(i) - transformed).norm());
+        if constexpr (MeasureResidual) {
+            const auto i = target.nearest(transformed, kCheckRadius);
+            if (i == kMissing) continue;
+            distances.push_back((target.point(i) - transformed).norm());
+        } else if (!target.contains(transformed, kCheckRadius)) {
+            continue;
+        }
+        ++stats.correspondences;
         const Vec centered = local - origin;
         sum += centered;
         second.noalias() += centered * centered.transpose();
     }
-    stats.correspondences = distances.size();
     stats.coverage = static_cast<double>(stats.correspondences) / static_cast<double>(stats.samples);
-    if (distances.empty()) return stats;
-    const auto position = static_cast<std::size_t>(std::ceil(0.95 * distances.size())) - 1U;
-    std::nth_element(distances.begin(), distances.begin() + position, distances.end());
-    stats.p95MatchedMm = distances[position];
-    const Vec mean = sum / static_cast<double>(distances.size());
-    const Eigen::Matrix3d covariance = second / static_cast<double>(distances.size()) - mean * mean.transpose();
+    if constexpr (MeasureResidual) {
+        if (distances.empty()) return stats;
+        const auto position = static_cast<std::size_t>(std::ceil(0.95 * distances.size())) - 1U;
+        std::nth_element(distances.begin(), distances.begin() + position, distances.end());
+        stats.p95MatchedMm = distances[position];
+    } else if (stats.correspondences < kMinPairs || stats.coverage < kMinVisibleWitnessCoverage) {
+        return stats;
+    }
+    const Vec mean = sum / static_cast<double>(stats.correspondences);
+    const Eigen::Matrix3d covariance = second / static_cast<double>(stats.correspondences) - mean * mean.transpose();
     const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> eigen(covariance, Eigen::EigenvaluesOnly);
     if (eigen.info() == Eigen::Success) {
         stats.spanMajorMm = std::sqrt(std::max(0.0, eigen.eigenvalues()[2]));
@@ -357,35 +456,63 @@ bool sufficientHoldout(const RevisitDirectionStats& stats, const RevisitDirectio
     return sufficientHoldout(stats) && stats.coverage + 0.06 >= seed.coverage;
 }
 
-// 允许重访时存在部分视野偏移裁切，但要求整窗有充足有效重叠，且在两侧偶帧共同可见脚印内
-// 独立奇帧留出具备高覆盖率、低残差和二维空间跨度，防止异牙局部小片巧合匹配。
+// 允许重访时存在部分视野偏移裁切，但要求整窗有充足有效重叠，且在两侧偶帧共同可见脚印内.
+// 独立奇帧留出具备高覆盖率、低残差和二维空间跨度，防止异牙局部小片巧合匹配.
+template<class CommonSupport>
 bool sufficientCovisibleHoldout(const RevisitSubmap& anchor, const RevisitSubmap& current,
                                 const RevisitDirectionStats& forward, const RevisitDirectionStats& reverse,
                                 const RevisitDirectionStats& predictedForward,
                                 const RevisitDirectionStats& predictedReverse,
-                                const RevisitCommonSupportStats& commonSupport)
+                                double cycleAtTargetMm, double cycleAngleDeg,
+                                CommonSupport getCommonSupport)
 {
     if (sufficientHoldout(forward, predictedForward) && sufficientHoldout(reverse, predictedReverse)) {
         return true;
     }
+    const std::size_t minSites = std::min<std::size_t>(
+        200U, std::max<std::size_t>(60U, std::min(anchor.fitPoints.size(), current.fitPoints.size()) / 3U));
+
     const auto partialDirOk = [](const RevisitDirectionStats& stats, const RevisitDirectionStats& seed) {
         return stats.correspondences >= kMinPairs && stats.coverage >= kMinPartialWindowCoverage &&
             stats.p95MatchedMm <= kMaxPartialHoldoutP95Mm &&
             stats.spanMajorMm >= 1.5 && stats.spanMinorMm >= 1.0 &&
             stats.coverage + 0.06 >= seed.coverage;
     };
-    if (!partialDirOk(forward, predictedForward) || !partialDirOk(reverse, predictedReverse)) {
-        return false;
-    }
-    const std::size_t minSites = std::min<std::size_t>(
-        200U, std::max<std::size_t>(60U, std::min(anchor.fitPoints.size(), current.fitPoints.size()) / 3U));
     const auto commonDirOk = [](const RevisitDirectionStats& stats) {
         return stats.correspondences >= kMinPairs && stats.coverage >= kMinCommonFootprintCoverage &&
             stats.p95MatchedMm <= kMaxCommonFootprintP95Mm &&
             stats.spanMajorMm >= 1.5 && stats.spanMinorMm >= 1.0;
     };
-    return commonSupport.fitPairedSites >= minSites &&
-        commonDirOk(commonSupport.forward) && commonDirOk(commonSupport.reverse);
+    if (partialDirOk(forward, predictedForward) && partialDirOk(reverse, predictedReverse)) {
+        const auto& commonSupport = getCommonSupport();
+        if (commonSupport.fitPairedSites >= minSites &&
+            commonDirOk(commonSupport.forward) && commonDirOk(commonSupport.reverse)) {
+            return true;
+        }
+    }
+
+    // 跨视角斜交重访（如咬合面扫完后倾斜扫颊侧/舌侧）：全窗重叠约 30%~50%，但双方偶帧互惠复现公共点充沛且双向对称拟合极度自洽.
+    const auto obliqueWindowDirOk = [](const RevisitDirectionStats& stats, const RevisitDirectionStats& seed) {
+        return stats.correspondences >= kMinPairs && stats.coverage >= 0.30 &&
+            stats.p95MatchedMm <= 0.48 &&
+            stats.spanMajorMm >= 2.0 && stats.spanMinorMm >= 1.2 &&
+            stats.coverage + 0.06 >= seed.coverage;
+    };
+    const auto obliqueCommonDirOk = [](const RevisitDirectionStats& stats) {
+        return stats.correspondences >= kMinPairs && stats.coverage >= 0.82 &&
+            stats.p95MatchedMm <= 0.45 &&
+            stats.spanMajorMm >= 1.5 && stats.spanMinorMm >= 1.0;
+    };
+    if (cycleAtTargetMm <= 0.25 && cycleAngleDeg <= 2.2 &&
+        obliqueWindowDirOk(forward, predictedForward) && obliqueWindowDirOk(reverse, predictedReverse)) {
+        const auto& commonSupport = getCommonSupport();
+        const std::size_t obliqueMinSites = std::max<std::size_t>(400U, minSites * 2U);
+        if (commonSupport.fitPairedSites >= obliqueMinSites &&
+            obliqueCommonDirOk(commonSupport.forward) && obliqueCommonDirOk(commonSupport.reverse)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // ---------------- 无位姿依赖的内蕴三维局部起伏特征召回（仅读取偶帧拟合观测） ----------------
@@ -756,7 +883,7 @@ Points recurringFitSites(const RevisitSubmap& submap)
     for (const auto& point : submap.fitPoints) {
         int seen = 0;
         for (const auto& view : views) {
-            if (view.nearest(point.cast<double>(), kCheckRadius) != kMissing && ++seen == 2) {
+            if (view.contains(point.cast<double>(), kCheckRadius) && ++seen == 2) {
                 recurring.push_back(point);
                 break;
             }
@@ -769,7 +896,7 @@ Points restrictToFitFootprint(const Points& holdout, const PointIndex& footprint
 {
     Points region;
     for (const auto& point : holdout) {
-        if (footprint.nearest(point.cast<double>(), kFitFootprintRadius) != kMissing) region.push_back(point);
+        if (footprint.contains(point.cast<double>(), kFitFootprintRadius)) region.push_back(point);
     }
     return region;
 }
@@ -793,14 +920,14 @@ bool hasVisibleWitness(const RevisitDirectionStats& stats)
 {
     // Positive evidence of continued visibility only. Failing this loose
     // check cannot distinguish departure, dropout and an uncertain pose.
-    return stats.correspondences >= kMinPairs && stats.coverage >= 0.40 &&
+    return stats.correspondences >= kMinPairs && stats.coverage >= kMinVisibleWitnessCoverage &&
         stats.spanMajorMm >= 1.0 && stats.spanMinorMm >= 0.5;
 }
 
 template<class Submaps>
 void checkChronology(RevisitCandidateResult& result, const Submaps& submaps,
                      const std::vector<PointIndex>& fits, const std::vector<PointIndex>& holdouts,
-                     std::size_t i, std::size_t j)
+                     std::size_t i, std::size_t j, bool decisionOnly)
 {
     result.chronologyStatus = "departure_unproven";
     result.interveningWindows = j - i - 1U;
@@ -809,6 +936,13 @@ void checkChronology(RevisitCandidateResult& result, const Submaps& submaps,
     const auto past = commonWitnesses(submaps[i].holdoutPoints, holdouts[i], holdouts[j], anchorFromCurrent.inverse());
     const auto recent = commonWitnesses(submaps[j].holdoutPoints, holdouts[j], holdouts[i], anchorFromCurrent);
     if (past.size() < kMinPairs || recent.size() < kMinPairs) return;
+    const auto boundsOf = [](const Points& points) {
+        Eigen::AlignedBox3d box;
+        for (const auto& p : points) box.extend(p.cast<double>());
+        return box;
+    };
+    const auto pastBounds = boundsOf(past);
+    const auto recentBounds = boundsOf(recent);
     const Pose worldFromPast(submaps[i].worldFromSubmap.cast<double>());
     const Pose worldFromRecent(submaps[j].worldFromSubmap.cast<double>());
     const Vec focusCurrent = center(submaps[j].fitPoints);
@@ -833,19 +967,9 @@ void checkChronology(RevisitCandidateResult& result, const Submaps& submaps,
         const Pose middleFromPast = middleFromWorld * worldFromPast;
         const Pose middleFromRecent = middleFromWorld * worldFromRecent;
 
-        const auto pastFitVis = checkHoldout(past, fits[k], middleFromPast);
-        const auto recentFitVis = checkHoldout(recent, fits[k], middleFromRecent);
-        const auto pastHoldVis = checkHoldout(past, holdouts[k], middleFromPast);
-        const auto recentHoldVis = checkHoldout(recent, holdouts[k], middleFromRecent);
-        if (hasVisibleWitness(pastFitVis) && hasVisibleWitness(recentFitVis) &&
-            hasVisibleWitness(pastHoldVis) && hasVisibleWitness(recentHoldVis)) {
-            ++result.jointlyVisibleWindows;
-        }
-
         // 仅当中间窗口自身包含充足的真实三维表面观测（排除丢帧/空窗口）时，才检验正面的离开证据
+        bool clearlyDeparted = false;
         if (middle.fitPoints.size() >= kMinPairs && middle.holdoutPoints.size() >= kMinPairs) {
-            const double maxWitnessCov = std::max({pastFitVis.coverage, recentFitVis.coverage,
-                                                   pastHoldVis.coverage, recentHoldVis.coverage});
             const Vec worldMiddleSurface = worldFromMiddle * center(middle.fitPoints);
             const double surfaceExcursionMm = std::min((worldMiddleSurface - worldTargetPast).norm(),
                                                        (worldMiddleSurface - worldTargetRecent).norm());
@@ -858,19 +982,42 @@ void checkChronology(RevisitCandidateResult& result, const Submaps& submaps,
             result.maxInterveningExcursionMm = std::max(result.maxInterveningExcursionMm, surfaceExcursionMm);
             result.maxInterveningExcursionDeg = std::max(result.maxInterveningExcursionDeg, minAngleExcursionDeg);
 
-            const bool clearlyDeparted = maxWitnessCov <= kMaxAwayWitnessCoverage &&
-                (surfaceExcursionMm >= kMinDepartureSurfaceExcursionMm ||
-                 (surfaceExcursionMm >= kMinDepartureCombinedExcursionMm &&
-                  minAngleExcursionDeg >= kMinDepartureAngleDeg));
-            if (clearlyDeparted) {
-                ++result.awayObservedWindows;
-                ++consecutiveAway;
-                maxConsecutiveAway = std::max(maxConsecutiveAway, consecutiveAway);
-            } else {
-                consecutiveAway = 0;
+            clearlyDeparted = surfaceExcursionMm >= kMinDepartureSurfaceExcursionMm ||
+                (surfaceExcursionMm >= kMinDepartureCombinedExcursionMm && minAngleExcursionDeg >= kMinDepartureAngleDeg);
+        }
+
+        // Both chronology decisions are conjunctions. Skip work only when
+        // neither can still pass, or bounds prove there are no correspondences.
+        bool jointlyVisible = true;
+        const auto checkWitness = [&](const Points& source, const Eigen::AlignedBox3d& bounds,
+                                      const PointIndex& target, const Pose& pose) {
+            if (!jointlyVisible && !clearlyDeparted) return;
+            if (!target.mayOverlap(bounds, pose, kCheckRadius)) {
+                jointlyVisible = false;
+                return;
             }
+            const auto stats = checkHoldout<false>(source, target, pose);
+            jointlyVisible &= hasVisibleWitness(stats);
+            clearlyDeparted &= stats.coverage <= kMaxAwayWitnessCoverage;
+        };
+        checkWitness(past, pastBounds, fits[k], middleFromPast);
+        checkWitness(recent, recentBounds, fits[k], middleFromRecent);
+        checkWitness(past, pastBounds, holdouts[k], middleFromPast);
+        checkWitness(recent, recentBounds, holdouts[k], middleFromRecent);
+        if (jointlyVisible) ++result.jointlyVisibleWindows;
+        if (clearlyDeparted) {
+            ++result.awayObservedWindows;
+            ++consecutiveAway;
+            maxConsecutiveAway = std::max(maxConsecutiveAway, consecutiveAway);
         } else {
             consecutiveAway = 0;
+        }
+        const auto unexamined = j - k - 1U;
+        if (decisionOnly && (maxConsecutiveAway >= 2U || result.awayObservedWindows >= 3U) &&
+            result.jointlyVisibleWindows + unexamined <= result.interveningWindows / 2U) {
+            // Even if every remaining window is visible, it cannot overturn this result.
+            result.chronologyStatus = "departed_and_returned";
+            return;
         }
     }
     if (coversTimeline && submaps[j].members.front().sourceId - previousSource == 1 &&
@@ -887,13 +1034,24 @@ void checkChronology(RevisitCandidateResult& result, const Submaps& submaps,
 void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const RevisitSubmap& current,
             const Points& anchorRecurring, const Points& currentRecurring,
             const PointIndex& anchorFit, const PointIndex& currentFit,
-            const PointIndex& anchorHoldout, const PointIndex& currentHoldout, const Pose& seed)
+            const PointIndex& anchorHoldout, const PointIndex& currentHoldout, const Pose& seed,
+            tbb::task_arena* onlineArena)
 {
     const Pose predicted(result.predictedAnchorFromCurrent);
-    result.predictedForward = checkHoldout(current.holdoutPoints, anchorHoldout, predicted);
-    result.predictedReverse = checkHoldout(anchor.holdoutPoints, currentHoldout, predicted.inverse());
-    const auto forward = refine(current.fitPoints, anchorFit, seed);
-    const auto reverse = refine(anchor.fitPoints, currentFit, seed.inverse());
+    Fit forward, reverse;
+    if (onlineArena) {
+        // These fits only read the indices. Use at most one extra CPU worker.
+        onlineArena->execute([&] {
+            tbb::parallel_invoke(
+                [&] { forward = refine(current.fitPoints, anchorFit, seed); },
+                [&] { reverse = refine(anchor.fitPoints, currentFit, seed.inverse()); });
+        });
+    } else {
+        result.predictedForward = checkHoldout(current.holdoutPoints, anchorHoldout, predicted);
+        result.predictedReverse = checkHoldout(anchor.holdoutPoints, currentHoldout, predicted.inverse());
+        forward = refine(current.fitPoints, anchorFit, seed);
+        reverse = refine(anchor.fitPoints, currentFit, seed.inverse());
+    }
     result.observableDof = std::min(forward.dof, reverse.dof);
     result.observabilityEigenvalues =
         forward.dof <= reverse.dof ? forward.spectrum : reverse.spectrum;
@@ -909,16 +1067,33 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
     const Pose measured = midpoint(forward.pose, inverseReverse, focus);
     result.fitAvailable = true;
     result.anchorFromCurrent = measured.matrix();
-    result.forward = checkHoldout(current.holdoutPoints, anchorHoldout, measured);
-    result.reverse = checkHoldout(anchor.holdoutPoints, currentHoldout, measured.inverse());
-    result.commonSupport = checkCommonSupport(anchor, current, anchorRecurring, currentRecurring, measured);
-    if (result.cycleAtTargetMm > 0.35 || result.cycleAngleDeg > 3.0) {
+    const bool disagreement = result.cycleAtTargetMm > 0.35 || result.cycleAngleDeg > 3.0;
+    if (onlineArena && disagreement) {
         result.reason = "direction_disagreement";
         return;
     }
+    result.forward = checkHoldout(current.holdoutPoints, anchorHoldout, measured);
+    result.reverse = checkHoldout(anchor.holdoutPoints, currentHoldout, measured.inverse());
+    if (onlineArena) {
+        // Only predicted coverage participates in the gate; no distances are needed.
+        result.predictedForward = checkHoldout<false>(current.holdoutPoints, anchorHoldout, predicted);
+        result.predictedReverse = checkHoldout<false>(anchor.holdoutPoints, currentHoldout, predicted.inverse());
+    } else {
+        result.commonSupport = checkCommonSupport(anchor, current, anchorRecurring, currentRecurring, measured);
+    }
+    if (disagreement) {
+        result.reason = "direction_disagreement";
+        return;
+    }
+    const auto commonSupport = [&]() -> const RevisitCommonSupportStats& {
+        if (onlineArena) {
+            result.commonSupport = checkCommonSupport(anchor, current, anchorRecurring, currentRecurring, measured);
+        }
+        return result.commonSupport;
+    };
     if (!sufficientCovisibleHoldout(anchor, current, result.forward, result.reverse,
                                     result.predictedForward, result.predictedReverse,
-                                    result.commonSupport)) {
+                                    result.cycleAtTargetMm, result.cycleAngleDeg, commonSupport)) {
         result.reason = "insufficient_independent_holdout";
         return;
     }
@@ -952,22 +1127,31 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
 }
 
 struct VerificationIndex {
+    explicit VerificationIndex(tbb::task_arena* arena = nullptr) : onlineArena(arena) {}
+
+    struct DetailedFit {
+        explicit DetailedFit(const RevisitSubmap& submap)
+            : planes(makeFitTarget(submap, points)), recurring(recurringFitSites(submap)) {}
+
+        Points points; // planes borrows this vector; the owning pointer keeps it stable.
+        PointIndex planes;
+        Points recurring;
+    };
+
     template<class Submaps>
     void update(const Submaps& submaps)
     {
         for (std::size_t i = coarse.size(); i < submaps.size(); ++i) {
             const auto& submap = submaps[i];
-            auto& fitTarget = fitTargetPoints.emplace_back();
             coarse.emplace_back(submap.fitPoints);
-            fits.push_back(makeFitTarget(submap, fitTarget));
             holdouts.emplace_back(submap.holdoutPoints);
-            recurring.push_back(recurringFitSites(submap));
+            detailed.emplace_back();
             Vec worldCenter = Vec::Zero();
             if (!submap.fitPoints.empty()) {
                 worldCenter = Pose(submap.worldFromSubmap.cast<double>()) * center(submap.fitPoints);
             }
             worldCenters.push_back(worldCenter);
-            reliefViews.push_back(buildSubmapReliefViews(submap));
+            reliefViews.emplace_back();
         }
     }
 
@@ -979,17 +1163,24 @@ struct VerificationIndex {
                         coarseCoverage(submaps[i].fitPoints, coarse[j], seed.inverse()));
     }
 
+    const std::vector<ReliefLandmarkSet>& reliefFor(const RevisitSubmap& submap, std::size_t i)
+    {
+        if (!reliefViews[i]) reliefViews[i] = buildSubmapReliefViews(submap);
+        return *reliefViews[i];
+    }
+
     template<class Submaps>
     std::optional<Pose> recallReliefSeed(const Submaps& submaps,
                                          std::size_t i, std::size_t j,
-                                         double& bestOverlap) const
+                                         double& bestOverlap)
     {
         std::optional<Pose> chosen;
         bestOverlap = 0.0;
-        if (reliefViews[i].empty() || reliefViews[j].empty()) return chosen;
+        const auto& anchorViews = reliefFor(submaps[i], i);
+        const auto& currentViews = reliefFor(submaps[j], j);
         std::size_t bestSites = 0;
-        for (const auto& targetView : reliefViews[i]) {
-            for (const auto& sourceView : reliefViews[j]) {
+        for (const auto& targetView : anchorViews) {
+            for (const auto& sourceView : currentViews) {
                 const auto hyp = matchReliefPair(targetView, sourceView);
                 if (!hyp.valid) continue;
                 const double ov = overlap(submaps, i, j, hyp.targetFromSource);
@@ -1006,22 +1197,77 @@ struct VerificationIndex {
 
     template<class Submaps>
     void measure(RevisitCandidateResult& result, const Submaps& submaps,
-                 std::size_t i, std::size_t j, const Pose& seed) const
+                 std::size_t i, std::size_t j, const Pose& seed)
     {
-        verify(result, submaps[i], submaps[j], recurring[i], recurring[j], fits[i], fits[j],
-               holdouts[i], holdouts[j], seed);
-        if (result.fitAvailable && result.cycleAtTargetMm <= 0.35 && result.cycleAngleDeg <= 3.0) {
-            checkChronology(result, submaps, coarse, holdouts, i, j);
+        if (!detailed[i]) detailed[i] = std::make_unique<DetailedFit>(submaps[i]);
+        if (!detailed[j]) detailed[j] = std::make_unique<DetailedFit>(submaps[j]);
+        verify(result, submaps[i], submaps[j], detailed[i]->recurring, detailed[j]->recurring,
+               detailed[i]->planes, detailed[j]->planes,
+               holdouts[i], holdouts[j], seed, onlineArena);
+        // Batch diagnostics also show chronology for plausible fits rejected by geometry.
+        if ((!onlineArena || result.accepted) && result.fitAvailable &&
+            result.cycleAtTargetMm <= 0.35 && result.cycleAngleDeg <= 3.0) {
+            checkChronology(result, submaps, coarse, holdouts, i, j, onlineArena != nullptr);
         }
         result.admittedFactor = result.accepted &&
             std::string_view{result.chronologyStatus} == "departed_and_returned";
     }
 
-    std::deque<Points> fitTargetPoints; // PointIndex borrows each Points object.
-    std::vector<Points> recurring;
-    std::vector<PointIndex> coarse, fits, holdouts;
+    template<class Fn>
+    void runParallel(std::size_t count, Fn&& fn) const
+    {
+        if (count == 0U) return;
+        if (count == 1U) {
+            fn(0U);
+            return;
+        }
+        auto run = [&] {
+            tbb::parallel_for(std::size_t{0}, count, [&](std::size_t k) { fn(k); });
+        };
+        if (onlineArena) {
+            onlineArena->execute(run);
+        } else {
+            run();
+        }
+    }
+
+    template<class Submaps>
+    void prepareDetailedByIds(const Submaps& submaps, std::vector<std::size_t> ids)
+    {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        std::vector<std::size_t> missing;
+        missing.reserve(ids.size());
+        for (const std::size_t id : ids) {
+            if (id < detailed.size() && !detailed[id]) missing.push_back(id);
+        }
+        runParallel(missing.size(), [&](std::size_t k) {
+            const std::size_t id = missing[k];
+            detailed[id] = std::make_unique<DetailedFit>(submaps[id]);
+        });
+    }
+
+    template<class Submaps>
+    void prepareReliefByIds(const Submaps& submaps, std::vector<std::size_t> ids)
+    {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        std::vector<std::size_t> missing;
+        missing.reserve(ids.size());
+        for (const std::size_t id : ids) {
+            if (id < reliefViews.size() && !reliefViews[id]) missing.push_back(id);
+        }
+        runParallel(missing.size(), [&](std::size_t k) {
+            const std::size_t id = missing[k];
+            reliefViews[id] = buildSubmapReliefViews(submaps[id]);
+        });
+    }
+
+    std::vector<std::unique_ptr<DetailedFit>> detailed;
+    std::vector<PointIndex> coarse, holdouts;
     std::vector<Vec> worldCenters;
-    std::vector<std::vector<ReliefLandmarkSet>> reliefViews;
+    std::vector<std::optional<std::vector<ReliefLandmarkSet>>> reliefViews;
+    tbb::task_arena* const onlineArena;
 };
 
 bool eligibleWindow(const RevisitSubmap& submap)
@@ -1099,69 +1345,148 @@ FixedRevisitPoseCheck checkFixedRevisitPose(
 
 namespace {
 
+struct RevisitMeasureTask {
+    std::size_t resultIndex = 0;
+    std::size_t i = 0;
+    std::size_t j = 0;
+    Pose seed = Pose::Identity();
+};
+
 template<class Submaps>
 std::vector<RevisitCandidateResult> evaluateCandidates(
-    const Submaps& submaps, const VerificationIndex& index, std::size_t firstCurrent,
-    std::size_t endCurrent, bool allowRelief)
+    const Submaps& submaps, VerificationIndex& index, std::size_t firstCurrent,
+    std::size_t endCurrent, bool allowRelief, const RevisitRecallOptions& recall)
 {
     std::vector<RevisitCandidateResult> results;
     std::vector<Pose> activeSeeds;
+    struct ReliefTask {
+        std::size_t resultIndex = 0;
+        std::size_t i = 0;
+        std::size_t j = 0;
+        std::optional<Pose> seed;
+        double overlap = 0.0;
+    };
+    std::vector<ReliefTask> reliefTasks;
+    struct CurrentWindowSlice {
+        std::size_t j = 0;
+        bool hasLongRange = false;
+        std::vector<std::pair<std::size_t, std::size_t>> ranked;
+    };
+    std::vector<CurrentWindowSlice> slices;
+
     for (std::size_t j = firstCurrent; j < endCurrent; ++j) {
         const auto& current = submaps[j];
         if (!eligibleWindow(current)) continue;
-        std::vector<std::pair<std::size_t, std::size_t>> ranked;
+        CurrentWindowSlice slice;
+        slice.j = j;
+        bool sliceHasLongRange = false;
         for (std::size_t i = 0; i < j; ++i) {
             const auto& anchor = submaps[i];
             if (!eligibleWindow(anchor) || !separatedWindows(anchor, current)) continue;
+            if (recall.anchorBeforeSource >= 0 && anchor.members.back().sourceId >= recall.anchorBeforeSource) continue;
+            if (current.members.front().sourceId - anchor.members.back().sourceId >= 40) {
+                sliceHasLongRange = true;
+                break;
+            }
+        }
+        slice.hasLongRange = sliceHasLongRange;
+        const double reliefRadiusMm = std::max(48.0, recall.spatialRadiusMm());
+        for (std::size_t i = 0; i < j; ++i) {
+            const auto& anchor = submaps[i];
+            if (!eligibleWindow(anchor) || !separatedWindows(anchor, current)) continue;
+            if (recall.anchorBeforeSource >= 0 && anchor.members.back().sourceId >= recall.anchorBeforeSource) continue;
             const double worldCenterDist = (index.worldCenters[i] - index.worldCenters[j]).norm();
-            if (!allowRelief && worldCenterDist > 32.0) continue;
+            if (!allowRelief && worldCenterDist > recall.spatialRadiusMm()) continue;
             RevisitCandidateResult result;
             result.anchorId = anchor.id;
             result.currentId = current.id;
             const Pose predictedSeed = predictedTransform(anchor, current);
             result.predictedAnchorFromCurrent = predictedSeed.matrix();
-            Pose chosenSeed = predictedSeed;
             result.coarseOverlap = index.overlap(submaps, i, j, predictedSeed);
             result.seedSource = "tracking_prediction";
 
-            // 当预测位姿重叠偏低（例如累积漂移或失跟后重定位）时，对空间邻近或失跟后窗口触发无位姿依赖的 3D 起伏召回
+            const std::size_t resultIndex = results.size();
+            const bool longRangeAnchor = current.members.front().sourceId - anchor.members.back().sourceId >= 40;
             const bool afterGap = (j > 0U && !submaps[j - 1U].members.empty() &&
                                    current.members.front().sourceId - submaps[j - 1U].members.back().sourceId > 1);
-            if (allowRelief && result.coarseOverlap < 0.75 && (worldCenterDist <= 32.0 || afterGap)) {
-                double reliefOverlap = 0.0;
-                const auto reliefSeed = index.recallReliefSeed(submaps, i, j, reliefOverlap);
-                if (reliefSeed && reliefOverlap >= 0.35 && reliefOverlap > result.coarseOverlap + 0.05) {
-                    chosenSeed = *reliefSeed;
-                    result.coarseOverlap = reliefOverlap;
-                    result.seedSource = "intrinsic_xyz_relief";
-                }
+            if (allowRelief && (!sliceHasLongRange || longRangeAnchor) &&
+                result.coarseOverlap < 0.75 && (worldCenterDist <= reliefRadiusMm || afterGap)) {
+                reliefTasks.push_back({resultIndex, i, j, std::nullopt, 0.0});
             }
-            ranked.emplace_back(i, results.size());
+            slice.ranked.emplace_back(i, resultIndex);
             results.push_back(result);
-            activeSeeds.push_back(chosenSeed);
+            activeSeeds.push_back(predictedSeed);
         }
-        std::stable_sort(ranked.begin(), ranked.end(), [&](const auto& a, const auto& b) {
+        slices.push_back(std::move(slice));
+    }
+
+    // 预构建起伏视图并确定性并行执行无位姿依赖的 3D 起伏召回.
+    if (!reliefTasks.empty()) {
+        std::vector<std::size_t> reliefIds;
+        reliefIds.reserve(reliefTasks.size() * 2U);
+        for (const auto& t : reliefTasks) {
+            reliefIds.push_back(t.i);
+            reliefIds.push_back(t.j);
+        }
+        index.prepareReliefByIds(submaps, std::move(reliefIds));
+        index.runParallel(reliefTasks.size(), [&](std::size_t k) {
+            auto& t = reliefTasks[k];
+            t.seed = index.recallReliefSeed(submaps, t.i, t.j, t.overlap);
+        });
+        for (const auto& t : reliefTasks) {
+            auto& result = results[t.resultIndex];
+            if (t.seed && t.overlap >= 0.35 && t.overlap > result.coarseOverlap + 0.05) {
+                activeSeeds[t.resultIndex] = *t.seed;
+                result.coarseOverlap = t.overlap;
+                result.seedSource = "intrinsic_xyz_relief";
+            }
+        }
+    }
+
+    std::vector<RevisitMeasureTask> measureTasks;
+    std::vector<std::size_t> detailedIds;
+    for (auto& slice : slices) {
+        const auto& current = submaps[slice.j];
+        std::stable_sort(slice.ranked.begin(), slice.ranked.end(), [&](const auto& a, const auto& b) {
+            // 当存在 >=40 帧跨度历史时，优先把验证名额给长程重访锚点，防止刚刚扫过的顺扫近邻霸占 Top-K.
+            if (slice.hasLongRange) {
+                const bool longA = current.members.front().sourceId - submaps[a.first].members.back().sourceId >= 40;
+                const bool longB = current.members.front().sourceId - submaps[b.first].members.back().sourceId >= 40;
+                if (longA != longB) return longA;
+            }
             return results[a.second].coarseOverlap > results[b.second].coarseOverlap;
         });
-        for (std::size_t order = 0; order < ranked.size(); ++order) {
-            const auto [i, resultIndex] = ranked[order];
+        for (std::size_t order = 0; order < slice.ranked.size(); ++order) {
+            const auto [i, resultIndex] = slice.ranked[order];
             auto& result = results[resultIndex];
             result.rank = order + 1U;
-            if (result.rank > kTopK) {
+            if (result.rank > kRevisitMaxProposals) {
                 result.reason = "outside_top_k";
             } else if (result.coarseOverlap < 0.15) {
                 result.reason = "low_coarse_overlap";
             } else {
-                index.measure(result, submaps, i, j, activeSeeds[resultIndex]);
+                measureTasks.push_back({resultIndex, i, slice.j, activeSeeds[resultIndex]});
+                detailedIds.push_back(i);
+                detailedIds.push_back(slice.j);
             }
         }
+    }
+
+    // 预先确定性填充去重后的详细拟合结构，再并行测量每个候选写入各自结果槽.
+    if (!measureTasks.empty()) {
+        index.prepareDetailedByIds(submaps, std::move(detailedIds));
+        index.runParallel(measureTasks.size(), [&](std::size_t k) {
+            const auto& t = measureTasks[k];
+            index.measure(results[t.resultIndex], submaps, t.i, t.j, t.seed);
+        });
     }
     return results;
 }
 
 template<class Submaps>
 std::vector<RevisitCandidateResult> evaluateProposals(
-    const Submaps& submaps, const std::vector<RevisitGeometryProposal>& proposals, VerificationIndex& index)
+    const Submaps& submaps, const std::vector<RevisitGeometryProposal>& proposals, VerificationIndex& index,
+    const RevisitRecallOptions& recall)
 {
     if (proposals.empty()) return {};
     using Member = std::pair<std::size_t, const RevisitSubmapMember*>;
@@ -1174,9 +1499,13 @@ std::vector<RevisitCandidateResult> evaluateProposals(
         }
     }
 
+    index.update(submaps);
     std::vector<RevisitCandidateResult> results;
     results.reserve(proposals.size());
+    std::vector<RevisitMeasureTask> measureTasks;
+    std::vector<std::size_t> detailedIds;
     for (const auto& proposal : proposals) {
+        const std::size_t resultIndex = results.size();
         auto& result = results.emplace_back();
         result.rank = proposal.rank;
         const auto a = membership.find(proposal.anchorSourceId);
@@ -1196,26 +1525,36 @@ std::vector<RevisitCandidateResult> evaluateProposals(
             result.reason = "proposal_uses_holdout_observation";
             continue;
         }
-        if (proposal.rank == 0 || proposal.rank > kTopK ||
+        if (proposal.rank == 0 || proposal.rank > recall.proposalLimit() ||
             !rigidProposal(proposal.anchorFrameFromCurrentFrame)) {
             result.reason = "invalid_coarse_proposal";
             continue;
         }
         if (i >= j || !eligibleWindow(anchor) || !eligibleWindow(current) ||
-            !separatedWindows(anchor, current)) {
+            !separatedWindows(anchor, current) ||
+            (recall.anchorBeforeSource >= 0 && anchor.members.back().sourceId >= recall.anchorBeforeSource)) {
             result.reason = "ineligible_submap_pair";
             continue;
         }
         const Pose seed = Pose(anchorMember->submapFromFrame.cast<double>()) *
             Pose(proposal.anchorFrameFromCurrentFrame) * Pose(currentMember->submapFromFrame.cast<double>()).inverse();
         result.seedSource = "external_proposal";
-        index.update(submaps);
         result.coarseOverlap = index.overlap(submaps, i, j, seed);
         if (result.coarseOverlap < 0.15) {
             result.reason = "low_coarse_overlap";
             continue;
         }
-        index.measure(result, submaps, i, j, seed);
+        measureTasks.push_back({resultIndex, i, j, seed});
+        detailedIds.push_back(i);
+        detailedIds.push_back(j);
+    }
+
+    if (!measureTasks.empty()) {
+        index.prepareDetailedByIds(submaps, std::move(detailedIds));
+        index.runParallel(measureTasks.size(), [&](std::size_t k) {
+            const auto& t = measureTasks[k];
+            index.measure(results[t.resultIndex], submaps, t.i, t.j, t.seed);
+        });
     }
     return results;
 }
@@ -1226,21 +1565,22 @@ std::vector<RevisitCandidateResult> evaluateRevisitCandidates(const std::vector<
 {
     VerificationIndex index;
     index.update(submaps);
-    return evaluateCandidates(submaps, index, 0, submaps.size(), true);
+    return evaluateCandidates(submaps, index, 0, submaps.size(), true, {});
 }
 
 std::vector<RevisitCandidateResult> evaluateRevisitProposals(
     const std::vector<RevisitSubmap>& submaps, const std::vector<RevisitGeometryProposal>& proposals)
 {
     VerificationIndex index;
-    return evaluateProposals(submaps, proposals, index);
+    return evaluateProposals(submaps, proposals, index, {});
 }
 
 class IncrementalRevisitVerifier::Impl {
 public:
     explicit Impl(const std::deque<RevisitSubmap>& sequence) : submaps(sequence) {}
     const std::deque<RevisitSubmap>& submaps;
-    VerificationIndex index;
+    tbb::task_arena arena{4, 1, tbb::task_arena::priority::low};
+    VerificationIndex index{&arena};
 };
 
 IncrementalRevisitVerifier::IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& sequence)
@@ -1249,13 +1589,18 @@ IncrementalRevisitVerifier::IncrementalRevisitVerifier(const std::deque<RevisitS
 IncrementalRevisitVerifier::~IncrementalRevisitVerifier() = default;
 
 std::vector<RevisitCandidateResult> IncrementalRevisitVerifier::verifyWindow(
-    std::size_t current, const std::vector<RevisitGeometryProposal>& proposals, bool allowRelief)
+    std::size_t current, const std::vector<RevisitGeometryProposal>& proposals, bool allowRelief,
+    const RevisitRecallOptions& recall)
 {
     const auto& submaps = impl_->submaps;
     if (current >= submaps.size()) return {};
-    auto results = evaluateProposals(submaps, proposals, impl_->index);
+    auto results = evaluateProposals(submaps, proposals, impl_->index, recall);
+    const bool hasAdmittedProposal = std::any_of(results.begin(), results.end(),
+        [](const auto& r) { return r.admittedFactor; });
     impl_->index.update(submaps);
-    auto geometric = evaluateCandidates(submaps, impl_->index, current, current + 1U, allowRelief);
+    // 当外部提案未命中（例如跨视角颊侧/舌侧倾斜重扫）时，对空间邻域启用多视角 3D 起伏补充召回.
+    auto geometric = evaluateCandidates(submaps, impl_->index, current, current + 1U,
+        allowRelief || !hasAdmittedProposal, recall);
     results.insert(results.end(), std::make_move_iterator(geometric.begin()),
         std::make_move_iterator(geometric.end()));
     return results;

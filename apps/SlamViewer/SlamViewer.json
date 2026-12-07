@@ -1,0 +1,10 @@
+{
+  "scanDir": "D:\\Data\\output2607291521_castModel_01\\Upper",
+  "source": "live",
+  "first": 0,
+  "last": -1,
+  "intervalMs": 40,
+  "config": "algCfg_slam.json",
+  "calibration": "",
+  "recordDir": ""
+}

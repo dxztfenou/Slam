@@ -184,6 +184,8 @@ private:
 
     std::mutex mutex;
     std::atomic_bool inputPauseRequested{false};
+    std::atomic<std::int64_t> inputAssemblyNs{0};
+    std::atomic<std::int64_t> inputIslandFilterNs{0};
     TrackingFacade facade;
     StreamingTrackingMetricsSink metricsSink;
     StreamingResultPublisher resultPublisher;
@@ -195,6 +197,7 @@ private:
     TrackingV3RealtimeMeshOptions realtimeMeshOptions;
     std::optional<FcgfOptions> fcgfRevisitOptions;
     OnlineLoopOptions onlineLoopOptions;
+    bool logFrontendFrames = false;
     bool incrementalRealtimeMesh = false;
     TrackingV3RuntimeMeshData loadedMeshCache;
     std::optional<SurfaceMapMeshResult> batchEndRefusedMesh;

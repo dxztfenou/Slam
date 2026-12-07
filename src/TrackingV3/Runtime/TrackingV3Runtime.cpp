@@ -7,6 +7,7 @@
 #include "TrackingV3/Runtime/TrackingV3SessionFactory.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 
+#include <Eigen/Geometry>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -86,6 +87,40 @@ bool IsValidXyz(const cv::Vec3f& xyz)
         std::isfinite(xyz[2]) && xyz[2] > 0.0f;
 }
 
+cv::Mat EstimateOrderedNormals(const cv::Mat& xyz,
+    const std::vector<unsigned char>& validity, float maxNeighborDistanceMm)
+{
+    cv::Mat normals = cv::Mat::zeros(xyz.size(), CV_32FC3);
+    const float maxDistanceSquared = maxNeighborDistanceMm * maxNeighborDistanceMm;
+    for (int v = 0; v < xyz.rows; ++v) {
+        auto* normalRow = normals.ptr<cv::Vec3f>(v);
+        for (int u = 0; u < xyz.cols; ++u) {
+            if (validity[static_cast<std::size_t>(v) * xyz.cols + u] == 0U) {
+                continue;
+            }
+            const cv::Vec3f point = xyz.ptr<cv::Vec3f>(v)[u];
+            const auto step = [&](int x, int y) -> cv::Vec3f {
+                if (x < 0 || x >= xyz.cols || y < 0 || y >= xyz.rows ||
+                    validity[static_cast<std::size_t>(y) * xyz.cols + x] == 0U) {
+                    return {};
+                }
+                const cv::Vec3f delta = xyz.ptr<cv::Vec3f>(y)[x] - point;
+                return delta.dot(delta) <= maxDistanceSquared ? delta : cv::Vec3f{};
+            };
+            const auto dx = step(u + 1, v) - step(u - 1, v);
+            const auto dy = step(u, v + 1) - step(u, v - 1);
+            auto normal = dx.cross(dy);
+            const float lengthSquared = normal.dot(normal);
+            if (lengthSquared > 1.0e-12f) {
+                // The normal faces the scanner in camera coordinates.
+                const float sign = normal.dot(point) > 0.0f ? -1.0f : 1.0f;
+                normalRow[u] = normal * (sign / std::sqrt(lengthSquared));
+            }
+        }
+    }
+    return normals;
+}
+
 bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
     aidite::slam::tracking_v3::SurfaceFrame& surfaceFrame,
     cv::Mat& imgDepth,
@@ -94,31 +129,32 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
     cv::Mat& imgMask,
     int id,
     const CommonParameter& common,
-    const aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions& islandOptions)
+    const aidite::slam::tracking_v3::SurfaceFrameIslandFilterOptions& islandOptions,
+    std::chrono::nanoseconds& islandTime)
 {
     using namespace aidite::slam::tracking_v3;
 
     payload = std::make_shared<TrackingV3FramePayload>();
     auto& frame = *payload;
 
-    if (imgDepth.empty() || imgColor.empty() || imgNorm.empty()) {
+    const bool hasInputNormals = !imgNorm.empty();
+    if (imgDepth.empty() || imgColor.empty()) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=empty_input", id);
         return false;
     }
-    if (imgDepth.type() != CV_32FC3 || imgNorm.type() != CV_32FC3 ||
+    if (imgDepth.type() != CV_32FC3 || (hasInputNormals && imgNorm.type() != CV_32FC3) ||
         imgColor.type() != CV_8UC3) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=unsupported_mat_type depthType={} normalType={} colorType={}",
             id, imgDepth.type(), imgNorm.type(), imgColor.type());
         return false;
     }
-    if (imgDepth.rows != imgNorm.rows || imgDepth.cols != imgNorm.cols ||
-        imgDepth.rows != imgColor.rows || imgDepth.cols != imgColor.cols) {
+    if ((hasInputNormals && imgDepth.size() != imgNorm.size()) ||
+        imgDepth.size() != imgColor.size()) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=extent_mismatch", id);
         return false;
     }
 
     frame.depth = imgDepth.clone();
-    frame.normal = imgNorm.clone();
     frame.color = imgColor.clone();
     if (!imgMask.empty() && imgMask.type() == CV_8UC1 &&
         imgMask.rows == imgDepth.rows && imgMask.cols == imgDepth.cols) {
@@ -161,12 +197,16 @@ bool BuildTrackingV3Frame(std::shared_ptr<TrackingV3FramePayload>& payload,
     islandInput.validity = frame.validity.data();
     islandInput.validityChannels = 1;
     islandInput.options = islandOptions;
+    const auto islandStart = std::chrono::steady_clock::now();
     const auto islandResult = filterSurfaceFrameIslands(islandInput);
+    islandTime = std::chrono::steady_clock::now() - islandStart;
     if (!islandResult) {
         LogWarn("TRACKING_V3_INTERFACE_FRAME_REJECT frameId={} reason=island_filter_failed code={} detail={}",
             id, static_cast<int>(islandResult.code), islandResult.error.reason);
         return false;
     }
+    frame.normal = hasInputNormals ? imgNorm.clone() :
+        EstimateOrderedNormals(frame.depth, frame.validity, islandOptions.distanceThresholdMm);
 
     const SurfaceCameraModel cameraModel = CameraModelFromCommon(common);
     SurfaceFrameDescriptor descriptor;
@@ -285,6 +325,14 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     , realtimeMeshOptions(LoadTrackingV3RealtimeMeshOptions(config))
     , onlineLoopOptions(config.onlineLoopOptions())
 {
+    const auto commonConfig = config.root().find("common");
+    if (commonConfig != config.root().end() && commonConfig->is_object()) {
+        const auto timing = commonConfig->find("pipelineTiming");
+        if (timing != commonConfig->end() && timing->is_object()) {
+            const auto enabled = timing->find("enable");
+            logFrontendFrames = enabled != timing->end() && enabled->is_boolean() && enabled->get<bool>();
+        }
+    }
     if (const auto* v3 = config.trackingV3()) {
         const auto revisitFcgf = v3->find("revisitFcgf");
         if (revisitFcgf != v3->end() && revisitFcgf->is_object()) {
@@ -393,7 +441,8 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
         pipeline->options().useLostRecoveryFastReject,
         pipeline->options().useLostRecoveryLightweightReacquisition,
         pipeline->options().lostRecoveryLightweightReacquisitionStride);
-    LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source=LegacyRaycastParticle pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f}",
+    LogInfo("TRACKING_V3_INTERFACE_COARSE_ALIGNER_OPTIONS source={} pointSampleCount={} interDistanceMm={:.3f} interNum={} codeNum={} corrRatio={:.3f} corrDeleteRatio={:.3f} sampleX={} sampleY={} residualConfidenceScaleMm={:.3f} ndtMaxSource={} fcgfMinCorr={}",
+        componentGraph.activeCoarseAlignerModeName(),
         graphOptions.coarseAlignerOptions.pointSampleCount,
         graphOptions.coarseAlignerOptions.interDistanceMm,
         graphOptions.coarseAlignerOptions.interNum,
@@ -402,7 +451,9 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
         graphOptions.coarseAlignerOptions.corrDeleteRatio,
         graphOptions.coarseAlignerOptions.sampleX,
         graphOptions.coarseAlignerOptions.sampleY,
-        graphOptions.coarseAlignerOptions.residualConfidenceScaleMm);
+        graphOptions.coarseAlignerOptions.residualConfidenceScaleMm,
+        graphOptions.gpuCoarseAlignerOptions.ndt.maxSourcePoints,
+        graphOptions.gpuCoarseAlignerOptions.fcgf.minCorrespondences);
     LogInfo("TRACKING_V3_INTERFACE_FINE_ALIGNER_OPTIONS usePclGicp={} pclGicpRequireGroundedReference={} useLegacyProjectiveGuideAlignment={} legacyProjectiveMaxPoseUpdateMm={:.3f} legacyProjectiveMaxPoseUpdateRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedMm={:.3f} legacyProjectiveMaxStepFromLastAcceptedRad={:.6f} legacyProjectiveMaxStepFromLastAcceptedFrameGap={} useLegacyIcpReferenceAlignment={} maxIterations={} maxSourcePoints={} maxCorrespondenceDistanceMm={:.3f} maxPoseUpdateMm={:.3f} maxPoseUpdateRad={:.6f} legacyParticleReferenceMaxResidualMm={:.3f} legacyParticleReferenceMaxPoseUpdateMm={:.3f} legacyParticleReferenceMaxPoseUpdateRad={:.6f}",
         graphOptions.fineAlignerOptions.usePclGicp,
         graphOptions.fineAlignerOptions.pclGicpRequireGroundedReference,
@@ -522,6 +573,54 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
     result.mapFrames = componentGraph.pointMap().integratedFrameCount();
     result.mapVertices = componentGraph.pointMap().vertexCount();
     LogOptimizationSchedulerTiming(optimizationScheduler);
+    const auto& stages = pipeline->runtimeSummary();
+    LogInfo("TRACKING_V3_FRONTEND_TIMING frames={} accepted={} inputAssemblyMs={:.3f} pipelineMs={:.3f} "
+            "qualityMs={:.3f} motionPriorMs={:.3f} referenceMs={:.3f} coarseMs={:.3f} initializerMs={:.3f} "
+            "fineMs={:.3f} relocMs={:.3f} stateCommitMs={:.3f} mapMs={:.3f} schedulerMs={:.3f}",
+        processedFrameCount, acceptedFrameCount, inputAssemblyNs.load(std::memory_order_relaxed) * 1.e-6,
+        stages.totalProcessSeconds * 1000.0, stages.frameQualitySeconds * 1000.0,
+        stages.motionPriorSeconds * 1000.0, stages.referenceSeconds * 1000.0, stages.coarseSeconds * 1000.0,
+        stages.initializerSeconds * 1000.0, stages.fineAlignSeconds * 1000.0, stages.relocSeconds * 1000.0,
+        stages.stateCommitSeconds * 1000.0, stages.mapUpdateSeconds * 1000.0, stages.schedulerSeconds * 1000.0);
+    const auto& reference = service.stats();
+    const auto& cuda = componentGraph.cudaTsdfState().stats();
+    LogInfo("TRACKING_V3_FRONTEND_HOTSPOTS islandMs={:.3f} referenceCalls={} residentCalls={} residentMs={:.3f} "
+            "octreeReferenceMs={:.3f} pointReferenceMs={:.3f} raycastPackMs={:.3f} raycastKernelMs={:.3f} "
+            "raycastTransferMs={:.3f} pointMapMs={:.3f} trackingMapMs={:.3f} residentUpdateMs={:.3f}",
+        inputIslandFilterNs.load(std::memory_order_relaxed) * 1.e-6,
+        reference.acquireReferenceCount, reference.residentReferenceAttemptCount, reference.residentReferenceSeconds * 1000.0,
+        reference.trackingReferenceAcquireSeconds * 1000.0, reference.pointMapFallbackAcquireSeconds * 1000.0,
+        cuda.residentReferencePackSeconds * 1000.0, cuda.residentReferenceKernelSeconds * 1000.0,
+        cuda.residentReferenceTransferSeconds * 1000.0, reference.pointMapUpdateSeconds * 1000.0,
+        reference.trackingMapUpdateSeconds * 1000.0, reference.residentUpdateSeconds * 1000.0);
+    const auto& recoveryProj = componentGraph.recoveryMapProjection();
+    const auto& recoveryProjStats = recoveryProj.stats();
+    const auto* nativeOctree = dynamic_cast<const aidite::slam::tracking_v3::LegacyOctreeTsdfBackend*>(
+        &recoveryProj.projectedMap());
+    const auto& trackingOctreeStats = componentGraph.trackingReferenceOctreeMap().stats();
+    LogInfo("TRACKING_V3_OCTREE_REFERENCE_DETAIL catchUpMs={:.3f} catchUpIntegrate={}/{} "
+            "nativeReq={} nativeCacheHit={} nativeCacheMiss={} nativeTmplMs={:.3f} nativeGuideMs={:.3f} "
+            "nativeRaycastCallMs={:.3f} nativeSnapMs={:.3f} nativeRefMapMs={:.3f} nativeOrderedQualMs={:.3f} "
+            "trackingReq={} trackingCacheHit={} trackingCacheMiss={} trackingTmplMs={:.3f} "
+            "trackingRaycastCallMs={:.3f} trackingRefMapMs={:.3f}",
+        recoveryProjStats.catchUpSeconds * 1000.0,
+        recoveryProjStats.integrationSuccessCount,
+        recoveryProjStats.integrationAttemptCount,
+        nativeOctree ? nativeOctree->stats().raycastReferenceRequestCount : 0,
+        nativeOctree ? nativeOctree->stats().raycastGeometryCacheHitCount : 0,
+        nativeOctree ? nativeOctree->stats().raycastGeometryCacheMissCount : 0,
+        nativeOctree ? nativeOctree->stats().raycastTemplateBuildSeconds * 1000.0 : 0.0,
+        nativeOctree ? nativeOctree->stats().raycastGuideBuildSeconds * 1000.0 : 0.0,
+        nativeOctree ? nativeOctree->stats().raycastCallSeconds * 1000.0 : 0.0,
+        nativeOctree ? nativeOctree->stats().raycastSnapshotSeconds * 1000.0 : 0.0,
+        nativeOctree ? nativeOctree->stats().raycastReferenceMapSeconds * 1000.0 : 0.0,
+        nativeOctree ? nativeOctree->stats().raycastOrderedQualitySeconds * 1000.0 : 0.0,
+        trackingOctreeStats.raycastReferenceRequestCount,
+        trackingOctreeStats.raycastGeometryCacheHitCount,
+        trackingOctreeStats.raycastGeometryCacheMissCount,
+        trackingOctreeStats.raycastTemplateBuildSeconds * 1000.0,
+        trackingOctreeStats.raycastCallSeconds * 1000.0,
+        trackingOctreeStats.raycastReferenceMapSeconds * 1000.0);
     lock.unlock();
     if (isOk(result.status) && !onlineLoop->drainFinal(remaining())) {
         result.status = TrackingStatusCode::Timeout;
@@ -676,7 +775,7 @@ bool TrackingV3Runtime::runBatchEndLoopClosureLocked()
     options.refusionOctreeOptions.useFrameConsistencyFilter =
         componentGraph.options().referenceOptions.useTrackingReferenceTsdfConsistencyFilter;
     options.refusionOctreeOptions.useRaycastReferenceMapQuality = false;
-    options.enableRefusion = !onlineLoopOptions.enabled || onlineLoopOptions.enableFinalTsdfRefusion;
+    options.enableRefusion = onlineLoopOptions.enableFinalTsdfRefusion;
 
     auto result = runBatchEndLoopClosure(committed, options);
     const bool publishFinal = result.optimized;
@@ -698,7 +797,14 @@ bool TrackingV3Runtime::runBatchEndLoopClosureLocked()
         batchEndRefusedMesh = std::move(result.refusedMesh);
         if (!result.optimizedPoses.empty()) batchEndResumePose = result.optimizedPoses.back().second;
     }
-    if (publishFinal) onlineLoop->publishFinal(std::move(result));
+    if (publishFinal && !result.optimizedPoses.empty()) {
+        const auto ordinal = result.optimizedPoses.back().first;
+        const auto cursor = std::lower_bound(committed.begin(), committed.end(), ordinal,
+            [](const auto& record, uint64_t value) { return record.commitOrdinal < value; });
+        if (cursor != committed.end() && cursor->commitOrdinal == ordinal) {
+            onlineLoop->publishFinal(std::move(result), cursor->pose);
+        }
+    }
     return haveMesh;
 }
 
@@ -787,7 +893,9 @@ TrackingV3Runtime::processInterfaceMats(cv::Mat& imgDepth,
 
     std::shared_ptr<TrackingV3FramePayload> payload;
     SurfaceFrame surfaceFrame;
-    if (!BuildTrackingV3Frame(payload,
+    const auto assemblyStart = std::chrono::steady_clock::now();
+    std::chrono::nanoseconds islandTime{};
+    const bool ready = BuildTrackingV3Frame(payload,
                               surfaceFrame,
                               imgDepth,
                               imgColor,
@@ -795,9 +903,11 @@ TrackingV3Runtime::processInterfaceMats(cv::Mat& imgDepth,
                               imgMask,
                               frameId,
                               common,
-                              islandFilterOptions)) {
-        return recordRejectedInputFrame(frameId);
-    }
+                              islandFilterOptions, islandTime);
+    inputIslandFilterNs.fetch_add(islandTime.count(), std::memory_order_relaxed);
+    inputAssemblyNs.fetch_add(std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now() - assemblyStart).count(), std::memory_order_relaxed);
+    if (!ready) return recordRejectedInputFrame(frameId);
     return processInterfaceFrame(surfaceFrame);
 }
 
@@ -864,6 +974,12 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
         batchEndRefusedMesh.reset();
         batchEndResumePose.reset();
         result.realtimePose = frameResult.value.decision.pose;
+        if (logFrontendFrames) {
+            const auto t = result.realtimePose.topRightCorner<3, 1>();
+            const Eigen::Quaternionf q(result.realtimePose.topLeftCorner<3, 3>());
+            LogInfo("TRACKING_V3_FRONTEND_POSE frameId={} commitOrdinal={} pose={:.9g},{:.9g},{:.9g},{:.9g},{:.9g},{:.9g},{:.9g}",
+                frameId, store.summary().committedOrdinal, t.x(), t.y(), t.z(), q.x(), q.y(), q.z(), q.w());
+        }
         lastAcceptedPose = result.realtimePose;
         lastAcceptedFrameId = frameId;
         hasLastAcceptedPose = true;

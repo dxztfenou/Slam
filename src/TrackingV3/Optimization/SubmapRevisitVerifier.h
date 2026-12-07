@@ -10,6 +10,16 @@ namespace aidite::slam::tracking_v3 {
 inline constexpr int kRevisitMinInterveningSources = 16;
 inline constexpr std::size_t kRevisitMaxProposals = 4;
 
+// Online probes can broaden candidate recall. Measurement and admission
+// still use exactly the same geometry, observability and chronology checks.
+struct RevisitRecallOptions {
+    int anchorBeforeSource = -1;
+    bool boosted = false;
+
+    std::size_t proposalLimit() const noexcept { return boosted ? 2 * kRevisitMaxProposals : kRevisitMaxProposals; }
+    double spatialRadiusMm() const noexcept { return boosted ? 64.0 : 32.0; }
+};
+
 struct RevisitDirectionStats {
     std::size_t samples = 0;
     std::size_t correspondences = 0;
@@ -101,13 +111,14 @@ std::vector<RevisitCandidateResult> evaluateRevisitProposals(
     const std::vector<RevisitGeometryProposal>& proposals);
 
 // Submaps in this sequence are appended in place and never moved or edited.
-// Keep their geometric indices across new windows and verify only the tail.
+// Keep their geometric indices across new windows; query by the original index.
 class IncrementalRevisitVerifier final {
 public:
     explicit IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& submaps);
     ~IncrementalRevisitVerifier();
     std::vector<RevisitCandidateResult> verifyWindow(
-        std::size_t current, const std::vector<RevisitGeometryProposal>& proposals, bool allowRelief);
+        std::size_t current, const std::vector<RevisitGeometryProposal>& proposals, bool allowRelief,
+        const RevisitRecallOptions& recall = {});
 
 private:
     class Impl;

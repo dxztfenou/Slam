@@ -3,6 +3,7 @@
 #include "Log.h"
 #include "TrackingV3/Optimization/BatchEndLoopClosure.h"
 #include "TrackingV3/Runtime/OnlineLoopPoseOverlay.h"
+#include "TrackingV3/Runtime/OnlineLoopTriggers.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <deque>
 #include <exception>
 #include <mutex>
+#include <optional>
 #include <thread>
 #include <utility>
 #include <variant>
@@ -44,11 +46,37 @@ struct PublishedPoses {
     Eigen::Matrix4f localToWorld = Eigen::Matrix4f::Identity();
 };
 
-struct FinalResult {
-    uint64_t revision = 0;
+struct DetectionFrame {
+    AcceptedFrameRecord record;
+    Clock::time_point submitted;
+    bool lostSinceLastCommit;
+};
+
+struct Publication {
+    OnlineLoopSolveStamp frozen;
+    std::shared_ptr<const PublishedPoses> poses;
+    const char* reason;
+    uint64_t committedTailCount = 0;
     uint64_t delivery = 0;
+    Clock::time_point submitted;
+    Clock::time_point solveStarted;
+    OnlineLoopTrigger::Seal triggerSeal;
     BatchEndLoopClosureResult result;
 };
+
+double elapsedMs(Clock::time_point from, Clock::time_point to)
+{
+    return std::chrono::duration<double, std::milli>(to - from).count();
+}
+
+Eigen::Matrix4f worldPose(const PublishedPoses* table, const AcceptedFrameRecord& record)
+{
+    if (!table) return record.pose;
+    const auto it = std::lower_bound(table->optimized.begin(), table->optimized.end(),
+        record.commitOrdinal, [](const auto& pose, uint64_t ordinal) { return pose.first < ordinal; });
+    if (it != table->optimized.end() && it->first == record.commitOrdinal) return it->second;
+    return (table->localToWorld * record.pose).eval();
+}
 
 // Selection is performed on the worker and only when a consumer has subscribed.
 // SlamInterface supplies dense interleaved XYZ/normal/RGB and a one-byte mask.
@@ -121,55 +149,14 @@ Eigen::Vector3f transformPoint(const Eigen::Matrix4f& pose, const Eigen::Vector3
     return pose.topLeftCorner<3, 3>() * point + pose.topRightCorner<3, 1>();
 }
 
-// T1 and T5 own only facts that already passed the geometric verifier.
-struct Trigger {
-    Clock::time_point first = Clock::time_point::max();
-    Clock::time_point lastSolve = Clock::time_point::min();
-    std::size_t pending = 0;
-    bool strong = false;
-    bool emergency = false;
-
-    void retain(const std::vector<BatchEndLoopEdgeSummary>& edges,
-                const OnlineLoopOptions& options)
-    {
-        if (edges.empty()) return;
-        if (pending == 0) first = Clock::now();
-        pending += edges.size();
-        for (const auto& edge : edges) {
-            const auto gap = std::abs(static_cast<int64_t>(edge.currentFrameId) - edge.anchorFrameId);
-            strong = strong || (gap >= options.minLoopFrameGap &&
-                edge.preSurfaceErrorMm >= options.minLoopSurfaceErrorMm);
-            emergency = emergency ||
-                (gap >= options.minLoopFrameGap && edge.preSurfaceErrorMm >= options.emergencySurfaceErrorMm);
-        }
-    }
-
-    Clock::time_point due(const OnlineLoopOptions& options) const
-    {
-        if (pending == 0 || (!strong && pending < options.minNewEdgesToTrigger)) {
-            return Clock::time_point::max();
-        }
-        const auto coalesced = first + std::chrono::milliseconds(options.coalesceWindowMs);
-        if (emergency || lastSolve == Clock::time_point::min()) return coalesced;
-        return std::max(coalesced, lastSolve + std::chrono::milliseconds(options.cooldownMs));
-    }
-
-    void attempted()
-    {
-        lastSolve = Clock::now();
-        first = Clock::time_point::max();
-        pending = 0;
-        strong = emergency = false;
-    }
-};
-
 } // namespace
 
 struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
     explicit State(const OnlineLoopOptions& online, BatchEndLoopClosureOptions batch)
         : options(online)
     {
-        if (!options.enabled || !options.enableLoopClosureTrigger) return;
+        if (!options.enabled || !(options.enableLoopClosureTrigger || options.enablePostRelocTrigger ||
+                                   options.enableDriftBudgetTrigger || options.enableIdleOpportunisticTrigger)) return;
         try {
             // TensorRT loads and warms its engine before the frontend starts
             // consuming frames, rather than competing on the first submap.
@@ -185,12 +172,13 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
 
     ~State()
     {
-        if (worker.joinable()) worker.detach(); // destructive calls made from its own callback
+        if (publisher.joinable()) publisher.detach(); // destruction from its own callback
     }
 
     void joinUnlessSelf()
     {
-        if (worker.joinable() && worker.get_id() != std::this_thread::get_id()) worker.join();
+        if (compute.joinable()) compute.join();
+        if (publisher.joinable() && publisher.get_id() != std::this_thread::get_id()) publisher.join();
     }
 
     void cancel()
@@ -199,14 +187,29 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
         stopping = true;
         ++stamp.revision;
         ingress.clear();
+        undetected.clear();
         cv.notify_all();
     }
 
-    void ensureWorker()
+    void ensureWorkers()
     {
-        if (worker.joinable() || stopping) return;
+        if (stopping) return;
         try {
-            worker = std::thread([self = shared_from_this()] {
+            if (!publisher.joinable()) {
+                publisher = std::thread([self = shared_from_this()] {
+                    try {
+                        self->deliver();
+                    } catch (const std::exception& e) {
+                        LogWarn("TRACKING_V3_ONLINE_LOOP status=publisher_failed reason={}", e.what());
+                        self->cancel();
+                    } catch (...) {
+                        LogWarn("TRACKING_V3_ONLINE_LOOP status=publisher_failed reason=unknown_exception");
+                        self->cancel();
+                    }
+                });
+            }
+            if (!detectorReady || compute.joinable()) return;
+            compute = std::thread([self = shared_from_this()] {
 #if defined(_WIN32)
                 (void)SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
 #endif
@@ -221,7 +224,9 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
                 }
             });
         } catch (const std::exception& e) {
-            stopping = true;
+            detectorReady = modeEnabled = false;
+            stopping = !publisher.joinable();
+            cv.notify_all();
             LogWarn("TRACKING_V3_ONLINE_LOOP status=worker_start_failed reason={}", e.what());
         }
     }
@@ -230,8 +235,7 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
     {
         const std::lock_guard<std::mutex> lock(mutex);
         computing = false;
-        stopping = true;
-        ingress.clear();
+        detectorReady = modeEnabled = false;
         undetected.clear();
         cv.notify_all();
     }
@@ -249,88 +253,114 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
     void run()
     {
         std::unique_lock<std::mutex> lock(mutex);
-        bool allowDetection = false;
+        Eigen::Matrix4f detectionCursorLocal = Eigen::Matrix4f::Identity();
+        Clock::time_point detectionSubmitted{};
         while (!stopping) {
             const bool recoveryBusy = FcgfRecoveryActivity::active();
             const bool detect = shouldDetect() && !recoveryBusy;
             // Only discovery can contend for the FCGF GPU. A solve from
             // already verified edges is CPU-only and never updates tracking.
-            const auto due = canRunOnline() ? trigger.due(options) : Clock::time_point::max();
-            // Do not start a full verification window ahead of an urgent solve.
-            const bool urgentSolvePending = trigger.emergency && due != Clock::time_point::max();
-            if (due <= Clock::now()) {
+            const auto reason = canRunOnline()
+                ? trigger.reason(options, detect && undetected.empty() && motion.idle(options))
+                : OnlineTriggerReason::None;
+            const auto due = trigger.due(reason, options);
+            const auto now = Clock::now();
+            // Do not start a full verification window ahead of a pending online solve.
+            const bool solvePending = due != Clock::time_point::max();
+            if (due <= now) {
                 auto frozen = stamp;
                 frozen.snapshotCommitOrdinal = detectionCursor;
-                const auto pendingEdges = trigger.pending;
-                const auto newestEdgeTime = trigger.first;
-                trigger.attempted();
+                const auto admission = trigger;
+                const auto queued = undetected.size();
+                trigger.attempted(now);
                 computing = true;
                 lock.unlock();
-                LogInfo("TRACKING_V3_ONLINE_LOOP status=started kind=Continuous epoch={} version={} cursor={} pendingEdges={} firstEdgeToSolveMs={:.3f}",
-                    frozen.sessionEpoch, frozen.globalVersion, frozen.snapshotCommitOrdinal, pendingEdges,
-                    std::chrono::duration<double, std::milli>(Clock::now() - newestEdgeTime).count());
+                const auto started = Clock::now();
+                LogInfo("TRACKING_V3_ONLINE_LOOP status=started kind=Continuous triggerReason={} epoch={} version={} cursor={} "
+                        "pendingEdges={} firstEdgeToSolveMs={:.3f} submitToSolveMs={:.3f} detectQueued={} sealOrdinal={} sealFrame={} sealToSolveMs={:.3f}",
+                    onlineTriggerName(reason), frozen.sessionEpoch, frozen.globalVersion, frozen.snapshotCommitOrdinal, admission.pending,
+                    elapsedMs(admission.first, started), elapsedMs(detectionSubmitted, started), queued,
+                    admission.seal.ordinal, admission.seal.frame, elapsedMs(admission.seal.submitted, started));
                 auto result = solver->solve();
-                lock.lock();
-                computing = false;
-                cv.notify_all();
-                lock.unlock();
                 if (result.optimized && result.postLoopSurfaceErrorMaxMm <= options.maxPostSurfaceErrorMm) {
-                    publish(frozen, "LoopClosureAuto", std::move(result), true);
+                    const auto table = queuePublication(frozen, detectionCursorLocal, std::move(result),
+                        onlineTriggerName(reason), detectionSubmitted, started, admission.seal);
+                    if (table) {
+                        solver->updatePoses(table->optimized);
+                        motion.published();
+                    }
                 } else {
-                    LogInfo("TRACKING_V3_ONLINE_LOOP status=rejected epoch={} cursor={} reason={} preMaxMm={:.6f} postMaxMm={:.6f}",
-                        frozen.sessionEpoch, frozen.snapshotCommitOrdinal,
+                    LogInfo("TRACKING_V3_ONLINE_LOOP status=rejected triggerReason={} epoch={} cursor={} reason={} preMaxMm={:.6f} postMaxMm={:.6f}",
+                        onlineTriggerName(reason), frozen.sessionEpoch, frozen.snapshotCommitOrdinal,
                         result.optimized ? "configured_surface_gate" : result.statusReason.c_str(),
                         result.preLoopSurfaceErrorMaxMm, result.postLoopSurfaceErrorMaxMm);
                 }
                 lock.lock();
-            } else if (detect && !urgentSolvePending && !undetected.empty() &&
-                       (allowDetection || ingress.empty())) {
-                auto record = std::move(undetected.front());
-                undetected.pop_front();
-                const auto pose = currentWorldPose(record);
+                computing = false;
+                cv.notify_all();
+            } else if (detect && !solvePending && solver->hasPendingVerification() &&
+                       undetected.size() <= options.framesPerSubmap / 4U) {
+                // Catch up to the committed tail before starting a costly window.
+                // A small allowance lets us verify while new frames keep arriving.
                 const auto epoch = stamp.sessionEpoch;
+                const auto queued = undetected.size();
+                const auto drift = motion.wantsDriftProbe(options);
+                const bool firstAdmission = trigger.pending == 0;
                 computing = true;
                 lock.unlock();
-                const auto priorSubmaps = solver->sealedSubmapCount();
-                auto newEdges = solver->ingest(record, pose);
-                detectionCursor = record.commitOrdinal;
-                if (solver->sealedSubmapCount() != priorSubmaps) {
-                    LogDebug("TRACKING_V3_ONLINE_SUBMAP epoch={} cursor={} submaps={} newEdges={}",
-                        epoch, detectionCursor, solver->sealedSubmapCount(), newEdges.size());
+                auto window = solver->verifyPending(drift, queued);
+                if (window && firstAdmission && !window->edges.empty()) {
+                    const auto& edge = window->edges.front();
+                    LogInfo("TRACKING_V3_ONLINE_LOOP status=admitted epoch={} cursor={} anchorFrame={} currentFrame={} source={} "
+                            "gap={} preMm={:.6f} edges={} sealOrdinal={} sealFrame={}", epoch, detectionCursor,
+                        edge.anchorFrameId, edge.currentFrameId, edge.seedSource,
+                        static_cast<int64_t>(edge.currentFrameId) - edge.anchorFrameId,
+                        edge.preSurfaceErrorMm, window->edges.size(), window->sealOrdinal, window->sealFrame);
                 }
-                if (trigger.pending == 0 && !newEdges.empty()) {
-                    const auto& first = newEdges.front();
-                    LogInfo("TRACKING_V3_ONLINE_LOOP status=admitted epoch={} cursor={} anchorFrame={} currentFrame={} source={} gap={} preMm={:.6f} edges={}",
-                        epoch, detectionCursor, first.anchorFrameId, first.currentFrameId,
-                        first.seedSource, static_cast<int64_t>(first.currentFrameId) - first.anchorFrameId,
-                        first.preSurfaceErrorMm, newEdges.size());
-                }
-                trigger.retain(newEdges, options);
                 lock.lock();
+                if (window) {
+                    if (window->driftProbe) motion.probed();
+                    trigger.retain(*window, options, Clock::now());
+                }
                 computing = false;
-                allowDetection = false;
                 cv.notify_all();
-            } else if (!ingress.empty()) {
-                auto next = std::move(ingress.front());
-                ingress.pop_front();
-                const auto frameConsumer = frameCallback;
-                const bool countSurface = options.enableOptimizationEvents && static_cast<bool>(visualCallback);
-                auto currentStamp = stamp;
-                const bool backlog = detectorReady;
+            } else if (detect && !undetected.empty()) {
+                auto next = std::move(undetected.front());
+                undetected.pop_front();
+                const auto& record = next.record;
+                const auto pose = worldPose(published.get(), record);
+                const auto epoch = stamp.sessionEpoch;
+                const auto queued = undetected.size();
+                computing = true;
                 lock.unlock();
-                if (auto* record = std::get_if<AcceptedFrameRecord>(&next)) {
-                    consumeFrame(*record, currentStamp, frameConsumer, countSurface);
-                    if (backlog) undetected.push_back(std::move(*record));
-                    allowDetection = true;
-                } else {
-                    auto& final = std::get<FinalResult>(next);
-                    currentStamp.revision = final.revision;
-                    currentStamp.snapshotCommitOrdinal = final.result.optimizedPoses.back().first;
-                    publish(currentStamp, "BatchEnd", std::move(final.result), false, final.delivery);
-                    markFinalHandedOff(final.delivery);
+                const auto started = Clock::now();
+                const auto priorSubmaps = solver->sealedSubmapCount();
+                // Keep the policy in commit order even if arrivals have backed up.
+                auto updatedMotion = motion;
+                const auto hints = updatedMotion.observe(record, next.lostSinceLastCommit, options);
+                const auto ingested = solver->ingest(record, pose, next.submitted,
+                    hints.beginRecoveryWindow, hints.postRelocBeforeSource);
+                if (ingested.appended) {
+                    if (ingested.recoveryWindowQueued) updatedMotion.recoveryWindowQueued();
+                    motion = updatedMotion;
+                }
+                const auto completed = Clock::now();
+                if (solver->sealedSubmapCount() != priorSubmaps) {
+                    LogInfo("TRACKING_V3_ONLINE_SUBMAP epoch={} cursor={} frame={} submaps={} "
+                            "submitToIngestStartMs={:.3f} ingestMs={:.3f} submitToIngestEndMs={:.3f} detectQueued={} postRelocQueued={}",
+                        epoch, record.commitOrdinal, record.frameId, solver->sealedSubmapCount(),
+                        elapsedMs(next.submitted, started), elapsedMs(started, completed),
+                        elapsedMs(next.submitted, completed), queued, ingested.recoveryWindowQueued);
                 }
                 lock.lock();
-            } else if (recoveryBusy && shouldDetect()) {
+                if (ingested.appended) {
+                    detectionCursor = record.commitOrdinal;
+                    detectionCursorLocal = record.pose;
+                    detectionSubmitted = next.submitted;
+                }
+                computing = false;
+                cv.notify_all();
+            } else if (recoveryBusy && shouldDetect() && (!undetected.empty() || solver->hasPendingVerification())) {
                 // FCGF activity spans sessions and doesn't signal this worker.
                 cv.wait_for(lock, std::chrono::milliseconds(5));
             } else if (due == Clock::time_point::max()) {
@@ -339,31 +369,46 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
                 cv.wait_until(lock, due);
             }
         }
-        undetected.clear();
-        lock.unlock();
-        solver.reset();
     }
 
-    Eigen::Matrix4f currentWorldPose(const AcceptedFrameRecord& record) const
+    void deliver()
     {
-        if (!published) return record.pose;
-        const auto it = std::lower_bound(published->optimized.begin(), published->optimized.end(),
-            record.commitOrdinal, [](const auto& pose, uint64_t ordinal) { return pose.first < ordinal; });
-        if (it != published->optimized.end() && it->first == record.commitOrdinal) return it->second;
-        return (published->localToWorld * record.pose).eval();
+        std::unique_lock<std::mutex> lock(mutex);
+        std::shared_ptr<const PublishedPoses> output;
+        uint64_t version = 0;
+        while (true) {
+            cv.wait(lock, [&] { return stopping || !ingress.empty(); });
+            if (stopping) return;
+            auto next = std::move(ingress.front());
+            ingress.pop_front();
+            const auto frameConsumer = frameCallback;
+            const auto visualConsumer = options.enableOptimizationEvents ? visualCallback : nullptr;
+            const auto queued = ingress.size();
+            const auto epoch = stamp.sessionEpoch;
+            lock.unlock();
+            if (auto* record = std::get_if<AcceptedFrameRecord>(&next)) {
+                consumeFrame(*record, epoch, version, output.get(), frameConsumer, bool(visualConsumer));
+            } else {
+                const auto& publication = std::get<Publication>(next);
+                output = publication.poses;
+                version = publication.frozen.globalVersion + 1U;
+                deliverPublication(publication, visualConsumer, queued);
+            }
+            lock.lock();
+        }
     }
 
     void consumeFrame(const AcceptedFrameRecord& record,
-                      const OnlineLoopSolveStamp& current,
+                      uint64_t epoch, uint64_t version, const PublishedPoses* poses,
                       const mastercontrol::FramePointCloudCallbackPtr& callback,
                       bool countSurface)
     {
         mastercontrol::FramePointCloudEvent event;
-        event.sessionEpoch = current.sessionEpoch;
-        event.globalVersion = current.globalVersion;
+        event.sessionEpoch = epoch;
+        event.globalVersion = version;
         event.commitOrdinal = record.commitOrdinal;
         event.frameId = record.frameId;
-        event.worldPose = currentWorldPose(record);
+        event.worldPose = worldPose(poses, record);
         event.isRecoveryFrame = record.recoveryEpisodeId != 0 && lastRecoveryEpisode != record.recoveryEpisodeId;
         lastRecoveryEpisode = record.recoveryEpisodeId;
         Eigen::Vector3f centroid = Eigen::Vector3f::Zero();
@@ -391,44 +436,67 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
         cv.notify_all();
     }
 
-    void publish(const OnlineLoopSolveStamp& frozen, const char* reason,
-                 BatchEndLoopClosureResult result, bool continuous, uint64_t delivery = 0)
+    std::shared_ptr<const PublishedPoses> queuePublication(
+        std::optional<OnlineLoopSolveStamp> onlineStamp, const Eigen::Matrix4f& cursorLocal,
+        BatchEndLoopClosureResult result, const char* reason = "BatchEnd", Clock::time_point submitted = {},
+        Clock::time_point solveStarted = {}, OnlineLoopTrigger::Seal triggerSeal = {})
     {
-        if (result.optimizedPoses.empty()) return;
-        const auto cursor = frameIndex(frozen.snapshotCommitOrdinal);
-        if (cursor == history.size() || result.optimizedPoses.back().first != frozen.snapshotCommitOrdinal) {
+        if (!result.optimized || result.optimizedPoses.empty()) return {};
+        const auto cursor = result.optimizedPoses.back().first;
+        if (onlineStamp && cursor != onlineStamp->snapshotCommitOrdinal) {
             LogWarn("TRACKING_V3_ONLINE_LOOP status=rejected reason=cursor_pose_missing epoch={} cursor={}",
-                frozen.sessionEpoch, frozen.snapshotCommitOrdinal);
-            return;
+                onlineStamp->sessionEpoch, onlineStamp->snapshotCommitOrdinal);
+            return {};
         }
         const auto prospective = std::make_shared<PublishedPoses>(PublishedPoses{
             std::move(result.optimizedPoses), Eigen::Matrix4f::Identity()});
-        prospective->localToWorld = onlineLoopTailCorrection(history[cursor].local,
-            prospective->optimized.back().second);
-        mastercontrol::OptimizationVisualCallbackPtr callback;
-        uint64_t committedTailCount = 0;
-        {
-            const std::lock_guard<std::mutex> lock(mutex);
-            if (stopping || (continuous && !canRunOnline()) || !canPublishOnlineLoop(frozen, stamp)) {
-                LogDebug("TRACKING_V3_ONLINE_LOOP status=stale epoch={} cursor={} version={}",
-                    frozen.sessionEpoch, frozen.snapshotCommitOrdinal, frozen.globalVersion);
-                return;
-            }
-            published = prospective;
-            committedTailCount = stamp.snapshotCommitOrdinal - frozen.snapshotCommitOrdinal;
-            ++stamp.globalVersion;
-            if (options.enableOptimizationEvents) callback = visualCallback;
+        prospective->localToWorld = onlineLoopTailCorrection(cursorLocal, prospective->optimized.back().second);
+
+        const std::lock_guard<std::mutex> lock(mutex);
+        auto frozen = onlineStamp.value_or(stamp);
+        frozen.snapshotCommitOrdinal = cursor;
+        if (stopping || !publisher.joinable() || (onlineStamp && !canRunOnline()) ||
+            !canPublishOnlineLoop(frozen, stamp)) {
+            LogDebug("TRACKING_V3_ONLINE_LOOP status=stale epoch={} cursor={} version={}",
+                frozen.sessionEpoch, cursor, frozen.globalVersion);
+            return {};
         }
-        auto event = updateDisplayedPoses(frozen, reason, result, *prospective, static_cast<bool>(callback));
-        if (solver) solver->updatePoses(prospective->optimized);
-        LogInfo("TRACKING_V3_ONLINE_LOOP status=published kind={} epoch={} version={} cursor={} frames={} tail={} edges={} preMaxMm={:.6f} postMaxMm={:.6f} solverMs={:.3f}",
+        // Linearize the version switch against enqueue(): every record before
+        // the marker is a delta in the old version; every later frame has the new pose.
+        const auto delivery = onlineStamp ? 0U : queuedFinal + 1U;
+        ingress.emplace_back(Publication{frozen, prospective, reason, stamp.snapshotCommitOrdinal - cursor,
+            delivery, submitted, solveStarted, triggerSeal, std::move(result)});
+        if (delivery) queuedFinal = delivery;
+        published = prospective;
+        ++stamp.globalVersion;
+        cv.notify_all();
+        return prospective;
+    }
+
+    void deliverPublication(const Publication& publication,
+                            const mastercontrol::OptimizationVisualCallbackPtr& callback, std::size_t queued)
+    {
+        const auto& [frozen, poses, reason, tail, delivery, submitted, solveStarted, triggerSeal, result] = publication;
+        auto event = updateDisplayedPoses(frozen, reason, result, *poses, bool(callback));
+        const auto now = Clock::now();
+        LogInfo("TRACKING_V3_ONLINE_LOOP status=published kind={} epoch={} version={} cursor={} frames={} tail={} edges={} "
+                "preMaxMm={:.6f} postMaxMm={:.6f} solverMs={:.3f} submitToPublishMs={:.3f} solveToPublishMs={:.3f} publishQueued={} "
+                "sealOrdinal={} sealFrame={} sealToPublishMs={:.3f}",
             reason, frozen.sessionEpoch, event.newGlobalVersion, frozen.snapshotCommitOrdinal,
-            history.size(), committedTailCount, result.admittedEdges.size(),
-            result.preLoopSurfaceErrorMaxMm, result.postLoopSurfaceErrorMaxMm, event.solverTimeMs);
-        // The final pose version and the callback are now owned by this
-        // worker. Stop may cancel later queued frames, but cannot discard it.
+            history.size(), tail, result.admittedEdges.size(), result.preLoopSurfaceErrorMaxMm,
+            result.postLoopSurfaceErrorMaxMm, event.solverTimeMs, delivery ? 0.0 : elapsedMs(submitted, now),
+            delivery ? 0.0 : elapsedMs(solveStarted, now), queued, triggerSeal.ordinal, triggerSeal.frame,
+            delivery ? 0.0 : elapsedMs(triggerSeal.submitted, now));
         markFinalHandedOff(delivery);
-        invokeEvent(callback, event);
+        if (callback) {
+            const auto callbackStarted = Clock::now();
+            invokeEvent(callback, event);
+            const auto completed = Clock::now();
+            LogInfo("TRACKING_V3_ONLINE_LOOP status=callback_returned kind={} epoch={} version={} cursor={} "
+                    "callbackMs={:.3f} submitToCallbackReturnMs={:.3f}",
+                reason, frozen.sessionEpoch, event.newGlobalVersion, frozen.snapshotCommitOrdinal,
+                elapsedMs(callbackStarted, completed), delivery ? 0.0 : elapsedMs(submitted, completed));
+        }
     }
 
     mastercontrol::OptimizationVisualEvent updateDisplayedPoses(
@@ -446,7 +514,8 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
         event.solverTimeMs = static_cast<float>(result.solveSeconds * 1000.0);
 
         std::size_t cursor = 0;
-        const auto last = history.size() - 1U;
+        const auto last = history.empty() ? 0U : history.size() - 1U;
+        if (makeEvent) event.frameUpdates.reserve(history.size());
         for (std::size_t i = 0; i < history.size(); ++i) {
             auto& frame = history[i];
             while (cursor < poses.optimized.size() && poses.optimized[cursor].first < frame.ordinal) ++cursor;
@@ -534,22 +603,25 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
     bool stopping = false;
     bool computing = false;
     int recoveryQuietFrames = 3;
+    bool lostSinceLastCommit = false;
     mastercontrol::FramePointCloudCallbackPtr frameCallback;
     mastercontrol::OptimizationVisualCallbackPtr visualCallback;
-    std::deque<std::variant<AcceptedFrameRecord, FinalResult>> ingress;
+    std::deque<std::variant<AcceptedFrameRecord, Publication>> ingress;
     std::shared_ptr<const PublishedPoses> published;
     uint64_t queuedFinal = 0;
     uint64_t handedOffFinal = 0;
 
-    // The worker owns geometric state. Its queue holds shared frame handles
-    // already owned by the session, rather than duplicating image buffers.
-    std::deque<AcceptedFrameRecord> undetected;
+    // Both queues retain shared frame handles, not a second image copy.
+    std::deque<DetectionFrame> undetected;
+    // Only the publisher touches display history; only compute touches solver.
     std::vector<FramePose> history;
+    uint64_t lastRecoveryEpisode = 0;
     std::unique_ptr<IncrementalLoopClosureWorker> solver;
     uint64_t detectionCursor = 0;
-    uint64_t lastRecoveryEpisode = 0;
-    Trigger trigger;
-    std::thread worker;
+    OnlineLoopMotion motion;
+    OnlineLoopTrigger trigger;
+    std::thread compute;
+    std::thread publisher;
 };
 
 TrackingV3OnlineLoop::TrackingV3OnlineLoop(const OnlineLoopOptions& options,
@@ -596,7 +668,7 @@ void TrackingV3OnlineLoop::resume()
 {
     const std::lock_guard<std::mutex> lock(state_->mutex);
     state_->active = true;
-    if (state_->options.enabled || state_->frameCallback || state_->visualCallback) state_->ensureWorker();
+    if (state_->detectorReady || state_->frameCallback || state_->visualCallback) state_->ensureWorkers();
     state_->cv.notify_all();
 }
 
@@ -635,7 +707,10 @@ void TrackingV3OnlineLoop::notifyTrackingOutcome(bool accepted, bool previouslyT
 {
     const std::lock_guard<std::mutex> lock(state_->mutex);
     if (!state_->modeEnabled) return;
-    if (!accepted && previouslyTracking) state_->recoveryQuietFrames = 0;
+    if (!accepted && previouslyTracking) {
+        state_->recoveryQuietFrames = 0;
+        state_->lostSinceLastCommit = true;
+    }
     if (accepted && state_->recoveryQuietFrames < 3) {
         if (++state_->recoveryQuietFrames == 3) state_->cv.notify_all();
     }
@@ -645,21 +720,19 @@ void TrackingV3OnlineLoop::enqueue(AcceptedFrameRecord record)
 {
     const std::lock_guard<std::mutex> lock(state_->mutex);
     if (state_->stopping || record.commitOrdinal <= state_->stamp.snapshotCommitOrdinal) return;
-    state_->ensureWorker();
+    state_->ensureWorkers();
     if (state_->stopping) return;
     state_->stamp.snapshotCommitOrdinal = record.commitOrdinal;
+    if (state_->detectorReady) {
+        state_->undetected.push_back({record, Clock::now(), std::exchange(state_->lostSinceLastCommit, false)});
+    }
     state_->ingress.emplace_back(std::move(record));
-    state_->cv.notify_one();
+    state_->cv.notify_all();
 }
 
-void TrackingV3OnlineLoop::publishFinal(BatchEndLoopClosureResult result)
+void TrackingV3OnlineLoop::publishFinal(BatchEndLoopClosureResult result, const Eigen::Matrix4f& cursorLocal)
 {
-    if (!result.optimized || result.optimizedPoses.empty()) return;
-    const std::lock_guard<std::mutex> lock(state_->mutex);
-    if (state_->stopping || state_->stamp.snapshotCommitOrdinal == 0) return;
-    state_->ingress.emplace_back(FinalResult{
-        state_->stamp.revision, ++state_->queuedFinal, std::move(result)});
-    state_->cv.notify_one();
+    state_->queuePublication(std::nullopt, cursorLocal, std::move(result));
 }
 
 bool TrackingV3OnlineLoop::drainFinal(int timeoutMs)
@@ -668,7 +741,7 @@ bool TrackingV3OnlineLoop::drainFinal(int timeoutMs)
     std::unique_lock<std::mutex> lock(state->mutex);
     const auto target = state->queuedFinal;
     // A reentrant lifecycle call from the callback cannot wait for itself.
-    if (target <= state->handedOffFinal || state->worker.get_id() == std::this_thread::get_id()) return true;
+    if (target <= state->handedOffFinal || state->publisher.get_id() == std::this_thread::get_id()) return true;
     const auto done = [&] { return state->stopping || state->handedOffFinal >= target; };
     if (timeoutMs >= 0) {
         (void)state->cv.wait_for(lock, std::chrono::milliseconds(timeoutMs), done);

@@ -5,7 +5,7 @@
 #include <string>
 
 int RunTrackingV3PacedReplay(const std::string& path, int first, int last,
-                            const std::string& jsonConfig, cv::Mat& cameraQ,
+                            const std::string& jsonConfig,
                             int periodMs, int finishTimeoutMs,
                             mastercontrol::MeshData* finalMesh,
                             mastercontrol::MeshData* accumulatedChunks,

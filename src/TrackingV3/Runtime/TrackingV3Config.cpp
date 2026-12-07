@@ -411,6 +411,9 @@ OnlineLoopOptions readOnlineLoopOptions(const nlohmann::json& optimization)
     readRange(optimization, "submapVoxelMm", options.submapVoxelMm, 0.05, 5.0);
     if (const auto* online = objectMember(optimization, "online")) {
         readBool(*online, "enableLoopClosureTrigger", options.enableLoopClosureTrigger);
+        readBool(*online, "enablePostRelocTrigger", options.enablePostRelocTrigger);
+        readBool(*online, "enableDriftBudgetTrigger", options.enableDriftBudgetTrigger);
+        readBool(*online, "enableIdleOpportunisticTrigger", options.enableIdleOpportunisticTrigger);
         readInt(*online, "minLoopFrameGap", options.minLoopFrameGap, 1);
         readSize(*online, "minNewEdgesToTrigger", options.minNewEdgesToTrigger, 1);
         readInt(*online, "coalesceWindowMs", options.coalesceWindowMs, 0);
@@ -418,6 +421,13 @@ OnlineLoopOptions readOnlineLoopOptions(const nlohmann::json& optimization)
         readRange(*online, "minPreSurfaceErrorMm", options.minLoopSurfaceErrorMm, 0.0, 100.0);
         readRange(*online, "urgentSurfaceErrorMm", options.emergencySurfaceErrorMm, 0.0, 100.0);
         readRange(*online, "maxPostSurfaceErrorMm", options.maxPostSurfaceErrorMm, 0.01, 0.5);
+        readSize(*online, "postRelocStableFrames", options.postRelocStableFrames, 1);
+        readSize(*online, "driftBudgetFrames", options.driftBudgetFrames, 1);
+        readRange(*online, "driftBudgetPathMm", options.driftBudgetPathMm, 0.01, 10000.0);
+        readRange(*online, "driftBudgetRotationDeg", options.driftBudgetRotationDeg, 0.01, 10000.0);
+        readSize(*online, "idleConsecutiveFrames", options.idleConsecutiveFrames, 1);
+        readRange(*online, "idleMaxStepTranslationMm", options.idleMaxStepTranslationMm, 0.0, 100.0);
+        readRange(*online, "idleMaxStepRotationDeg", options.idleMaxStepRotationDeg, 0.0, 180.0);
     }
     if (const auto* final = objectMember(optimization, "batchEnd")) {
         bool enableFinalSolve = true;
@@ -921,6 +931,98 @@ void applyMotionPriorExplicitOverrides(const nlohmann::json& root,
              options.useTrackingOnlyPriorChain);
 }
 
+CoarseAlignerMode parseCoarseAlignerMode(const std::string& raw)
+{
+    const std::string token = normalizeToken(raw);
+    if (token == "ndt" || token == "gpundt" || token == "cudandt") {
+        return CoarseAlignerMode::GpuNdt;
+    }
+    if (token == "fcgf" || token == "gpufcgf") {
+        return CoarseAlignerMode::GpuFcgf;
+    }
+    if (token == "ndtthenfcgf" || token == "gpundtthenfcgf" || token == "cascade" || token == "hybrid") {
+        return CoarseAlignerMode::GpuNdtThenFcgf;
+    }
+    return CoarseAlignerMode::LegacyParticle;
+}
+
+GpuCoarseAlignerOptions readGpuCoarseAlignerOptions(
+    const nlohmann::json& root,
+    int defaultCudaDevice)
+{
+    GpuCoarseAlignerOptions options;
+    options.mode = CoarseAlignerMode::LegacyParticle;
+    options.ndt.requestedDevice = defaultCudaDevice;
+    const auto* v3 = objectMember(root, "trackingV3");
+    if (v3 == nullptr) {
+        return options;
+    }
+    // 默认优先沿用 reloc 中的模型目录，显式设置 coarseAligner.fcgf.modelDirectory 时以显式为准。
+    if (const auto* reloc = objectMember(*v3, "reloc")) {
+        if (reloc->contains("modelDirectory") && (*reloc)["modelDirectory"].is_string()) {
+            options.fcgf.modelDirectory = (*reloc)["modelDirectory"].get<std::string>();
+        }
+    }
+    const auto* coarse = objectMember(*v3, "coarseAligner");
+    if (coarse == nullptr) {
+        return options;
+    }
+    if (coarse->contains("mode") && (*coarse)["mode"].is_string()) {
+        options.mode = parseCoarseAlignerMode((*coarse)["mode"].get<std::string>());
+    }
+    readDouble(*coarse, "residualConfidenceScaleMm", options.residualConfidenceScaleMm);
+    readDouble(*coarse, "cascadeNdtMinConfidence", options.cascadeNdtMinConfidence);
+    readDouble(*coarse, "cascadeFcgfFallbackMaxPredictedStepMm",
+               options.cascadeFcgfFallbackMaxPredictedStepMm);
+
+    if (const auto* ndt = objectMember(*coarse, "ndt")) {
+        if (ndt->contains("voxelSizesMm") && (*ndt)["voxelSizesMm"].is_array()) {
+            std::vector<float> levels;
+            for (const auto& item : (*ndt)["voxelSizesMm"]) {
+                if (item.is_number()) {
+                    const float v = item.get<float>();
+                    if (std::isfinite(v) && v >= 0.4F) {
+                        levels.push_back(v);
+                    }
+                }
+            }
+            if (!levels.empty()) {
+                options.ndt.voxelSizesMm = std::move(levels);
+            }
+        }
+        readInt(*ndt, "maxIterationsPerLevel", options.ndt.maxIterationsPerLevel, 1);
+        readInt(*ndt, "maxSourcePoints", options.ndt.maxSourcePoints, 64);
+        readInt(*ndt, "maxTargetPoints", options.ndt.maxTargetPoints, 256);
+        readInt(*ndt, "minPointsPerVoxel", options.ndt.minPointsPerVoxel, 2);
+        readInt(*ndt, "minValidTargetVoxels", options.ndt.minValidTargetVoxels, 4);
+        readFloat(*ndt, "outlierRatio", options.ndt.outlierRatio);
+        readDouble(*ndt, "stepStopTranslationMm", options.ndt.stepStopTranslationMm);
+        readDouble(*ndt, "stepStopRotationRad", options.ndt.stepStopRotationRad);
+        readDouble(*ndt, "minInlierRatio", options.ndt.minInlierRatio);
+        readDouble(*ndt, "maxMeanResidualMm", options.ndt.maxMeanResidualMm);
+        readBool(*ndt, "usePredictedPoseInitialGuess", options.ndt.usePredictedPoseInitialGuess);
+        readInt(*ndt, "requestedDevice", options.ndt.requestedDevice, 0);
+    }
+
+    if (const auto* fcgf = objectMember(*coarse, "fcgf")) {
+        if (fcgf->contains("modelDirectory") && (*fcgf)["modelDirectory"].is_string()) {
+            options.fcgf.modelDirectory = (*fcgf)["modelDirectory"].get<std::string>();
+        }
+        readFloat(*fcgf, "voxelSizeMm", options.fcgf.voxelSizeMm);
+        readFloat(*fcgf, "similarityThreshold", options.fcgf.similarityThreshold);
+        readInt(*fcgf, "fgrIterations", options.fcgf.fgrIterations, 1);
+        readFloat(*fcgf, "fgrInitialMu", options.fcgf.fgrInitialMu);
+        readFloat(*fcgf, "fgrFinalMu", options.fcgf.fgrFinalMu);
+        readFloat(*fcgf, "geometricInlierDistanceMm", options.fcgf.geometricInlierDistanceMm);
+        readInt(*fcgf, "maxPointsPerCloud", options.fcgf.maxPointsPerCloud, 256);
+        readInt(*fcgf, "maxCurrentPointsForMatching", options.fcgf.maxCurrentPointsForMatching, 64);
+        readInt(*fcgf, "maxReferencePointsForMatching", options.fcgf.maxReferencePointsForMatching, 64);
+        readInt(*fcgf, "minCorrespondences", options.fcgf.minCorrespondences, 3);
+        readBool(*fcgf, "preferHighPriority", options.fcgf.preferHighPriority);
+    }
+    return options;
+}
+
 } // namespace
 
 const char* trackingV3FallbackPolicyName(TrackingV3FallbackPolicy policy) noexcept
@@ -1090,13 +1192,17 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
     config.islandFilterOptions_ = readIslandFilterOptions(config.root_);
     config.legacyOctreeOptions_ = readLegacyOctreeOptions(config.root_);
     config.cudaTsdfSurfaceStateOptions_ = readCudaTsdfSurfaceStateOptions(config.root_);
+    config.gpuCoarseAlignerOptions_ = readGpuCoarseAlignerOptions(
+        config.root_, config.cudaTsdfSurfaceStateOptions_.requestedDevice);
     if (const auto* v3 = config.trackingV3()) {
         const auto reloc = v3->find("reloc");
         if (reloc != v3->end() && reloc->is_object() &&
             reloc->contains("mode") && (*reloc)["mode"] == "fcgf") {
             try {
                 config.fcgfRelocOptions_ = readFcgfOptions(*reloc);
-                config.fcgfRelocOptions_->preferHighPriority = config.onlineLoopOptions_.enabled;
+                // Frontend FCGF priority is independent of an optional online
+                // detector; its lower-priority stream is configured separately.
+                config.fcgfRelocOptions_->preferHighPriority = true;
             } catch (const std::exception& error) {
                 return TrackingResult<TrackingV3Config>::failure(
                     TrackingStatusCode::InvalidInput, "TrackingV3Config", error.what());
@@ -1111,6 +1217,7 @@ TrackingResult<TrackingV3Config> TrackingV3ConfigLoader::load(std::string jsonCo
                       ? "Sequential+DiagnosticLk"
                       : "Sequential"},
         {"fine", "PriorPoseFineAligner"},
+        {"coarse", coarseAlignerModeName(config.gpuCoarseAlignerOptions_.mode)},
         {"validator", "SurfacePoseValidator"},
         {"reloc", config.fcgfRelocOptions_ ? "FcgfReLOCAdapter" : "LegacyFeatureReLOCAdapter"},
         {"optimizationMode", static_cast<int>(config.optimizationMode_)},

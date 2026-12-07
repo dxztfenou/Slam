@@ -112,6 +112,21 @@ FcgfReLOCAdapter::FcgfReLOCAdapter(const FcgfOptions& options, PointCloudSurface
     if (aftercure::Log::GetLog() != nullptr && !fcgfAvailable_) {
         LogWarn("TRACKING_V3_FCGF disabled: {}", index_.error());
     }
+    if (fcgfAvailable_) {
+        indexWorker_ = std::thread([this] { runIndexWorker(); });
+    }
+}
+
+FcgfReLOCAdapter::~FcgfReLOCAdapter()
+{
+    {
+        const std::lock_guard<std::mutex> lock(indexMutex_);
+        stoppingWorker_ = true;
+    }
+    indexCv_.notify_all();
+    if (indexWorker_.joinable()) {
+        indexWorker_.join();
+    }
 }
 
 bool FcgfReLOCAdapter::available() const noexcept
@@ -122,68 +137,71 @@ bool FcgfReLOCAdapter::available() const noexcept
 void FcgfReLOCAdapter::setCancelled(bool cancelled) noexcept
 {
     cancelled_.store(cancelled, std::memory_order_relaxed);
-}
-
-void FcgfReLOCAdapter::finishReference()
-{
-    if (!inFlight_.valid()) return;
-    try {
-        if (inFlight_.get()) {
-            lastIndexedPose_ = queuedPose_;
-            ++indexedCount_;
-            if (indexedCount_ == 1 && aftercure::Log::GetLog() != nullptr) {
-                LogInfo("TRACKING_V3_FCGF_INDEX_READY referenceFrame={}", queuedId_);
-            }
-        } else if (aftercure::Log::GetLog() != nullptr) {
-            LogDebug("TRACKING_V3_FCGF reference={} failed: {}", queuedId_, index_.error());
+    if (cancelled) {
+        {
+            const std::lock_guard<std::mutex> lock(indexMutex_);
+            insertQueue_.clear();
         }
-    } catch (const std::exception& e) {
-        if (aftercure::Log::GetLog() != nullptr) {
-            LogWarn("TRACKING_V3_FCGF reference extraction failed: {}", e.what());
-        }
+        indexCv_.notify_all();
     }
 }
 
-void FcgfReLOCAdapter::startReferenceAsync(
-    int frameId, const Eigen::Matrix4f& pose, SurfaceFrame frame)
+void FcgfReLOCAdapter::runIndexWorker()
 {
-    queuedId_ = frameId;
-    queuedPose_ = pose;
-    try {
-        inFlight_ = std::async(std::launch::async, [this, frame = std::move(frame), id = queuedId_, pose = queuedPose_] {
+    for (;;) {
+        PendingReference job;
+        {
+            std::unique_lock<std::mutex> lock(indexMutex_);
+            indexCv_.wait(lock, [&] { return stoppingWorker_ || !insertQueue_.empty(); });
+            if (stoppingWorker_ && insertQueue_.empty()) {
+                return;
+            }
+            if (cancelled_.load(std::memory_order_relaxed)) {
+                insertQueue_.clear();
+                indexCv_.notify_all();
+                continue;
+            }
+            job = std::move(insertQueue_.front());
+            insertQueue_.pop_front();
+            workerBusy_ = true;
+        }
+
+        bool inserted = false;
+        try {
             std::vector<float> packed;
             std::size_t count = 0;
-            const auto* points = fcgfPoints(frame, packed, count);
-            return points && index_.insert(id, pose, points, count);
-        });
-    } catch (const std::system_error& e) {
-        if (aftercure::Log::GetLog() != nullptr) {
-            LogWarn("TRACKING_V3_FCGF could not start reference extraction: {}", e.what());
+            const auto* points = fcgfPoints(job.frame, packed, count);
+            inserted = (points != nullptr) && index_.insert(job.frameId, job.pose, points, count);
+            if (!inserted && aftercure::Log::GetLog() != nullptr) {
+                LogDebug("TRACKING_V3_FCGF reference={} failed: {}", job.frameId, index_.error());
+            }
+        } catch (const std::exception& e) {
+            if (aftercure::Log::GetLog() != nullptr) {
+                LogWarn("TRACKING_V3_FCGF reference extraction failed: {}", e.what());
+            }
         }
+
+        {
+            const std::lock_guard<std::mutex> lock(indexMutex_);
+            if (inserted) {
+                ++indexedCount_;
+                if (indexedCount_ == 1 && aftercure::Log::GetLog() != nullptr) {
+                    LogInfo("TRACKING_V3_FCGF_INDEX_READY referenceFrame={}", job.frameId);
+                }
+            }
+            workerBusy_ = false;
+        }
+        indexCv_.notify_all();
     }
 }
 
-void FcgfReLOCAdapter::flushDeferredReferenceSync()
+void FcgfReLOCAdapter::flushPendingInserts()
 {
-    if (!deferredRef_ || cancelled_.load(std::memory_order_relaxed)) {
-        deferredRef_.reset();
-        return;
-    }
-    auto deferred = std::exchange(deferredRef_, std::nullopt);
-    if (lastIndexedPose_ && translationDistance(deferred->pose, *lastIndexedPose_) < 1.0F &&
-        rotationDistance(deferred->pose, *lastIndexedPose_) < 0.05236) {
-        return;
-    }
-    std::vector<float> packed;
-    std::size_t count = 0;
-    const auto* points = fcgfPoints(deferred->frame, packed, count);
-    if (points && index_.insert(deferred->frameId, deferred->pose, points, count)) {
-        lastIndexedPose_ = deferred->pose;
-        ++indexedCount_;
-        if (indexedCount_ == 1 && aftercure::Log::GetLog() != nullptr) {
-            LogInfo("TRACKING_V3_FCGF_INDEX_READY referenceFrame={}", deferred->frameId);
-        }
-    }
+    std::unique_lock<std::mutex> lock(indexMutex_);
+    indexCv_.wait(lock, [&] {
+        return stoppingWorker_ || cancelled_.load(std::memory_order_relaxed) ||
+               (!workerBusy_ && insertQueue_.empty());
+    });
 }
 
 void FcgfReLOCAdapter::onFrameCommitted(const AcceptedFrameRecord& record)
@@ -200,23 +218,25 @@ void FcgfReLOCAdapter::onFrameCommitted(const AcceptedFrameRecord& record)
     }
     if (!hostPositions(record.frame.view(FrameResidency::HostOnly))) return;
 
-    if (inFlight_.valid()) {
-        if (inFlight_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-            // 异步入库正忙时暂存最新关键帧，防止失跟前边缘关键帧被随机丢弃
-            if (!lastIndexedPose_ || translationDistance(record.pose, *lastIndexedPose_) >= 1.0F ||
-                rotationDistance(record.pose, *lastIndexedPose_) >= 0.05236) {
-                deferredRef_ = PendingReference{record.frameId, record.pose, record.frame};
-            }
-            return;
-        }
-        finishReference();
-    }
-    if (lastIndexedPose_ && translationDistance(record.pose, *lastIndexedPose_) < 1.0F &&
-        rotationDistance(record.pose, *lastIndexedPose_) < 0.05236) {
+    // 关键帧筛选完全由确定性位姿几何步长决定，与后台特征抽取线程调度快慢解耦，保证每次回放参考库逐帧一致
+    if (lastScheduledPose_ && translationDistance(record.pose, *lastScheduledPose_) < 1.0F &&
+        rotationDistance(record.pose, *lastScheduledPose_) < 0.05236) {
         return;
     }
-    deferredRef_.reset();
-    startReferenceAsync(record.frameId, record.pose, record.frame);
+    lastScheduledPose_ = record.pose;
+    {
+        std::unique_lock<std::mutex> lock(indexMutex_);
+        constexpr std::size_t kMaxPendingInserts = 16U;
+        indexCv_.wait(lock, [&] {
+            return stoppingWorker_ || cancelled_.load(std::memory_order_relaxed) ||
+                   insertQueue_.size() < kMaxPendingInserts;
+        });
+        if (stoppingWorker_ || cancelled_.load(std::memory_order_relaxed)) {
+            return;
+        }
+        insertQueue_.push_back(PendingReference{record.frameId, record.pose, record.frame});
+    }
+    indexCv_.notify_one();
 }
 
 std::optional<FcgfReLOCAdapter::Refined> FcgfReLOCAdapter::refine(
@@ -250,6 +270,12 @@ std::optional<FcgfReLOCAdapter::Refined> FcgfReLOCAdapter::refine(
     validation.alignment = fine.value;
     validation.reference = alignment.reference;
     validation.referenceQuality = alignment.reference.quality;
+    MotionPriorCandidate relocPrior;
+    relocPrior.source = MotionPriorSource::Reloc;
+    relocPrior.pose = seed;
+    relocPrior.poseValid = true;
+    relocPrior.confidence = std::max(fine.value.confidence, 1.0e-3);
+    validation.priorCandidates.push_back(std::move(relocPrior));
     validation.lastAcceptedPose = request.lastAcceptedPose;
     validation.lastAcceptedPoseValid = request.lastAcceptedPoseValid;
     validation.lastAcceptedFrameId = request.lastAcceptedFrameId;
@@ -315,8 +341,7 @@ TrackingResult<ReLOCResult> FcgfReLOCAdapter::tryRecover(const ReLOCRequest& req
     result.value.failureStage = ReLOCFailureStage::FeatureReLOC;
     auto previousList = std::exchange(pending_, {});
     if (cancelled_.load(std::memory_order_relaxed)) return result;
-    finishReference();
-    flushDeferredReferenceSync();
+    flushPendingInserts();
     const auto matches = index_.query(points, count, request.frameId - 1, true);
     if (aftercure::Log::GetLog() != nullptr) {
         LogDebug("TRACKING_V3_FCGF frame={} cached={} coarseMatches={} error={}",
@@ -328,7 +353,17 @@ TrackingResult<ReLOCResult> FcgfReLOCAdapter::tryRecover(const ReLOCRequest& req
     RefinementCounts counts;
     for (const auto& match : matches) {
         if (cancelled_.load(std::memory_order_relaxed)) return result;
-        if (auto candidate = refine(map_, request, match.referencePose * match.targetFromQuery, counts)) {
+        const Eigen::Matrix4f seed = match.referencePose * match.targetFromQuery;
+        if (auto candidate = refine(map_, request, seed, counts)) {
+            if (aftercure::Log::GetLog() != nullptr) {
+                const auto st = seed.topRightCorner<3, 1>();
+                const auto ct = candidate->candidate.pose.topRightCorner<3, 1>();
+                LogDebug("TRACKING_V3_FCGF_CAND_PROBE frame={} refId={} sim={:.9f} fcgfCorr={} fcgfRes={:.9f} "
+                         "seedT=({:.9f},{:.9f},{:.9f}) fineT=({:.9f},{:.9f},{:.9f}) corr={}",
+                    request.frameId, match.id, match.similarity, match.correspondences,
+                    match.residualMm, st.x(), st.y(), st.z(), ct.x(), ct.y(), ct.z(),
+                    candidate->candidate.correspondenceCount);
+            }
             candidates.push_back(*candidate);
         }
     }

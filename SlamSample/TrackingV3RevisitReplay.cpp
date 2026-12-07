@@ -2,14 +2,18 @@
 
 #include "TrackingV3/Optimization/RevisitSubmaps.h"
 #include "TrackingV3/Optimization/SubmapRevisitVerifier.h"
+#include "TrackingV3/Optimization/FcgfRevisitProposer.h"
+#include "TrackingV3/Fcgf/FcgfJson.h"
 #include "TrackingV3/Surface/SparseFrameInput.h"
 #include "json.hpp"
 
+#include <Eigen/Geometry>
 #include <Eigen/LU>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 
 #include <cmath>
+#include <chrono>
 #include <cstdio>
 #include <cstdint>
 #include <fstream>
@@ -295,14 +299,32 @@ json Direction(const v3::RevisitDirectionStats& stats)
             {"spanMajorMm", Value(stats.spanMajorMm)}, {"spanMinorMm", Value(stats.spanMinorMm)}};
 }
 
-json Submap(const v3::RevisitSubmap& submap)
+json Submap(const v3::RevisitSubmap& submap,
+            const std::map<int, int>& frameIdOfSource,
+            const std::map<int, std::array<double, 16>>& rawPoseOfSource)
 {
     auto members = json::array();
     for (const auto& member : submap.members) {
-        members.push_back({{"sourceId", member.sourceId}, {"commitOrdinal", member.commitOrdinal},
-                           {"submapFromFrame", Matrix(member.submapFromFrame)}, {"holdout", member.holdout}});
+        json m{{"sourceId", member.sourceId}, {"commitOrdinal", member.commitOrdinal},
+               {"submapFromFrame", Matrix(member.submapFromFrame)}, {"holdout", member.holdout}};
+        const auto fidIt = frameIdOfSource.find(member.sourceId);
+        if (fidIt != frameIdOfSource.end()) {
+            m["frameId"] = fidIt->second;
+        }
+        const auto rawIt = rawPoseOfSource.find(member.sourceId);
+        if (rawIt != rawPoseOfSource.end()) {
+            m["rawOriginalPose"] = rawIt->second;
+        }
+        members.push_back(std::move(m));
+    }
+    Eigen::Vector3d focus = Eigen::Vector3d(0.0, 0.0, 50.0);
+    if (!submap.fitPoints.empty()) {
+        focus.setZero();
+        for (const auto& p : submap.fitPoints) focus += p.cast<double>();
+        focus /= static_cast<double>(submap.fitPoints.size());
     }
     return {{"id", submap.id}, {"worldFromSubmap", Matrix(submap.worldFromSubmap)},
+            {"surfaceFocusMm", {Value(focus.x()), Value(focus.y()), Value(focus.z())}},
             {"fitPoints", submap.fitPoints.size()}, {"holdoutPoints", submap.holdoutPoints.size()},
             {"members", std::move(members)}};
 }
@@ -314,11 +336,16 @@ json Candidate(const v3::RevisitCandidateResult& candidate)
         eigenvalues.push_back(Value(candidate.observabilityEigenvalues(i)));
     }
     return {{"anchorId", candidate.anchorId}, {"currentId", candidate.currentId}, {"rank", candidate.rank},
+            {"seedSource", candidate.seedSource},
             {"coarseOverlap", Value(candidate.coarseOverlap)}, {"accepted", candidate.accepted},
+            {"admittedFactor", candidate.admittedFactor},
             {"reason", candidate.reason},
             {"chronologyStatus", candidate.chronologyStatus},
             {"interveningWindows", candidate.interveningWindows},
             {"jointlyVisibleWindows", candidate.jointlyVisibleWindows},
+            {"awayObservedWindows", candidate.awayObservedWindows},
+            {"maxInterveningExcursionMm", Value(candidate.maxInterveningExcursionMm)},
+            {"maxInterveningExcursionDeg", Value(candidate.maxInterveningExcursionDeg)},
             {"anchorFromCurrent", candidate.accepted ? Matrix(candidate.anchorFromCurrent) : json(nullptr)},
             {"diagnosticFitAnchorFromCurrent", candidate.fitAvailable ? Matrix(candidate.anchorFromCurrent) : json(nullptr)},
             {"predictedAnchorFromCurrent", Matrix(candidate.predictedAnchorFromCurrent)},
@@ -355,7 +382,8 @@ void WriteNewReport(const fs::path& path, const json& report)
 } // namespace
 
 int Run(const fs::path& frozenManifest, const fs::path& outputReport,
-        const std::optional<fs::path>& proposalManifest)
+        const std::optional<fs::path>& proposalManifest, bool useFcgf,
+        const std::optional<fs::path>& algorithmConfig)
 {
     try {
         Require(!outputReport.empty() && fs::symlink_status(outputReport).type() == fs::file_type::not_found,
@@ -363,80 +391,189 @@ int Run(const fs::path& frozenManifest, const fs::path& outputReport,
         const auto frozen = fs::canonical(frozenManifest);
         const auto manifestHash = tracking_v3_go::HashFrozenInput(frozen);
         const auto manifest = json::parse(ReadText(frozen));
-        Require(manifest.at("schemaVersion") == 1 && manifest.at("kind") == "tracking-v3-revisit-input",
-                "Expected a schema 1 frozen P1 revisit input manifest");
+        Require(manifest.at("schemaVersion") == 1, "Expected a schema 1 frozen manifest");
+        const auto kind = manifest.at("kind").get<std::string>();
+        Require(kind == "tracking-v3-revisit-input" || kind == "tracking-v3-go-freeze",
+                "Expected tracking-v3-revisit-input or tracking-v3-go-freeze manifest");
         const auto windowStarts = ReadWindowStarts(manifest);
         const auto proposals = proposalManifest
             ? std::optional<ProposalInput>(ReadProposals(*proposalManifest, manifestHash))
             : std::nullopt;
-        const auto replayPath = InputPath(frozen, manifest.at("replayReport"));
-        const auto auditPath = InputPath(frozen, manifest.at("sourceAudit"));
-        const auto reportHash = VerifyHash(replayPath, manifest.at("replayReportSha256"));
-        const auto auditHash = VerifyHash(auditPath, manifest.at("sourceAuditSha256"));
-        const auto report = json::parse(ReadText(replayPath));
-        const auto audit = json::parse(ReadText(auditPath));
-        Require(report.at("schemaVersion") == 1 && report.at("inputKind") == "recorded_xyz_sequence" &&
-                report.at("runtimeStatus") == "Ok" && report.at("inputNormals") == false &&
-                report.at("inputFramesWithNormals") == 0 && report.at("retainedFramesWithNormals") == 0 &&
-                report.at("xyzDomain") == "rectified_left_camera_mm" && report.at("uvDomain") == "rectified_left_pixels" &&
-                report.at("archiveBurstIdPolicy") == "source_id_surrogate" &&
-                report.at("archiveEventIdPolicy") == "zero_unavailable" && audit.at("readsOnly") == "0.exr",
-                "Frozen replay must come from the XYZ-only archive ingress");
-        const auto calibration = InputPath(auditPath, audit.at("calibration"));
-        Require(fs::equivalent(calibration, InputPath(replayPath, report.at("calibration"))),
-                "Replay and source audit refer to different calibration files");
-        const auto calibrationHash = VerifyHash(calibration, audit.at("calibrationSha256"));
-        const auto imageSize = ReadImageSize(report, calibration);
 
-        std::map<int, const json*> entries;
-        const auto& auditFrames = audit.at("frames");
-        const auto& replayFrames = report.at("frames");
-        Require(auditFrames.is_array() && replayFrames.is_array() &&
-                replayFrames.size() == ReadUnsigned(report.at("manifestFrames")), "Invalid frozen frame lists");
-        for (const auto& entry : auditFrames) {
-            Require(entries.emplace(SourceId(entry), &entry).second, "Duplicate source ID in the audit");
-        }
+        std::string reportHash, auditHash, calibrationHash;
         std::vector<v3::RevisitFrame> accepted;
-        int lastSource = -1;
-        for (const auto& row : replayFrames) {
-            const auto source = SourceId(row);
-            Require(source > lastSource && row.at("accepted").is_boolean(), "Invalid ordering in frozen replay report");
-            lastSource = source;
-            if (row.at("accepted") == false) {
-                continue;
+        std::map<int, int> frameIdOfSource;
+        std::map<int, std::array<double, 16>> rawPoseOfSource;
+        const bool fromGoFreeze = (kind == "tracking-v3-go-freeze");
+
+        if (!fromGoFreeze) {
+            const auto replayPath = InputPath(frozen, manifest.at("replayReport"));
+            const auto auditPath = InputPath(frozen, manifest.at("sourceAudit"));
+            reportHash = VerifyHash(replayPath, manifest.at("replayReportSha256"));
+            auditHash = VerifyHash(auditPath, manifest.at("sourceAuditSha256"));
+            const auto report = json::parse(ReadText(replayPath));
+            const auto audit = json::parse(ReadText(auditPath));
+            Require(report.at("schemaVersion") == 1 && report.at("inputKind") == "recorded_xyz_sequence" &&
+                    report.at("runtimeStatus") == "Ok" && report.at("inputNormals") == false &&
+                    report.at("inputFramesWithNormals") == 0 && report.at("retainedFramesWithNormals") == 0 &&
+                    report.at("xyzDomain") == "rectified_left_camera_mm" && report.at("uvDomain") == "rectified_left_pixels" &&
+                    report.at("archiveBurstIdPolicy") == "source_id_surrogate" &&
+                    report.at("archiveEventIdPolicy") == "zero_unavailable" && audit.at("readsOnly") == "0.exr",
+                    "Frozen replay must come from the XYZ-only archive ingress");
+            const auto calibration = InputPath(auditPath, audit.at("calibration"));
+            Require(fs::equivalent(calibration, InputPath(replayPath, report.at("calibration"))),
+                    "Replay and source audit refer to different calibration files");
+            calibrationHash = VerifyHash(calibration, audit.at("calibrationSha256"));
+            const auto imageSize = ReadImageSize(report, calibration);
+
+            std::map<int, const json*> entries;
+            const auto& auditFrames = audit.at("frames");
+            const auto& replayFrames = report.at("frames");
+            Require(auditFrames.is_array() && replayFrames.is_array() &&
+                    replayFrames.size() == ReadUnsigned(report.at("manifestFrames")), "Invalid frozen frame lists");
+            for (const auto& entry : auditFrames) {
+                Require(entries.emplace(SourceId(entry), &entry).second, "Duplicate source ID in the audit");
             }
-            const auto it = entries.find(source);
-            Require(it != entries.end(), "Frozen source is missing from audit: " + std::to_string(source));
-            const auto& entry = *it->second;
-            const auto xyz = InputPath(auditPath, entry.at("xyz"));
-            Require(xyz.filename() == "0.exr" && xyz.parent_path().filename() == std::to_string(source),
-                    "Expected source-specific 0.exr; normal files are not replay inputs");
-            Require(fs::equivalent(xyz, InputPath(replayPath, row.at("xyz"))), "Frozen XYZ path mismatch");
-            VerifyHash(xyz, entry.at("sha256"));
-            const auto sampleCount = ReadUnsigned(entry.at("validPositiveZ"));
-            Require(sampleCount <= (std::numeric_limits<std::size_t>::max)() / 3,
-                    "Frozen packed point count exceeds the supported range");
-            accepted.push_back(LoadFrame(row, xyz, calibration, imageSize, static_cast<std::size_t>(sampleCount)));
+            int lastSource = -1;
+            for (const auto& row : replayFrames) {
+                const auto source = SourceId(row);
+                Require(source > lastSource && row.at("accepted").is_boolean(), "Invalid ordering in frozen replay report");
+                lastSource = source;
+                if (row.at("accepted") == false) {
+                    continue;
+                }
+                const auto it = entries.find(source);
+                Require(it != entries.end(), "Frozen source is missing from audit: " + std::to_string(source));
+                const auto& entry = *it->second;
+                const auto xyz = InputPath(auditPath, entry.at("xyz"));
+                Require(xyz.filename() == "0.exr" && xyz.parent_path().filename() == std::to_string(source),
+                        "Expected source-specific 0.exr; normal files are not replay inputs");
+                Require(fs::equivalent(xyz, InputPath(replayPath, row.at("xyz"))), "Frozen XYZ path mismatch");
+                VerifyHash(xyz, entry.at("sha256"));
+                const auto sampleCount = ReadUnsigned(entry.at("validPositiveZ"));
+                Require(sampleCount <= (std::numeric_limits<std::size_t>::max)() / 3,
+                        "Frozen packed point count exceeds the supported range");
+                accepted.push_back(LoadFrame(row, xyz, calibration, imageSize, static_cast<std::size_t>(sampleCount)));
+            }
+            Require(!accepted.empty() && accepted.size() == ReadUnsigned(report.at("acceptedFrames")) &&
+                    accepted.size() == ReadUnsigned(report.at("committedFrames")) &&
+                    accepted.size() == ReadUnsigned(report.at("worldPoses")), "Frozen acceptance counts disagree");
+        } else {
+            // 直接读取 v3-go-freeze 真实旧数据轨迹，并仅从各源帧 0.exr 提取无源法向 packed XYZ
+            const auto calibRel = manifest.at("calibration").get<std::string>();
+            const auto calibration = InputPath(frozen, manifest.at("calibration"));
+            calibrationHash = VerifyHash(calibration, manifest.at("files").at(calibRel).at("sha256"));
+            const cv::FileStorage yaml(ReadText(calibration), cv::FileStorage::READ | cv::FileStorage::MEMORY);
+            Require(yaml.isOpened(), "Cannot open frozen calibration");
+            const auto rectifiedSize = yaml["rectified_image_size"];
+            Require(rectifiedSize.isSeq() && rectifiedSize.size() == 2 &&
+                    rectifiedSize[0].isInt() && rectifiedSize[1].isInt(),
+                    "Calibration must declare rectified_image_size");
+            const cv::Size imageSize(static_cast<int>(rectifiedSize[0]), static_cast<int>(rectifiedSize[1]));
+            const auto caseDir = fs::canonical(fs::u8path(manifest.at("caseDirectory").get<std::string>()));
+
+            int lastSource = -1;
+            for (const auto& row : manifest.at("frames")) {
+                const int source = ReadSourceId(row.at("sourceIndex"));
+                Require(source > lastSource && row.at("accepted").is_boolean(), "Invalid frame ordering in go-freeze manifest");
+                lastSource = source;
+                if (!row.at("accepted").get<bool>()) continue;
+                const int frameId = ReadSourceId(row.at("frameId"));
+                const auto ordinal = ReadUnsigned(row.at("commitOrdinal"));
+                const auto flatPose = row.at("originalPose").get<std::array<double, 16>>();
+                Eigen::Matrix4f worldFromFrame;
+                for (int r = 0; r < 4; ++r) {
+                    for (int c = 0; c < 4; ++c) {
+                        worldFromFrame(r, c) = static_cast<float>(flatPose[4 * r + c]);
+                    }
+                }
+                const auto xyz = caseDir / std::to_string(source) / "0.exr";
+                const auto data = cv::imread(xyz.string(), cv::IMREAD_UNCHANGED);
+                Require(!data.empty() && data.type() == CV_32FC3 && data.size() == imageSize,
+                        "Cannot read matching float32 XYZ EXR: " + xyz.u8string());
+                std::vector<v3::SparsePoint> packed;
+                packed.reserve(data.total());
+                for (int y = 0; y < data.rows; ++y) {
+                    const auto* points = data.ptr<cv::Vec3f>(y);
+                    for (int x = 0; x < data.cols; ++x) {
+                        const auto& pt = points[x];
+                        packed.push_back({pt[0], pt[1], pt[2], static_cast<float>(x), static_cast<float>(y), 0});
+                    }
+                }
+                const v3::SparseFrameInput input{packed.data(), packed.size(), source,
+                                                 static_cast<std::uint64_t>(source), calibration.u8string(), false};
+                const auto rebuilt = v3::buildSparseSurfaceFrame(input);
+                Require(static_cast<bool>(rebuilt), "Failed to rebuild packed XYZ frame: " + std::to_string(source));
+                const auto view = rebuilt.value.frame.view(v3::FrameResidency::HostOnly);
+                Require(!view.hasAttribute(v3::SurfaceAttributeKey::Normals), "Unexpected normals in rebuilt packed frame");
+                const auto positions = view.tensor(v3::SurfaceAttributeKey::Positions);
+                const std::size_t nPts = rebuilt.value.stats.retainedPoints;
+                Require(positions && positions.value->elementCount() == nPts * 3, "Invalid packed XYZ element count");
+
+                v3::RevisitFrame frame;
+                frame.sourceId = source;
+                frame.commitOrdinal = ordinal;
+                frame.worldFromFrame = worldFromFrame;
+                frame.points.reserve(nPts);
+                const auto* xyzData = static_cast<const float*>(positions.value->data());
+                for (std::size_t idx = 0; idx < nPts; ++idx) {
+                    frame.points.emplace_back(xyzData[3 * idx], xyzData[3 * idx + 1], xyzData[3 * idx + 2]);
+                }
+                accepted.push_back(std::move(frame));
+                frameIdOfSource.emplace(source, frameId);
+                rawPoseOfSource.emplace(source, flatPose);
+            }
+            Require(!accepted.empty() && accepted.size() == ReadUnsigned(manifest.at("acceptedFrames")),
+                    "Accepted frame count mismatch in go-freeze manifest");
         }
-        Require(!accepted.empty() && accepted.size() == ReadUnsigned(report.at("acceptedFrames")) &&
-                accepted.size() == ReadUnsigned(report.at("committedFrames")) &&
-                accepted.size() == ReadUnsigned(report.at("worldPoses")), "Frozen acceptance counts disagree");
 
         const auto submaps = v3::sealRevisitSubmaps(accepted, 8U, 0.45, windowStarts);
-        const auto candidates = proposals
-            ? v3::evaluateRevisitProposals(submaps, proposals->rows)
-            : v3::evaluateRevisitCandidates(submaps);
+        using Clock = std::chrono::steady_clock;
+        const auto beginRecall = Clock::now();
+        v3::FcgfRevisitProposals fcgf;
+        if (useFcgf) {
+            v3::FcgfOptions options;
+            if (algorithmConfig) {
+                const auto config = json::parse(ReadText(*algorithmConfig));
+                options = v3::readFcgfOptions(config.at("trackingV3").at("revisitFcgf"), options);
+            }
+            fcgf = v3::proposeFcgfRevisits(submaps, options);
+        }
+        const auto beginVerification = Clock::now();
+        auto candidates = proposals ? v3::evaluateRevisitProposals(submaps, proposals->rows)
+            : fcgf.available ? v3::evaluateRevisitProposals(submaps, fcgf.proposals)
+                             : v3::evaluateRevisitCandidates(submaps);
+        const auto verificationTime = Clock::now() - beginVerification;
+        if (fcgf.available) {
+            for (auto& candidate : candidates) candidate.seedSource = "fcgf_vlad_fgr";
+        }
         Require(!proposals || candidates.size() == proposals->rows.size(),
                 "Proposal verifier did not return one result per input row");
         auto windows = json::array();
         for (const auto& submap : submaps) {
-            windows.push_back(Submap(submap));
+            windows.push_back(Submap(submap, frameIdOfSource, rawPoseOfSource));
         }
         auto results = json::array();
         std::size_t acceptedCount = 0;
+        // 按 (anchorId, currentId) 对准入回环因子去重，保留共视与排序最优的独立因子
+        std::map<std::pair<int, int>, std::size_t> bestAdmittedByPair;
         for (std::size_t index = 0; index < candidates.size(); ++index) {
             const auto& candidate = candidates[index];
             acceptedCount += candidate.accepted ? 1U : 0U;
+            if (candidate.admittedFactor && candidate.anchorId >= 0 && candidate.currentId >= 0) {
+                const std::pair<int, int> key{candidate.anchorId, candidate.currentId};
+                const auto it = bestAdmittedByPair.find(key);
+                if (it == bestAdmittedByPair.end()) {
+                    bestAdmittedByPair.emplace(key, index);
+                } else {
+                    const auto& prev = candidates[it->second];
+                    if (candidate.commonSupport.fitPairedSites > prev.commonSupport.fitPairedSites ||
+                        (candidate.commonSupport.fitPairedSites == prev.commonSupport.fitPairedSites &&
+                         candidate.rank < prev.rank)) {
+                        it->second = index;
+                    }
+                }
+            }
             auto result = Candidate(candidate);
             if (proposals) {
                 const auto& proposal = proposals->rows[index];
@@ -449,25 +586,83 @@ int Run(const fs::path& frozenManifest, const fs::path& outputReport,
             }
             results.push_back(std::move(result));
         }
+
+        auto admittedFactors = json::array();
+        for (const auto& [pairKey, candIndex] : bestAdmittedByPair) {
+            (void)pairKey;
+            const auto& c = candidates[candIndex];
+            const auto& anchorSubmap = submaps.at(static_cast<std::size_t>(c.anchorId));
+            const auto& currentSubmap = submaps.at(static_cast<std::size_t>(c.currentId));
+            Eigen::Vector3d focusCurrent = Eigen::Vector3d::Zero();
+            for (const auto& p : currentSubmap.fitPoints) focusCurrent += p.cast<double>();
+            focusCurrent /= static_cast<double>(currentSubmap.fitPoints.size());
+
+            const Eigen::Isometry3d predPose(c.predictedAnchorFromCurrent);
+            const Eigen::Isometry3d measPose(c.anchorFromCurrent);
+            const double closureAtTargetMm = (measPose * focusCurrent - predPose * focusCurrent).norm();
+            const double closureAngleDeg = Eigen::AngleAxisd(
+                predPose.linear().transpose() * measPose.linear()).angle() * 180.0 / 3.141592653589793;
+
+            admittedFactors.push_back({
+                {"id", "submap-revisit:" + std::to_string(c.anchorId) + "-" + std::to_string(c.currentId)},
+                {"anchorSubmapId", c.anchorId},
+                {"currentSubmapId", c.currentId},
+                {"anchorSourceRange", {anchorSubmap.members.front().sourceId, anchorSubmap.members.back().sourceId}},
+                {"currentSourceRange", {currentSubmap.members.front().sourceId, currentSubmap.members.back().sourceId}},
+                {"firstAvailableEventOrdinal", currentSubmap.members.back().commitOrdinal},
+                {"seedSource", c.seedSource},
+                {"chronologyStatus", c.chronologyStatus},
+                {"awayObservedWindows", c.awayObservedWindows},
+                {"maxInterveningExcursionMm", Value(c.maxInterveningExcursionMm)},
+                {"maxInterveningExcursionDeg", Value(c.maxInterveningExcursionDeg)},
+                {"closureDiscrepancyAtTargetMm", Value(closureAtTargetMm)},
+                {"closureDiscrepancyAngleDeg", Value(closureAngleDeg)},
+                {"anchorFromCurrent", Matrix(c.anchorFromCurrent)},
+                {"information", Matrix(c.information)}
+            });
+        }
+
+        const bool loopDetected = !admittedFactors.empty();
         json output{{"schemaVersion", 1}, {"kind", "tracking-v3-revisit-diagnostic"},
                         {"frozenManifestSha256", manifestHash}, {"replayReportSha256", reportHash},
                         {"sourceAuditSha256", auditHash}, {"calibrationSha256", calibrationHash},
                         {"geometrySource", "sha256_and_packed_fingerprint_verified_xyz_only"},
-                        {"acceptanceScope", "geometry_only_no_revisit_factors"},
+                        {"acceptanceScope", loopDetected ? "verified_revisit_factors_ready" : "no_admitted_revisit_factors"},
+                        {"loopClosureDetected", loopDetected},
+                        {"admittedFactorCount", admittedFactors.size()},
+                        {"admittedFactors", std::move(admittedFactors)},
                         {"tangentConvention", "right_perturbation_rx_ry_rz_rad_tx_ty_tz_mm"},
                         {"informationKind", "unweighted_geometric_not_sensor_covariance"},
                         {"acceptedFrames", accepted.size()}, {"acceptedCandidates", acceptedCount},
                         {"windows", std::move(windows)}, {"candidates", std::move(results)}};
+        if (fromGoFreeze) {
+            output["frozenGoManifestSha256"] = manifestHash;
+        }
         if (!windowStarts.empty()) {
             output["submapStartSourceIds"] = windowStarts;
         }
         if (proposals) {
             output["proposalManifestSha256"] = proposals->sha256;
         }
+        if (useFcgf) {
+            auto recallRows = json::array();
+            for (const auto& row : fcgf.recall) {
+                recallRows.push_back({{"anchorId", row.anchorId}, {"currentId", row.currentId},
+                                      {"rank", row.rank}, {"similarity", row.similarity}});
+            }
+            output["fcgf"] = {{"available", fcgf.available}, {"error", fcgf.error},
+                              {"indexed", fcgf.indexed}, {"coarseProposals", fcgf.proposals.size()},
+                              {"recall", std::move(recallRows)}};
+        }
         WriteNewReport(outputReport, output);
         std::cout << "Verified " << accepted.size() << " source observations in " << submaps.size()
                   << " independent submaps; " << acceptedCount << '/' << candidates.size()
-                  << " candidate measurements accepted\n";
+                  << " geometry passed; " << bestAdmittedByPair.size()
+                  << " loop-closure factors admitted (loopClosureDetected="
+                  << (loopDetected ? "true" : "false") << ")\n";
+        std::cout << "recallAndRegistrationMs=" << std::chrono::duration<double, std::milli>(
+            beginVerification - beginRecall).count() << " verificationMs="
+                  << std::chrono::duration<double, std::milli>(verificationTime).count() << '\n';
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "SlamSample --revisit-submaps: " << error.what() << '\n';

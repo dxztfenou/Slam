@@ -90,7 +90,7 @@ namespace {
 constexpr const char* kModuleName = "LegacyOctreeTsdfBackend";
 constexpr int kRaycastReferenceQualityMaxFrameSamples = 4000;
 constexpr double kRaycastReferenceQualityMaxDistanceMm = 3.0;
-constexpr bool kUseRaycastGeometryCache = false;
+constexpr bool kUseRaycastGeometryCache = true;
 
 std::uint64_t compactTsdfLeafKey(int x, int y, int z) noexcept
 {
@@ -1301,6 +1301,7 @@ struct LegacyOctreeTsdfBackend::Impl {
     PointImage raycastReferenceNativeFrame;
     struct RaycastReferenceGeometryCache {
         bool valid = false;
+        bool anchoredOnLastAccepted = false;
         int requestFrameId = -1;
         int lastAcceptedFrameId = -1;
         int integratedFrameCount = -1;
@@ -2111,12 +2112,17 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
     const Eigen::Matrix4f raycastViewPose =
         request.lastAcceptedPoseValid ? request.lastAcceptedPose
                                       : request.predictedPose;
+    const bool anchoredOnLastAccepted =
+        request.lastAcceptedFrame != nullptr && request.lastAcceptedPoseValid;
 
+    // 当射线模板与视点完全由上一已接受帧决定（如持续 Lost 期间反复以旧位姿查表）时，
+    // 只要地图已集成帧数与视点位姿不变，结果与当前新到的 request.frameId 无关，可直接复用几何缓存。
     const auto& cachedGeometry = impl_->raycastGeometryCache;
     const bool cacheHit =
         kUseRaycastGeometryCache &&
         cachedGeometry.valid &&
-        cachedGeometry.requestFrameId == request.frameId &&
+        cachedGeometry.anchoredOnLastAccepted == anchoredOnLastAccepted &&
+        (anchoredOnLastAccepted || cachedGeometry.requestFrameId == request.frameId) &&
         cachedGeometry.lastAcceptedFrameId == request.lastAcceptedFrameId &&
         cachedGeometry.integratedFrameCount == stats_.integratedFrameCount &&
         cachedGeometry.forceUnguidedRaycast == request.forceUnguidedRaycast &&
@@ -2319,8 +2325,7 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
             stats_.raycastReferenceNativeValidPointCount =
                 std::max(localRaycastFrame.count_vaildNum(), 0);
         }
-        if (options_.useRaycastReferenceMapQuality ||
-            kUseRaycastGeometryCache) {
+        if (options_.useRaycastReferenceMapQuality) {
             snapshot = [&]() {
                 ScopedBackendSeconds timer(stats_.raycastSnapshotSeconds);
                 return snapshotFromRaycastFrame(localRaycastFrame,
@@ -2329,9 +2334,10 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
         }
     }
     stats_.raycastReferenceValidPointCount =
-        options_.useRaycastReferenceMapQuality || kUseRaycastGeometryCache
+        options_.useRaycastReferenceMapQuality
             ? static_cast<int>(snapshot.vertices.size())
-            : countRaycastReferenceCoordinates(resultFrame);
+            : (cacheHit ? cachedGeometry.validPointCount
+                        : countRaycastReferenceCoordinates(resultFrame));
     if (stats_.raycastReferenceValidPointCount <
         std::max(options_.minRaycastReferenceValidCount, 1)) {
         reference.reference.quality.sourceValidCount =
@@ -2347,24 +2353,31 @@ TrackingResult<SurfaceMapReferenceResult> LegacyOctreeTsdfBackend::buildReferenc
     }
 
     if constexpr (kUseRaycastGeometryCache) {
-        ScopedBackendSeconds timer(stats_.raycastGeometryCacheStoreSeconds);
-        auto& mutableCache = impl_->raycastGeometryCache;
-        mutableCache.valid = true;
-        mutableCache.requestFrameId = request.frameId;
-        mutableCache.lastAcceptedFrameId = request.lastAcceptedFrameId;
-        mutableCache.integratedFrameCount = stats_.integratedFrameCount;
-        mutableCache.forceUnguidedRaycast = request.forceUnguidedRaycast;
-        mutableCache.raycastViewPose = raycastViewPose;
-        mutableCache.snapshot = snapshot;
-        mutableCache.rawFrame = resultFrame;
-        mutableCache.nativeFrame = localRaycastFrame;
-        mutableCache.validPointCount = stats_.raycastReferenceValidPointCount;
-        mutableCache.templateValidPointCount =
-            stats_.raycastReferenceTemplateValidPointCount;
-        mutableCache.nativeValidPointCount =
-            stats_.raycastReferenceNativeValidPointCount;
-        mutableCache.guidePointCount = stats_.raycastReferenceGuidePointCount;
-        mutableCache.guideSource = stats_.raycastReferenceGuideSource;
+        if (!cacheHit) {
+            ScopedBackendSeconds timer(stats_.raycastGeometryCacheStoreSeconds);
+            auto& mutableCache = impl_->raycastGeometryCache;
+            mutableCache.valid = true;
+            mutableCache.anchoredOnLastAccepted = anchoredOnLastAccepted;
+            mutableCache.requestFrameId = request.frameId;
+            mutableCache.lastAcceptedFrameId = request.lastAcceptedFrameId;
+            mutableCache.integratedFrameCount = stats_.integratedFrameCount;
+            mutableCache.forceUnguidedRaycast = request.forceUnguidedRaycast;
+            mutableCache.raycastViewPose = raycastViewPose;
+            if (options_.useRaycastReferenceMapQuality) {
+                mutableCache.snapshot = snapshot;
+            } else {
+                mutableCache.snapshot = PointCloudSurfaceMapSnapshot{};
+            }
+            mutableCache.rawFrame = resultFrame;
+            mutableCache.nativeFrame = localRaycastFrame;
+            mutableCache.validPointCount = stats_.raycastReferenceValidPointCount;
+            mutableCache.templateValidPointCount =
+                stats_.raycastReferenceTemplateValidPointCount;
+            mutableCache.nativeValidPointCount =
+                stats_.raycastReferenceNativeValidPointCount;
+            mutableCache.guidePointCount = stats_.raycastReferenceGuidePointCount;
+            mutableCache.guideSource = stats_.raycastReferenceGuideSource;
+        }
     }
 
     SurfaceMapReferenceRequest pointMapRequest = request;

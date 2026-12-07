@@ -2,9 +2,13 @@
 
 #include <gtsam/config.h>
 #include <gtsam/geometry/Pose3.h>
+#include <gtsam/linear/LossFunctions.h>
+#include <gtsam/linear/NoiseModel.h>
 #include <gtsam/nonlinear/ISAM2.h>
 #include <gtsam/nonlinear/LevenbergMarquardtOptimizer.h>
 #include <gtsam/slam/BetweenFactor.h>
+
+#include <Eigen/Eigenvalues>
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -108,12 +112,64 @@ struct Edge {
     Pose3 measurement;
     double translationWeight;
     double rotationWeight;
+    bool hasInformation = false;
+    Matrix66 information = Matrix66::Zero();
+    bool useHuber = false;
+    double huberK = 1.345;
 };
 
 struct Problem {
     std::vector<Node> nodes;
     std::vector<Edge> factors;
+    double maxAllowedTranslationMm = kMaxTranslationMm;
+    double maxAllowedRotationRad = kMaxRotationRad;
 };
+
+Eigen::Matrix3d skew3(const Eigen::Vector3d& v)
+{
+    Eigen::Matrix3d m;
+    m << 0.0, -v.z(), v.y(),
+         v.z(), 0.0, -v.x(),
+        -v.y(), v.x(), 0.0;
+    return m;
+}
+
+// SE(3) 伴随矩阵（顺序 [rx, ry, rz, tx, ty, tz]），用于将世界系左扰动信息矩阵变换至局部右扰动切空间
+Matrix66 poseAdjoint(const Pose3& pose)
+{
+    Matrix66 adj = Matrix66::Zero();
+    const Eigen::Matrix3d rot = pose.rotation().matrix();
+    adj.topLeftCorner<3, 3>() = rot;
+    adj.bottomRightCorner<3, 3>() = rot;
+    adj.bottomLeftCorner<3, 3>() = skew3(pose.translation()) * rot;
+    return adj;
+}
+
+// 对称化并特征值下界截断，确保传入 GTSAM Gaussian::Information 的 6x6 信息矩阵严格对称正定，同时保留弱方向软约束
+Matrix66 regularizeInformation(const Matrix66& raw, double minRelEig = 1.e-4, double minAbsEig = 1.e-6)
+{
+    const Matrix66 sym = 0.5 * (raw + raw.transpose());
+    const Eigen::SelfAdjointEigenSolver<Matrix66> eig(sym);
+    require(eig.info() == Eigen::Success, "6x6 information eigendecomposition failed");
+    const double maxEig = std::max(minAbsEig, eig.eigenvalues()[5]);
+    const double floorEig = std::max(minAbsEig, minRelEig * maxEig);
+    Vector6 clamped;
+    for (int i = 0; i < 6; ++i) {
+        clamped[i] = std::max(floorEig, eig.eigenvalues()[i]);
+    }
+    const Matrix66 rebuilt = eig.eigenvectors() * clamped.asDiagonal() * eig.eigenvectors().transpose();
+    return 0.5 * (rebuilt + rebuilt.transpose());
+}
+
+// 构造围绕实测牙面中心而非相机原点的顺序边 6x6 信息矩阵，消除 50mm 杠杆臂导致的旋转发散
+Matrix66 surfaceCoupledSequentialInfo(const Eigen::Vector3d& focusInToFrame, double supportRadiusMm, double weight)
+{
+    Matrix66 lever = Matrix66::Zero();
+    lever.topLeftCorner<3, 3>() = supportRadiusMm * Eigen::Matrix3d::Identity();
+    lever.bottomLeftCorner<3, 3>() = -skew3(focusInToFrame);
+    lever.bottomRightCorner<3, 3>() = Eigen::Matrix3d::Identity();
+    return regularizeInformation(weight * (lever.transpose() * lever));
+}
 
 std::array<double, 16> flat(const Matrix4& matrix)
 {
@@ -139,7 +195,7 @@ Pose3 readPose(const Json& value)
     return {Rot3::ClosestTo(r), matrix.topRightCorner<3, 1>()};
 }
 
-Problem readProblem(const Json& graph, const std::string& policy)
+Problem readProblem(const Json& graph, const std::string& policy, bool directional = false)
 {
     require(graph.at("schema") == "tracking-v3-frozen-graph/1" && graph.at("matrixLayout") == "rowMajorFlat" &&
                 graph.at("translationUnit") == "mm" && graph.at("rotationUnit") == "rad" &&
@@ -147,6 +203,7 @@ Problem readProblem(const Json& graph, const std::string& policy)
             "Unsupported frozen graph schema, matrix layout or epoch");
     Problem result;
     std::map<Key, int> frameOf;
+    std::map<Key, Pose3> nodePoseOf;
     std::set<int> frames;
     const auto& anchor = graph.at("anchor");
     for (const auto& n : graph.at("nodes")) {
@@ -162,8 +219,10 @@ Problem readProblem(const Json& graph, const std::string& policy)
                     "Frozen anchor does not match first node");
         }
         const auto& pose = n.at("trackingPose");
-        result.nodes.push_back({key, frameId, event, readPose(pose), pose.get<std::array<double, 16>>()});
+        const auto parsedPose = readPose(pose);
+        result.nodes.push_back({key, frameId, event, parsedPose, pose.get<std::array<double, 16>>()});
         frameOf.emplace(key, frameId);
+        nodePoseOf.emplace(key, parsedPose);
     }
     require(!result.nodes.empty(), "Frozen graph has no nodes");
     const auto mask = graph.at("policies").at(policy).get<std::vector<std::string>>();
@@ -194,8 +253,41 @@ Problem readProblem(const Json& graph, const std::string& policy)
                     (kind == "Sequential" || kind == "SurfaceRevisit") &&
                     std::isfinite(translation) && translation > 0 && std::isfinite(rotation) && rotation > 0,
                 "Invalid frozen factor: " + id);
-        result.factors.push_back({id, from, to, event, kind == "SurfaceRevisit", readPose(e.at("Zij")),
-                                  translation, rotation});
+        Edge factor{id, from, to, event, kind == "SurfaceRevisit", readPose(e.at("Zij")), translation, rotation};
+        if (directional) {
+            const Eigen::Vector3d nominalFocus(0.0, 0.0, 55.0);
+            constexpr double kNominalRadiusMm = 12.0;
+            if (!factor.loop) {
+                factor.hasInformation = true;
+                factor.information = surfaceCoupledSequentialInfo(nominalFocus, kNominalRadiusMm, translation);
+            } else {
+                factor.hasInformation = true;
+                factor.useHuber = true;
+                factor.huberK = 1.345;
+                if (e.contains("informationMatrix") && e.at("informationMatrix").is_array() &&
+                    e.at("informationMatrix").size() == 36) {
+                    const auto rawEntries = e.at("informationMatrix").get<std::array<double, 36>>();
+                    const Eigen::Map<const Eigen::Matrix<double, 6, 6, Eigen::RowMajor>> rawWorldH(rawEntries.data());
+                    // 将 world 系左扰动点到面 Hessian 变换至 GTSAM BetweenFactor 的 to 节点局部右扰动切空间
+                    const Matrix66 adjTo = poseAdjoint(nodePoseOf.at(to));
+                    Matrix66 localH = adjTo.transpose() * rawWorldH * adjTo;
+                    Matrix66 leverInv = Matrix66::Identity();
+                    leverInv.topLeftCorner<3, 3>() = (1.0 / kNominalRadiusMm) * Eigen::Matrix3d::Identity();
+                    leverInv.bottomLeftCorner<3, 3>() = (1.0 / kNominalRadiusMm) * skew3(nominalFocus);
+                    Matrix66 metricH = leverInv.transpose() * localH * leverInv;
+                    const double tr = metricH.trace();
+                    if (std::isfinite(tr) && tr > 1.e-9) {
+                        localH *= (6.0 * translation / tr);
+                        factor.information = regularizeInformation(localH, 1.e-3, 1.e-6);
+                    } else {
+                        factor.information = surfaceCoupledSequentialInfo(nominalFocus, kNominalRadiusMm, translation);
+                    }
+                } else {
+                    factor.information = surfaceCoupledSequentialInfo(nominalFocus, kNominalRadiusMm, translation);
+                }
+            }
+        }
+        result.factors.push_back(std::move(factor));
         actual.push_back(id);
     }
     require(actual == mask, "Factor mask is not in frozen graph order");
@@ -264,10 +356,20 @@ private:
 
 void appendFactor(NonlinearFactorGraph& graph, const Node& anchor, const Edge& edge)
 {
-    Vector6 sigmas;
-    sigmas.head<3>().setConstant(1.0 / std::sqrt(edge.rotationWeight));
-    sigmas.tail<3>().setConstant(1.0 / std::sqrt(edge.translationWeight));
-    const auto noise = noiseModel::Diagonal::Sigmas(sigmas);
+    SharedNoiseModel noise;
+    if (edge.hasInformation) {
+        const auto gaussian = noiseModel::Gaussian::Information(edge.information);
+        if (edge.useHuber) {
+            noise = noiseModel::Robust::Create(noiseModel::mEstimator::Huber::Create(edge.huberK), gaussian);
+        } else {
+            noise = gaussian;
+        }
+    } else {
+        Vector6 sigmas;
+        sigmas.head<3>().setConstant(1.0 / std::sqrt(edge.rotationWeight));
+        sigmas.tail<3>().setConstant(1.0 / std::sqrt(edge.translationWeight));
+        noise = noiseModel::Diagonal::Sigmas(sigmas);
+    }
     if (edge.from == anchor.key || edge.to == anchor.key) {
         const bool fromFixed = edge.from == anchor.key;
         graph.emplace_shared<FixedAnchorBetween>(fromFixed ? edge.to : edge.from,
@@ -312,7 +414,7 @@ std::string correctionGate(const Problem& problem, const Values& values)
         const auto& pose = poseAt(problem.nodes.front(), values, node.key);
         if (!pose.matrix().allFinite()) return "InvalidRigidPose";
         const auto [mm, rad] = poseDelta(node.original, pose);
-        if (mm > kMaxTranslationMm || rad > kMaxRotationRad) return "ExcessivePoseDelta";
+        if (mm > problem.maxAllowedTranslationMm || rad > problem.maxAllowedRotationRad) return "ExcessivePoseDelta";
     }
     return "Ready";
 }
@@ -607,8 +709,27 @@ void selfTest()
         require(replay.checkpoints.at("afterWithdrawal").at("incrementalGate") == "NoUsableSurfaceRevisitEdges" &&
                     replay.factorSlots.size() == problem.factors.size(), "Fixture withdrawal or slot map mismatch");
     }
+    // 自检：6x6 方向性信息矩阵 + Huber 鲁棒核在含杠杆臂与离群边扰动下 LM 与 iSAM2 收敛一致
+    {
+        auto dirProblem = fixture(false, true, false);
+        const Eigen::Vector3d focus(0.0, 0.0, 50.0);
+        for (auto& e : dirProblem.factors) {
+            e.hasInformation = true;
+            e.information = surfaceCoupledSequentialInfo(focus, 12.0, e.loop ? 0.5 : 1.0);
+            if (e.loop) {
+                e.useHuber = true;
+                e.huberK = 1.345;
+            }
+        }
+        const auto dirLm = batch(dirProblem);
+        const auto dirIsam2 = incremental(dirProblem);
+        require(dirLm.gate == "Ready" && dirIsam2.result.gate == "Ready", "Directional Huber fixture gate failed");
+        const auto diff = compare(dirProblem, dirLm.values, dirIsam2.result.values, false);
+        require(diff.maximumMm <= kFixtureTranslationMm && diff.maximumRad <= kFixtureRotationRad,
+                "Directional Huber LM vs iSAM2 mismatch");
+    }
     std::cout << "GTSAM " << GTSAM_VERSION_STRING
-              << ": LM rotation/direction, fixed anchor, no loop, unanchored and nonrigid fixtures, iSAM2 prefixes and withdrawal passed.\n";
+              << ": LM/iSAM2 directional 6x6 + Huber, fixed anchor, no loop, unanchored, nonrigid and withdrawal fixtures passed.\n";
 }
 
 void runCase(const fs::path& manifestPath, const fs::path& output)
@@ -625,8 +746,10 @@ void runCase(const fs::path& manifestPath, const fs::path& output)
     require(graphIdentity.at("bytes") == graphBytes.size() && graphIdentity.at("sha256") == graphDigest,
             "SHA256 or size mismatch: graph.json");
     const auto graph = Json::parse(graphBytes);
-    const auto reviewed = readProblem(graph, "reviewed");
-    const auto automatic = readProblem(graph, "automatic");
+    const auto reviewed = readProblem(graph, "reviewed", false);
+    const auto automatic = readProblem(graph, "automatic", false);
+    const auto reviewedDir = readProblem(graph, "reviewed", true);
+    const auto automaticDir = readProblem(graph, "automatic", true);
     const auto seq = [](const Problem& problem) {
         std::vector<std::string> ids;
         for (const auto& edge : problem.factors) if (!edge.loop) ids.push_back(edge.id);
@@ -638,30 +761,40 @@ void runCase(const fs::path& manifestPath, const fs::path& output)
     fs::create_directories(output);
     Json index = {{"schemaVersion", 1}, {"frozenManifestSha256", sha256(bytes)}, {"frozenGraphSha256", graphDigest},
                   {"gtsamVersion", GTSAM_VERSION_STRING}, {"gtsamVersionNumeric", GTSAM_VERSION_NUMERIC},
-                  {"objective", "sum 1/2 ||Log(Zij^-1 Xi^-1 Xj)||^2 weighted by frozen rotation/translation scalars"},
+                  {"objective", "Scalar baseline + surface-coupled directional 6x6 information with Huber(1.345) robust loop loss"},
                   {"anchor", "Fixed and eliminated from variables; output exact frozen anchor matrix"},
                   {"rotationInput", "Projected near-rigid float rotations to closest SO(3) in double"},
                   {"legacyDifferences", {"No weak tracking-pose priors", "No rotation limit", "Joint SE(3) solve"}},
                   {"incrementalAgreement", {{"maxMm", kCaseAgreementMm}, {"maxRad", kCaseAgreementRad},
                                              {"relativeCost", kCaseAgreementRelativeCost}}},
                   {"solutions", Json::array()}};
-    for (const auto& [policy, problem] : std::vector<std::pair<std::string, const Problem*>>{
-             {"reviewed", &reviewed}, {"automatic", &automatic}}) {
+    struct CaseArm {
+        std::string idPrefix;
+        std::string policy;
+        const Problem* problem;
+    };
+    for (const auto& arm : std::vector<CaseArm>{
+             {"reviewed", "reviewed", &reviewed},
+             {"automatic", "automatic", &automatic},
+             {"reviewed-directional", "reviewed", &reviewedDir},
+             {"automatic-directional", "automatic", &automaticDir}}) {
+        const auto& policy = arm.policy;
+        const auto* problem = arm.problem;
         const auto start = std::chrono::steady_clock::now();
         const auto solve = batch(*problem);
         const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        const auto file = policy + "-lm.poses.json";
+        const auto file = arm.idPrefix + "-lm.poses.json";
         auto result = solutionJson(*problem, solve);
         result["solveMs"] = ms;
         writeJson(output / file, result);
-        index["solutions"].push_back({{"id", policy + "-lm"}, {"backend", "GTSAM-LM"},
+        index["solutions"].push_back({{"id", arm.idPrefix + "-lm"}, {"backend", "GTSAM-LM"},
                                       {"policy", policy}, {"poses", file}, {"factorIds", factorIds(*problem)},
                                       {"gate", solve.gate}});
-        std::cout << policy << " LM: " << solve.gate << ", max " << result.at("maxDeltaMm") << " mm / "
+        std::cout << arm.idPrefix << " LM: " << solve.gate << ", max " << result.at("maxDeltaMm") << " mm / "
                   << result.at("maxDeltaRad") << " rad, cost " << solve.initialCost << " -> " << solve.finalCost << '\n';
         const auto incrementalReplay = incremental(*problem);
         const auto& incrementalSolve = incrementalReplay.result;
-        const auto incrementalFile = policy + "-isam2.poses.json";
+        const auto incrementalFile = arm.idPrefix + "-isam2.poses.json";
         auto incrementalJson = solutionJson(*problem, incrementalSolve);
         incrementalJson["settings"] = {{"relinearizeThreshold", 1.e-7}, {"relinearizeSkip", 1},
             {"wildfireThreshold", 0}, {"factorization", "QR"}, {"order", "frozen logical ordinal; loop ties split in frozen edge order"},
@@ -670,14 +803,286 @@ void runCase(const fs::path& manifestPath, const fs::path& output)
         incrementalJson["checkpoints"] = incrementalReplay.checkpoints;
         incrementalJson["factorSlotsBeforeWithdrawal"] = incrementalReplay.factorSlots;
         writeJson(output / incrementalFile, incrementalJson);
-        index["solutions"].push_back({{"id", policy + "-isam2"}, {"backend", "GTSAM-iSAM2"},
+        index["solutions"].push_back({{"id", arm.idPrefix + "-isam2"}, {"backend", "GTSAM-iSAM2"},
                                       {"policy", policy}, {"poses", incrementalFile}, {"factorIds", factorIds(*problem)},
                                       {"gate", incrementalSolve.gate}});
-        std::cout << policy << " iSAM2: " << incrementalSolve.gate << ", max " << incrementalJson.at("maxDeltaMm")
+        std::cout << arm.idPrefix << " iSAM2: " << incrementalSolve.gate << ", max " << incrementalJson.at("maxDeltaMm")
                   << " mm / " << incrementalJson.at("maxDeltaRad") << " rad, cost " << incrementalSolve.initialCost
                   << " -> " << incrementalSolve.finalCost << '\n';
     }
     writeJson(output / "index.json", index);
+}
+
+Pose3 readPose4x4Nested(const Json& rows)
+{
+    require(rows.is_array() && rows.size() == 4, "Expected 4x4 nested pose matrix");
+    std::array<double, 16> flatEntries{};
+    for (int r = 0; r < 4; ++r) {
+        require(rows.at(r).is_array() && rows.at(r).size() == 4, "Expected 4 columns in pose row");
+        for (int c = 0; c < 4; ++c) {
+            flatEntries[4 * r + c] = rows.at(r).at(c).get<double>();
+        }
+    }
+    return readPose(Json(flatEntries));
+}
+
+Matrix66 readMatrix6x6Nested(const Json& rows)
+{
+    require(rows.is_array() && rows.size() == 6, "Expected 6x6 nested matrix");
+    Matrix66 m = Matrix66::Zero();
+    for (int r = 0; r < 6; ++r) {
+        require(rows.at(r).is_array() && rows.at(r).size() == 6, "Expected 6 columns in 6x6 row");
+        for (int c = 0; c < 6; ++c) {
+            m(r, c) = rows.at(r).at(c).get<double>();
+        }
+    }
+    require(m.allFinite(), "Nonfinite 6x6 information matrix");
+    return m;
+}
+
+// 消费 SlamSample --revisit-submaps 报告：仅在检出可入图回环因子时触发 GTSAM LM 与 iSAM2 子图优化
+void runSubmapRevisit(const fs::path& reportPath, const fs::path& output)
+{
+    const auto bytes = readBytes(reportPath);
+    const auto reportSha = sha256(bytes);
+    const auto report = Json::parse(bytes);
+    require(report.at("schemaVersion") == 1 && report.at("kind") == "tracking-v3-revisit-diagnostic",
+            "Expected a schema 1 tracking-v3-revisit-diagnostic JSON");
+    require(!fs::exists(output) || fs::is_empty(output), "Solver requires an empty output directory");
+    fs::create_directories(output);
+
+    const auto& windows = report.at("windows");
+    require(windows.is_array() && !windows.empty(), "Revisit report contains no submap windows");
+    const auto admitted = report.value("admittedFactors", Json::array());
+
+    Problem problem;
+    // 子图跨长段失跟恢复可能校正 >5mm 累积漂移，设置合理的子图级刚体上限 50mm / 35deg
+    problem.maxAllowedTranslationMm = 50.0;
+    problem.maxAllowedRotationRad = 35.0 * 3.141592653589793 / 180.0;
+
+    std::vector<Eigen::Vector3d> windowFocus;
+    std::vector<std::pair<int, int>> windowSourceSpan;
+    for (std::size_t idx = 0; idx < windows.size(); ++idx) {
+        const auto& w = windows.at(idx);
+        const int id = w.at("id").get<int>();
+        require(id == static_cast<int>(idx), "Submap IDs must be contiguous 0..M-1");
+        const auto& members = w.at("members");
+        require(members.is_array() && !members.empty(), "Empty submap members");
+        const uint64_t event = members.back().at("commitOrdinal").get<uint64_t>();
+        const Pose3 pose = readPose4x4Nested(w.at("worldFromSubmap"));
+        Eigen::Vector3d focus(0.0, 0.0, 50.0);
+        if (w.contains("surfaceFocusMm") && w.at("surfaceFocusMm").is_array() && w.at("surfaceFocusMm").size() == 3) {
+            focus = {w.at("surfaceFocusMm").at(0).get<double>(),
+                     w.at("surfaceFocusMm").at(1).get<double>(),
+                     w.at("surfaceFocusMm").at(2).get<double>()};
+        }
+        windowFocus.push_back(focus);
+        windowSourceSpan.emplace_back(members.front().at("sourceId").get<int>(),
+                                      members.back().at("sourceId").get<int>());
+        problem.nodes.push_back({static_cast<Key>(idx + 1U), id, event, pose, flat(pose.matrix())});
+    }
+
+    // 构建相邻子图顺序边（若跨失跟丢帧缺口，自动降低桥接刚度以吸收漂移）
+    for (std::size_t idx = 1; idx < problem.nodes.size(); ++idx) {
+        const auto& prev = problem.nodes[idx - 1U];
+        const auto& curr = problem.nodes[idx];
+        const int sourceGap = windowSourceSpan[idx].first - windowSourceSpan[idx - 1U].second;
+        require(sourceGap >= 1, "Non-increasing source IDs across submaps");
+        const double seqWeight = sourceGap == 1 ? 1.0 : 1.0 / (1.0 + 25.0 * static_cast<double>(sourceGap - 1));
+        Edge seq{"seq:" + std::to_string(prev.frameId) + "-" + std::to_string(curr.frameId),
+                 prev.key, curr.key, curr.event, false, prev.original.between(curr.original), seqWeight, seqWeight};
+        seq.hasInformation = true;
+        seq.information = surfaceCoupledSequentialInfo(windowFocus[idx], 12.0, seqWeight);
+        problem.factors.push_back(std::move(seq));
+    }
+
+    // 注入检出的可信回环因子（带右扰动 6x6 点到面信息矩阵与 Huber 鲁棒核）
+    for (const auto& f : admitted) {
+        const int anchorId = f.at("anchorSubmapId").get<int>();
+        const int currentId = f.at("currentSubmapId").get<int>();
+        require(anchorId >= 0 && currentId > anchorId &&
+                    static_cast<std::size_t>(currentId) < problem.nodes.size(),
+                "Invalid submap IDs in admitted loop factor");
+        const Key fromKey = static_cast<Key>(anchorId + 1);
+        const Key toKey = static_cast<Key>(currentId + 1);
+        const uint64_t event = std::max({f.at("firstAvailableEventOrdinal").get<uint64_t>(),
+                                         problem.nodes[anchorId].event, problem.nodes[currentId].event});
+        const Pose3 zij = readPose4x4Nested(f.at("anchorFromCurrent"));
+        const Matrix66 rawInfo = readMatrix6x6Nested(f.at("information"));
+
+        // 将未加权点到面法向矩阵归一化到目标表面毫米尺度，赋予高于单条连续边的闭环刚度并启用 Huber 核
+        Matrix66 leverInv = Matrix66::Identity();
+        leverInv.topLeftCorner<3, 3>() = (1.0 / 12.0) * Eigen::Matrix3d::Identity();
+        leverInv.bottomLeftCorner<3, 3>() = (1.0 / 12.0) * skew3(windowFocus[currentId]);
+        const double metricTrace = (leverInv.transpose() * rawInfo * leverInv).trace();
+        const double scale = (std::isfinite(metricTrace) && metricTrace > 1.e-6) ? (6.0 * 4.0 / metricTrace) : 1.0;
+
+        Edge loopEdge{f.at("id").get<std::string>(), fromKey, toKey, event, true, zij, 4.0, 4.0};
+        loopEdge.hasInformation = true;
+        loopEdge.information = regularizeInformation(scale * rawInfo, 1.e-4, 1.e-6);
+        loopEdge.useHuber = true;
+        loopEdge.huberK = 1.345;
+        problem.factors.push_back(std::move(loopEdge));
+    }
+
+    const bool triggered = loopCount(problem) > 0;
+    Json summary = {
+        {"schemaVersion", 1},
+        {"kind", "tracking-v3-submap-gtsam-trigger-summary"},
+        {"revisitReportSha256", reportSha},
+        {"gtsamVersion", GTSAM_VERSION_STRING},
+        {"submapCount", problem.nodes.size()},
+        {"admittedLoopFactorCount", loopCount(problem)},
+        {"loopClosureDetected", triggered},
+        {"optimizationTriggered", triggered}
+    };
+
+    if (!triggered) {
+        summary["gate"] = "NoUsableSurfaceRevisitEdges";
+        summary["reason"] = "No admitted departed-and-returned loop closure factors; pose graph solve skipped.";
+        summary["maxSubmapDeltaMm"] = 0.0;
+        summary["maxSubmapDeltaRad"] = 0.0;
+        writeJson(output / "trigger-summary.json", summary);
+        std::cout << "Submap GTSAM trigger: loopClosureDetected=false, optimizationTriggered=false, gate=NoUsableSurfaceRevisitEdges\n";
+        return;
+    }
+
+    const auto lmStart = std::chrono::steady_clock::now();
+    const auto lmSolve = batch(problem);
+    const double lmMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - lmStart).count();
+    auto lmJson = solutionJson(problem, lmSolve);
+    lmJson["solveMs"] = lmMs;
+    writeJson(output / "submap-lm.poses.json", lmJson);
+
+    const auto isamReplay = incremental(problem);
+    const auto& isamSolve = isamReplay.result;
+    auto isamJson = solutionJson(problem, isamSolve);
+    isamJson["updates"] = isamReplay.updates;
+    isamJson["checkpoints"] = isamReplay.checkpoints;
+    writeJson(output / "submap-isam2.poses.json", isamJson);
+
+    const auto agreement = compare(problem, lmSolve.values, isamSolve.values, false);
+
+    // 计算每条准入回环边在优化前后的目标牙面闭合残差，并导出全部源帧优化后世界位姿
+    const auto& fixedAnchor = problem.nodes.front();
+    Json closureVerification = Json::array();
+    for (const auto& f : admitted) {
+        const int aId = f.at("anchorSubmapId").get<int>();
+        const int cId = f.at("currentSubmapId").get<int>();
+        const Pose3 meas = readPose4x4Nested(f.at("anchorFromCurrent"));
+        const Eigen::Vector3d focus = windowFocus[cId];
+
+        const Pose3 origA = problem.nodes[aId].original;
+        const Pose3 origC = problem.nodes[cId].original;
+        const Pose3 predBefore = origA.between(origC);
+        const double errBeforeMm = (meas.transformFrom(focus) - predBefore.transformFrom(focus)).norm();
+        const double errBeforeDeg = Rot3::Logmap(predBefore.rotation().between(meas.rotation())).norm() * 180.0 / 3.141592653589793;
+
+        const Pose3 optA = poseAt(fixedAnchor, isamSolve.values, static_cast<Key>(aId + 1));
+        const Pose3 optC = poseAt(fixedAnchor, isamSolve.values, static_cast<Key>(cId + 1));
+        const Pose3 predAfter = optA.between(optC);
+        const double errAfterMm = (meas.transformFrom(focus) - predAfter.transformFrom(focus)).norm();
+        const double errAfterDeg = Rot3::Logmap(predAfter.rotation().between(meas.rotation())).norm() * 180.0 / 3.141592653589793;
+
+        closureVerification.push_back({
+            {"id", f.at("id")},
+            {"anchorSubmapId", aId},
+            {"currentSubmapId", cId},
+            {"beforeTargetDiscrepancyMm", errBeforeMm},
+            {"afterTargetDiscrepancyMm", errAfterMm},
+            {"beforeAngleDiscrepancyDeg", errBeforeDeg},
+            {"afterAngleDiscrepancyDeg", errAfterDeg}
+        });
+    }
+
+    Json framePoses = Json::array();
+    Json lmRefusionPoses = Json::array();
+    Json isamRefusionPoses = Json::array();
+    bool hasAllFrameIds = report.contains("frozenGoManifestSha256");
+    std::size_t flatRowIndex = 0;
+    for (std::size_t idx = 0; idx < windows.size(); ++idx) {
+        const Pose3 origSubmap = problem.nodes[idx].original;
+        const Pose3 optSubmapLm = poseAt(fixedAnchor, lmSolve.values, static_cast<Key>(idx + 1U));
+        const Pose3 optSubmapIsam = poseAt(fixedAnchor, isamSolve.values, static_cast<Key>(idx + 1U));
+        for (const auto& m : windows.at(idx).at("members")) {
+            const Pose3 rel = readPose4x4Nested(m.at("submapFromFrame"));
+            const Pose3 origFrame = origSubmap.compose(rel);
+            const Pose3 optFrameLm = optSubmapLm.compose(rel);
+            const Pose3 optFrameIsam = optSubmapIsam.compose(rel);
+            const auto [dMm, dRad] = poseDelta(origFrame, optFrameIsam);
+            framePoses.push_back({
+                {"sourceId", m.at("sourceId")},
+                {"commitOrdinal", m.at("commitOrdinal")},
+                {"submapId", static_cast<int>(idx)},
+                {"originalWorldFromFrame", flat(origFrame.matrix())},
+                {"lmWorldFromFrame", flat(optFrameLm.matrix())},
+                {"isam2WorldFromFrame", flat(optFrameIsam.matrix())},
+                {"deltaMm", dMm},
+                {"deltaDeg", dRad * 180.0 / 3.141592653589793}
+            });
+            if (hasAllFrameIds && m.contains("frameId") && m.contains("rawOriginalPose")) {
+                const auto rawOrig = m.at("rawOriginalPose").get<std::array<double, 16>>();
+                const auto [lmMm, lmRad] = poseDelta(origFrame, optFrameLm);
+                lmRefusionPoses.push_back({
+                    {"frameId", m.at("frameId")},
+                    {"commitOrdinal", m.at("commitOrdinal")},
+                    {"originalPose", rawOrig},
+                    {"globalPose", flatRowIndex == 0 ? rawOrig : flat(optFrameLm.matrix())},
+                    {"deltaMm", lmMm},
+                    {"deltaRad", lmRad}
+                });
+                isamRefusionPoses.push_back({
+                    {"frameId", m.at("frameId")},
+                    {"commitOrdinal", m.at("commitOrdinal")},
+                    {"originalPose", rawOrig},
+                    {"globalPose", flatRowIndex == 0 ? rawOrig : flat(optFrameIsam.matrix())},
+                    {"deltaMm", dMm},
+                    {"deltaRad", dRad}
+                });
+            } else {
+                hasAllFrameIds = false;
+            }
+            ++flatRowIndex;
+        }
+    }
+    writeJson(output / "frame-poses-optimized.json", framePoses);
+
+    if (hasAllFrameIds && !lmRefusionPoses.empty()) {
+        writeJson(output / "submap-lm.refusion.poses.json", {{"poses", std::move(lmRefusionPoses)}});
+        writeJson(output / "submap-isam2.refusion.poses.json", {{"poses", std::move(isamRefusionPoses)}});
+        writeJson(output / "refusion-index.json", {
+            {"schemaVersion", 1},
+            {"frozenManifestSha256", report.at("frozenGoManifestSha256")},
+            {"gtsamVersion", GTSAM_VERSION_STRING},
+            {"solutions", {
+                {{"id", "submap-revisit-lm"}, {"backend", "GTSAM-LM"}, {"policy", "submap-revisit"},
+                 {"poses", "submap-lm.refusion.poses.json"}, {"revisitReportSha256", reportSha},
+                 {"admittedLoopFactorCount", loopCount(problem)}},
+                {{"id", "submap-revisit-isam2"}, {"backend", "GTSAM-iSAM2"}, {"policy", "submap-revisit"},
+                 {"poses", "submap-isam2.refusion.poses.json"}, {"revisitReportSha256", reportSha},
+                 {"admittedLoopFactorCount", loopCount(problem)}}
+            }}
+        });
+    }
+
+    summary["gate"] = isamSolve.gate;
+    summary["lmGate"] = lmSolve.gate;
+    summary["isam2Gate"] = isamSolve.gate;
+    summary["lmSolveMs"] = lmMs;
+    summary["initialCost"] = lmSolve.initialCost;
+    summary["lmFinalCost"] = lmSolve.finalCost;
+    summary["isam2FinalCost"] = isamSolve.finalCost;
+    summary["maxSubmapDeltaMm"] = isamJson.at("maxDeltaMm");
+    summary["maxSubmapDeltaDeg"] = isamJson.at("maxDeltaRad").get<double>() * 180.0 / 3.141592653589793;
+    summary["lmVsIsam2MaxDiffMm"] = agreement.maximumMm;
+    summary["lmVsIsam2MaxDiffRad"] = agreement.maximumRad;
+    summary["closureVerification"] = std::move(closureVerification);
+    writeJson(output / "trigger-summary.json", summary);
+
+    std::cout << "Submap GTSAM trigger: loopClosureDetected=true, optimizationTriggered=true, loops="
+              << loopCount(problem) << ", LM=" << lmSolve.gate << " (" << lmMs << " ms), iSAM2=" << isamSolve.gate
+              << ", cost " << lmSolve.initialCost << " -> " << isamSolve.finalCost
+              << ", LM-vs-iSAM2 maxDiff=" << agreement.maximumMm << " mm\n";
 }
 } // namespace
 
@@ -692,7 +1097,11 @@ int main(int argc, char** argv)
             runCase(argv[2], argv[4]);
             return 0;
         }
-        std::cerr << "Usage: TrackingV3GtsamReplay --self-test | --case manifest.json --out empty-dir\n";
+        if (argc == 5 && std::string(argv[1]) == "--submap-revisit" && std::string(argv[3]) == "--out") {
+            runSubmapRevisit(argv[2], argv[4]);
+            return 0;
+        }
+        std::cerr << "Usage: TrackingV3GtsamReplay --self-test | --case manifest.json --out empty-dir | --submap-revisit revisit-report.json --out empty-dir\n";
         return 2;
     } catch (const std::exception& error) {
         std::cerr << "TrackingV3GtsamReplay: " << error.what() << '\n';

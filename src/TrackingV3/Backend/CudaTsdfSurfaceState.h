@@ -147,7 +147,7 @@ struct CudaTsdfResidentReferenceDeviceInput {
     float cy = 0.0F;
     float minDepthMm = 0.0F;
     float maxDepthMm = 0.0F;
-    const float* tsdf = nullptr;
+    const int* tsdf = nullptr;
     const float* weight = nullptr;
     std::size_t voxelCapacity = 0U;
     float voxelSizeMm = 0.2F;

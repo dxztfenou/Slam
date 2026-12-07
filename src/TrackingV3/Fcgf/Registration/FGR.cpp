@@ -166,8 +166,9 @@ bool estimateTransformFgr(
                            ? options.fgr_final_mu
                            : options.fgr_initial_mu *
                                  std::exp(exponent * static_cast<float>(iteration));
-      const auto normal = tbb::parallel_reduce(
-          tbb::blocked_range<std::size_t>(0, matches.size()), NormalEquations{},
+      // 使用确定性归约固定浮点累加合并树结构，避免工作窃取调度引入 ULP 漂移。
+      const auto normal = tbb::parallel_deterministic_reduce(
+          tbb::blocked_range<std::size_t>(0, matches.size(), 64), NormalEquations{},
           [&](const tbb::blocked_range<std::size_t>& range,
               NormalEquations local) {
             for (std::size_t index = range.begin(); index != range.end();

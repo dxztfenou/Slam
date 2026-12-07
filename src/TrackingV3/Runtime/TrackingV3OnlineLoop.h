@@ -28,7 +28,7 @@ public:
     bool wantsFrames() const;
     void notifyTrackingOutcome(bool accepted, bool previouslyTracking);
     void enqueue(AcceptedFrameRecord record);
-    void publishFinal(BatchEndLoopClosureResult result);
+    void publishFinal(BatchEndLoopClosureResult result, const Eigen::Matrix4f& cursorLocal);
     bool drainFinal(int timeoutMs = -1);
     void copyLastOnlinePoses(const std::vector<AcceptedFrameRecord>& records,
                              BatchEndLoopClosureResult& result) const;

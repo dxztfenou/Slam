@@ -22,6 +22,10 @@ constexpr int kReferenceReductionThreads = 32;
 // uses about 49 MiB while halving GEMM and reduction launches versus 256 rows.
 constexpr std::int64_t kCurrentTileRows = 512;
 constexpr int kVladThreads = 256;
+__device__ inline constexpr double vladFixedScale() noexcept {
+  // 2^28 定点缩放: 将 VLAD 残差累加转为 64 位整数补码原子加, 消除 warp 调度浮点误差.
+  return 268435456.0;
+}
 
 const char* cublasErrorString(cublasStatus_t status) noexcept {
   switch (status) {
@@ -221,7 +225,7 @@ __global__ void reduceReferenceTileKernel(const __half* similarities,
 __global__ void accumulateVladKernel(const __half* descriptors,
                                      int descriptorCount, int channels,
                                      const float* centers, int clusterCount,
-                                     float* output) {
+                                     unsigned long long* accumulators) {
   const int descriptorIndex = blockIdx.x * blockDim.x + threadIdx.x;
   if (descriptorIndex >= descriptorCount) {
     return;
@@ -247,20 +251,28 @@ __global__ void accumulateVladKernel(const __half* descriptors,
 
   const float* center = centers +
                         static_cast<std::size_t>(nearestCluster) * channels;
-  float* residuals = output +
-                     static_cast<std::size_t>(nearestCluster) * channels;
+  unsigned long long* residuals =
+      accumulators + static_cast<std::size_t>(nearestCluster) * channels;
   for (int channel = 0; channel < channels; ++channel) {
-    atomicAdd(residuals + channel,
-              __half2float(feature[channel]) - center[channel]);
+    const double delta =
+        static_cast<double>(__half2float(feature[channel]) - center[channel]);
+    const auto fixedDelta =
+        static_cast<long long>(llround(delta * vladFixedScale()));
+    atomicAdd(residuals + channel, static_cast<unsigned long long>(fixedDelta));
   }
 }
 
-__global__ void intraNormalizeAndPowerKernel(float* descriptor, int channels) {
+__global__ void intraNormalizeAndPowerKernel(
+    const unsigned long long* accumulators, float* descriptor, int channels) {
   const int cluster = blockIdx.x;
   float sum = 0.0F;
   for (int channel = threadIdx.x; channel < channels;
        channel += blockDim.x) {
-    const float value = descriptor[cluster * channels + channel];
+    const int index = cluster * channels + channel;
+    const float value = static_cast<float>(
+        static_cast<double>(static_cast<long long>(accumulators[index])) /
+        vladFixedScale());
+    descriptor[index] = value;
     sum += value * value;
   }
   __shared__ float reduction[kVladThreads];
@@ -635,13 +647,14 @@ class GpuVladAggregator::Impl final {
     }
 
     const int outputDimension = dimension();
-    if (!output_.reserve(static_cast<std::size_t>(outputDimension), error) ||
+    if (!accumulators_.reserve(static_cast<std::size_t>(outputDimension), error) ||
+        !output_.reserve(static_cast<std::size_t>(outputDimension), error) ||
         !normSquared_.reserve(1U, error)) {
       return false;
     }
-    auto status = cudaMemsetAsync(output_.data(), 0,
+    auto status = cudaMemsetAsync(accumulators_.data(), 0,
                                   static_cast<std::size_t>(outputDimension) *
-                                      sizeof(float),
+                                      sizeof(unsigned long long),
                                   stream);
     if (status != cudaSuccess) {
       *error = std::string("clear VLAD output: ") + cudaGetErrorString(status);
@@ -652,12 +665,13 @@ class GpuVladAggregator::Impl final {
     const int blocks = (count + kVladThreads - 1) / kVladThreads;
     accumulateVladKernel<<<blocks, kVladThreads, 0, stream>>>(
         static_cast<const __half*>(descriptorsFp16), count,
-        descriptorChannels_, centers_.data(), clusterCount_, output_.data());
+        descriptorChannels_, centers_.data(), clusterCount_,
+        accumulators_.data());
     if (!checkLaunch(error, "accumulate VLAD residuals")) {
       return false;
     }
     intraNormalizeAndPowerKernel<<<clusterCount_, kVladThreads, 0, stream>>>(
-        output_.data(), descriptorChannels_);
+        accumulators_.data(), output_.data(), descriptorChannels_);
     if (!checkLaunch(error, "normalize VLAD clusters")) {
       return false;
     }
@@ -697,6 +711,7 @@ class GpuVladAggregator::Impl final {
   int clusterCount_{};
   int descriptorChannels_{};
   DeviceArray<float> centers_;
+  DeviceArray<unsigned long long> accumulators_;
   DeviceArray<float> output_;
   DeviceArray<float> normSquared_;
 };

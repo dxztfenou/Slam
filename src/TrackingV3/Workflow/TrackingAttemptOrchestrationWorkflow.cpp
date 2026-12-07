@@ -124,9 +124,11 @@ TrackingAttemptOrchestrationWorkflow::prepareFrame(
         }
     }
 
+    preflight.lostRecoveryEscalationDeferredCount =
+        modeState_.lostRecoveryEscalationDeferredFrameCount();
     preflight.sustainedLostRecoveryNeedsDenseLegacyIcp =
         lostRecoveryEscalationAlreadyUsed &&
-        modeState_.lostRecoveryEscalationDeferredFrameCount() >=
+        preflight.lostRecoveryEscalationDeferredCount >=
             std::max(input.options.legacyIcpFailureRelocThreshold, 0);
     return preflight;
 }
@@ -136,7 +138,8 @@ TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
     int frameId,
     const SurfaceFrame* frame,
     const TrackingAcceptedState& accepted,
-    const BasicTrackingPipelineOptions& options)
+    const BasicTrackingPipelineOptions& options,
+    const TrackingAttemptOrchestrationPreflight* preflight)
 {
     MotionPriorRequest request;
     request.frameId = frameId;
@@ -159,9 +162,17 @@ TrackingAttemptOrchestrationWorkflow::makeRoutineMotionPriorRequest(
         continuousAcceptedFrameForPrior &&
         (routinePrimaryCoarseWillHandlePrior ||
          routinePrimaryCoarseWillUseLightweightPrior);
-    request.allowParticleFallback = true;
-    request.allowLargeStepParticleFallback = !skipRoutineParticleFallback;
-    request.allowLowConfidenceParticleFallback = !skipRoutineParticleFallback;
+    // 在持续失跟等待重定位接管阶段，仅每 4 帧保留 1 次重型粒子滤波大步搜寻，避免每帧空烧 30+ ms 撑爆实时队列
+    const bool throttleSustainedLostParticleFallback =
+        preflight != nullptr &&
+        preflight->continuingLostRecoveryEpisode &&
+        preflight->sustainedLostRecoveryNeedsDenseLegacyIcp &&
+        (preflight->lostRecoveryEscalationDeferredCount % 4 != 0);
+    request.allowParticleFallback = !throttleSustainedLostParticleFallback;
+    request.allowLargeStepParticleFallback =
+        !skipRoutineParticleFallback && !throttleSustainedLostParticleFallback;
+    request.allowLowConfidenceParticleFallback =
+        !skipRoutineParticleFallback && !throttleSustainedLostParticleFallback;
     return request;
 }
 

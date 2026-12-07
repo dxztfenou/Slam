@@ -200,7 +200,7 @@ mastercontrol::MeshData joinChunks(const mastercontrol::ScanChunkMesh& chunks)
 } // namespace
 
 int RunTrackingV3PacedReplay(const std::string& path, int first, int last,
-                            const std::string& jsonConfig, cv::Mat& cameraQ,
+                            const std::string& jsonConfig,
                             int periodMs, int finishTimeoutMs,
                             mastercontrol::MeshData* finalMesh,
                             mastercontrol::MeshData* accumulatedChunks,
@@ -214,7 +214,6 @@ int RunTrackingV3PacedReplay(const std::string& path, int first, int last,
     mastercontrol::ScanChunkMesh chunks;
     SlamInterface slam;
     if (!slam.Init(jsonConfig)) return 3;
-    slam.SetCameraMatrix(cameraQ);
     slam.SetTrackingStatusCallback([&](bool ok) { accepted = ok; });
     slam.SetOptimizationVisualCallback([&](const mastercontrol::OptimizationVisualEvent& event) {
         LogInfo("TRACKING_V3_PACED_OPTIMIZATION_VISUAL reason={} epoch={} version={} cursor={} "

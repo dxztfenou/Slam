@@ -18,6 +18,7 @@
 #include <map>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -38,9 +39,11 @@ constexpr double kLoopSigmaSurfMm = 0.15;
 constexpr double kLoopSigmaRotRad = 0.004;
 constexpr double kLoopHuberDelta = 12.0; // 白化残差门限，防止极端异常边拉崩全局图
 
-// 优化后合法性门控
-constexpr double kMaxAcceptedPostLoopSurfErrMm = 1.0;
+// 优化后合法性门控（在线与批末统一执行同一严格安全水准）
+constexpr double kMaxAcceptedPostLoopSurfErrMm = 0.5;
 constexpr double kMaxAcceptedPostLoopRotErrDeg = 2.0;
+constexpr double kMaxContiguousStepTransDeltaMm = 0.6;
+constexpr double kMaxContiguousStepRotDeltaDeg = 2.0;
 
 using Matrix6d = Eigen::Matrix<double, 6, 6>;
 using Vector6d = Eigen::Matrix<double, 6, 1>;
@@ -426,6 +429,29 @@ struct VerifiedLoop {
 
 using VerifiedLoops = std::map<std::pair<int, int>, VerifiedLoop>;
 
+std::string packedPose(const Eigen::Matrix4d& pose)
+{
+    const Eigen::Quaterniond q(pose.topLeftCorner<3, 3>());
+    const auto t = pose.topRightCorner<3, 1>();
+    return fmt::format("{:.9f},{:.9f},{:.9f},{:.9f},{:.9f},{:.9f},{:.9f}",
+        t.x(), t.y(), t.z(), q.x(), q.y(), q.z(), q.w());
+}
+
+// Record which raw frames were held out, so the external audit can compare
+// the original XYZ without using either side's fit points or correspondences.
+void logHoldoutWindow(const char* route, const RevisitSubmap& submap, std::unordered_set<int>& logged)
+{
+    if (!logged.emplace(submap.id).second) return;
+    std::string members;
+    for (const auto& member : submap.members) {
+        if (!member.holdout) continue;
+        if (!members.empty()) members.push_back(';');
+        members += fmt::format("{}:{}", member.sourceId, packedPose(member.submapFromFrame.cast<double>()));
+    }
+    LogInfo("TRACKING_V3_LOOP_HOLDOUT_WINDOW route={} anchorFrame={} frames={}",
+        route, submap.members.front().sourceId, members);
+}
+
 VerifiedLoop makeVerifiedLoop(const RevisitCandidateResult& candidate,
                               const RevisitSubmap& anchor, const RevisitSubmap& current)
 {
@@ -459,6 +485,274 @@ bool contiguous(const LoopGraphNode& left, const LoopGraphNode& right)
     return right.sourceId - left.sourceId == 1 && right.recoveryEpisode == left.recoveryEpisode;
 }
 
+Eigen::Vector3d worldCentroidOf(const LoopGraphNode& node) noexcept
+{
+    return node.trackingPose.block<3, 3>(0, 0) * node.centroid +
+           node.trackingPose.block<3, 1>(0, 3);
+}
+
+// 预计算节点前缀连续段编号与轨迹累计弧长（毫米），支持 O(1) 区间连续性与路径长查询
+struct ChainPrefixInfo {
+    std::vector<std::size_t> continuousComponent;
+    std::vector<double> prefixArcMm;
+};
+
+ChainPrefixInfo buildChainPrefixInfo(const std::vector<LoopGraphNode>& nodes)
+{
+    ChainPrefixInfo info;
+    const std::size_t n = nodes.size();
+    info.continuousComponent.resize(n, 0U);
+    info.prefixArcMm.resize(n, 0.0);
+    if (n == 0U) {
+        return info;
+    }
+    Eigen::Vector3d prevCentroid = worldCentroidOf(nodes.front());
+    for (std::size_t i = 1U; i < n; ++i) {
+        const Eigen::Vector3d currCentroid = worldCentroidOf(nodes[i]);
+        const bool cont = contiguous(nodes[i - 1U], nodes[i]);
+        info.continuousComponent[i] =
+            cont ? info.continuousComponent[i - 1U] : (info.continuousComponent[i - 1U] + 1U);
+        const double stepMm = (currCentroid - prevCentroid).norm();
+        info.prefixArcMm[i] = info.prefixArcMm[i - 1U] + (std::isfinite(stepMm) ? stepMm : 0.0);
+        prevCentroid = currCentroid;
+    }
+    return info;
+}
+
+bool sameContinuousSegment(const ChainPrefixInfo& chain, std::size_t idxA, std::size_t idxB) noexcept
+{
+    return chain.continuousComponent[idxA] == chain.continuousComponent[idxB];
+}
+
+struct MappedLoopCandidate {
+    std::size_t idxI = 0U;
+    std::size_t idxJ = 0U;
+    BatchEndLoopEdgeSummary summary;
+    Eigen::Matrix4d measured = Eigen::Matrix4d::Identity();
+    Eigen::Vector3d currentPivot = Eigen::Vector3d::Zero();
+    double preSurfErrMm = 0.0;
+    double preRotErrDeg = 0.0;
+    double holdoutMaxP95Mm = 0.0;
+    bool continuousAnchorToCurrent = false;
+    double continuousArcMm = 0.0;
+};
+
+enum class PairwiseConsistency : uint8_t {
+    Unknown = 0,
+    Consistent,
+    Conflicting,
+};
+
+// 利用两端无断口里程计闭环检验两条回环边的几何自洽性
+PairwiseConsistency checkPairwiseConsistency(const std::vector<LoopGraphNode>& nodes,
+                                             const ChainPrefixInfo& chain,
+                                             const MappedLoopCandidate& u,
+                                             const MappedLoopCandidate& v)
+{
+    if (!sameContinuousSegment(chain, u.idxI, v.idxI) ||
+        !sameContinuousSegment(chain, u.idxJ, v.idxJ)) {
+        return PairwiseConsistency::Unknown;
+    }
+    const Eigen::Matrix4d odomI = invertRigid(nodes[u.idxI].trackingPose) * nodes[v.idxI].trackingPose;
+    const Eigen::Matrix4d odomJ = invertRigid(nodes[u.idxJ].trackingPose) * nodes[v.idxJ].trackingPose;
+    const Eigen::Matrix4d viaU = u.measured * odomJ;
+    const Eigen::Matrix4d viaV = odomI * v.measured;
+
+    const auto errAtV = measureError(viaU, viaV, v.currentPivot);
+    const auto errAtU = measureError(invertRigid(viaU), invertRigid(viaV), u.currentPivot);
+    const double surfDiffMm = std::max(errAtV.first, errAtU.first);
+    const double rotDiffDeg = std::max(errAtV.second, errAtU.second);
+
+    const double localArcMm =
+        std::abs(chain.prefixArcMm[v.idxI] - chain.prefixArcMm[u.idxI]) +
+        std::abs(chain.prefixArcMm[v.idxJ] - chain.prefixArcMm[u.idxJ]);
+    const std::size_t gapI = u.idxI > v.idxI ? u.idxI - v.idxI : v.idxI - u.idxI;
+    const std::size_t gapJ = u.idxJ > v.idxJ ? u.idxJ - v.idxJ : v.idxJ - u.idxJ;
+    const std::size_t spanSteps = gapI + gapJ;
+    const std::size_t maxEndGap = std::max(gapI, gapJ);
+    const double tolSurfMm = std::min(12.0, 1.8 + 0.04 * localArcMm + 0.02 * static_cast<double>(spanSteps));
+    const double tolRotDeg = std::min(15.0, 3.0 + 0.05 * static_cast<double>(spanSteps));
+
+    if (surfDiffMm <= tolSurfMm && rotDiffDeg <= tolRotDeg) {
+        return PairwiseConsistency::Consistent;
+    }
+    // 两端相距较远的长程候选之间可能承载渐进累计前端漂移，超出刚性核但在物理渐进包络内的互标 Unknown，
+    // 保留各自局部邻域一致性仲裁，避免早段无漂移簇群组团误杀尾段真实拉回边.
+    const double maxDriftSurfMm = 1.8 + 0.12 * localArcMm + 0.08 * static_cast<double>(spanSteps);
+    const double maxDriftRotDeg = std::min(35.0, 3.5 + 0.18 * static_cast<double>(spanSteps));
+    if (maxEndGap >= 32U && surfDiffMm <= maxDriftSurfMm && rotDiffDeg <= maxDriftRotDeg) {
+        return PairwiseConsistency::Unknown;
+    }
+    return PairwiseConsistency::Conflicting;
+}
+
+void logPcmPruned(const char* route, uint64_t cursor, const MappedLoopCandidate& c,
+                  const char* reason, int consistentCount, int conflictCount)
+{
+    if (aftercure::Log::GetLog() != nullptr) {
+        LogWarn("TRACKING_V3_LOOP_PCM_PRUNED route={} cursor={} anchorFrame={} currentFrame={} "
+                "reason={} consistentPeers={} conflictingPeers={} preSurfErrMm={:.3f} preRotErrDeg={:.2f} "
+                "holdoutMaxP95Mm={:.4f}",
+            route, cursor, c.summary.anchorFrameId, c.summary.currentFrameId,
+            reason, consistentCount, conflictCount, c.preSurfErrMm, c.preRotErrDeg, c.holdoutMaxP95Mm);
+    }
+}
+
+// 图级成对一致性（PCM）外点剔除与连续轨迹物理先验过滤
+std::vector<MappedLoopCandidate> filterConsistentLoopCandidates(
+    const std::vector<LoopGraphNode>& nodes,
+    const ChainPrefixInfo& chain,
+    std::vector<MappedLoopCandidate> candidates,
+    const char* route,
+    uint64_t cursor)
+{
+    if (candidates.empty()) {
+        return candidates;
+    }
+
+    // 1. 连续无断口物理极限上限检查：防止极端翻转或跨弓长程错配
+    std::vector<MappedLoopCandidate> physicalFiltered;
+    physicalFiltered.reserve(candidates.size());
+    for (auto& c : candidates) {
+        if (c.continuousAnchorToCurrent) {
+            const double absSurfLimit = std::max(30.0, 0.35 * c.continuousArcMm);
+            if (c.preRotErrDeg > 45.0 || c.preSurfErrMm > absSurfLimit) {
+                logPcmPruned(route, cursor, c, "continuous_physical_limit", 0, 0);
+                continue;
+            }
+        }
+        physicalFiltered.push_back(std::move(c));
+    }
+    candidates = std::move(physicalFiltered);
+    const std::size_t m = candidates.size();
+    if (m == 0U) {
+        return candidates;
+    }
+
+    // 2. 多边成对一致性检验（PCM）与冲突图剪枝
+    std::vector<std::vector<PairwiseConsistency>> matrix(
+        m, std::vector<PairwiseConsistency>(m, PairwiseConsistency::Unknown));
+    std::vector<bool> alive(m, true);
+    for (std::size_t i = 0U; i < m; ++i) {
+        for (std::size_t j = i + 1U; j < m; ++j) {
+            const auto rel = checkPairwiseConsistency(nodes, chain, candidates[i], candidates[j]);
+            matrix[i][j] = rel;
+            matrix[j][i] = rel;
+        }
+    }
+
+    auto countDegree = [&](std::size_t idx) -> std::pair<int, int> {
+        int consistent = 0;
+        int conflicting = 0;
+        for (std::size_t k = 0U; k < m; ++k) {
+            if (k == idx || !alive[k]) {
+                continue;
+            }
+            if (matrix[idx][k] == PairwiseConsistency::Consistent) {
+                ++consistent;
+            } else if (matrix[idx][k] == PairwiseConsistency::Conflicting) {
+                ++conflicting;
+            }
+        }
+        return {consistent, conflicting};
+    };
+
+    while (true) {
+        std::size_t worstIdx = m;
+        int worstConsistent = 0;
+        int worstConflicting = 0;
+        for (std::size_t i = 0U; i < m; ++i) {
+            if (!alive[i]) {
+                continue;
+            }
+            const auto [con, conf] = countDegree(i);
+            if (conf <= 0) {
+                continue;
+            }
+            if (worstIdx == m) {
+                worstIdx = i;
+                worstConsistent = con;
+                worstConflicting = conf;
+                continue;
+            }
+            const auto& candA = candidates[i];
+            const auto& candB = candidates[worstIdx];
+            // 优先剔除：完全孤立且与多边冲突 > 净冲突差更大 > 连续极大异常跳变 > 前误差更大
+            const bool aIsolatedMulti = (con == 0 && conf >= 2);
+            const bool bIsolatedMulti = (worstConsistent == 0 && worstConflicting >= 2);
+            if (aIsolatedMulti != bIsolatedMulti) {
+                if (aIsolatedMulti) {
+                    worstIdx = i;
+                    worstConsistent = con;
+                    worstConflicting = conf;
+                }
+                continue;
+            }
+            const int netA = conf - con;
+            const int netB = worstConflicting - worstConsistent;
+            if (netA != netB) {
+                if (netA > netB) {
+                    worstIdx = i;
+                    worstConsistent = con;
+                    worstConflicting = conf;
+                }
+                continue;
+            }
+            const bool aExtremeJump = candA.continuousAnchorToCurrent &&
+                (candA.preSurfErrMm > 15.0 || candA.preRotErrDeg > 15.0);
+            const bool bExtremeJump = candB.continuousAnchorToCurrent &&
+                (candB.preSurfErrMm > 15.0 || candB.preRotErrDeg > 15.0);
+            if (aExtremeJump != bExtremeJump) {
+                if (aExtremeJump) {
+                    worstIdx = i;
+                    worstConsistent = con;
+                    worstConflicting = conf;
+                }
+                continue;
+            }
+            const double scoreA = 20.0 * candA.holdoutMaxP95Mm + 0.05 * candA.preSurfErrMm + 0.02 * candA.preRotErrDeg;
+            const double scoreB = 20.0 * candB.holdoutMaxP95Mm + 0.05 * candB.preSurfErrMm + 0.02 * candB.preRotErrDeg;
+            if (scoreA > scoreB) {
+                worstIdx = i;
+                worstConsistent = con;
+                worstConflicting = conf;
+            }
+        }
+        if (worstIdx == m) {
+            break;
+        }
+        alive[worstIdx] = false;
+        logPcmPruned(route, cursor, candidates[worstIdx], "pcm_pairwise_conflict",
+                     worstConsistent, worstConflicting);
+    }
+
+    // 3. 孤立连续大幅跳变保护：无其他一致边佐证时，拒绝孤立高风险大跳变边（保留正常 ~8mm/8deg 闭合与短合成测试）
+    std::size_t remainingCount = 0U;
+    for (std::size_t i = 0U; i < m; ++i) {
+        if (alive[i]) {
+            ++remainingCount;
+        }
+    }
+    std::vector<MappedLoopCandidate> result;
+    result.reserve(remainingCount);
+    for (std::size_t i = 0U; i < m; ++i) {
+        if (!alive[i]) {
+            continue;
+        }
+        const auto [con, conf] = countDegree(i);
+        const auto& c = candidates[i];
+        if (con == 0 && remainingCount <= 2U && c.continuousAnchorToCurrent) {
+            const double singleLimit = std::max(15.0, 0.25 * c.continuousArcMm);
+            if (c.preSurfErrMm > singleLimit || c.preRotErrDeg > 20.0) {
+                logPcmPruned(route, cursor, c, "uncorroborated_continuous_jump", con, conf);
+                continue;
+            }
+        }
+        result.push_back(std::move(candidates[i]));
+    }
+    return result;
+}
+
 void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops& loops,
                     BatchEndLoopClosureResult& summary, bool online)
 {
@@ -467,17 +761,20 @@ void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops
         return;
     }
     const auto start = std::chrono::steady_clock::now();
-    std::vector<Eigen::Matrix4d> solvedPoses;
-    solvedPoses.reserve(nodes.size());
+    const char* route = online ? "online" : "batch";
+    const uint64_t cursorOrdinal = nodes.empty() ? 0ULL : nodes.back().ordinal;
+    const ChainPrefixInfo chain = buildChainPrefixInfo(nodes);
+
     std::unordered_map<uint64_t, std::size_t> index;
     index.reserve(nodes.size());
-    std::vector<PoseGraphFactor> factors;
-    factors.reserve(nodes.size() + loops.size());
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
+    std::vector<PoseGraphFactor> baseOdomFactors;
+    baseOdomFactors.reserve(nodes.size());
+    for (std::size_t i = 0U; i < nodes.size(); ++i) {
         const auto& node = nodes[i];
         index.emplace(node.ordinal, i);
-        solvedPoses.push_back(node.publishedPose);
-        if (i == 0) continue;
+        if (i == 0U) {
+            continue;
+        }
         const auto& prev = nodes[i - 1U];
         const bool consecutive = contiguous(prev, node);
         PoseGraphFactor odom;
@@ -487,101 +784,228 @@ void solveLoopGraph(const std::vector<LoopGraphNode>& nodes, const VerifiedLoops
         odom.pivotInJ = node.centroid;
         odom.invSigmaRot = 1.0 / (consecutive ? kOdomContSigmaRotRad : kOdomGapSigmaRotRad);
         odom.invSigmaTrans = 1.0 / (consecutive ? kOdomContSigmaTransMm : kOdomGapSigmaTransMm);
-        factors.push_back(odom);
+        baseOdomFactors.push_back(odom);
     }
 
-    const auto odomCount = factors.size();
-    std::vector<BatchEndLoopEdgeSummary> edges;
-    edges.reserve(loops.size());
+    std::vector<MappedLoopCandidate> mappedCandidates;
+    mappedCandidates.reserve(loops.size());
     for (const auto& entry : loops) {
         const auto& edge = entry.second.summary;
         const auto a = index.find(edge.anchorCommitOrdinal);
         const auto c = index.find(edge.currentCommitOrdinal);
-        if (a == index.end() || c == index.end() || a == c || !isValidRigid(entry.second.measured)) continue;
-        PoseGraphFactor loop;
-        loop.idxI = a->second;
-        loop.idxJ = c->second;
-        loop.Z_i_from_j = entry.second.measured;
-        loop.pivotInJ = entry.second.currentPivot;
-        loop.invSigmaRot = 1.0 / kLoopSigmaRotRad;
-        loop.invSigmaTrans = 1.0 / kLoopSigmaSurfMm;
-        loop.huberDelta = kLoopHuberDelta;
-        loop.isLoop = true;
-        factors.push_back(loop);
-        edges.push_back(edge);
-        summary.maxLoopFrameGap = std::max(summary.maxLoopFrameGap, edge.currentFrameId - edge.anchorFrameId);
+        if (a == index.end() || c == index.end() || a == c || !isValidRigid(entry.second.measured)) {
+            continue;
+        }
+        MappedLoopCandidate cand;
+        cand.idxI = a->second;
+        cand.idxJ = c->second;
+        cand.summary = edge;
+        cand.measured = entry.second.measured;
+        cand.currentPivot = entry.second.currentPivot;
+        const Eigen::Matrix4d prePose = invertRigid(nodes[cand.idxI].publishedPose) * nodes[cand.idxJ].publishedPose;
+        const auto pre = measureError(cand.measured, prePose, cand.currentPivot);
+        cand.preSurfErrMm = pre.first;
+        cand.preRotErrDeg = pre.second;
+        cand.holdoutMaxP95Mm = std::max(edge.holdoutForwardP95Mm, edge.holdoutReverseP95Mm);
+        cand.continuousAnchorToCurrent = sameContinuousSegment(chain, cand.idxI, cand.idxJ);
+        cand.continuousArcMm = std::abs(chain.prefixArcMm[cand.idxJ] - chain.prefixArcMm[cand.idxI]);
+        mappedCandidates.push_back(std::move(cand));
     }
-    if (edges.empty()) {
+    if (mappedCandidates.empty()) {
         summary.statusReason = "no_mappable_loop_factors";
         return;
     }
-    const bool solved = solveSe3PoseGraphLM(solvedPoses, factors, 35);
-    summary.solveSeconds = elapsedSec(start);
-    if (!solved) {
-        summary.statusReason = "se3_lm_solver_failed";
+
+    auto activeCandidates = filterConsistentLoopCandidates(
+        nodes, chain, std::move(mappedCandidates), route, cursorOrdinal);
+    if (activeCandidates.empty()) {
+        summary.mergedAdmittedEdges = 0U;
+        summary.statusReason = "pcm_pruned_all_loop_edges";
         return;
     }
-    for (const auto& pose : solvedPoses) {
-        if (!isValidRigid(pose)) {
-            summary.statusReason = "invalid_se3_pose_after_solve";
-            return;
+
+    // 执行求解与残差离群边重解剔除（当跨断口边仍引发残差或真边恶化时触发）
+    std::vector<Eigen::Matrix4d> solvedPoses;
+    std::vector<BatchEndLoopEdgeSummary> edges;
+    std::vector<PoseGraphFactor> factors;
+    std::string gateFailureReason;
+    double preSurfMaxMm = 0.0;
+    double postSurfMaxMm = 0.0;
+    double preRotMaxDeg = 0.0;
+    double postRotMaxDeg = 0.0;
+
+    for (std::size_t attempt = 0U; attempt < 4U && !activeCandidates.empty(); ++attempt) {
+        solvedPoses.clear();
+        solvedPoses.reserve(nodes.size());
+        for (const auto& node : nodes) {
+            solvedPoses.push_back(node.publishedPose);
         }
+        factors = baseOdomFactors;
+        factors.reserve(baseOdomFactors.size() + activeCandidates.size());
+        edges.clear();
+        edges.reserve(activeCandidates.size());
+        summary.maxLoopFrameGap = 0;
+
+        for (const auto& cand : activeCandidates) {
+            PoseGraphFactor loop;
+            loop.idxI = cand.idxI;
+            loop.idxJ = cand.idxJ;
+            loop.Z_i_from_j = cand.measured;
+            loop.pivotInJ = cand.currentPivot;
+            loop.invSigmaRot = 1.0 / kLoopSigmaRotRad;
+            loop.invSigmaTrans = 1.0 / kLoopSigmaSurfMm;
+            loop.huberDelta = kLoopHuberDelta;
+            loop.isLoop = true;
+            factors.push_back(loop);
+            edges.push_back(cand.summary);
+            summary.maxLoopFrameGap = std::max(
+                summary.maxLoopFrameGap, cand.summary.currentFrameId - cand.summary.anchorFrameId);
+        }
+
+        const bool solved = solveSe3PoseGraphLM(solvedPoses, factors, 35);
+        if (!solved) {
+            gateFailureReason = "se3_lm_solver_failed";
+            break;
+        }
+        bool allValid = true;
+        for (const auto& pose : solvedPoses) {
+            if (!isValidRigid(pose)) {
+                allValid = false;
+                break;
+            }
+        }
+        if (!allValid) {
+            gateFailureReason = "invalid_se3_pose_after_solve";
+            break;
+        }
+
+        preSurfMaxMm = 0.0;
+        postSurfMaxMm = 0.0;
+        preRotMaxDeg = 0.0;
+        postRotMaxDeg = 0.0;
+        bool hasDegradedTrueEdge = false;
+        std::size_t degradedTrueIdx = activeCandidates.size();
+        std::size_t worstOutlierIdx = activeCandidates.size();
+        double worstOutlierScore = -1.0;
+
+        for (std::size_t i = 0U; i < edges.size(); ++i) {
+            auto& edge = edges[i];
+            const auto& f = factors[baseOdomFactors.size() + i];
+            const Eigen::Matrix4d prePose = invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose;
+            const Eigen::Matrix4d postPose = invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ];
+            const auto pre = measureError(f.Z_i_from_j, prePose, f.pivotInJ);
+            const auto post = measureError(f.Z_i_from_j, postPose, f.pivotInJ);
+            edge.preSurfaceErrorMm = pre.first;
+            edge.preRotationErrorDeg = pre.second;
+            edge.postSurfaceErrorMm = post.first;
+            edge.postRotationErrorDeg = post.second;
+            preSurfMaxMm = std::max(preSurfMaxMm, pre.first);
+            postSurfMaxMm = std::max(postSurfMaxMm, post.first);
+            preRotMaxDeg = std::max(preRotMaxDeg, pre.second);
+            postRotMaxDeg = std::max(postRotMaxDeg, post.second);
+
+            if (pre.first <= 0.45 && (post.first - pre.first) > 0.25 && post.first > 0.35) {
+                hasDegradedTrueEdge = true;
+                degradedTrueIdx = i;
+            }
+            const double outlierScore =
+                post.first + 0.15 * post.second + 0.08 * pre.first + 0.10 * pre.second;
+            if (outlierScore > worstOutlierScore) {
+                worstOutlierScore = outlierScore;
+                worstOutlierIdx = i;
+            }
+        }
+
+        bool hasContiguousDiscontinuity = false;
+        for (std::size_t i = 0U; i < baseOdomFactors.size(); ++i) {
+            const auto& f = baseOdomFactors[i];
+            if (!contiguous(nodes[f.idxI], nodes[f.idxJ])) {
+                continue;
+            }
+            const auto jump = measureError(
+                invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose,
+                invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ], f.pivotInJ);
+            if (jump.first > kMaxContiguousStepTransDeltaMm ||
+                jump.second > kMaxContiguousStepRotDeltaDeg) {
+                hasContiguousDiscontinuity = true;
+                break;
+            }
+        }
+
+        const bool residualAboveGate =
+            postSurfMaxMm > kMaxAcceptedPostLoopSurfErrMm ||
+            postRotMaxDeg > kMaxAcceptedPostLoopRotErrDeg;
+        if (!residualAboveGate && !hasContiguousDiscontinuity && !hasDegradedTrueEdge) {
+            gateFailureReason.clear();
+            break;
+        }
+
+        if (residualAboveGate) {
+            gateFailureReason = "post_loop_residual_above_gate";
+        } else if (hasContiguousDiscontinuity) {
+            gateFailureReason = online ? "discontinuous_online_pose_correction" : "discontinuous_pose_correction";
+        } else {
+            gateFailureReason = "existing_loop_degraded";
+        }
+
+        // 若多条边中出现残差/畸变/已有真边恶化，剥离最可疑离群边后尝试重解
+        if (activeCandidates.size() > 1U && worstOutlierIdx < activeCandidates.size() &&
+            worstOutlierIdx != degradedTrueIdx) {
+            logPcmPruned(route, cursorOrdinal, activeCandidates[worstOutlierIdx],
+                         "solver_outlier_rejected", 0, 0);
+            activeCandidates.erase(activeCandidates.begin() + static_cast<std::ptrdiff_t>(worstOutlierIdx));
+            continue;
+        }
+        break;
     }
 
-    for (std::size_t i = 0; i < edges.size(); ++i) {
-        auto& edge = edges[i];
-        const auto& f = factors[odomCount + i];
-        const auto pre = measureError(f.Z_i_from_j,
-            invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose, f.pivotInJ);
-        const auto post = measureError(f.Z_i_from_j,
-            invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ], f.pivotInJ);
-        edge.preSurfaceErrorMm = pre.first;
-        edge.preRotationErrorDeg = pre.second;
-        edge.postSurfaceErrorMm = post.first;
-        edge.postRotationErrorDeg = post.second;
-        summary.preLoopSurfaceErrorMaxMm = std::max(summary.preLoopSurfaceErrorMaxMm, pre.first);
-        summary.postLoopSurfaceErrorMaxMm = std::max(summary.postLoopSurfaceErrorMaxMm, post.first);
-        summary.preLoopRotationErrorMaxDeg = std::max(summary.preLoopRotationErrorMaxDeg, pre.second);
-        summary.postLoopRotationErrorMaxDeg = std::max(summary.postLoopRotationErrorMaxDeg, post.second);
+    summary.solveSeconds = elapsedSec(start);
+    summary.mergedAdmittedEdges = edges.size();
+    summary.preLoopSurfaceErrorMaxMm = preSurfMaxMm;
+    summary.postLoopSurfaceErrorMaxMm = postSurfMaxMm;
+    summary.preLoopRotationErrorMaxDeg = preRotMaxDeg;
+    summary.postLoopRotationErrorMaxDeg = postRotMaxDeg;
+
+    if (gateFailureReason == "se3_lm_solver_failed" ||
+        gateFailureReason == "invalid_se3_pose_after_solve") {
+        summary.statusReason = gateFailureReason;
+        return;
+    }
+
+    for (std::size_t i = 0U; i < edges.size(); ++i) {
+        const auto& edge = edges[i];
+        const auto& f = factors[baseOdomFactors.size() + i];
+        const Eigen::Matrix4d prePose = invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose;
+        const Eigen::Matrix4d postPose = invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ];
+        LogInfo("TRACKING_V3_LOOP_HOLDOUT_POSES route={} cursor={} anchorFrame={} currentFrame={} "
+                "measured={} before={} after={}", route, cursorOrdinal,
+            edge.anchorFrameId, edge.currentFrameId, packedPose(f.Z_i_from_j),
+            packedPose(prePose), packedPose(postPose));
         if (!online) {
             LogInfo("TRACKING_V3_BATCH_END_LOOP_EDGE anchorSubmap={} currentSubmap={} "
                     "anchorFrame={} currentFrame={} seed={} dof={} holdoutFwdP95Mm={:.4f} holdoutRevP95Mm={:.4f} "
-                    "preSurfErrMm={:.3f} postSurfErrMm={:.3f} preRotErrDeg={:.2f} postRotErrDeg={:.2f}",
+                    "preSurfErrMm={:.3f} postSurfErrMm={:.3f} preRotErrDeg={:.2f} postRotErrDeg={:.2f} "
+                    "anchorFromCurrent={}",
                 edge.anchorSubmapId, edge.currentSubmapId, edge.anchorFrameId, edge.currentFrameId, edge.seedSource,
                 edge.observableDof, edge.holdoutForwardP95Mm, edge.holdoutReverseP95Mm,
-                pre.first, post.first, pre.second, post.second);
+                edge.preSurfaceErrorMm, edge.postSurfaceErrorMm, edge.preRotationErrorDeg,
+                edge.postRotationErrorDeg, packedPose(f.Z_i_from_j));
         }
     }
     summary.admittedEdges = std::move(edges);
 
-    const double surfaceGate = online ? 0.5 : kMaxAcceptedPostLoopSurfErrMm;
-    if (summary.postLoopSurfaceErrorMaxMm > surfaceGate ||
-        summary.postLoopRotationErrorMaxDeg > kMaxAcceptedPostLoopRotErrDeg) {
-        summary.statusReason = "post_loop_residual_above_gate";
+    if (!gateFailureReason.empty()) {
+        summary.statusReason = gateFailureReason;
         return;
     }
-    if (online) {
-        if (summary.postLoopSurfaceErrorMaxMm + 1.e-6 >= summary.preLoopSurfaceErrorMaxMm) {
-            summary.statusReason = "no_loop_surface_improvement";
-            return;
-        }
-        // Relative corrections must not introduce a discontinuity between
-        // consecutive observations. Real tracking gaps have separate priors.
-        for (std::size_t i = 0; i < odomCount; ++i) {
-            const auto& f = factors[i];
-            if (!contiguous(nodes[f.idxI], nodes[f.idxJ])) continue;
-            const auto jump = measureError(invertRigid(nodes[f.idxI].publishedPose) * nodes[f.idxJ].publishedPose,
-                invertRigid(solvedPoses[f.idxI]) * solvedPoses[f.idxJ], f.pivotInJ);
-            if (jump.first > 1.0 || jump.second > 3.0) {
-                summary.statusReason = "discontinuous_online_pose_correction";
-                return;
-            }
-        }
+    if (online && summary.postLoopSurfaceErrorMaxMm + 1.e-6 >= summary.preLoopSurfaceErrorMaxMm) {
+        summary.statusReason = "no_loop_surface_improvement";
+        return;
     }
 
     double sumDelta = 0.0;
     summary.optimizedPoses.reserve(nodes.size());
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
+    for (std::size_t i = 0U; i < nodes.size(); ++i) {
         const auto& node = nodes[i];
         const auto delta = measureError(node.publishedPose, solvedPoses[i], node.centroid);
         sumDelta += delta.first;
@@ -714,8 +1138,8 @@ BatchEndLoopClosureResult runBatchEndLoopClosure(
         }
     }
 
-    // 路径 B：当 FCGF 不可用或未准入回环边时，回退至纯 CPU 跟踪预测 + intrinsic_xyz_relief 召回
-    if (admittedByPair.empty()) {
+    // 路径 B：联合运行跟踪预测 + intrinsic_xyz_relief 无位姿依赖召回，补齐跨视角颊侧/舌侧重访回环边.
+    {
         try {
             const auto baseResults = evaluateRevisitCandidates(submaps);
             summary.baselineCandidates = baseResults.size();
@@ -754,11 +1178,14 @@ BatchEndLoopClosureResult runBatchEndLoopClosure(
             computeCentroid(revisitFrames[i].points)});
     }
     VerifiedLoops loops;
+    std::unordered_set<int> loggedHoldouts;
     for (const auto& [pair, candidate] : admittedByPair) {
         const auto& anchor = submaps[static_cast<std::size_t>(candidate.anchorId)];
         const auto& current = submaps[static_cast<std::size_t>(candidate.currentId)];
         if (!anchor.members.empty() && !current.members.empty()) {
             loops.emplace(pair, makeVerifiedLoop(candidate, anchor, current));
+            logHoldoutWindow("batch", anchor, loggedHoldouts);
+            logHoldoutWindow("batch", current, loggedHoldouts);
         }
     }
     solveLoopGraph(nodes, loops, summary, false);
@@ -844,6 +1271,11 @@ void refusionFromCommittedPoses(const std::vector<AcceptedFrameRecord>& committe
 
 class IncrementalLoopClosureWorker::Impl {
 public:
+    struct VerifyJob {
+        std::size_t index;
+        int postRelocBeforeSource;
+    };
+
     explicit Impl(BatchEndLoopClosureOptions settings)
         : options(std::move(settings)), verifier(submaps)
     {
@@ -858,38 +1290,87 @@ public:
         }
     }
 
-    void sealPending()
+    bool sealPending(int postRelocBeforeSource = -1)
     {
-        if (pending.empty()) return;
+        if (pending.empty()) return false;
         auto sealed = sealRevisitSubmaps(pending, options.framesPerSubmap, options.submapVoxelMm);
         pending.clear();
         auto& submap = submaps.emplace_back(std::move(sealed.front()));
         submap.id = static_cast<int>(submaps.size() - 1U);
-        if (submap.fitPoints.empty() || submap.holdoutPoints.empty()) return;
+        if (submap.members.size() < 4U || submap.fitPoints.empty() || submap.holdoutPoints.empty()) return false;
         ++eligibleSubmaps;
+        verifyJobs.push_back({submaps.size() - 1U, postRelocBeforeSource});
+        return postRelocBeforeSource >= 0;
     }
 
-    void verifyPending(std::vector<BatchEndLoopEdgeSummary>& added)
+    std::optional<OnlineRevisitWindow> verifyPending(bool driftProbe, std::size_t queued)
     {
-        while (verifiedWindows < submaps.size() && !FcgfRecoveryActivity::active()) {
-            const auto& submap = submaps[verifiedWindows];
-            if (!submap.fitPoints.empty() && !submap.holdoutPoints.empty() && !verifyWindow(submap, added)) return;
-            ++verifiedWindows;
+        if (verifyJobs.empty() || FcgfRecoveryActivity::active()) return std::nullopt;
+        // Recovery gets first pick. Otherwise, do not make the live closure
+        // wait behind a long line of older queries. T6 reads the original records
+        // and does its own chronological sweep, including these skipped windows.
+        const auto recovery = std::find_if(verifyJobs.begin(), verifyJobs.end(),
+            [](const auto& job) { return job.postRelocBeforeSource >= 0; });
+        // Even one older query can add a whole verification cycle. Keep
+        // recovery queries in order; only discard routine queries ahead of them.
+        const auto job = recovery != verifyJobs.end() ? recovery : std::prev(verifyJobs.end());
+        const auto& submap = submaps[job->index];
+        const auto& last = submap.members.back();
+        const auto submitted = submissionTimes[nodeByOrdinal.at(last.commitOrdinal)];
+        OnlineRevisitWindow window;
+        window.submapIndex = job->index;
+        window.sealOrdinal = last.commitOrdinal;
+        window.sealFrame = last.sourceId;
+        window.submitted = submitted;
+        window.postRelocBeforeSource = job->postRelocBeforeSource;
+        window.driftProbe = driftProbe && window.postRelocBeforeSource < 0 &&
+            submap.members.front().sourceId - submaps.front().members.back().sourceId > kRevisitMinInterveningSources;
+        window.skippedWindows = static_cast<std::size_t>(job - verifyJobs.begin());
+        if (!verifyWindow(submap, window, queued)) return std::nullopt;
+        verifyJobs.erase(verifyJobs.begin(), std::next(job));
+        if (window.skippedWindows && submitted != std::chrono::steady_clock::time_point{}) {
+            LogInfo("TRACKING_V3_ONLINE_VERIFY status=skipped_history submap={} sealOrdinal={} skippedWindows={} "
+                    "remainingWindows={} detectQueued={}", submap.id, last.commitOrdinal, window.skippedWindows,
+                verifyJobs.size(), queued);
         }
+        return window;
     }
 
-    bool verifyWindow(const RevisitSubmap& submap, std::vector<BatchEndLoopEdgeSummary>& added)
+    bool verifyWindow(const RevisitSubmap& submap, OnlineRevisitWindow& window, std::size_t queued)
     {
+        const auto submitted = window.submitted;
+        const bool trace = submitted != std::chrono::steady_clock::time_point{};
+        const auto started = std::chrono::steady_clock::now();
+        const RevisitRecallOptions recall{window.postRelocBeforeSource, window.driftProbe};
+        if (trace) {
+            LogInfo("TRACKING_V3_ONLINE_VERIFY status=started submap={} sealOrdinal={} sealFrame={} submitToStartMs={:.3f} "
+                    "detectQueued={} verifyQueued={} postRelocBefore={} driftProbe={} coarseLimit={} spatialRadiusMm={}",
+                submap.id, window.sealOrdinal, window.sealFrame, 1000.0 * elapsedSec(submitted), queued,
+                verifyJobs.size(), recall.anchorBeforeSource, recall.boosted, recall.proposalLimit(), recall.spatialRadiusMm());
+        }
         FcgfRevisitProposals fcgf;
         if (proposer) {
-            if (!proposer->append(submap, fcgf, true)) return false;
+            // Even if an old query is skipped, index its fit geometry before a
+            // newer window can search for anchors. Never index with holdout points.
+            while (nextFcgfIndex < window.submapIndex) {
+                if (!proposer->indexOnly(submaps[nextFcgfIndex])) return false;
+                ++nextFcgfIndex;
+            }
+            if (!proposer->append(submap, fcgf, true, recall)) {
+                if (trace) LogInfo("TRACKING_V3_ONLINE_VERIFY status=deferred submap={} sealOrdinal={} ms={:.3f}",
+                    submap.id, window.sealOrdinal, 1000.0 * elapsedSec(started));
+                return false;
+            }
+            nextFcgfIndex = std::max(nextFcgfIndex, window.submapIndex + 1U);
             if (!fcgf.available && !reportedFcgfUnavailable) {
                 LogWarn("TRACKING_V3_ONLINE_LOOP_FCGF_UNAVAILABLE reason={}", fcgf.error);
                 reportedFcgfUnavailable = true;
             }
         }
+        if (FcgfRecoveryActivity::active()) return false;
         fcgfAvailable = fcgf.available;
-        const auto candidates = verifier.verifyWindow(verifiedWindows, fcgf.proposals, !fcgf.available);
+        const auto geometryStarted = std::chrono::steady_clock::now();
+        const auto candidates = verifier.verifyWindow(window.submapIndex, fcgf.proposals, !fcgf.available, recall);
         std::map<std::pair<int, int>, const RevisitCandidateResult*> accepted;
         for (const auto& candidate : candidates) {
             if (!candidate.admittedFactor || candidate.anchorId < 0 || candidate.anchorId >= submap.id ||
@@ -911,7 +1392,25 @@ public:
             verified.summary.preSurfaceErrorMm = pre.first;
             verified.summary.preRotationErrorDeg = pre.second;
             const auto [it, inserted] = loops.try_emplace(key, std::move(verified));
-            if (inserted) added.push_back(it->second.summary);
+            if (inserted) {
+                window.edges.push_back(it->second.summary);
+                if (trace) {
+                    logHoldoutWindow("online", anchor, loggedHoldouts);
+                    logHoldoutWindow("online", submap, loggedHoldouts);
+                    LogInfo("TRACKING_V3_ONLINE_EDGE anchorFrame={} currentFrame={} sealOrdinal={} source={} "
+                            "holdoutForwardMm={:.6f} holdoutReverseMm={:.6f} dof={} anchorFromCurrent={}",
+                        a.sourceId, c.sourceId, window.sealOrdinal, it->second.summary.seedSource,
+                        it->second.summary.holdoutForwardP95Mm, it->second.summary.holdoutReverseP95Mm,
+                        it->second.summary.observableDof, packedPose(it->second.measured));
+                }
+            }
+        }
+        if (trace) {
+            LogInfo("TRACKING_V3_ONLINE_VERIFY status=completed submap={} sealOrdinal={} sealFrame={} "
+                    "fcgfMs={:.3f} geometryMs={:.3f} submitToEndMs={:.3f} newEdges={} detectQueued={}",
+                submap.id, window.sealOrdinal, window.sealFrame,
+                std::chrono::duration<double, std::milli>(geometryStarted - started).count(),
+                1000.0 * elapsedSec(geometryStarted), 1000.0 * elapsedSec(submitted), window.edges.size(), queued);
         }
         return true;
     }
@@ -922,10 +1421,13 @@ public:
     IncrementalRevisitVerifier verifier;
     std::optional<FcgfRevisitProposer> proposer;
     std::vector<LoopGraphNode> nodes;
+    std::vector<std::chrono::steady_clock::time_point> submissionTimes;
     std::unordered_map<uint64_t, std::size_t> nodeByOrdinal;
     VerifiedLoops loops;
+    std::unordered_set<int> loggedHoldouts;
+    std::deque<VerifyJob> verifyJobs;
     std::size_t eligibleSubmaps = 0;
-    std::size_t verifiedWindows = 0;
+    std::size_t nextFcgfIndex = 0;
     bool fcgfAvailable = false;
     bool reportedFcgfUnavailable = false;
 };
@@ -935,38 +1437,50 @@ IncrementalLoopClosureWorker::IncrementalLoopClosureWorker(BatchEndLoopClosureOp
 
 IncrementalLoopClosureWorker::~IncrementalLoopClosureWorker() = default;
 
-std::vector<BatchEndLoopEdgeSummary> IncrementalLoopClosureWorker::ingest(const AcceptedFrameRecord& record)
-{
-    return ingest(record, record.pose);
-}
-
-std::vector<BatchEndLoopEdgeSummary> IncrementalLoopClosureWorker::ingest(
-    const AcceptedFrameRecord& record, const Eigen::Matrix4f& publishedPose)
+OnlineRevisitIngest IncrementalLoopClosureWorker::ingest(
+    const AcceptedFrameRecord& record, const Eigen::Matrix4f& publishedPose,
+    std::chrono::steady_clock::time_point submitted, bool beginRecoveryWindow, int postRelocBeforeSource)
 {
     auto& p = *impl_;
-    std::vector<BatchEndLoopEdgeSummary> added;
     if (record.state != AcceptedFrameRecordState::Committed || !record.decision.poseValid ||
         record.commitOrdinal == 0 || record.frameId < 0 ||
         (!p.nodes.empty() && (record.commitOrdinal <= p.nodes.back().ordinal ||
-                            record.frameId <= p.nodes.back().sourceId))) return added;
+                            record.frameId <= p.nodes.back().sourceId))) return {};
     const Eigen::Matrix4d tracking = record.pose.cast<double>();
     const Eigen::Matrix4d published = publishedPose.cast<double>();
-    if (!isValidRigid(tracking) || !isValidRigid(published)) return added;
+    if (!isValidRigid(tracking) || !isValidRigid(published)) return {};
 
     auto points = extractCameraXyzPoints(record.frame);
     p.nodeByOrdinal.emplace(record.commitOrdinal, p.nodes.size());
     p.nodes.push_back({record.commitOrdinal, record.frameId, record.recoveryEpisodeId,
         tracking, published, computeCentroid(points)});
+    p.submissionTimes.push_back(submitted);
 
-    if (!p.pending.empty() && (record.frameId - p.pending.back().sourceId != 1 || points.size() < 64U)) {
+    if (!p.pending.empty() &&
+        (beginRecoveryWindow || record.frameId - p.pending.back().sourceId != 1 || points.size() < 64U)) {
         p.sealPending();
     }
+    bool recoveryWindowQueued = false;
     if (points.size() >= 64U) {
         p.pending.push_back({record.frameId, record.commitOrdinal, record.pose, std::move(points)});
-        if (p.pending.size() == p.options.framesPerSubmap) p.sealPending();
+        if (p.pending.size() == p.options.framesPerSubmap ||
+            (postRelocBeforeSource >= 0 && p.pending.size() >= 4U)) {
+            // Only the window wholly after the break can carry the T2 hint.
+            const auto cutoff = p.pending.front().sourceId > postRelocBeforeSource ? postRelocBeforeSource : -1;
+            recoveryWindowQueued = p.sealPending(cutoff);
+        }
     }
-    p.verifyPending(added);
-    return added;
+    return {true, recoveryWindowQueued};
+}
+
+bool IncrementalLoopClosureWorker::hasPendingVerification() const noexcept
+{
+    return !impl_->verifyJobs.empty();
+}
+
+std::optional<OnlineRevisitWindow> IncrementalLoopClosureWorker::verifyPending(bool driftProbe, std::size_t detectQueued)
+{
+    return impl_->verifyPending(driftProbe, detectQueued);
 }
 
 BatchEndLoopClosureResult IncrementalLoopClosureWorker::solve() const

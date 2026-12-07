@@ -7,8 +7,11 @@
 #include "TrackingV3/Validate/SurfacePoseValidator.h"
 
 #include <atomic>
-#include <future>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
 #include <optional>
+#include <thread>
 #include <vector>
 
 namespace aidite::slam::tracking_v3 {
@@ -20,6 +23,7 @@ public:
     FcgfReLOCAdapter(const FcgfOptions& options, PointCloudSurfaceMap& map,
                      const SurfacePoseValidatorOptions& validatorOptions,
                      ReLOCAdapter& legacy);
+    ~FcgfReLOCAdapter() override;
 
     bool available() const noexcept override;
     TrackingResult<ReLOCResult> tryRecover(const ReLOCRequest& request) override;
@@ -50,9 +54,8 @@ private:
         SurfaceFrame frame;
     };
 
-    void finishReference();
-    void startReferenceAsync(int frameId, const Eigen::Matrix4f& pose, SurfaceFrame frame);
-    void flushDeferredReferenceSync();
+    void runIndexWorker();
+    void flushPendingInserts();
     std::optional<Refined> refine(PointCloudSurfaceMap& map, const ReLOCRequest& request,
                                  const Eigen::Matrix4f& seed, RefinementCounts& counts);
     std::optional<Eigen::Matrix4f> predictFromAdjacentFrame(const ReLOCRequest& request,
@@ -67,13 +70,14 @@ private:
     std::atomic<bool> cancelled_{false};
     // 暂存上一帧通过精配的互异候选盆地（最多 3 个），由下一帧通过短步预测 + 独立粗配唯一裁决
     std::vector<Pending> pending_;
-    std::optional<Eigen::Matrix4f> lastIndexedPose_;
+    std::optional<Eigen::Matrix4f> lastScheduledPose_;
     std::size_t indexedCount_ = 0;
-    int queuedId_ = -1;
-    Eigen::Matrix4f queuedPose_ = Eigen::Matrix4f::Identity();
-    std::optional<PendingReference> deferredRef_;
-    // Destroy/join the async job before the index or retained frame is released.
-    std::future<bool> inFlight_;
+    std::mutex indexMutex_;
+    std::condition_variable indexCv_;
+    std::deque<PendingReference> insertQueue_;
+    bool workerBusy_ = false;
+    bool stoppingWorker_ = false;
+    std::thread indexWorker_;
 };
 
 } // namespace aidite::slam::tracking_v3

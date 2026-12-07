@@ -5,8 +5,11 @@
 #undef NDEBUG
 #endif
 #include <cassert>
+#include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <string>
 
 namespace {
@@ -94,6 +97,41 @@ private:
     std::filesystem::path path_;
 };
 
+void checkPointCallbackSurvivesClear()
+{
+    std::mutex mutex;
+    std::condition_variable ready;
+    std::uint64_t epoch = 0;
+    SlamInterface slam;
+    assert(slam.Init(trackingV3SlamInterfaceConfig(), false));
+    assert(slam.SetFramePointCloudCallback([&](const auto& event) {
+        const auto lock = std::lock_guard(mutex);
+        assert(event.globalVersion == 0U);
+        assert(event.commitOrdinal == 1U && event.frameId == 1);
+        assert(!event.pointsCam.empty());
+        assert(event.sessionEpoch > epoch);
+        epoch = event.sessionEpoch;
+        ready.notify_one();
+    }));
+    cv::Mat points(128, 128, CV_32FC3);
+    cv::Mat normals(128, 128, CV_32FC3, cv::Scalar(0, 0, -1));
+    cv::Mat colors(128, 128, CV_8UC3, cv::Scalar(160, 190, 210));
+    for (int y = 0; y < points.rows; ++y) {
+        for (int x = 0; x < points.cols; ++x) {
+            points.at<cv::Vec3f>(y,x) = {x * 0.12f, y * 0.12f, 105.0f};
+        }
+    }
+    for (int scan = 0; scan < 2; ++scan) {
+        if (scan) assert(slam.ClearTsdfVolume());
+        const auto previous = epoch;
+        assert(slam.Start());
+        assert(slam.InputFrameMat(points, colors, normals, 1));
+        std::unique_lock<std::mutex> lock(mutex);
+        assert(ready.wait_for(lock, std::chrono::seconds(4), [&] { return epoch > previous; }));
+    }
+    assert(slam.Stop());
+}
+
 } // namespace
 
 int main()
@@ -151,5 +189,6 @@ int main()
     assert(optimizationResult);
 
     assert(slam.Stop());
+    checkPointCallbackSurvivesClear();
     return 0;
 }

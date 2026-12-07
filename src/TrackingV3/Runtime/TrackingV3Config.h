@@ -6,6 +6,7 @@
 
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
+#include "TrackingV3/Coarse/GpuCoarseAligners.h"
 #include "TrackingV3/Map/FusionEligibilityPolicy.h"
 #include "TrackingV3/Map/LegacyOctreeTsdfBackend.h"
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
@@ -38,6 +39,9 @@ struct OnlineLoopOptions {
     bool finalizeBatchEnd = false;
     bool enableFinalTsdfRefusion = true;
     bool enableLoopClosureTrigger = true;
+    bool enablePostRelocTrigger = true;
+    bool enableDriftBudgetTrigger = true;
+    bool enableIdleOpportunisticTrigger = true;
     bool enableOptimizationEvents = true;
     std::size_t framesPerSubmap = 8;
     double submapVoxelMm = 0.45;
@@ -48,6 +52,13 @@ struct OnlineLoopOptions {
     int cooldownMs = 1800;
     double emergencySurfaceErrorMm = 3.0;
     double maxPostSurfaceErrorMm = 0.5;
+    std::size_t postRelocStableFrames = 8;
+    std::size_t driftBudgetFrames = 80;
+    double driftBudgetPathMm = 80.0;
+    double driftBudgetRotationDeg = 90.0;
+    std::size_t idleConsecutiveFrames = 15;
+    double idleMaxStepTranslationMm = 0.3;
+    double idleMaxStepRotationDeg = 0.5;
 };
 
 // Immutable parsed configuration shared by every Tracking V3 host.
@@ -74,6 +85,7 @@ public:
     const SurfaceFrameIslandFilterOptions& islandFilterOptions() const noexcept;
     const LegacyOctreeTsdfBackendOptions& legacyOctreeOptions() const noexcept;
     const CudaTsdfSurfaceStateOptions& cudaTsdfSurfaceStateOptions() const noexcept;
+    const GpuCoarseAlignerOptions& gpuCoarseAlignerOptions() const noexcept { return gpuCoarseAlignerOptions_; }
     const std::optional<FcgfOptions>& fcgfRelocOptions() const noexcept { return fcgfRelocOptions_; }
 
 private:
@@ -99,6 +111,7 @@ private:
     SurfaceFrameIslandFilterOptions islandFilterOptions_{};
     LegacyOctreeTsdfBackendOptions legacyOctreeOptions_{};
     CudaTsdfSurfaceStateOptions cudaTsdfSurfaceStateOptions_{};
+    GpuCoarseAlignerOptions gpuCoarseAlignerOptions_{};
     std::optional<FcgfOptions> fcgfRelocOptions_;
 };
 

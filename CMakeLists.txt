@@ -4,6 +4,7 @@ cmake_minimum_required(VERSION 3.15)
 
 option(SLAM_ENABLE_CUDA "Enable the Tracking V3 CUDA backend" ON)
 option(SLAM_ENABLE_FCGF "Enable optional FCGF registration for Tracking V3" OFF)
+option(BUILD_SLAM_VIEWER "Build the standalone OpenGL point cloud viewer" OFF)
 
 if(SLAM_ENABLE_CUDA)
     project(Slam LANGUAGES CXX CUDA)
@@ -220,6 +221,9 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Backend/CudaRuntimeAvailability.cpp
     src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
     src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
+    src/TrackingV3/Coarse/CoarsePointCloudExtractor.cpp
+    src/TrackingV3/Coarse/CudaNdtCoarseAligner.cpp
+    src/TrackingV3/Coarse/GpuCoarseAligners.cpp
     src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.cpp
     src/TrackingV3/Commit/HistoryStateCommitStage.cpp
     src/TrackingV3/Commit/AcceptedFrameMapProjections.cpp
@@ -531,6 +535,12 @@ set(SOURCE_FILES
     src/TrackingV3/Backend/GpuResourceTypes.h
     src/TrackingV3/Coarse/CoarseAligner.h
     src/TrackingV3/Coarse/CoarseAlignmentTypes.h
+    src/TrackingV3/Coarse/CoarseAligner.h
+    src/TrackingV3/Coarse/CoarseAlignmentTypes.h
+    src/TrackingV3/Coarse/CoarsePointCloudExtractor.h
+    src/TrackingV3/Coarse/CudaNdtCoarseAligner.h
+    src/TrackingV3/Coarse/CudaNdtKernelApi.h
+    src/TrackingV3/Coarse/GpuCoarseAligners.h
     src/TrackingV3/Coarse/LegacyRaycastParticleCoarseAligner.h
     src/TrackingV3/Commit/HistoryStateCommitStage.h
     src/TrackingV3/Commit/AcceptedFrameMapProjections.h
@@ -677,6 +687,7 @@ if(SLAM_ENABLE_CUDA)
         src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
         src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cu
         src/TrackingV3/Backend/CudaTsdfSurfaceState.cu
+        src/TrackingV3/Coarse/CudaNdtCoarseAligner.cu
     )
     target_include_directories(TrackingV3CudaKernels PRIVATE
         ${CMAKE_SOURCE_DIR}/src
@@ -698,6 +709,7 @@ if(SLAM_ENABLE_CUDA)
             src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
             src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cu
             src/TrackingV3/Backend/CudaTsdfSurfaceState.cu
+            src/TrackingV3/Coarse/CudaNdtCoarseAligner.cu
     )
 endif()
 
@@ -743,6 +755,9 @@ if(SLAM_ENABLE_FCGF)
     set(TRACKING_V3_FCGF_RUNTIME_DLLS
         "${_fcgf_bin}/aidite_fcgf.dll" "${_fcgf_bin}/aidite_fcgf_plugin.dll"
         "${_fcgf_bin}/spconv.dll" ${_fcgf_inference_dlls} ${_fcgf_cuda_dlls})
+    if(EXISTS "${_fcgf_bin}/model")
+        set(TRACKING_V3_FCGF_MODEL_DIR "${_fcgf_bin}/model")
+    endif()
 endif()
 
 # --- Library Target ---
@@ -885,6 +900,14 @@ function(copy_slam_runtime_dlls target_name)
                 ${SLAM_RUNTIME_DLLS} ${TRACKING_V3_FCGF_RUNTIME_DLLS}
                 "$<TARGET_FILE_DIR:${target_name}>"
             COMMENT "Copying Slam runtime DLL dependencies"
+        )
+    endif()
+    if(TRACKING_V3_FCGF_MODEL_DIR)
+        add_custom_command(TARGET ${target_name} POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${TRACKING_V3_FCGF_MODEL_DIR}"
+                "$<TARGET_FILE_DIR:${target_name}>/model"
+            COMMENT "Copying FCGF model directory"
         )
     endif()
 endfunction()
@@ -1228,9 +1251,9 @@ if(SLAMSAMPLE_SOURCES)
 
     add_custom_command(TARGET SlamSample POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/SlamSample/algPara.json"
-            "$<TARGET_FILE_DIR:SlamSample>/algPara.json"
-        COMMENT "Copying SlamSample algPara.json to output directory"
+            "${CMAKE_CURRENT_SOURCE_DIR}/SlamSample/algCfg_slam.json"
+            "$<TARGET_FILE_DIR:SlamSample>/algCfg_slam.json"
+        COMMENT "Copying SlamSample algCfg_slam.json to output directory"
     )
     copy_slam_runtime_dlls(SlamSample)
 
@@ -1242,4 +1265,8 @@ if(SLAMSAMPLE_SOURCES)
     message(STATUS " - Link dirs: ${DIST_LIB_DIR}")
     message(STATUS " - Output: ${DIST_BIN_DIR}")
     message(STATUS " - Accessible headers: SlamInterface.h plus internal TrackingV3 smoke headers")
+endif()
+
+if(BUILD_SLAM_VIEWER)
+    add_subdirectory(apps/SlamViewer)
 endif()
