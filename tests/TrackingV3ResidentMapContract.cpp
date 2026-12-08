@@ -1,9 +1,11 @@
 #include "TrackingV3ResidentMapContract.h"
 
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
+#include "TrackingV3/Align/CudaColoredFineAligner.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
 #include "TrackingV3/Reference/CudaResidentReferenceQuality.h"
+#include "TrackingV3/Reference/MatureSurfaceAnchorIndex.h"
 #include "TrackingV3/Reference/TrackingReferenceSurfaceMapService.h"
 #include "TrackingV3/Reference/TrackingResidentMapBackend.h"
 #include "TrackingV3/Surface/SparseFrameInput.h"
@@ -264,6 +266,38 @@ void runCudaColoredFineContract()
     }
     check(AlignmentCandidateSource::CudaColoredDirectTsdf);
 
+    const auto anchorFit = [&](const AnchorSurfaceSamples& samples, AlignmentResult& result) {
+        const MatureSurfaceAnchor target{1, 1, Eigen::Matrix4f::Identity(),
+                                         Eigen::Matrix4f::Identity(), samples};
+        const MatureSurfaceAnchorIndex::Matches targets{&target};
+        const Eigen::Matrix4f seed = Eigen::Matrix4f::Identity();
+        const MatureSurfaceQuery query{samples, targets, seed};
+        CudaColoredFineAligner gpu(&state);
+        return gpu.refineMatureSurface(query, fineOptions, result);
+    };
+    AlignmentResult unsupported;
+    assert(!anchorFit(sampleAnchorSurface(frame), unsupported)); // A plane cannot resolve tangent motion.
+    AnchorSurfaceSamples corner;
+    for (int plane = 0; plane < 3; ++plane) {
+        for (int i = 0; i < 22; ++i) {
+            for (int j = 0; j < 22; ++j) {
+                Eigen::Vector3f p(0.F, 0.F, 100.F);
+                const Eigen::Vector3f n = -Eigen::Vector3f::Unit(plane);
+                p[(plane + 1) % 3] += 0.35F + 0.43F * i;
+                p[(plane + 2) % 3] += 0.35F + 0.43F * j;
+                corner.xyz.insert(corner.xyz.end(), p.data(), p.data() + 3);
+                corner.normals.insert(corner.normals.end(), n.data(), n.data() + 3);
+                corner.center += p;
+            }
+        }
+    }
+    corner.center /= static_cast<float>(corner.size());
+    AlignmentResult anchored, repeatAnchor;
+    assert(anchorFit(corner, anchored));
+    assert(anchorFit(corner, repeatAnchor));
+    assert(anchored.matureAnchorRankRatio >= 0.004);
+    assert(anchored.residual < 0.06 && anchored.overlap > 0.80);
+    assert(std::memcmp(anchored.pose.data(), repeatAnchor.pose.data(), 16U * sizeof(float)) == 0);
 }
 
 SurfaceFrame makePackedResidentMapContractFrame()

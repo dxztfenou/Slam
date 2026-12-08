@@ -11,6 +11,8 @@
 #include "TrackingV3/Pipeline/TrackingPipeline.h"
 #include "TrackingV3/Preprocess/PreprocessStage.h"
 #include "TrackingV3/Prior/MotionPriorEstimator.h"
+#include "TrackingV3/Prior/KinematicTrajectoryFilter.h"
+#include "TrackingV3/Reference/MatureSurfaceAnchorIndex.h"
 #include "TrackingV3/Publish/ResultPublisher.h"
 #include "TrackingV3/Quality/FrameQualityEvaluator.h"
 #include "TrackingV3/Recovery/ReLOCAdapter.h"
@@ -45,6 +47,7 @@
 namespace aidite::slam::tracking_v3 {
 
 struct BasicTrackingPipelineOptions {
+    bool useCudaMatureSurfaceTracking = false;
     bool preferTsdfRaycastReference = false;
     bool retryRecoverableWithTsdfRaycastReference = false;
     bool retryRecoverableWithLegacyIcpReference = false;
@@ -281,6 +284,8 @@ public:
     TrackingResult<TrackingPipelineResult> process(const TrackingPipelineInput& input) override;
     const BasicTrackingPipelineOptions& options() const noexcept;
     const BasicTrackingPipelineRuntimeSummary& runtimeSummary() const noexcept;
+    void updateMatureSurfacePoses(uint64_t version, const Eigen::Matrix4f& worldToTracking,
+                                  const MatureSurfaceAnchorIndex::PoseTable& published);
 
 private:
     int acceptedFrameOrdinalBeforeFrame() const noexcept;
@@ -303,6 +308,9 @@ private:
     BasicTrackingPipelineOptions options_{};
     AcceptedFrameCommitCoordinator* acceptedFrameCommitCoordinator_ = nullptr;
     TrackingModeStateMachine modeState_{};
+    KinematicTrajectoryFilter kinematic_{};
+    MatureSurfaceAnchorIndex matureSurface_{};
+    int lastAnchorQueryFrame_ = -1;
     BasicTrackingPipelineRuntimeSummary runtimeSummary_{};
     AttemptPlanner attemptPlanner_{};
     CandidateSelector candidateSelector_{};

@@ -1,12 +1,15 @@
 #include "TrackingV3/Align/CudaColoredFineAligner.h"
+#include "TrackingV3/Coarse/CudaNdtCoarseAligner.h"
 
 #ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 #include "TrackingV3/Align/CudaColoredFineKernelApi.h"
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
+#include "TrackingV3/Reference/MatureSurfaceAnchorIndex.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 
 #include <Eigen/Cholesky>
+#include <Eigen/Eigenvalues>
 #include <Eigen/Geometry>
 
 #include <algorithm>
@@ -158,7 +161,7 @@ double overlapOf(const Fit& fit)
 
 bool sufficient(const Fit& fit, int minCount)
 {
-    return fit[GeometryCount] >= minCount && overlapOf(fit) >= 0.17 &&
+    return fit[GeometryCount] >= minCount && overlapOf(fit) >= 0.35 &&
         std::isfinite(fit[Cost]);
 }
 
@@ -269,11 +272,182 @@ TrackingStatusCode optimize(Workspace* workspace, Evaluation input,
             }
         }
     }
-    return geometricRms(fit) <= 0.40
+    return geometricRms(fit) <= 0.20
         ? TrackingStatusCode::Ok : TrackingStatusCode::ComputeFailed;
+}
+
+FrameView sampledView(const AnchorSurfaceSamples& samples)
+{
+    FrameView view;
+    view.xyz = samples.xyz.data();
+    view.normals = samples.normals.data();
+    view.count = samples.size();
+    view.xyzStride = view.normalStride = 3;
+    return view;
+}
+
+bool uploadAnchorGrid(Workspace* workspace, const AnchorSurfaceSamples& target)
+{
+    NearestGrid grid;
+    grid.inverseCellMm = 1.0F / 1.2F;
+    Eigen::AlignedBox3f bounds;
+    for (int i = 0; i < target.size(); ++i) {
+        bounds.extend(Eigen::Map<const Eigen::Vector3f>(target.xyz.data() + 3 * i));
+    }
+    for (int k = 0; k < 3; ++k) {
+        if (!std::isfinite(bounds.sizes()[k]) || bounds.sizes()[k] > 90.0F) return false;
+        grid.origin[k] = bounds.min()[k];
+        grid.dims[k] = 1 + static_cast<int>(bounds.sizes()[k] * grid.inverseCellMm);
+    }
+    const int cells = grid.dims[0] * grid.dims[1] * grid.dims[2];
+    const auto cellFor = [&](int index) {
+        int cell[3];
+        for (int axis = 0; axis < 3; ++axis) {
+            cell[axis] = std::clamp(static_cast<int>((target.xyz[3 * index + axis] -
+                grid.origin[axis]) * grid.inverseCellMm), 0, grid.dims[axis] - 1);
+        }
+        return (cell[2] * grid.dims[1] + cell[1]) * grid.dims[0] + cell[0];
+    };
+    std::vector<int> offsets(cells + 1, 0);
+    for (int i = 0; i < target.size(); ++i) ++offsets[cellFor(i) + 1];
+    for (int i = 1; i <= cells; ++i) offsets[i] += offsets[i - 1];
+    auto position = offsets;
+    AnchorSurfaceSamples sorted;
+    sorted.xyz.resize(target.xyz.size());
+    sorted.normals.resize(target.normals.size());
+    for (int i = 0; i < target.size(); ++i) {
+        const int dst = 3 * position[cellFor(i)]++;
+        std::copy_n(target.xyz.data() + 3 * i, 3, sorted.xyz.data() + dst);
+        std::copy_n(target.normals.data() + 3 * i, 3, sorted.normals.data() + dst);
+    }
+    grid.offsets = offsets.data();
+    return upload(workspace, sampledView(sorted), true) && uploadGrid(workspace, grid, cells + 1);
 }
 } // namespace
 #endif
+
+bool CudaColoredFineAligner::refineMatureSurface(const MatureSurfaceQuery& query,
+                                               const PriorPoseFineAlignerOptions& options,
+                                               AlignmentResult& result)
+{
+#ifndef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
+    (void)query;
+    (void)options;
+    (void)result;
+    return false;
+#else
+    if (!state_ || !state_->stats().available || query.targets.empty() || query.source.size() < 128) {
+        return false;
+    }
+    const int device = state_->stats().selectedDevice;
+    if (!workspace_) workspace_ = createWorkspace(device);
+    if (!workspace_) return false;
+    if (!anchorNdt_) {
+        CudaNdtOptions ndt;
+        ndt.requestedDevice = device;
+        ndt.maxSourcePoints = 1536;
+        ndt.maxTargetPoints = 4608;
+        ndt.maxIterationsPerLevel = 8;
+        ndt.minPointsPerVoxel = 3;
+        anchorNdt_ = std::make_unique<CudaNdtSolver>(std::move(ndt));
+    }
+
+    const auto fixedPose = rigidPose(query.targets.front()->pose);
+    const auto worldToFixed = invertRigidPose(fixedPose);
+    AnchorSurfaceSamples target;
+    for (const auto* anchor : query.targets) {
+        const Eigen::Isometry3d transform = worldToFixed * rigidPose(anchor->pose);
+        for (int i = 0; i < anchor->surface.size(); ++i) {
+            const Eigen::Map<const Eigen::Vector3f> p(anchor->surface.xyz.data() + 3 * i);
+            const Eigen::Map<const Eigen::Vector3f> n(anchor->surface.normals.data() + 3 * i);
+            if (n.squaredNorm() < 0.1F) continue;
+            const Eigen::Vector3f q = (transform * p.cast<double>()).cast<float>();
+            const Eigen::Vector3f normal = (transform.linear() * n.cast<double>()).cast<float>();
+            target.xyz.insert(target.xyz.end(), q.data(), q.data() + 3);
+            target.normals.insert(target.normals.end(), normal.data(), normal.data() + 3);
+            target.center += q;
+        }
+    }
+    if (target.size() < 128) return false;
+    target.center /= static_cast<float>(target.size());
+
+    const Eigen::Isometry3d seed = worldToFixed * rigidPose(query.seed);
+    const Eigen::Vector3d center = query.source.center.cast<double>();
+    CudaNdtRequest coarse;
+    coarse.targetXyz = target.xyz.data();
+    coarse.sourceXyz = query.source.xyz.data();
+    coarse.targetCount = target.size();
+    coarse.sourceCount = query.source.size();
+    coarse.targetCentroid = target.center;
+    coarse.sourceCentroid = query.source.center;
+    coarse.initialCurrentToTarget = seed.matrix().cast<float>();
+    coarse.hasInitialGuess = true;
+    const auto ndt = anchorNdt_->align(coarse);
+    if (ndt.status == TrackingStatusCode::DeviceUnavailable) return false;
+    const bool coarseSupported = isOk(ndt.status) && ndt.inlierRatio >= 0.40 && ndt.meanResidualMm <= 1.0;
+    auto pose = coarseSupported ? rigidPose(ndt.currentToTarget) : seed;
+    if (!upload(workspace_, sampledView(query.source), false) || !uploadAnchorGrid(workspace_, target)) {
+        return false;
+    }
+    Evaluation evaluation;
+    evaluation.useNearestGrid = true;
+    evaluation.maxDistance = 1.2F;
+    auto anchorOptions = options;
+    anchorOptions.minCorrespondences = 96;
+    anchorOptions.coloredIterations = 8;
+    Fit fit{};
+    int steps = 0;
+    double radius2 = 0.0;
+    for (int i = 0; i < query.source.size(); ++i) {
+        const Eigen::Map<const Eigen::Vector3f> p(query.source.xyz.data() + 3 * i);
+        radius2 += (p.cast<double>() - center).squaredNorm();
+    }
+    const double scale = 1.0 / std::max(1.0, std::sqrt(radius2 / query.source.size()));
+    Matrix6 normalization = Matrix6::Identity();
+    normalization.diagonal().tail<3>().setConstant(scale);
+    double rankRatio = 0.0;
+    const auto verify = [&]() {
+        auto finalEvaluation = evaluation;
+        finalEvaluation.maxDistance = 0.65F;
+        if (!isOk(optimize(workspace_, evaluation, anchorOptions, center, pose, fit, steps)) ||
+            !evaluateFit(workspace_, pose, pose * center, finalEvaluation, fit) ||
+            fit[GeometryCount] < 128 || overlapOf(fit) < 0.45 || geometricRms(fit) > 0.15) {
+            return false;
+        }
+        const Matrix6 h = normalization * poseHessian(fit) * normalization;
+        const Eigen::SelfAdjointEigenSolver<Matrix6> eigen(h, Eigen::EigenvaluesOnly);
+        if (eigen.info() != Eigen::Success || eigen.eigenvalues()[5] <= 0.0) return false;
+        rankRatio = eigen.eigenvalues()[0] / eigen.eigenvalues()[5];
+        return rankRatio >= 0.004;
+    };
+    if (!verify()) {
+        if (!coarseSupported) return false;
+        pose = seed;
+        if (!verify()) return false;
+    }
+    const double correction = (pose * center - seed * center).norm();
+    const double rotation = Eigen::AngleAxisd(
+        Eigen::Quaterniond(pose.linear() * seed.linear().transpose()).normalized()).angle();
+    if (correction > 8.0 || rotation > 0.32) return false;
+    result.pose = (fixedPose * pose).matrix().cast<float>();
+    result.poseValid = result.pose.allFinite();
+    if (!result.poseValid) return false;
+    result.status = TrackingStatusCode::Ok;
+    result.stable = true;
+    result.candidateSource = AlignmentCandidateSource::CudaMatureSurfaceAnchor;
+    result.overlap = overlapOf(fit);
+    result.residual = geometricRms(fit);
+    result.correspondenceCount = static_cast<int>(fit[GeometryCount]);
+    result.iterationCount = steps;
+    result.pointToPlaneUsed = true;
+    result.poseUpdateTranslationMm = correction;
+    result.poseUpdateRotationRad = rotation;
+    result.matureAnchorFrameId = query.targets.front()->frameId;
+    result.matureAnchorRankRatio = rankRatio;
+    result.confidence = std::clamp(0.12 + result.overlap * (1.0 - result.residual), 0.0, 1.0);
+    return true;
+#endif
+}
 
 TrackingStatusCode CudaColoredFineAligner::refine(const AlignmentRequest& request,
                                                  const PriorPoseFineAlignerOptions& options,
@@ -321,40 +495,15 @@ TrackingStatusCode CudaColoredFineAligner::refine(const AlignmentRequest& reques
     TrackingStatusCode status = TrackingStatusCode::ComputeFailed;
     if (evaluation.useVolume) {
         evaluation.maxDistance = std::min(0.75F, evaluation.volume.truncationDistanceMm * 0.8F);
-        const auto gap = targetValid
-            ? static_cast<int64_t>(request.frame->frameId()) - request.lastAcceptedFrame->frameId() : 0;
-        status = optimize(workspace_, evaluation, options, center, pose, fit, steps);
-        if (gap == 1 && status != TrackingStatusCode::DeviceUnavailable) {
-            const auto last = rigidPose(request.lastAcceptedPose);
-            const auto stepFromLast = [&](const Eigen::Isometry3d& candidate) {
-                return (candidate * center - last * center).norm();
-            };
-            // Check another basin when a consecutive frame makes a large jump with a weak fit.
-            if (stepFromLast(isOk(status) ? pose : initial) > 3.0 &&
-                (!isOk(status) || geometricRms(fit) > 0.12)) {
-                auto local = request.continuityPoseValid && request.continuityPose.allFinite()
-                    ? rigidPose(request.continuityPose) : last;
-                if (!local.matrix().allFinite() || stepFromLast(local) > 2.25) {
-                    local = last;
-                }
-                Fit localFit{};
-                int localSteps = 0;
-                const auto localStatus = optimize(workspace_, evaluation, options, center,
-                                                  local, localFit, localSteps);
-                if (localStatus == TrackingStatusCode::DeviceUnavailable) {
-                    return localStatus;
-                }
-                if (isOk(localStatus) && geometricRms(localFit) < 0.18 &&
-                    overlapOf(localFit) >= std::max(0.30, 0.85 * overlapOf(fit)) &&
-                    stepFromLast(local) < stepFromLast(isOk(status) ? pose : initial) &&
-                    (!isOk(status) || geometricRms(localFit) + 0.02 < geometricRms(fit))) {
-                    pose = local;
-                    fit = localFit;
-                    steps = localSteps;
-                    status = localStatus;
-                }
+        // The TSDF stores blended brightness without per-voxel view directions.
+        // Use the recent camera as a proxy and keep its photometric influence conservative.
+        if (targetValid) {
+            for (int i = 0; i < 3; ++i) {
+                evaluation.photoReferenceOrigin[i] = request.lastAcceptedPose(i, 3);
             }
         }
+        evaluation.photoReferenceValid = targetValid;
+        status = optimize(workspace_, evaluation, options, center, pose, fit, steps);
     }
     auto candidate = AlignmentCandidateSource::CudaColoredDirectTsdf;
     if (status == TrackingStatusCode::ComputeFailed) {
@@ -367,8 +516,22 @@ TrackingStatusCode CudaColoredFineAligner::refine(const AlignmentRequest& reques
         const auto targetPose = rigidPose(request.lastAcceptedPose);
         pose = invertRigidPose(targetPose) * initial;
         evaluation.useVolume = false;
+        evaluation.photoReferenceValid = true;
+        for (auto& coordinate : evaluation.photoReferenceOrigin) {
+            coordinate = 0.0F;
+        }
         evaluation.maxDistance = static_cast<float>(options.maxCorrespondenceDistanceMm);
         status = optimize(workspace_, evaluation, options, center, pose, fit, steps);
+        if (isOk(status)) {
+            // Large projective search is for acquisition; qualify only nearby surface pairs.
+            evaluation.maxDistance = std::min(evaluation.maxDistance, 0.90F);
+            if (!evaluateFit(workspace_, pose, pose * center, evaluation, fit)) {
+                status = TrackingStatusCode::DeviceUnavailable;
+            } else if (!sufficient(fit, std::max(64, options.minCorrespondences)) ||
+                       geometricRms(fit) > 0.20) {
+                status = TrackingStatusCode::ComputeFailed;
+            }
+        }
         pose = targetPose * pose;
         candidate = AlignmentCandidateSource::CudaColoredPointToPlane;
     }
@@ -394,6 +557,7 @@ TrackingStatusCode CudaColoredFineAligner::refine(const AlignmentRequest& reques
         return TrackingStatusCode::ComputeFailed;
     }
     result.confidence = std::clamp(0.10 + result.overlap * (1.0 - result.residual), 0.0, 1.0);
+    result.cudaWorkCenter = center.cast<float>();
     result.pointToPlaneUsed = candidate == AlignmentCandidateSource::CudaColoredPointToPlane;
     result.stable = true;
     return TrackingStatusCode::Ok;

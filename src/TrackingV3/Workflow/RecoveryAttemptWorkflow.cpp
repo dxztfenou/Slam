@@ -363,7 +363,8 @@ RecoveryAttemptWorkflowOutcome RecoveryAttemptWorkflow::execute(
                 context.options,
                 context.runtimeSummary,
                 context.pipelineResult,
-                context.firstFailure};
+                context.firstFailure,
+                context.pendingRecoveryActive ? nullptr : context.kinematic};
             TrackingPoseAttempt selectedAttempt =
                 executor_.execute(std::move(attempt), executionContext);
             std::optional<TrackingPoseAttempt> priorAttempt =

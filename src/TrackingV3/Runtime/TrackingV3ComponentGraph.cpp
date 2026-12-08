@@ -113,6 +113,8 @@ TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
     options.gpuCoarseAlignerOptions = config.gpuCoarseAlignerOptions();
     options.poseValidatorOptions = config.poseValidatorOptions();
     options.pipelineOptions = config.pipelineOptions();
+    options.pipelineOptions.useCudaMatureSurfaceTracking =
+        options.fineAlignerOptions.useCudaColoredDirectTsdf;
     options.cudaTsdfSurfaceStateOptions = config.cudaTsdfSurfaceStateOptions();
     options.cudaTsdfSurfaceStateOptions.useColoredDirectReference =
         options.fineAlignerOptions.useCudaColoredDirectTsdf;

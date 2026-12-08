@@ -33,17 +33,28 @@ struct Evaluation {
     CudaTsdfVolumeView volume;
     float pose[12]{};
     float center[3]{};
+    float photoReferenceOrigin[3]{};
     float maxDistance = 0.0F;
     float photoScale = 0.0F;
     float exposure = 0.0F; // Brightness offset in scaled residual units.
     float gain = 0.0F;     // Additive change to the unit brightness slope.
     bool useVolume = false;
+    bool photoReferenceValid = false;
+    bool useNearestGrid = false;
+};
+
+struct NearestGrid {
+    float origin[3]{};
+    int dims[3]{};
+    float inverseCellMm = 1.0F;
+    const int* offsets = nullptr;
 };
 
 struct Workspace;
 Workspace* createWorkspace(int device) noexcept;
 void destroyWorkspace(Workspace* workspace) noexcept;
 bool upload(Workspace* workspace, const FrameView& host, bool target) noexcept;
+bool uploadGrid(Workspace* workspace, const NearestGrid& grid, int offsetCount) noexcept;
 bool centroid(Workspace* workspace, double* blockResults) noexcept;
 bool evaluate(Workspace* workspace, const Evaluation& input, double* blockResults) noexcept;
 

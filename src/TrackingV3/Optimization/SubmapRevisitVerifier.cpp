@@ -12,6 +12,7 @@
 #include <climits>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <numeric>
@@ -324,20 +325,31 @@ struct Fit {
     Twist spectrum = Twist::Zero();
 };
 
-Fit refine(const Points& source, const PointIndex& target, Pose initial)
+Fit refine(const Points& source, const PointIndex& target, Pose initial, bool online = false)
 {
     Fit fit;
     fit.pose = initial;
-    for (int iter = 0; iter <= 30; ++iter) {
-        const double radius = iter < 9 ? 1.50 : iter < 18 ? 0.90 : 0.60;
-        const auto pairs = fitPairs(source, target, fit.pose, radius);
+    Points seedPoints;
+    constexpr std::size_t seedBudget = 480;
+    if (online && source.size() > seedBudget) {
+        seedPoints.reserve(seedBudget);
+        for (std::size_t i = 0; i < seedBudget; ++i)
+            seedPoints.push_back(source[(i * source.size() + source.size() / 2) / seedBudget]);
+    }
+    const int midIteration = online ? 4 : 9;
+    const int fineIteration = online ? 7 : 18;
+    const int lastIteration = online ? 10 : 30;
+    for (int iter = 0; iter <= lastIteration; ++iter) {
+        const double radius = iter < midIteration ? 1.50 : iter < fineIteration ? 0.90 : 0.60;
+        const auto& stagePoints = !seedPoints.empty() && iter < fineIteration ? seedPoints : source;
+        const auto pairs = fitPairs(stagePoints, target, fit.pose, radius);
         if (pairs.size() < kMinPairs) return fit;
         const auto system = buildSystem(pairs);
         const Eigen::SelfAdjointEigenSolver<NormalMatrix> eigen(system.scaled);
         if (eigen.info() != Eigen::Success || eigen.eigenvalues()[5] <= 0.0) return fit;
         fit.spectrum = eigen.eigenvalues() / eigen.eigenvalues()[5];
         fit.dof = static_cast<int>((fit.spectrum.array() >= kRankFraction).count());
-        if (iter == 30) {
+        if (iter == lastIteration) {
             fit.weak = fit.dof < 6;
             fit.measured = !fit.weak;
             return fit;
@@ -352,7 +364,7 @@ Fit refine(const Points& source, const PointIndex& target, Pose initial)
             step.noalias() -= (axis.dot(system.gradient) / eigen.eigenvalues()[i]) * axis;
         }
         if (!step.allFinite() || step.tail<3>().norm() > 2.0) return fit;
-        if (iter >= 18 && step.norm() < 0.002) {
+        if (iter >= fineIteration && step.norm() < 0.002) {
             fit.weak = fit.dof < 6;
             fit.measured = !fit.weak;
             return fit;
@@ -1035,17 +1047,19 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
             const Points& anchorRecurring, const Points& currentRecurring,
             const PointIndex& anchorFit, const PointIndex& currentFit,
             const PointIndex& anchorHoldout, const PointIndex& currentHoldout, const Pose& seed,
-            tbb::task_arena* onlineArena)
+            bool online, tbb::task_arena* legacyArena)
 {
     const Pose predicted(result.predictedAnchorFromCurrent);
     Fit forward, reverse;
-    if (onlineArena) {
-        // These fits only read the indices. Use at most one extra CPU worker.
-        onlineArena->execute([&] {
+    if (legacyArena) {
+        legacyArena->execute([&] {
             tbb::parallel_invoke(
                 [&] { forward = refine(current.fitPoints, anchorFit, seed); },
                 [&] { reverse = refine(anchor.fitPoints, currentFit, seed.inverse()); });
         });
+    } else if (online) {
+        forward = refine(current.fitPoints, anchorFit, seed, true);
+        if (forward.measured) reverse = refine(anchor.fitPoints, currentFit, seed.inverse(), true);
     } else {
         result.predictedForward = checkHoldout(current.holdoutPoints, anchorHoldout, predicted);
         result.predictedReverse = checkHoldout(anchor.holdoutPoints, currentHoldout, predicted.inverse());
@@ -1068,13 +1082,13 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
     result.fitAvailable = true;
     result.anchorFromCurrent = measured.matrix();
     const bool disagreement = result.cycleAtTargetMm > 0.35 || result.cycleAngleDeg > 3.0;
-    if (onlineArena && disagreement) {
+    if (online && disagreement) {
         result.reason = "direction_disagreement";
         return;
     }
     result.forward = checkHoldout(current.holdoutPoints, anchorHoldout, measured);
     result.reverse = checkHoldout(anchor.holdoutPoints, currentHoldout, measured.inverse());
-    if (onlineArena) {
+    if (online) {
         // Only predicted coverage participates in the gate; no distances are needed.
         result.predictedForward = checkHoldout<false>(current.holdoutPoints, anchorHoldout, predicted);
         result.predictedReverse = checkHoldout<false>(anchor.holdoutPoints, currentHoldout, predicted.inverse());
@@ -1086,7 +1100,7 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
         return;
     }
     const auto commonSupport = [&]() -> const RevisitCommonSupportStats& {
-        if (onlineArena) {
+        if (online) {
             result.commonSupport = checkCommonSupport(anchor, current, anchorRecurring, currentRecurring, measured);
         }
         return result.commonSupport;
@@ -1127,7 +1141,8 @@ void verify(RevisitCandidateResult& result, const RevisitSubmap& anchor, const R
 }
 
 struct VerificationIndex {
-    explicit VerificationIndex(tbb::task_arena* arena = nullptr) : onlineArena(arena) {}
+    explicit VerificationIndex(bool fastMode = false, tbb::task_arena* arena = nullptr)
+        : fastOnline(fastMode), legacyArena(arena) {}
 
     struct DetailedFit {
         explicit DetailedFit(const RevisitSubmap& submap)
@@ -1203,11 +1218,12 @@ struct VerificationIndex {
         if (!detailed[j]) detailed[j] = std::make_unique<DetailedFit>(submaps[j]);
         verify(result, submaps[i], submaps[j], detailed[i]->recurring, detailed[j]->recurring,
                detailed[i]->planes, detailed[j]->planes,
-               holdouts[i], holdouts[j], seed, onlineArena);
+               holdouts[i], holdouts[j], seed, fastOnline || legacyArena, legacyArena);
         // Batch diagnostics also show chronology for plausible fits rejected by geometry.
-        if ((!onlineArena || result.accepted) && result.fitAvailable &&
+        const bool online = fastOnline || legacyArena;
+        if ((!online || result.accepted) && result.fitAvailable &&
             result.cycleAtTargetMm <= 0.35 && result.cycleAngleDeg <= 3.0) {
-            checkChronology(result, submaps, coarse, holdouts, i, j, onlineArena != nullptr);
+            checkChronology(result, submaps, coarse, holdouts, i, j, online);
         }
         result.admittedFactor = result.accepted &&
             std::string_view{result.chronologyStatus} == "departed_and_returned";
@@ -1221,14 +1237,25 @@ struct VerificationIndex {
             fn(0U);
             return;
         }
-        auto run = [&] {
+        if (fastOnline) {
+            // Tasks write their own slots. Ranking and admission still run in
+            // fixed order, independent of which worker finishes first.
+            const auto lanes = std::min(count, std::size_t{3});
+            const auto runLane = [&](std::size_t lane) {
+                for (std::size_t i = lane; i < count; i += lanes) fn(i);
+            };
+            std::array<std::future<void>, 2> workers;
+            for (std::size_t lane = 1; lane < lanes; ++lane)
+                workers[lane - 1] = std::async(std::launch::async, runLane, lane);
+            runLane(0U);
+            for (std::size_t lane = 1; lane < lanes; ++lane) workers[lane - 1].get();
+            return;
+        }
+        const auto run = [&] {
             tbb::parallel_for(std::size_t{0}, count, [&](std::size_t k) { fn(k); });
         };
-        if (onlineArena) {
-            onlineArena->execute(run);
-        } else {
-            run();
-        }
+        if (legacyArena) legacyArena->execute(run);
+        else run();
     }
 
     template<class Submaps>
@@ -1267,7 +1294,8 @@ struct VerificationIndex {
     std::vector<PointIndex> coarse, holdouts;
     std::vector<Vec> worldCenters;
     std::vector<std::optional<std::vector<ReliefLandmarkSet>>> reliefViews;
-    tbb::task_arena* const onlineArena;
+    const bool fastOnline;
+    tbb::task_arena* const legacyArena;
 };
 
 bool eligibleWindow(const RevisitSubmap& submap)
@@ -1422,6 +1450,24 @@ std::vector<RevisitCandidateResult> evaluateCandidates(
 
     // 预构建起伏视图并确定性并行执行无位姿依赖的 3D 起伏召回.
     if (!reliefTasks.empty()) {
+        if (index.fastOnline) {
+            // Predictive overlap is cheap. Bound intrinsic seed generation in
+            // live windows; the full offline sweep still handles skipped pairs.
+            std::vector<std::pair<double, std::size_t>> ranked;
+            ranked.reserve(reliefTasks.size());
+            for (std::size_t idx = 0; idx < reliefTasks.size(); ++idx) {
+                const auto& task = reliefTasks[idx];
+                const double score = results[task.resultIndex].coarseOverlap -
+                    0.012 * (index.worldCenters[task.i] - index.worldCenters[task.j]).norm();
+                ranked.emplace_back(-score, idx);
+            }
+            std::sort(ranked.begin(), ranked.end());
+            const std::size_t limit = recall.boosted || recall.anchorBeforeSource >= 0 ? 8U : 4U;
+            decltype(reliefTasks) chosen;
+            for (std::size_t i = 0; i < std::min(limit, ranked.size()); ++i)
+                chosen.push_back(std::move(reliefTasks[ranked[i].second]));
+            reliefTasks = std::move(chosen);
+        }
         std::vector<std::size_t> reliefIds;
         reliefIds.reserve(reliefTasks.size() * 2U);
         for (const auto& t : reliefTasks) {
@@ -1436,6 +1482,11 @@ std::vector<RevisitCandidateResult> evaluateCandidates(
         for (const auto& t : reliefTasks) {
             auto& result = results[t.resultIndex];
             if (t.seed && t.overlap >= 0.35 && t.overlap > result.coarseOverlap + 0.05) {
+                if (index.fastOnline && !recall.boosted && recall.anchorBeforeSource < 0) {
+                    const Pose expected(result.predictedAnchorFromCurrent);
+                    const Eigen::Matrix3d change = expected.linear().transpose() * t.seed->linear();
+                    if (Eigen::AngleAxisd(change).angle() > 0.55) continue;
+                }
                 activeSeeds[t.resultIndex] = *t.seed;
                 result.coarseOverlap = t.overlap;
                 result.seedSource = "intrinsic_xyz_relief";
@@ -1460,7 +1511,8 @@ std::vector<RevisitCandidateResult> evaluateCandidates(
             const auto [i, resultIndex] = slice.ranked[order];
             auto& result = results[resultIndex];
             result.rank = order + 1U;
-            if (result.rank > kRevisitMaxProposals) {
+            const auto fitLimit = index.fastOnline ? (recall.boosted ? 4U : 2U) : kRevisitMaxProposals;
+            if (result.rank > fitLimit) {
                 result.reason = "outside_top_k";
             } else if (result.coarseOverlap < 0.15) {
                 result.reason = "low_coarse_overlap";
@@ -1577,14 +1629,18 @@ std::vector<RevisitCandidateResult> evaluateRevisitProposals(
 
 class IncrementalRevisitVerifier::Impl {
 public:
-    explicit Impl(const std::deque<RevisitSubmap>& sequence) : submaps(sequence) {}
+    explicit Impl(const std::deque<RevisitSubmap>& sequence, bool fast)
+        : submaps(sequence), arena(fast ? nullptr :
+            std::make_unique<tbb::task_arena>(4, 1, tbb::task_arena::priority::low)),
+          index(fast, arena.get()) {}
     const std::deque<RevisitSubmap>& submaps;
-    tbb::task_arena arena{4, 1, tbb::task_arena::priority::low};
-    VerificationIndex index{&arena};
+    std::unique_ptr<tbb::task_arena> arena;
+    VerificationIndex index;
 };
 
-IncrementalRevisitVerifier::IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& sequence)
-    : impl_(std::make_unique<Impl>(sequence)) {}
+IncrementalRevisitVerifier::IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& sequence,
+                                                       bool fastOnline)
+    : impl_(std::make_unique<Impl>(sequence, fastOnline)) {}
 
 IncrementalRevisitVerifier::~IncrementalRevisitVerifier() = default;
 
@@ -1597,6 +1653,7 @@ std::vector<RevisitCandidateResult> IncrementalRevisitVerifier::verifyWindow(
     auto results = evaluateProposals(submaps, proposals, impl_->index, recall);
     const bool hasAdmittedProposal = std::any_of(results.begin(), results.end(),
         [](const auto& r) { return r.admittedFactor; });
+    if (impl_->index.fastOnline && hasAdmittedProposal) return results;
     impl_->index.update(submaps);
     // 当外部提案未命中（例如跨视角颊侧/舌侧倾斜重扫）时，对空间邻域启用多视角 3D 起伏补充召回.
     auto geometric = evaluateCandidates(submaps, impl_->index, current, current + 1U,

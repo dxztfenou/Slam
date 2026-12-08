@@ -51,6 +51,8 @@ struct TrackingAttemptOrchestrationInput {
     BasicTrackingPipelineRuntimeSummary& runtimeSummary;
     TrackingPipelineResult& pipelineResult;
     TrackingStatusCode& firstFailure;
+    const KinematicPrediction* kinematic = nullptr;
+    const MatureSurfaceQuery* matureSurface = nullptr;
 };
 
 struct TrackingAttemptOrchestrationOutcome {

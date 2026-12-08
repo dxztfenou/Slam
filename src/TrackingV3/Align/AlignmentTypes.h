@@ -10,6 +10,8 @@
 namespace aidite::slam::tracking_v3 {
 
 class SurfaceFrame;
+struct KinematicPrediction;
+struct MatureSurfaceQuery;
 
 enum class AlignmentCandidateDecision : int {
     None = 0,
@@ -35,7 +37,14 @@ enum class AlignmentCandidateSource : int {
     PclGicp = 6,
     CudaColoredDirectTsdf = 7,
     CudaColoredPointToPlane = 8,
+    CudaMatureSurfaceAnchor = 9,
 };
+
+constexpr bool isCudaColoredCandidate(AlignmentCandidateSource source) noexcept
+{
+    return source == AlignmentCandidateSource::CudaColoredDirectTsdf ||
+           source == AlignmentCandidateSource::CudaColoredPointToPlane;
+}
 
 struct AlignmentRequest {
     int frameId = -1;
@@ -46,8 +55,9 @@ struct AlignmentRequest {
     ReferenceResult reference{};
     Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
     bool initialPoseValid = false;
-    Eigen::Matrix4f continuityPose = Eigen::Matrix4f::Identity();
-    bool continuityPoseValid = false;
+    const KinematicPrediction* kinematic = nullptr;
+    const CoarseAlignmentResult* competingCoarseSeed = nullptr;
+    const MatureSurfaceQuery* matureSurface = nullptr;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
@@ -84,6 +94,11 @@ struct AlignmentResult {
     double poseUpdateRotationRad = 0.0;
     bool stable = false;
     int cudaPhotoCount = 0;
+    bool cudaKinematicVerified = false;
+    double cudaInnovationSquared = 0.0;
+    Eigen::Vector3f cudaWorkCenter = Eigen::Vector3f::Zero();
+    int matureAnchorFrameId = -1;
+    double matureAnchorRankRatio = 0.0;
     bool initialFromCoarseAlignment = false;
     CoarseAlignmentSource initialCoarseSource = CoarseAlignmentSource::None;
     ReferenceSource initialCoarseReferenceSource = ReferenceSource::None;

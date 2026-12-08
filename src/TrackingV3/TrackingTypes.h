@@ -32,6 +32,7 @@ enum class MotionPriorSource : uint8_t {
     SurfaceCentroid,
     ParticleFallback,
     Reloc,
+    Kinematic,
 };
 
 enum class ReferenceSource : uint8_t {

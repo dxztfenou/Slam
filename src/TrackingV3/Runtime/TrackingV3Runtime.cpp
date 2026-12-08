@@ -352,6 +352,7 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     onlineBatchOptions.submapVoxelMm = onlineLoopOptions.submapVoxelMm;
     onlineBatchOptions.fcgfOptions = fcgfRevisitOptions;
     onlineBatchOptions.enableRefusion = false;
+    onlineBatchOptions.fastOnlineGeometry = config.fineAlignerOptions().useCudaColoredDirectTsdf;
     onlineLoop = std::make_unique<TrackingV3OnlineLoop>(onlineLoopOptions, std::move(onlineBatchOptions));
     const auto& graphOptions = componentGraph.options();
     const auto& cudaTsdfState = componentGraph.cudaTsdfState();
@@ -954,6 +955,9 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
 
     const auto& store = facade.acceptedFrames();
     const auto previousOrdinal = store.summary().committedOrdinal;
+    if (onlineLoop && onlineLoopOptions.enabled) {
+        if (auto* pipeline = componentGraph.pipeline()) onlineLoop->refreshTrackingAnchors(*pipeline);
+    }
     const auto frameResult = facade.processFrame(surfaceFrame, context);
     result.accepted =
         frameResult.value.decision.type == TrackingDecisionType::Accepted &&

@@ -1277,7 +1277,7 @@ public:
     };
 
     explicit Impl(BatchEndLoopClosureOptions settings)
-        : options(std::move(settings)), verifier(submaps)
+        : options(std::move(settings)), verifier(submaps, options.fastOnlineGeometry)
     {
         if (options.framesPerSubmap < 4U || !std::isfinite(options.submapVoxelMm) ||
             options.submapVoxelMm <= 0.0) {
@@ -1382,6 +1382,7 @@ public:
                 it->second = &candidate;
             }
         }
+        VerifiedLoops measured;
         for (const auto& [key, candidate] : accepted) {
             const auto& anchor = submaps[static_cast<std::size_t>(candidate->anchorId)];
             auto verified = makeVerifiedLoop(*candidate, anchor, submap);
@@ -1391,7 +1392,50 @@ public:
                 verified.currentPivot);
             verified.summary.preSurfaceErrorMm = pre.first;
             verified.summary.preRotationErrorDeg = pre.second;
-            const auto [it, inserted] = loops.try_emplace(key, std::move(verified));
+            measured.emplace(key, std::move(verified));
+        }
+        for (auto& [key, verified] : measured) {
+            const auto& anchor = submaps[static_cast<std::size_t>(key.first)];
+            const auto& a = nodes[nodeByOrdinal.at(verified.summary.anchorCommitOrdinal)];
+            const auto& c = nodes[nodeByOrdinal.at(verified.summary.currentCommitOrdinal)];
+            const double step = verified.summary.preSurfaceErrorMm;
+            const double turn = verified.summary.preRotationErrorDeg;
+            if (options.fastOnlineGeometry && window.postRelocBeforeSource < 0) {
+                // Independent historical surfaces must agree before a larger
+                // correction can jump the ordinary coalescing window.
+                const Eigen::Matrix4d implied = a.publishedPose * verified.measured;
+                const auto agrees = [&](const auto& entry) {
+                    const auto& peer = entry.second;
+                    if (entry.first == key || std::abs(peer.summary.anchorFrameId - a.sourceId) < 6 ||
+                        peer.summary.currentSubmapId + 1 < submap.id) return false;
+                    const auto peerIndex = nodeByOrdinal.at(peer.summary.currentCommitOrdinal);
+                    const auto currentIndex = nodeByOrdinal.at(c.ordinal);
+                    if (peerIndex > currentIndex) return false;
+                    // Carry a previously admitted edge through exactly one adjacent window.
+                    // A source gap or recovery boundary invalidates that odometry witness.
+                    if (std::adjacent_find(nodes.begin() + peerIndex, nodes.begin() + currentIndex + 1,
+                            [](const auto& left, const auto& right) { return !contiguous(left, right); }) !=
+                        nodes.begin() + currentIndex + 1) return false;
+                    const auto& peerAnchor = nodes[nodeByOrdinal.at(peer.summary.anchorCommitOrdinal)];
+                    const Eigen::Matrix4d peerImplied = peerAnchor.publishedPose * peer.measured *
+                        invertRigid(nodes[peerIndex].trackingPose) * c.trackingPose;
+                    const auto agreement = measureError(implied, peerImplied, verified.currentPivot);
+                    return agreement.first <= 1.3 && agreement.second <= 5.0;
+                };
+                const bool corroborated = std::any_of(measured.begin(), measured.end(), agrees) ||
+                    std::any_of(loops.begin(), loops.end(), agrees);
+                if (step > 20.0 || turn > 35.0 ||
+                    (!corroborated && (step > 8.0 || turn > 18.0))) {
+                    if (trace) {
+                        LogInfo("TRACKING_V3_ONLINE_VERIFY status=correction_rejected anchorFrame={} currentFrame={} "
+                            "corroborated={} stepMm={:.3f} rotationDeg={:.3f}",
+                            a.sourceId, c.sourceId, corroborated, step, turn);
+                    }
+                    continue;
+                }
+                window.corroboratedUrgentCorrection |= corroborated && step >= 1.5;
+            }
+            const auto [it, inserted] = loops.try_emplace(key, verified);
             if (inserted) {
                 window.edges.push_back(it->second.summary);
                 if (trace) {

@@ -1,5 +1,6 @@
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
 #include "TrackingV3/Align/CudaColoredFineAligner.h"
+#include "TrackingV3/Prior/KinematicTrajectoryFilter.h"
 
 #include "TrackingV3/Align/LegacyIcpReferenceAligner.h"
 #include "TrackingV3/Map/SurfaceCorrespondenceMap.h"
@@ -3303,6 +3304,7 @@ AlignmentResult makeAlignmentCandidateFromRefinement(
         case AlignmentCandidateSource::InitialPose:
         case AlignmentCandidateSource::CudaColoredDirectTsdf:
         case AlignmentCandidateSource::CudaColoredPointToPlane:
+        case AlignmentCandidateSource::CudaMatureSurfaceAnchor:
         case AlignmentCandidateSource::None:
             return false;
         }
@@ -3344,8 +3346,8 @@ AlignmentResult makeAlignmentCandidateFromRefinement(
 AlignmentCandidateSource selectedCandidateSourceFor(
     const AlignmentResult& result) noexcept
 {
-    if (result.candidateSource == AlignmentCandidateSource::CudaColoredDirectTsdf ||
-        result.candidateSource == AlignmentCandidateSource::CudaColoredPointToPlane) {
+    if (isCudaColoredCandidate(result.candidateSource) ||
+        result.candidateSource == AlignmentCandidateSource::CudaMatureSurfaceAnchor) {
         return result.candidateSource;
     }
     if (result.legacyProjectiveUsed) {
@@ -3924,7 +3926,48 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         request.frame->extent().ordered()) {
         result.poseValid = false;
         result.stable = false;
-        result.status = cudaColoredAligner_->refine(request, options_, result);
+        const bool anchored = request.matureSurface != nullptr &&
+            cudaColoredAligner_->refineMatureSurface(*request.matureSurface, options_, result);
+        if (!anchored) result.status = cudaColoredAligner_->refine(request, options_, result);
+        const auto* prediction = request.kinematic;
+        if (!anchored && prediction && prediction->continuous()) {
+            const auto validateMotion = [&](AlignmentResult& fit) {
+                if (isOk(fit.status) && !prediction->withinMotionEnvelope(fit.pose)) {
+                    fit.status = TrackingStatusCode::ComputeFailed;
+                    fit.poseValid = fit.stable = false;
+                } else if (isOk(fit.status)) {
+                    fit.cudaInnovationSquared = prediction->innovationSquared(fit.pose);
+                }
+            };
+            const auto score = [&](const AlignmentResult& fit) {
+                return fit.residual + 0.15 * (1.0 - fit.overlap) +
+                    0.006 * fit.cudaInnovationSquared;
+            };
+            validateMotion(result);
+            const auto compete = [&](const Eigen::Matrix4f& seed) {
+                AlignmentRequest alternative = request;
+                alternative.initialPose = seed;
+                AlignmentResult fit = makePassThroughResult(alternative);
+                fit.poseValid = fit.stable = false;
+                fit.status = cudaColoredAligner_->refine(alternative, options_, fit);
+                validateMotion(fit);
+                if (isOk(fit.status) && (!isOk(result.status) || score(fit) < score(result))) {
+                    result = fit;
+                }
+            };
+            if (request.competingCoarseSeed && !request.initialFromCoarseAlignment) {
+                compete(request.competingCoarseSeed->pose);
+            }
+            if ((!isOk(result.status) || prediction->needsCompetingSeed(request.initialPose) ||
+                 request.competingCoarseSeed) &&
+                (request.initialPose - prediction->pose).cwiseAbs().maxCoeff() > 1.0e-4F) {
+                compete(prediction->pose);
+            }
+            // These decisions still go through the ungrounded pose validator.
+            // Avoid starting the legacy particle race for a strong, continuous GPU fit.
+            result.cudaKinematicVerified = isOk(result.status) && result.overlap >= 0.42 &&
+                result.residual <= 0.16 && result.cudaInnovationSquared <= 16.8;
+        }
         recordDiagnostic(request, result);
         if (!isOk(result.status)) {
             ++summary_.failedCount;
@@ -3937,7 +3980,7 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         ++summary_.refinedCount;
         if (result.candidateSource == AlignmentCandidateSource::CudaColoredDirectTsdf) {
             ++summary_.cudaDirectCount;
-        } else {
+        } else if (result.candidateSource == AlignmentCandidateSource::CudaColoredPointToPlane) {
             ++summary_.cudaPointToPlaneCount;
         }
         summary_.cudaPhotoCount += result.cudaPhotoCount;

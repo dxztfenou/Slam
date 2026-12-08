@@ -90,6 +90,7 @@ struct RecoveryAttemptWorkflowContext {
     BasicTrackingPipelineRuntimeSummary& runtimeSummary;
     TrackingPipelineResult& pipelineResult;
     TrackingStatusCode& firstFailure;
+    const KinematicPrediction* kinematic = nullptr;
 };
 
 struct RecoveryAttemptWorkflowOutcome {

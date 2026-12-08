@@ -12,9 +12,10 @@ bool accepted(const TrackingPoseAttempt& attempt) noexcept
 bool usesGroundedReference(const TrackingPoseAttempt& attempt) noexcept
 {
     const ReferenceResult& reference = attempt.referenceResult.value;
-    return reference.supportsLargeUpdateRecovery || reference.selectedFromGuideFrame ||
-        (attempt.alignmentResult &&
-         attempt.alignmentResult.value.candidateSource == AlignmentCandidateSource::CudaColoredDirectTsdf);
+    const auto source = attempt.alignmentResult.value.candidateSource;
+    return source == AlignmentCandidateSource::CudaMatureSurfaceAnchor ||
+           (!isCudaColoredCandidate(source) &&
+            (reference.supportsLargeUpdateRecovery || reference.selectedFromGuideFrame));
 }
 
 bool usesTsdfRaycast(const TrackingPoseAttempt& attempt) noexcept
@@ -37,6 +38,7 @@ RecoveryAttemptEligibility RecoveryAttemptEligibilityEvaluator::evaluate(
     eligibility.needsAlternativeHypothesis =
         attempt.validationReachedRecoverableDecision ||
         (input.arbitrateAcceptedUngroundedReference && accepted(attempt) &&
+         !attempt.alignmentResult.value.cudaKinematicVerified &&
          !usesGroundedReference(attempt));
 
     eligibility.legacyIcpReferenceRescueAllowed =

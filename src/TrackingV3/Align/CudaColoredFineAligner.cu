@@ -39,6 +39,9 @@ __device__ bool readLuma(const FrameView& frame, int i, float& value)
         return false;
     }
     const auto* c = frame.colors + 3U * i;
+    if (max(max(c[0], c[1]), c[2]) >= 250) {
+        return false;
+    }
     const unsigned int luma = (77U * c[0] + 150U * c[1] + 29U * c[2] + 128U) >> 8U;
     value = luma * (1.0F / 255.0F);
     return luma > 4U && luma < 252U;
@@ -236,6 +239,43 @@ __device__ bool projectiveMatch(const FrameView& target, float3 p,
     return matched;
 }
 
+__device__ bool gridMatch(const FrameView& target, const NearestGrid& grid, float3 p,
+                          float3 n, float radius, Match& out)
+{
+    const float coordinates[]{p.x, p.y, p.z};
+    int lo[3], hi[3];
+    for (int i = 0; i < 3; ++i) {
+        const float coord = coordinates[i] - grid.origin[i];
+        lo[i] = max(0, __float2int_rd((coord - radius) * grid.inverseCellMm));
+        hi[i] = min(grid.dims[i] - 1, __float2int_rd((coord + radius) * grid.inverseCellMm));
+    }
+    const float n2 = dot(n, n);
+    float best = radius * radius;
+    bool found = false;
+    for (int z = lo[2]; z <= hi[2]; ++z) {
+        for (int y = lo[1]; y <= hi[1]; ++y) {
+            for (int x = lo[0]; x <= hi[0]; ++x) {
+                const int cell = (z * grid.dims[1] + y) * grid.dims[0] + x;
+                for (int i = grid.offsets[cell]; i < grid.offsets[cell + 1]; ++i) {
+                    const auto q = read3(target.xyz, target.xyzStride, i);
+                    const auto diff = p - q;
+                    const float d2 = dot(diff, diff);
+                    if (d2 >= best) continue;
+                    const auto normal = read3(target.normals, target.normalStride, i);
+                    const float nn = dot(normal, normal);
+                    const float agreement = dot(n, normal);
+                    if (nn < 0.1F || (n2 > 0.001F && agreement * agreement < 0.42F * n2 * nn)) continue;
+                    out.gradient = normal * rsqrtf(nn);
+                    out.distance = dot(out.gradient, diff);
+                    best = d2;
+                    found = true;
+                }
+            }
+        }
+    }
+    return found;
+}
+
 template<int N>
 __device__ void reduceBlock(const double (&local)[N], double* output)
 {
@@ -285,8 +325,31 @@ __global__ void centroidKernel(FrameView source, double* output)
 
 enum class Residual { Geometry, Luminance };
 
+__device__ float photoReliability(const Evaluation& input, float3 p, const Match& match,
+                                  float sourceLuma)
+{
+    const auto sourceOrigin = make_float3(input.pose[3], input.pose[7], input.pose[11]);
+    const auto targetOrigin = make_float3(input.photoReferenceOrigin[0],
+                                         input.photoReferenceOrigin[1],
+                                         input.photoReferenceOrigin[2]);
+    const auto sourceRay = sourceOrigin - p;
+    const auto targetRay = targetOrigin - p;
+    const float sourceInv = rsqrtf(fmaxf(dot(sourceRay, sourceRay), 1.0e-6F));
+    const float targetInv = rsqrtf(fmaxf(dot(targetRay, targetRay), 1.0e-6F));
+    const float normalInv = rsqrtf(fmaxf(dot(match.gradient, match.gradient), 1.0e-6F));
+    const float incidence = fabsf(dot(match.gradient, sourceRay)) * sourceInv * normalInv;
+    const float viewCos = input.photoReferenceValid
+        ? dot(sourceRay, targetRay) * sourceInv * targetInv : 0.90F;
+    const float brightness = fmaxf(match.luma, sourceLuma);
+    const float highlight = __saturatef((0.98F - brightness) / 0.18F);
+    const float angle = __saturatef((viewCos - 0.65F) / 0.30F);
+    return (input.useVolume ? 0.85F : 1.0F) * (0.40F + 0.60F * incidence) *
+        angle * angle * highlight;
+}
+
 __device__ void accumulate(double* terms, float3 q, float3 gradient, float r, float threshold,
-                            Residual residual, float gainJacobian = 0.0F)
+                            Residual residual, float gainJacobian = 0.0F,
+                            float reliability = 1.0F)
 {
     const float3 rotation = cross(q, gradient);
     const float j[6] = {gradient.x, gradient.y, gradient.z, rotation.x, rotation.y, rotation.z};
@@ -294,8 +357,8 @@ __device__ void accumulate(double* terms, float3 q, float3 gradient, float r, fl
     if (residual != Residual::Geometry) {
         const float scaled = r / threshold;
         const float inverse = 1.0F / (1.0F + scaled * scaled);
-        weight = inverse * inverse;
-        terms[Cost] += 0.5F * r * r * inverse;
+        weight = reliability * inverse * inverse;
+        terms[Cost] += 0.5F * r * r * inverse * reliability;
     } else {
         const float absR = fabsf(r);
         weight = absR > threshold ? threshold / absR : 1.0F;
@@ -323,7 +386,8 @@ __device__ void accumulate(double* terms, float3 q, float3 gradient, float r, fl
     }
 }
 
-__global__ void evaluateKernel(FrameView source, FrameView target, Evaluation input, double* output)
+__global__ void evaluateKernel(FrameView source, FrameView target, NearestGrid grid,
+                               Evaluation input, double* output)
 {
     double terms[MetricCount]{};
     const int slots = min(source.count, kMaxSampleSlots);
@@ -349,6 +413,8 @@ __global__ void evaluateKernel(FrameView source, FrameView target, Evaluation in
                 const float agreement = dot(n, m.gradient);
                 matched = n2 <= 0.001F || agreement * agreement >= 0.30F * n2 * dot(m.gradient, m.gradient);
             }
+        } else if (input.useNearestGrid) {
+            matched = gridMatch(target, grid, p, n, input.maxDistance, m);
         } else {
             matched = projectiveMatch(target, p, n, input.maxDistance, photo, m);
         }
@@ -357,11 +423,16 @@ __global__ void evaluateKernel(FrameView source, FrameView target, Evaluation in
             terms[GeometrySquared] += m.distance * m.distance;
             terms[GeometryCount] += 1.0;
             if (m.photo && fabsf(m.distance) < 0.35F) {
+                const float reliability = photoReliability(input, p, m, luma);
+                if (reliability < 0.01F) {
+                    continue;
+                }
                 const float gainJacobian = (m.luma - 0.5F) * input.photoScale;
                 const float r = (m.luma - luma) * input.photoScale - input.exposure +
                     input.gain * gainJacobian;
                 accumulate(terms, centered, m.lumaGradient * ((1.0F + input.gain) * input.photoScale),
-                           r, 0.035F * input.photoScale, Residual::Luminance, gainJacobian);
+                           r, 0.035F * input.photoScale, Residual::Luminance, gainJacobian,
+                           reliability);
             }
         }
     }
@@ -415,6 +486,9 @@ struct Workspace {
     double* host = nullptr;
     DeviceFrame source;
     DeviceFrame target;
+    NearestGrid grid{};
+    void* offsets = nullptr;
+    std::size_t offsetBytes = 0;
 };
 
 Workspace* createWorkspace(int device) noexcept
@@ -444,8 +518,21 @@ void destroyWorkspace(Workspace* w) noexcept
         if (w->stream) cudaStreamDestroy(w->stream);
         if (w->host) cudaFreeHost(w->host);
         if (w->result) cudaFree(w->result);
+        if (w->offsets) cudaFree(w->offsets);
         delete w;
     }
+}
+
+bool uploadGrid(Workspace* w, const NearestGrid& grid, int offsetCount) noexcept
+{
+    if (cudaSetDevice(w->device) != cudaSuccess) return false;
+    const bool copied = uploadBuffer(w->offsets, w->offsetBytes, grid.offsets,
+        static_cast<std::size_t>(offsetCount) * sizeof(int), w->stream);
+    // Host grid and sorted samples may be released immediately after this call.
+    if (cudaStreamSynchronize(w->stream) != cudaSuccess || !copied) return false;
+    w->grid = grid;
+    w->grid.offsets = static_cast<const int*>(w->offsets);
+    return true;
 }
 
 bool upload(Workspace* w, const FrameView& frame, bool target) noexcept
@@ -493,7 +580,8 @@ bool centroid(Workspace* w, double* blockResults) noexcept
 
 bool evaluate(Workspace* w, const Evaluation& input, double* blockResults) noexcept
 {
-    evaluateKernel<<<kBlocks, kThreads, 0, w->stream>>>(w->source.view, w->target.view, input, w->result);
+    evaluateKernel<<<kBlocks, kThreads, 0, w->stream>>>(w->source.view, w->target.view, w->grid,
+                                                        input, w->result);
     return cudaGetLastError() == cudaSuccess && copyBlocks(w, blockResults, kBlocks * MetricCount);
 }
 

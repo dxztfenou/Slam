@@ -258,6 +258,8 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Publish/CollectingResultPublisher.cpp
     src/TrackingV3/Publish/StreamingResultPublisher.cpp
     src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.cpp
+    src/TrackingV3/Prior/KinematicTrajectoryFilter.cpp
+    src/TrackingV3/Reference/MatureSurfaceAnchorIndex.cpp
     src/TrackingV3/Prior/LkMotionPriorEstimator.cpp
     src/TrackingV3/Prior/SequentialMotionPriorEstimator.cpp
     src/TrackingV3/Quality/StaticFrameQualityEvaluator.cpp
@@ -592,6 +594,8 @@ set(SOURCE_FILES
     src/TrackingV3/Publish/ResultPublisherTypes.h
     src/TrackingV3/Publish/StreamingResultPublisher.h
     src/TrackingV3/Prior/MotionPriorEstimator.h
+    src/TrackingV3/Prior/KinematicTrajectoryFilter.h
+    src/TrackingV3/Reference/MatureSurfaceAnchorIndex.h
     src/TrackingV3/Prior/MotionPriorTypes.h
     src/TrackingV3/Prior/DiagnosticMotionPriorEstimator.h
     src/TrackingV3/Prior/LkMotionPriorEstimator.h
