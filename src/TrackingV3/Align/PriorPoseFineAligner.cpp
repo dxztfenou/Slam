@@ -1,4 +1,5 @@
 #include "TrackingV3/Align/PriorPoseFineAligner.h"
+#include "TrackingV3/Align/CudaColoredFineAligner.h"
 
 #include "TrackingV3/Align/LegacyIcpReferenceAligner.h"
 #include "TrackingV3/Map/SurfaceCorrespondenceMap.h"
@@ -3300,6 +3301,8 @@ AlignmentResult makeAlignmentCandidateFromRefinement(
             return refinement.pclGicpCandidateValid &&
                    !refinement.pclGicpFailed;
         case AlignmentCandidateSource::InitialPose:
+        case AlignmentCandidateSource::CudaColoredDirectTsdf:
+        case AlignmentCandidateSource::CudaColoredPointToPlane:
         case AlignmentCandidateSource::None:
             return false;
         }
@@ -3341,6 +3344,10 @@ AlignmentResult makeAlignmentCandidateFromRefinement(
 AlignmentCandidateSource selectedCandidateSourceFor(
     const AlignmentResult& result) noexcept
 {
+    if (result.candidateSource == AlignmentCandidateSource::CudaColoredDirectTsdf ||
+        result.candidateSource == AlignmentCandidateSource::CudaColoredPointToPlane) {
+        return result.candidateSource;
+    }
     if (result.legacyProjectiveUsed) {
         return AlignmentCandidateSource::LegacyProjectiveGuide;
     }
@@ -3653,8 +3660,16 @@ PriorPoseFineAligner::PriorPoseFineAligner()
 }
 
 PriorPoseFineAligner::PriorPoseFineAligner(PriorPoseFineAlignerOptions options)
+    : PriorPoseFineAligner(options, nullptr)
+{
+}
+
+PriorPoseFineAligner::PriorPoseFineAligner(PriorPoseFineAlignerOptions options,
+                                         const CudaTsdfSurfaceState* cudaState)
     : options_(options)
     , orderedReferencePixelCache_(std::make_unique<OrderedReferencePixelCache>())
+    , cudaColoredAligner_(options.useCudaColoredDirectTsdf
+          ? std::make_unique<CudaColoredFineAligner>(cudaState) : nullptr)
 {
 }
 
@@ -3903,6 +3918,37 @@ TrackingResult<AlignmentResult> PriorPoseFineAligner::align(const AlignmentReque
         failure.value = result;
         recordDiagnostic(request, result);
         return failure;
+    }
+
+    if (cudaColoredAligner_ && request.lastAcceptedPoseValid &&
+        request.frame->extent().ordered()) {
+        result.poseValid = false;
+        result.stable = false;
+        result.status = cudaColoredAligner_->refine(request, options_, result);
+        recordDiagnostic(request, result);
+        if (!isOk(result.status)) {
+            ++summary_.failedCount;
+            ++summary_.cudaFineFailedCount;
+            auto failure = TrackingResult<AlignmentResult>::failure(
+                result.status, kModule, "CUDA fine alignment did not establish a supported pose");
+            failure.value = result;
+            return failure;
+        }
+        ++summary_.refinedCount;
+        if (result.candidateSource == AlignmentCandidateSource::CudaColoredDirectTsdf) {
+            ++summary_.cudaDirectCount;
+        } else {
+            ++summary_.cudaPointToPlaneCount;
+        }
+        summary_.cudaPhotoCount += result.cudaPhotoCount;
+        summary_.lastIterationCount = result.iterationCount;
+        summary_.lastCorrespondenceCount = result.correspondenceCount;
+        summary_.lastResidual = result.residual;
+        summary_.lastOverlap = result.overlap;
+        summary_.lastConfidence = result.confidence;
+        summary_.lastPoseUpdateTranslationMm = result.poseUpdateTranslationMm;
+        summary_.lastPoseUpdateRotationRad = result.poseUpdateRotationRad;
+        return TrackingResult<AlignmentResult>::success(result);
     }
 
     const auto* surfaceMap = dynamic_cast<const SurfaceCorrespondenceMap*>(

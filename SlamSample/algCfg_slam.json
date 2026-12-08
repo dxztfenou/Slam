@@ -255,6 +255,8 @@
 			"legacyParticleCorrDeleteRatio": 0.5
 		},
 		"fineAligner": {
+			"coloredIterations": 8,
+			"coloredPhotoScale": 1.8,
 			"useOrderedReferenceIcp": true,
 			"selectOrderedReferenceIcp": true,
 			"useLegacyIcpReferenceAlignment": true,

@@ -1,5 +1,6 @@
 #include "TrackingV3ResidentMapContract.h"
 
+#include "TrackingV3/Align/PriorPoseFineAligner.h"
 #include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
 #include "TrackingV3/Map/TrackingFusionSurfaceMap.h"
 #include "TrackingV3/Reference/CudaResidentReferenceQuality.h"
@@ -14,6 +15,7 @@
 #endif
 #include <cassert>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -167,6 +169,101 @@ void runCudaTsdfSurfaceStateFailureValueContract()
     assert(disabledReference.value.status == TrackingStatusCode::NotImplemented);
     assert(disabledReference.value.orderedReferenceFrame == nullptr);
     assert(!disabledReference.value.orderedReferencePoseValid);
+}
+
+void runCudaColoredFineContract()
+{
+    CudaTsdfSurfaceStateOptions options;
+    options.useCudaTsdfSurfaceState = true;
+    options.useColoredDirectReference = true;
+    options.gridDimX = options.gridDimY = options.gridDimZ = 96;
+    CudaTsdfSurfaceState state(options);
+    if (state.ensureAllocated() == TrackingStatusCode::DeviceUnavailable) {
+        return;
+    }
+    assert(state.stats().allocated);
+    assert(state.stats().allocatedBytes == 96U * 96U * 96U * 12U + kTsdfIntegrationCounters * sizeof(int));
+
+    constexpr int width = 96, height = 88;
+    SurfaceFrameDescriptor descriptor;
+    descriptor.frameId = 1;
+    descriptor.extent.width = width;
+    descriptor.extent.height = height;
+    descriptor.camera.fx = descriptor.camera.fy = 1000.0;
+    descriptor.camera.cx = (width - 1) * 0.5;
+    descriptor.camera.cy = (height - 1) * 0.5;
+    descriptor.camera.valid = true;
+    SurfaceFrame frame(descriptor);
+    std::vector<float> positions(width * height * 3);
+    std::vector<float> normals(positions.size());
+    std::vector<unsigned char> colors(positions.size());
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            const int i = 3 * (y * width + x);
+            const float px = static_cast<float>((x - descriptor.camera.cx) / 10.0);
+            const float py = static_cast<float>((y - descriptor.camera.cy) / 10.0);
+            positions[i] = px;
+            positions[i + 1] = py;
+            positions[i + 2] = 100.0F;
+            normals[i + 2] = -1.0F;
+            const auto value = static_cast<unsigned char>(std::lround(135.0 +
+                52.0 * std::sin(1.25 * px + 0.29 * py) +
+                41.0 * std::cos(1.18 * py - 0.34 * px)));
+            colors[i] = colors[i + 1] = colors[i + 2] = value;
+        }
+    }
+    const auto image = SurfaceTensorShape::image(height, width, 3);
+    const auto attach = [&](SurfaceAttributeKey key, SurfaceScalarType type, const void* data) {
+        assert(frame.storage().setTensor(SurfaceTensor::external(
+            key, type, image, data, FrameResidency::HostOnly)) == TrackingStatusCode::Ok);
+    };
+    attach(SurfaceAttributeKey::Positions, SurfaceScalarType::Float32, positions.data());
+    attach(SurfaceAttributeKey::Normals, SurfaceScalarType::Float32, normals.data());
+    attach(SurfaceAttributeKey::Colors, SurfaceScalarType::UInt8, colors.data());
+    CudaTsdfSurfaceStateIntegrationInput integration;
+    integration.frame = &frame;
+    integration.poseValid = true;
+
+    PriorPoseFineAlignerOptions fineOptions;
+    fineOptions.useCudaColoredDirectTsdf = true;
+    PriorPoseFineAligner aligner(fineOptions, &state);
+    AlignmentRequest request;
+    request.frame = request.lastAcceptedFrame = &frame;
+    request.initialPoseValid = request.lastAcceptedPoseValid = true;
+    request.initialPose(0, 3) = 0.55F;
+    request.initialPose(1, 3) = -0.38F;
+    request.initialPose(2, 3) = 0.23F;
+    const auto check = [&](AlignmentCandidateSource source) {
+        const auto result = aligner.align(request);
+        assert(result && result.value.poseValid);
+        assert(result.value.candidateSource == source);
+        assert(result.value.cudaPhotoCount > 100);
+        assert(result.value.residual < 0.06);
+        // The planar geometry alone cannot restore the tangential offset.
+        const Eigen::Vector4f center(0.0F, 0.0F, 100.0F, 1.0F);
+        assert(((result.value.pose * center) - center).norm() < 0.18F);
+        return result.value;
+    };
+
+    assert(state.integrateAcceptedFrame(integration) == TrackingStatusCode::Ok);
+    const auto first = check(AlignmentCandidateSource::CudaColoredDirectTsdf);
+    assert(state.reset() == TrackingStatusCode::Ok);
+    assert(!state.directVolume().tsdf);
+    const auto fallback = check(AlignmentCandidateSource::CudaColoredPointToPlane);
+    const auto fallbackRepeat = check(AlignmentCandidateSource::CudaColoredPointToPlane);
+    assert(std::memcmp(fallback.pose.data(), fallbackRepeat.pose.data(), 16U * sizeof(float)) == 0);
+    assert(state.integrateAcceptedFrame(integration) == TrackingStatusCode::Ok);
+    const auto second = check(AlignmentCandidateSource::CudaColoredDirectTsdf);
+    assert(std::memcmp(first.pose.data(), second.pose.data(), 16U * sizeof(float)) == 0);
+    assert(first.residual == second.residual && first.overlap == second.overlap &&
+           first.cudaPhotoCount == second.cudaPhotoCount);
+
+    // The camera can change exposure between an accepted volume and the live query.
+    for (auto& intensity : colors) {
+        intensity = static_cast<unsigned char>(std::lround(0.82 * intensity + 21.0));
+    }
+    check(AlignmentCandidateSource::CudaColoredDirectTsdf);
+
 }
 
 SurfaceFrame makePackedResidentMapContractFrame()
@@ -434,6 +531,7 @@ void runTrackingV3ResidentMapContract()
 {
     runCudaResidentReferenceQualityContract();
     runCudaTsdfSurfaceStateFailureValueContract();
+    runCudaColoredFineContract();
     runPackedPositionsOnlyCudaTsdfContract();
     runPackedTrackingReferenceContract();
 

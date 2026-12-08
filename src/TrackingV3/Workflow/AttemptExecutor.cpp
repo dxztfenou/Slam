@@ -72,6 +72,8 @@ void markSelectedAlignmentCandidateUsed(AlignmentResult& candidate) noexcept
         candidate.internalIcpValid = true;
         break;
     case AlignmentCandidateSource::InitialPose:
+    case AlignmentCandidateSource::CudaColoredDirectTsdf:
+    case AlignmentCandidateSource::CudaColoredPointToPlane:
     case AlignmentCandidateSource::None:
         break;
     }
@@ -195,7 +197,9 @@ bool attemptAccepted(const TrackingPoseAttempt& attempt) noexcept
 bool attemptUsesGroundedReference(const TrackingPoseAttempt& attempt) noexcept
 {
     const ReferenceResult& reference = attempt.referenceResult.value;
-    return reference.supportsLargeUpdateRecovery || reference.selectedFromGuideFrame;
+    return reference.supportsLargeUpdateRecovery || reference.selectedFromGuideFrame ||
+        (attempt.alignmentResult &&
+         attempt.alignmentResult.value.candidateSource == AlignmentCandidateSource::CudaColoredDirectTsdf);
 }
 
 bool attemptUsesOrderedReferenceFineIcp(const TrackingPoseAttempt& attempt) noexcept
@@ -950,6 +954,10 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
     attempt.alignmentRequest.reference = attempt.referenceResult.value;
     attempt.alignmentRequest.initialPose = attempt.initializerResult.value.pose;
     attempt.alignmentRequest.initialPoseValid = attempt.initializerResult.value.poseValid;
+    if (const auto* continuity = bestPrimaryCoarseReplacementPrior(context.priorCandidates)) {
+        attempt.alignmentRequest.continuityPose = continuity->pose;
+        attempt.alignmentRequest.continuityPoseValid = continuity->poseValid;
+    }
     attempt.alignmentRequest.lastAcceptedPose = context.accepted.pose;
     attempt.alignmentRequest.lastAcceptedPoseValid = context.accepted.poseValid;
     attempt.alignmentRequest.lastAcceptedFrameId = context.accepted.frameId;

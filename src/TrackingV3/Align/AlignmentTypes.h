@@ -33,6 +33,8 @@ enum class AlignmentCandidateSource : int {
     LegacyProjectiveGuide = 4,
     LegacyIcpReference = 5,
     PclGicp = 6,
+    CudaColoredDirectTsdf = 7,
+    CudaColoredPointToPlane = 8,
 };
 
 struct AlignmentRequest {
@@ -44,6 +46,8 @@ struct AlignmentRequest {
     ReferenceResult reference{};
     Eigen::Matrix4f initialPose = Eigen::Matrix4f::Identity();
     bool initialPoseValid = false;
+    Eigen::Matrix4f continuityPose = Eigen::Matrix4f::Identity();
+    bool continuityPoseValid = false;
     Eigen::Matrix4f lastAcceptedPose = Eigen::Matrix4f::Identity();
     bool lastAcceptedPoseValid = false;
     int lastAcceptedFrameId = -1;
@@ -79,6 +83,7 @@ struct AlignmentResult {
     double poseUpdateTranslationMm = 0.0;
     double poseUpdateRotationRad = 0.0;
     bool stable = false;
+    int cudaPhotoCount = 0;
     bool initialFromCoarseAlignment = false;
     CoarseAlignmentSource initialCoarseSource = CoarseAlignmentSource::None;
     ReferenceSource initialCoarseReferenceSource = ReferenceSource::None;

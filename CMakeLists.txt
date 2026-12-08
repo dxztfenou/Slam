@@ -220,6 +220,7 @@ set(TRACKING_V3_SHARED_SOURCES
     src/TrackingV3/Backend/CudaOrderedReferenceQuality.cpp
     src/TrackingV3/Backend/CudaRuntimeAvailability.cpp
     src/TrackingV3/Backend/CudaTsdfSurfaceState.cpp
+    src/TrackingV3/Align/CudaColoredFineAligner.cpp
     src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cpp
     src/TrackingV3/Coarse/CoarsePointCloudExtractor.cpp
     src/TrackingV3/Coarse/CudaNdtCoarseAligner.cpp
@@ -529,6 +530,9 @@ set(SOURCE_FILES
     src/TrackingV3/Backend/CudaOrderedReferenceQuality.h
     src/TrackingV3/Backend/CudaRuntimeAvailability.h
     src/TrackingV3/Backend/CudaTsdfSurfaceState.h
+    src/TrackingV3/Backend/CudaTsdfKernelApi.h
+    src/TrackingV3/Align/CudaColoredFineAligner.h
+    src/TrackingV3/Align/CudaColoredFineKernelApi.h
     src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.h
     src/TrackingV3/Backend/DeviceFrameCache.h
     src/TrackingV3/Backend/GpuResourceManager.h
@@ -687,6 +691,7 @@ if(SLAM_ENABLE_CUDA)
         src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
         src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cu
         src/TrackingV3/Backend/CudaTsdfSurfaceState.cu
+        src/TrackingV3/Align/CudaColoredFineAligner.cu
         src/TrackingV3/Coarse/CudaNdtCoarseAligner.cu
     )
     target_include_directories(TrackingV3CudaKernels PRIVATE
@@ -709,6 +714,7 @@ if(SLAM_ENABLE_CUDA)
             src/TrackingV3/Backend/CudaOrderedReferenceQuality.cu
             src/TrackingV3/Backend/CudaTsdfIntegrationPrepass.cu
             src/TrackingV3/Backend/CudaTsdfSurfaceState.cu
+            src/TrackingV3/Align/CudaColoredFineAligner.cu
             src/TrackingV3/Coarse/CudaNdtCoarseAligner.cu
     )
 endif()

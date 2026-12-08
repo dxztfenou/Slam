@@ -604,6 +604,14 @@ PriorPoseFineAlignerOptions readFineAlignerOptions(const nlohmann::json& root)
     if (fine == nullptr) {
         return options;
     }
+    const auto mode = fine->find("mode");
+    options.useCudaColoredDirectTsdf = mode != fine->end() && mode->is_string() &&
+        normalizeToken(mode->get<std::string>()) == "cudacoloreddirecttsdf";
+    readInt(*fine, "coloredIterations", options.coloredIterations, 1);
+    options.coloredIterations = std::min(options.coloredIterations, 20);
+    readDouble(*fine, "coloredPhotoScale", options.coloredPhotoScale);
+    options.coloredPhotoScale = std::isfinite(options.coloredPhotoScale)
+        ? std::clamp(options.coloredPhotoScale, 0.0, 25.0) : 5.0;
 #define READ_FINE_BOOL(field) readBool(*fine, #field, options.field)
 #define READ_FINE_INT(field, minimum) readInt(*fine, #field, options.field, minimum)
 #define READ_FINE_DOUBLE(field) readDouble(*fine, #field, options.field)
