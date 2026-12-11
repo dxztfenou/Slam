@@ -428,7 +428,8 @@ void trackOrbit(Orbit& orbit, const Scene& scene, Viewport view, float dt)
     }
 }
 
-int app(GLFWwindow* window, const ReplayOptions& options, const fs::path& record)
+int app(GLFWwindow* window, const ReplayOptions& options, const fs::path& record,
+        int recordOnlineFrame)
 {
     Scene scene;
     Orbit orbit;
@@ -447,6 +448,7 @@ int app(GLFWwindow* window, const ReplayOptions& options, const fs::path& record
     auto started = Clock::now(), previous = started;
     double orbitSeconds = -1.0;
     bool launched = false;
+    bool onlineOrbitSaved = false;
     const auto inputDelay = [&] {
         return std::max(activeSource == InputSource::SimulatedLive ? 1 : 0, static_cast<int>(delay/speed));
     };
@@ -482,14 +484,27 @@ int app(GLFWwindow* window, const ReplayOptions& options, const fs::path& record
         const auto waveOrder = order == 0 ? OptimizationWaveAnimator::Order::Frame : OptimizationWaveAnimator::Order::Topology;
         if (replay && pending.empty()) pending = replay->takeEvents();
         const auto consumeUntil = Clock::now() + std::chrono::milliseconds(3);
+        bool captureOnline = false;
         while (!pending.empty() && Clock::now() < consumeUntil) {
-            if (auto* frame = std::get_if<FrameEvent>(&pending.front())) scene.add(*frame);
-            else {
+            if (auto* frame = std::get_if<FrameEvent>(&pending.front())) {
+                scene.add(*frame);
+            } else {
+                const auto& event = std::get<OptimizationEvent>(pending.front());
+                if (recordOnlineFrame >= 0 && !onlineOrbitSaved && !scene.frames.empty() &&
+                    triggerIndex(event.triggerReason) == batchEndTrigger) {
+                    captureOnline = true;
+                    break;
+                }
                 scene.update(std::get<OptimizationEvent>(std::move(pending.front())),
                     std::chrono::duration<double>(now-started).count(),waveOrder,!reduced);
                 selected = scene.highlighted;
             }
             pending.pop_front();
+            if (recordOnlineFrame >= 0 && !onlineOrbitSaved && !scene.frames.empty() &&
+                scene.frames.back().source >= recordOnlineFrame) {
+                captureOnline = true;
+                break;
+            }
         }
         if (exporting.valid() && exporting.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             notice = exporting.get();
@@ -677,11 +692,35 @@ int app(GLFWwindow* window, const ReplayOptions& options, const fs::path& record
         glClearColor(0.047f,0.071f,0.10f,1);
         glClear(GL_COLOR_BUFFER_BIT);
         drawGuides(lines,scene,trajectory,camera,arcs,reduced);
-        scene.renderer.draw(0,y,rw,rh,orbit.matrix(),perspective(static_cast<float>(rw)/rh,2.0f,2500.0f),
+        auto renderOrbit = orbit;
+        if (captureOnline) {
+            renderOrbit.fit(scene, 1.0f);
+            renderOrbit.yaw = 0.60f;
+            renderOrbit.pitch = 0.32f;
+        }
+        scene.renderer.draw(0,y,rw,rh,renderOrbit.matrix(),perspective(static_cast<float>(rw)/rh,2.0f,2500.0f),
             2.0f,2500.0f,scene.displayed,lines,render);
         metrics.maxGpuBytes = std::max(metrics.maxGpuBytes,static_cast<double>(scene.renderer.allocatedBytes()));
         ImGui::Render();
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        if (captureOnline) {
+            capture(record / "online-orbit.png", fbw, fbh);
+            std::ofstream receipt(record / "online-orbit.txt");
+            receipt << "requested_frame=" << recordOnlineFrame
+                    << "\nlast_accepted_frame=" << scene.frames.back().source
+                    << "\nversion=" << scene.version
+                    << "\nbatch_end_events=" << scene.triggerCounts[batchEndTrigger] << '\n';
+            std::ofstream poses(record / "online-poses.csv");
+            poses << "version,frame,tx,ty,tz,qx,qy,qz,qw\n" << std::setprecision(9);
+            for (std::size_t i = 0; i < scene.frames.size(); ++i) {
+                const auto t = scene.target[i].topRightCorner<3, 1>();
+                const Eigen::Quaternionf q(scene.target[i].topLeftCorner<3, 3>());
+                poses << scene.version << ',' << scene.frames[i].source << ','
+                      << t.x() << ',' << t.y() << ',' << t.z() << ','
+                      << q.x() << ',' << q.y() << ',' << q.z() << ',' << q.w() << '\n';
+            }
+            onlineOrbitSaved = true;
+        }
         if (!record.empty() && scene.online == 1 && scene.wave.active()) {
             const float p = scene.wave.progress();
             if (!metrics.startSaved && p > 0.04f) {
@@ -810,6 +849,7 @@ int main(int argc, char** argv)
         const auto program = fs::absolute(argv[0]);
         options.config = program.parent_path() / "algCfg_slam.json";
         fs::path record;
+        int recordOnlineFrame = -1;
 
         // 若本地存在 SlamViewer.json，则优先加载作为双击运行的默认参数（命令行参数可覆盖）。
         auto localCfg = fs::current_path() / "SlamViewer.json";
@@ -854,7 +894,7 @@ int main(int argc, char** argv)
             const std::string key = argv[i];
             if (key == "--help") {
                 std::cout << "SlamViewer --scan <numbered-frame-dir> [--source directory|live --first 45 --last 710] "
-                             "[--config <json> --calibration <yml> --interval 40] [--record <output-dir>]\n";
+                             "[--config <json> --calibration <yml> --interval 40] [--record <output-dir> --record-online-frame <id>]\n";
                 return 0;
             }
             if (i+1 >= argc) throw std::runtime_error("Missing value for " + key);
@@ -873,6 +913,7 @@ int main(int argc, char** argv)
             else if (key == "--last") options.last = std::stoi(value);
             else if (key == "--interval") options.delayMs = std::stoi(value);
             else if (key == "--record") record = value;
+            else if (key == "--record-online-frame") recordOnlineFrame = std::stoi(value);
             else throw std::runtime_error("Unknown option: " + key);
         }
         int detectedMin = INT_MAX;
@@ -909,6 +950,8 @@ int main(int argc, char** argv)
         if (!record.empty()) {
             if (options.directory.empty()) throw std::runtime_error("--record requires a scan directory.");
             fs::create_directories(record);
+        } else if (recordOnlineFrame >= 0) {
+            throw std::runtime_error("--record-online-frame requires --record.");
         }
         const auto logs = record.empty() ? fs::current_path() : record;
         auto* logger = aftercure::Log::Init((logs / "slam_viewer.log").string().c_str(),"slam_viewer",true);
@@ -917,7 +960,7 @@ int main(int argc, char** argv)
         Hud hud(window.handle);
         LogInfo("SLAM_VIEWER_GL renderer={} version={}",reinterpret_cast<const char*>(glGetString(GL_RENDERER)),
             reinterpret_cast<const char*>(glGetString(GL_VERSION)));
-        return app(window.handle,options,record);
+        return app(window.handle,options,record,recordOnlineFrame);
     } catch (const std::exception& e) {
         std::cerr << "SlamViewer: " << e.what() << '\n';
         return 1;

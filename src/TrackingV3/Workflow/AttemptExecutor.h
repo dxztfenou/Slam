@@ -45,6 +45,8 @@ struct AttemptExecutionContext {
     BasicTrackingPipelineRuntimeSummary& runtimeSummary;
     TrackingPipelineResult& pipelineResult;
     TrackingStatusCode& firstFailure;
+    const KinematicPrediction* kinematic = nullptr;
+    const MatureSurfaceQuery* matureSurface = nullptr;
 };
 
 // Materializes initializer, fine-alignment, and validation stages for one

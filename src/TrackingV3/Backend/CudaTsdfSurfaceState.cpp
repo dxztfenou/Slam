@@ -25,10 +25,12 @@ struct TensorPointLayout {
 struct CudaTsdfSurfaceState::Impl {
     void* tsdf = nullptr;
     void* weight = nullptr;
+    void* luminance = nullptr;
     void* integrationCounters = nullptr;
     void* residentPositions = nullptr;
     void* residentNormals = nullptr;
     void* residentValidity = nullptr;
+    void* residentColors = nullptr;
     void* residentReferencePositions = nullptr;
     void* residentReferenceNormals = nullptr;
     void* residentReferenceValidity = nullptr;
@@ -39,6 +41,7 @@ struct CudaTsdfSurfaceState::Impl {
     std::size_t residentPositionCapacityBytes = 0U;
     std::size_t residentNormalCapacityBytes = 0U;
     std::size_t residentValidityCapacityBytes = 0U;
+    std::size_t residentColorCapacityBytes = 0U;
     std::size_t residentReferencePositionCapacityBytes = 0U;
     std::size_t residentReferenceNormalCapacityBytes = 0U;
     std::size_t residentReferenceValidityCapacityBytes = 0U;
@@ -47,6 +50,7 @@ struct CudaTsdfSurfaceState::Impl {
     std::size_t residentReferenceGuideValidityCapacityBytes = 0U;
     std::size_t residentReferenceCounterCapacityBytes = 0U;
     bool originInitialized = false;
+    bool directVolumeReady = false;
     Eigen::Vector3f origin = Eigen::Vector3f::Zero();
     Eigen::Matrix4f residentFrameToMapPose = Eigen::Matrix4f::Identity();
     TensorPointLayout residentFrameLayout{};
@@ -225,6 +229,27 @@ const CudaTsdfSurfaceStateOptions& CudaTsdfSurfaceState::options() const noexcep
 const CudaTsdfSurfaceStateStats& CudaTsdfSurfaceState::stats() const noexcept
 {
     return stats_;
+}
+
+CudaTsdfVolumeView CudaTsdfSurfaceState::directVolume() const noexcept
+{
+    CudaTsdfVolumeView view;
+    if (!impl_ || !impl_->directVolumeReady || !impl_->luminance) {
+        return view;
+    }
+    view.tsdf = static_cast<const int*>(impl_->tsdf);
+    view.weight = static_cast<const float*>(impl_->weight);
+    view.luminance = static_cast<const std::uint32_t*>(impl_->luminance);
+    view.gridDimX = options_.gridDimX;
+    view.gridDimY = options_.gridDimY;
+    view.gridDimZ = options_.gridDimZ;
+    view.voxelSizeMm = options_.voxelSizeMm;
+    view.truncationDistanceMm = std::max(options_.truncationDistanceMm, options_.voxelSizeMm);
+    for (int i = 0; i < 3; ++i) {
+        view.origin[i] = impl_->origin[i];
+    }
+    view.device = stats_.selectedDevice;
+    return view;
 }
 
 bool CudaTsdfSurfaceState::supportsReferenceOutput() const noexcept
@@ -721,10 +746,14 @@ TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
     }
 
     const std::size_t bytes = voxelCapacity * sizeof(float);
-    const std::size_t counterBytes = 3U * sizeof(int);
+    const std::size_t luminanceBytes = options_.useColoredDirectReference
+        ? voxelCapacity * sizeof(std::uint32_t) : 0U;
+    const std::size_t counterBytes = kTsdfIntegrationCounters * sizeof(int);
     const auto start = std::chrono::steady_clock::now();
     if (cudaMalloc(&impl_->tsdf, bytes) != cudaSuccess ||
         cudaMalloc(&impl_->weight, bytes) != cudaSuccess ||
+        (luminanceBytes != 0U &&
+         cudaMalloc(&impl_->luminance, luminanceBytes) != cudaSuccess) ||
         cudaMalloc(&impl_->integrationCounters, counterBytes) != cudaSuccess) {
         release();
         stats_.status = TrackingStatusCode::DeviceMemory;
@@ -737,7 +766,7 @@ TrackingStatusCode CudaTsdfSurfaceState::ensureAllocated() noexcept
     stats_.allocated = true;
     stats_.selectedDevice = selectedDevice;
     stats_.voxelCapacity = voxelCapacity;
-    stats_.allocatedBytes = bytes * 2U + counterBytes;
+    stats_.allocatedBytes = bytes * 2U + luminanceBytes + counterBytes;
     stats_.residentFrameCapacity = 0U;
     stats_.residentFrameBytes = 0U;
     stats_.residentNormalCapacity = 0U;
@@ -769,8 +798,11 @@ TrackingStatusCode CudaTsdfSurfaceState::reset() noexcept
 #else
     const std::size_t bytes = stats_.voxelCapacity * sizeof(float);
     const auto start = std::chrono::steady_clock::now();
+    impl_->directVolumeReady = false;
     if (cudaMemset(impl_->tsdf, 0, bytes) != cudaSuccess ||
-        cudaMemset(impl_->weight, 0, bytes) != cudaSuccess) {
+        cudaMemset(impl_->weight, 0, bytes) != cudaSuccess ||
+        (impl_->luminance &&
+         cudaMemset(impl_->luminance, 0, stats_.voxelCapacity * sizeof(std::uint32_t)) != cudaSuccess)) {
         stats_.status = TrackingStatusCode::DeviceUnavailable;
         return stats_.status;
     }
@@ -842,6 +874,13 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
         normalLayout.pointCount >= positionLayout.pointCount) {
         normalValues = static_cast<const float*>(normals->data());
     }
+    const auto& positions = *positionsResult.value;
+    const auto* colors = optionalTensor(*input.frame, SurfaceAttributeKey::Colors);
+    const bool alignedColors = colors != nullptr &&
+        colors->scalarType() == SurfaceScalarType::UInt8 &&
+        colors->rank() == positions.rank() &&
+        colors->dim(colors->rank() - 1) == 3 && colors->dim(0) == positions.dim(0) &&
+        (colors->rank() == 2 || colors->dim(1) == positions.dim(1));
 
     stats_.integrationPackSeconds += std::chrono::duration<double>(
         std::chrono::steady_clock::now() - packStart).count();
@@ -914,7 +953,19 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
         static_cast<const float*>(positionsResult.value->data());
     deviceInput.normals = normalValues;
     deviceInput.validity = validityBytes;
+    deviceInput.colors = alignedColors && impl_->luminance
+        ? static_cast<const unsigned char*>(colors->data()) : nullptr;
     deviceInput.pointCount = positionLayout.pointCount;
+    const auto& camera = input.frame->camera();
+    if (camera.valid && positions.rank() == 3 &&
+        positions.dim(0) > 1 && positions.dim(1) > 1) {
+        deviceInput.width = static_cast<int>(positions.dim(1));
+        deviceInput.height = static_cast<int>(positions.dim(0));
+        deviceInput.fx = static_cast<float>(camera.fx);
+        deviceInput.fy = static_cast<float>(camera.fy);
+        deviceInput.cx = static_cast<float>(camera.cx);
+        deviceInput.cy = static_cast<float>(camera.cy);
+    }
     deviceInput.positionStrideFloats =
         static_cast<std::size_t>(positionLayout.channels);
     deviceInput.normalStrideFloats =
@@ -923,6 +974,7 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
             : 0U;
     deviceInput.tsdf = impl_ != nullptr ? impl_->tsdf : nullptr;
     deviceInput.weight = impl_ != nullptr ? impl_->weight : nullptr;
+    deviceInput.luminance = static_cast<std::uint32_t*>(impl_->luminance);
     deviceInput.integrationCounters =
         impl_ != nullptr ? static_cast<int*>(impl_->integrationCounters) : nullptr;
     deviceInput.residentPositions =
@@ -931,12 +983,14 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
         impl_ != nullptr ? impl_->residentNormals : nullptr;
     deviceInput.residentValidity =
         impl_ != nullptr ? impl_->residentValidity : nullptr;
+    deviceInput.residentColors = impl_->residentColors;
     deviceInput.residentPositionCapacityBytes =
         impl_ != nullptr ? impl_->residentPositionCapacityBytes : 0U;
     deviceInput.residentNormalCapacityBytes =
         impl_ != nullptr ? impl_->residentNormalCapacityBytes : 0U;
     deviceInput.residentValidityCapacityBytes =
         impl_ != nullptr ? impl_->residentValidityCapacityBytes : 0U;
+    deviceInput.residentColorCapacityBytes = impl_->residentColorCapacityBytes;
     deviceInput.voxelCapacity = stats_.voxelCapacity;
     deviceInput.voxelSizeMm = options_.voxelSizeMm;
     deviceInput.truncationDistanceMm =
@@ -959,12 +1013,14 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
         impl_->residentPositions = deviceInput.residentPositions;
         impl_->residentNormals = deviceInput.residentNormals;
         impl_->residentValidity = deviceInput.residentValidity;
+        impl_->residentColors = deviceInput.residentColors;
         impl_->residentPositionCapacityBytes =
             deviceInput.residentPositionCapacityBytes;
         impl_->residentNormalCapacityBytes =
             deviceInput.residentNormalCapacityBytes;
         impl_->residentValidityCapacityBytes =
             deviceInput.residentValidityCapacityBytes;
+        impl_->residentColorCapacityBytes = deviceInput.residentColorCapacityBytes;
         stats_.residentFrameCapacity =
             positionLayout.channels > 0
                 ? impl_->residentPositionCapacityBytes /
@@ -972,7 +1028,8 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
                        sizeof(float))
                 : 0U;
         stats_.residentFrameBytes = impl_->residentPositionCapacityBytes +
-                                    impl_->residentValidityCapacityBytes;
+                                    impl_->residentValidityCapacityBytes +
+                                    impl_->residentColorCapacityBytes;
         stats_.residentNormalCapacity =
             normalValues != nullptr && normalLayout.channels > 0
                 ? impl_->residentNormalCapacityBytes /
@@ -989,6 +1046,7 @@ TrackingStatusCode CudaTsdfSurfaceState::integrateAcceptedFrame(
         impl_->residentFrameDescriptor.camera = input.frame->camera();
         impl_->residentFrameDescriptor.residency = FrameResidency::HostOnly;
         impl_->residentFrameDescriptor.source = input.frame->source();
+        impl_->directVolumeReady = isOk(status);
     }
     stats_.status = status;
     if (isOk(status)) {
@@ -1009,6 +1067,9 @@ void CudaTsdfSurfaceState::release() noexcept
         if (impl_->weight != nullptr) {
             cudaFree(impl_->weight);
         }
+        if (impl_->luminance != nullptr) {
+            cudaFree(impl_->luminance);
+        }
         if (impl_->integrationCounters != nullptr) {
             cudaFree(impl_->integrationCounters);
         }
@@ -1020,6 +1081,9 @@ void CudaTsdfSurfaceState::release() noexcept
         }
         if (impl_->residentValidity != nullptr) {
             cudaFree(impl_->residentValidity);
+        }
+        if (impl_->residentColors != nullptr) {
+            cudaFree(impl_->residentColors);
         }
         if (impl_->residentReferencePositions != nullptr) {
             cudaFree(impl_->residentReferencePositions);

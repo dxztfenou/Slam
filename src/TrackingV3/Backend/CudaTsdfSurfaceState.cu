@@ -1,4 +1,4 @@
-#include "TrackingV3/Backend/CudaTsdfSurfaceState.h"
+#include "TrackingV3/Backend/CudaTsdfKernelApi.h"
 
 #ifdef AIDITE_SLAM_TRACKING_V3_WITH_CUDA
 
@@ -12,8 +12,6 @@
 namespace aidite::slam::tracking_v3 {
 
 namespace {
-
-constexpr float kTsdfFixedScale = 524288.0F; // 2^19 定点缩放, 精度 < 2e-6 且与 float 同宽 (0 额外显存).
 
 __device__ bool isFinite3(float x, float y, float z)
 {
@@ -157,12 +155,222 @@ __device__ bool estimateTsdfGradientMap(const int* tsdf,
     return true;
 }
 
+__device__ void addLuminance(unsigned int* voxel, unsigned int luma)
+{
+    // Exact integer sum/count; overflow is an absorbing state independent of scheduling.
+    unsigned int previous = atomicCAS(voxel, 0U, 0U);
+    while (previous != kLumaOverflow) {
+        const auto updated = (previous >> kLumaCountShift) == 4095U
+            ? kLumaOverflow : previous + (1U << kLumaCountShift) + luma;
+        const auto observed = atomicCAS(voxel, previous, updated);
+        if (observed == previous) {
+            return;
+        }
+        previous = observed;
+    }
+}
+
+__device__ float3 load3(const float* values, int stride, int i)
+{
+    const float* p = values + static_cast<std::size_t>(i) * stride;
+    return make_float3(p[0], p[1], p[2]);
+}
+
+__device__ float dot3(float3 a, float3 b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+__device__ float3 sub3(float3 a, float3 b)
+{
+    return make_float3(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+__device__ bool readIntegrationPoint(const CudaTsdfSurfaceStateDeviceInput& in,
+                                     int i, float3& point)
+{
+    if (in.validity && !in.validity[i]) {
+        return false;
+    }
+    point = load3(in.positions, static_cast<int>(in.positionStrideFloats), i);
+    return isFinite3(point.x, point.y, point.z) && point.z > 0.0F;
+}
+
+__global__ void findIntegrationBounds(CudaTsdfSurfaceStateDeviceInput in)
+{
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    float3 p;
+    const bool valid = i < in.pointCount && readIntegrationPoint(in, i, p);
+    const auto* m = in.frameToMap;
+    const int dim[] = {in.gridDimX, in.gridDimY, in.gridDimZ};
+    const float radius = 2.5F * in.truncationDistanceMm;
+    for (int k = 0; k < 3; ++k) {
+        int lo = dim[k], hi = -1;
+        if (valid) {
+            const float v = (m[0] * p.x + m[1] * p.y + m[2] * p.z +
+                             m[3] - in.origin[k]) / in.voxelSizeMm;
+            lo = __float2int_rd(fmaxf(0.0F, fminf(dim[k], v - radius / in.voxelSizeMm)));
+            hi = __float2int_ru(fmaxf(-1.0F, fminf(dim[k] - 1, v + radius / in.voxelSizeMm)));
+        }
+        for (int o = 16; o > 0; o >>= 1) {
+            lo = min(lo, __shfl_down_sync(0xffffffffU, lo, o));
+            hi = max(hi, __shfl_down_sync(0xffffffffU, hi, o));
+        }
+        if ((threadIdx.x & 31) == 0) {
+            atomicMin(in.integrationCounters + 3 + k, lo);
+            atomicMax(in.integrationCounters + 6 + k, hi);
+        }
+        m += 4;
+    }
+    const auto votes = __ballot_sync(0xffffffffU, valid);
+    if ((threadIdx.x & 31) == 0) {
+        atomicAdd(in.integrationCounters, __popc(votes));
+    }
+}
+
+__device__ unsigned int sampleSurfaceLuma(const CudaTsdfSurfaceStateDeviceInput& in,
+                                          float3 point, float3 normal)
+{
+    const float u = in.fx * point.x / point.z + in.cx;
+    const float v = in.fy * point.y / point.z + in.cy;
+    if (!(point.z > 0.0F && u >= 0.0F && u < in.width - 1 &&
+          v >= 0.0F && v < in.height - 1)) {
+        return 0U;
+    }
+    const int x = __float2int_rd(u), y = __float2int_rd(v);
+    const float dx = u - x, dy = v - y;
+    const float coeff[] = {(1.0F - dx) * (1.0F - dy), dx * (1.0F - dy),
+                           (1.0F - dx) * dy, dx * dy};
+    float value = 0.0F;
+    for (int corner = 0; corner < 4; ++corner) {
+        const int i = (y + (corner >> 1)) * in.width + x + (corner & 1);
+        float3 observed;
+        if (!readIntegrationPoint(in, i, observed) ||
+            fabsf(dot3(normal, sub3(observed, point))) > 0.23F) {
+            return 0U;
+        }
+        const auto* rgb = in.colors + static_cast<std::size_t>(i) * 3U;
+        const auto luma = (77U * rgb[0] + 150U * rgb[1] + 29U * rgb[2] + 128U) >> 8U;
+        if (luma <= 4U || luma >= 252U) {
+            return 0U;
+        }
+        value += coeff[corner] * luma;
+    }
+    return __float2uint_rn(value);
+}
+
+__device__ bool interpolateIntegration(const CudaTsdfSurfaceStateDeviceInput& in,
+                                        float3 cameraPoint, float& sdf, unsigned int& luma)
+{
+    if (cameraPoint.z <= 0.0F) {
+        return false;
+    }
+    const float u = in.fx * cameraPoint.x / cameraPoint.z + in.cx;
+    const float v = in.fy * cameraPoint.y / cameraPoint.z + in.cy;
+    if (!(u >= 0.0F && u < in.width - 1 && v >= 0.0F && v < in.height - 1)) {
+        return false;
+    }
+    const int x = __float2int_rd(u), y = __float2int_rd(v);
+    const float dx = u - x, dy = v - y;
+    const float coeff[] = {(1.0F-dx)*(1.0F-dy), dx*(1.0F-dy), (1.0F-dx)*dy, dx*dy};
+    const int nearest = __float2int_rn(v) * in.width + __float2int_rn(u);
+    float3 center;
+    if (!readIntegrationPoint(in, nearest, center) ||
+        fabsf(center.z - cameraPoint.z) > 2.5F * in.truncationDistanceMm) {
+        return false;
+    }
+    float3 normal = in.normals ? load3(in.normals, static_cast<int>(in.normalStrideFloats), nearest)
+                               : make_float3(0.0F, 0.0F, -1.0F);
+    const float n2 = dot3(normal, normal);
+    if (!(n2 > 0.001F && isfinite(n2))) {
+        return false;
+    }
+    const float incidence = dot3(normal, center);
+    if (incidence * incidence < 0.08F * n2 * dot3(center, center)) {
+        return false;
+    }
+    const float normalScale = copysignf(rsqrtf(n2), -incidence);
+    float depth = 0.0F;
+    for (int corner = 0; corner < 4; ++corner) {
+        const int j = (y + (corner >> 1)) * in.width + x + (corner & 1);
+        float3 sample;
+        if (!readIntegrationPoint(in, j, sample) ||
+            fabsf(dot3(normal, sub3(sample, center)) * normalScale) > 0.23F) {
+            return false;
+        }
+        depth += coeff[corner] * sample.z;
+    }
+    // The two points lie on the same ray, so their normal difference is scalar.
+    sdf = (1.0F - depth / cameraPoint.z) * dot3(normal, cameraPoint) * normalScale;
+    luma = 0U;
+    if (in.colors && fabsf(sdf) < 0.55F * in.truncationDistanceMm) {
+        // Store surface luminance along the normal, rather than along the viewing ray.
+        const float3 unit = make_float3(normal.x * normalScale, normal.y * normalScale,
+                                        normal.z * normalScale);
+        const auto surface = sub3(cameraPoint, make_float3(unit.x * sdf, unit.y * sdf, unit.z * sdf));
+        luma = sampleSurfaceLuma(in, surface, unit);
+    }
+    return fabsf(sdf) < in.truncationDistanceMm;
+}
+
+__global__ void integrateProjectedVoxels(CudaTsdfSurfaceStateDeviceInput in)
+{
+    const int* bounds = in.integrationCounters + 3;
+    const int sx = bounds[3] - bounds[0] + 1;
+    const int sy = bounds[4] - bounds[1] + 1;
+    const int sz = bounds[5] - bounds[2] + 1;
+    if (sx <= 0 || sy <= 0 || sz <= 0) {
+        return;
+    }
+    auto* tsdf = static_cast<int*>(in.tsdf);
+    auto* weights = static_cast<float*>(in.weight);
+    const auto* m = in.frameToMap;
+    const auto volume = static_cast<std::size_t>(sx) * sy * sz;
+    int updates = 0;
+    for (auto i = static_cast<std::size_t>(blockIdx.x * blockDim.x + threadIdx.x);
+         i < volume; i += blockDim.x * gridDim.x) {
+        const int x = static_cast<int>(i % sx) + bounds[0];
+        const int y = static_cast<int>((i / sx) % sy) + bounds[1];
+        const int z = static_cast<int>(i / (static_cast<std::size_t>(sx) * sy)) + bounds[2];
+        const float3 q = make_float3(in.origin[0] + (x + 0.5F) * in.voxelSizeMm - m[3],
+                                     in.origin[1] + (y + 0.5F) * in.voxelSizeMm - m[7],
+                                     in.origin[2] + (z + 0.5F) * in.voxelSizeMm - m[11]);
+        const float3 cameraPoint = make_float3(m[0] * q.x + m[4] * q.y + m[8] * q.z,
+                                               m[1] * q.x + m[5] * q.y + m[9] * q.z,
+                                               m[2] * q.x + m[6] * q.y + m[10] * q.z);
+        float sdf;
+        unsigned int luma;
+        if (!interpolateIntegration(in, cameraPoint, sdf, luma)) {
+            continue;
+        }
+        const auto index = (static_cast<std::size_t>(z) * in.gridDimY + y) * in.gridDimX + x;
+        if (weights[index] < 4095.0F) {
+            tsdf[index] += __float2int_rn((sdf / in.truncationDistanceMm) * kTsdfFixedScale);
+            weights[index] += 1.0F;
+        }
+        if (luma != 0U) {
+            addLuminance(in.luminance + index, luma);
+        }
+        ++updates;
+    }
+    for (int o = 16; o > 0; o >>= 1) {
+        updates += __shfl_down_sync(0xffffffffU, updates, o);
+    }
+    if ((threadIdx.x & 31) == 0) {
+        atomicAdd(in.integrationCounters + 1, updates);
+    }
+}
+
 __global__ void integrateAcceptedFrameKernel(const float* positions,
                                              const unsigned char* validity,
+                                             const unsigned char* colors,
+                                             const float* normals,
                                              std::size_t pointCount,
                                              std::size_t positionStrideFloats,
+                                             std::size_t normalStrideFloats,
                                              int* tsdf,
                                               float* weight,
+                                              unsigned int* luminance,
                                               std::size_t voxelCapacity,
                                               float voxelSizeMm,
                                               float truncationDistanceMm,
@@ -213,6 +421,30 @@ __global__ void integrateAcceptedFrameKernel(const float* positions,
     }
 
     atomicAdd(&counters[0], 1);
+    unsigned int luma = 0U;
+    if (colors) {
+        const auto* rgb = colors + 3U * index;
+        luma = (77U * rgb[0] + 150U * rgb[1] + 29U * rgb[2] + 128U) >> 8U;
+    }
+    float3 planeNormal{};
+    bool usePlane = false;
+    if (luminance && normals) {
+        const auto* n = normals + index * normalStrideFloats;
+        const float len2 = n[0] * n[0] + n[1] * n[1] + n[2] * n[2];
+        if (len2 > 1.0e-6F && isfinite(len2)) {
+            const float range = sqrtf(px * px + py * py + pz * pz);
+            const float invLen = rsqrtf(len2);
+            const float facing = (n[0] * px + n[1] * py + n[2] * pz) * invLen;
+            if (fabsf(facing) > 0.25F * range) {
+                const float orient = facing < 0.0F ? invLen : -invLen;
+                planeNormal = make_float3(
+                    orient * (m00 * n[0] + m01 * n[1] + m02 * n[2]),
+                    orient * (m10 * n[0] + m11 * n[1] + m12 * n[2]),
+                    orient * (m20 * n[0] + m21 * n[1] + m22 * n[2]));
+                usePlane = true;
+            }
+        }
+    }
     const float startDepth = fmaxf(voxelSizeMm, pz - truncationDistanceMm);
     const float endDepth = pz + truncationDistanceMm;
     int updated = 0;
@@ -241,7 +473,24 @@ __global__ void integrateAcceptedFrameKernel(const float* positions,
                           voxelIndex)) {
             continue;
         }
-        const float signedDistance = pz - depth;
+        float signedDistance = pz - depth;
+        if (luminance) {
+            // Store the field at voxel centers, with a view independent zero plane.
+            const float dx = originX + (vx + 0.5F) * voxelSizeMm - mx;
+            const float dy = originY + (vy + 0.5F) * voxelSizeMm - my;
+            const float dz = originZ + (vz + 0.5F) * voxelSizeMm - mz;
+            signedDistance -= m02 * dx + m12 * dy + m22 * dz;
+            if (usePlane) {
+                const float rayScale = 1.0F - scale;
+                signedDistance = planeNormal.x * (dx - rayScale * (m00 * px + m01 * py + m02 * pz)) +
+                                 planeNormal.y * (dy - rayScale * (m10 * px + m11 * py + m12 * pz)) +
+                                 planeNormal.z * (dz - rayScale * (m20 * px + m21 * py + m22 * pz));
+            }
+            if (colors && luma > 4U && luma < 252U &&
+                fabsf(signedDistance) < truncationDistanceMm) {
+                addLuminance(&luminance[voxelIndex], luma);
+            }
+        }
         const float normalized =
             fmaxf(-1.0F, fminf(1.0F, signedDistance / truncationDistanceMm));
         // 32 位定点整型加法满足严格交换律, 消除 warp 调度顺序造成的浮点舍入差异 (与 float 同宽, 0 额外显存开销).
@@ -578,6 +827,7 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
             : 0U;
     const std::size_t validityBytes =
         input.validity != nullptr ? input.pointCount * sizeof(unsigned char) : 0U;
+    const std::size_t colorBytes = input.colors ? input.pointCount * 3U : 0U;
     auto ensureResidentBuffer = [](void** ptr,
                                    std::size_t& capacityBytes,
                                    std::size_t requiredBytes) noexcept {
@@ -608,7 +858,9 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
         (validityBytes > 0U &&
          !ensureResidentBuffer(&input.residentValidity,
                                input.residentValidityCapacityBytes,
-                               validityBytes))) {
+                               validityBytes)) ||
+        !ensureResidentBuffer(&input.residentColors,
+                              input.residentColorCapacityBytes, colorBytes)) {
         return TrackingStatusCode::DeviceMemory;
     }
 
@@ -634,6 +886,11 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
                    cudaMemcpyHostToDevice) != cudaSuccess) {
         return TrackingStatusCode::DeviceUnavailable;
     }
+    if (colorBytes != 0U &&
+        cudaMemcpy(input.residentColors, input.colors, colorBytes,
+                   cudaMemcpyHostToDevice) != cudaSuccess) {
+        return TrackingStatusCode::DeviceUnavailable;
+    }
     ++stats.residentFrameUploadCount;
     stats.residentFramePointCount = input.pointCount;
     if (normalBytes > 0U) {
@@ -647,37 +904,60 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
         (input.pointCount + static_cast<std::size_t>(blockSize) - 1U) /
         static_cast<std::size_t>(blockSize));
     const auto kernelStart = std::chrono::steady_clock::now();
-    integrateAcceptedFrameKernel<<<gridSize, blockSize>>>(
-        static_cast<const float*>(input.residentPositions),
-        input.validity != nullptr
-            ? static_cast<const unsigned char*>(input.residentValidity)
-            : nullptr,
-        input.pointCount,
-        input.positionStrideFloats,
-        static_cast<int*>(input.tsdf),
-        static_cast<float*>(input.weight),
-        input.voxelCapacity,
-        input.voxelSizeMm,
-        fmaxf(input.truncationDistanceMm, input.voxelSizeMm),
-        input.gridDimX,
-        input.gridDimY,
-        input.gridDimZ,
-        input.origin[0],
-        input.origin[1],
-        input.origin[2],
-        input.frameToMap[0],
-        input.frameToMap[1],
-        input.frameToMap[2],
-        input.frameToMap[3],
-        input.frameToMap[4],
-        input.frameToMap[5],
-        input.frameToMap[6],
-        input.frameToMap[7],
-        input.frameToMap[8],
-        input.frameToMap[9],
-        input.frameToMap[10],
-        input.frameToMap[11],
-        input.integrationCounters);
+    const bool useProjectedVoxels = input.luminance && input.width > 1 && input.height > 1 &&
+        input.fx > 0.0F && input.fy > 0.0F && std::isfinite(input.cx) && std::isfinite(input.cy);
+    if (useProjectedVoxels) {
+        const int bounds[] = {input.gridDimX, input.gridDimY, input.gridDimZ, -1, -1, -1};
+        if (cudaMemcpy(input.integrationCounters + 3, bounds, sizeof(bounds), cudaMemcpyHostToDevice) != cudaSuccess) {
+            return TrackingStatusCode::DeviceUnavailable;
+        }
+        auto device = input;
+        device.positions = static_cast<const float*>(input.residentPositions);
+        device.normals = normalBytes ? static_cast<const float*>(input.residentNormals) : nullptr;
+        device.validity = validityBytes ? static_cast<const unsigned char*>(input.residentValidity) : nullptr;
+        device.colors = colorBytes ? static_cast<const unsigned char*>(input.residentColors) : nullptr;
+        findIntegrationBounds<<<gridSize, blockSize>>>(device);
+        if (cudaGetLastError() != cudaSuccess) {
+            return TrackingStatusCode::DeviceUnavailable;
+        }
+        integrateProjectedVoxels<<<512, blockSize>>>(device);
+    } else {
+        integrateAcceptedFrameKernel<<<gridSize, blockSize>>>(
+            static_cast<const float*>(input.residentPositions),
+            input.validity != nullptr
+                ? static_cast<const unsigned char*>(input.residentValidity)
+                : nullptr,
+            colorBytes ? static_cast<const unsigned char*>(input.residentColors) : nullptr,
+            normalBytes ? static_cast<const float*>(input.residentNormals) : nullptr,
+            input.pointCount,
+            input.positionStrideFloats,
+            input.normalStrideFloats,
+            static_cast<int*>(input.tsdf),
+            static_cast<float*>(input.weight),
+            input.luminance,
+            input.voxelCapacity,
+            input.voxelSizeMm,
+            fmaxf(input.truncationDistanceMm, input.voxelSizeMm),
+            input.gridDimX,
+            input.gridDimY,
+            input.gridDimZ,
+            input.origin[0],
+            input.origin[1],
+            input.origin[2],
+            input.frameToMap[0],
+            input.frameToMap[1],
+            input.frameToMap[2],
+            input.frameToMap[3],
+            input.frameToMap[4],
+            input.frameToMap[5],
+            input.frameToMap[6],
+            input.frameToMap[7],
+            input.frameToMap[8],
+            input.frameToMap[9],
+            input.frameToMap[10],
+            input.frameToMap[11],
+            input.integrationCounters);
+    }
     const cudaError_t kernelStatus = cudaGetLastError();
     const cudaError_t syncStatus = cudaDeviceSynchronize();
     stats.integrationKernelSeconds += std::chrono::duration<double>(
@@ -699,7 +979,9 @@ TrackingStatusCode integrateAcceptedFrameCuda(CudaTsdfSurfaceStateDeviceInput& i
 
     stats.integratedPointCount += static_cast<std::size_t>(std::max(counters[0], 0));
     stats.updatedVoxelCount += static_cast<std::size_t>(std::max(counters[1], 0));
-    stats.droppedPointCount += static_cast<std::size_t>(std::max(counters[2], 0));
+    stats.droppedPointCount += useProjectedVoxels
+        ? input.pointCount - static_cast<std::size_t>(counters[0])
+        : static_cast<std::size_t>(std::max(counters[2], 0));
     return TrackingStatusCode::Ok;
 }
 

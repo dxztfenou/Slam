@@ -114,7 +114,7 @@ std::vector<RevisitCandidateResult> evaluateRevisitProposals(
 // Keep their geometric indices across new windows; query by the original index.
 class IncrementalRevisitVerifier final {
 public:
-    explicit IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& submaps);
+    explicit IncrementalRevisitVerifier(const std::deque<RevisitSubmap>& submaps, bool fastOnline = false);
     ~IncrementalRevisitVerifier();
     std::vector<RevisitCandidateResult> verifyWindow(
         std::size_t current, const std::vector<RevisitGeometryProposal>& proposals, bool allowRelief,

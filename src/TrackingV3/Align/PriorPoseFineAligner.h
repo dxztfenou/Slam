@@ -9,10 +9,15 @@
 namespace aidite::slam::tracking_v3 {
 
 class LegacyIcpReferenceAligner;
+class CudaColoredFineAligner;
+class CudaTsdfSurfaceState;
 struct LegacyIcpReferenceResultCache;
 struct OrderedReferencePixelCache;
 
 struct PriorPoseFineAlignerOptions {
+    bool useCudaColoredDirectTsdf = false;
+    int coloredIterations = 8;
+    double coloredPhotoScale = 5.0;
     int maxIterations = 4;
     int minCorrespondences = 24;
     int maxSourcePoints = 8000;
@@ -114,6 +119,10 @@ struct PriorPoseFineAlignerSummary {
     int bootstrapCount = 0;
     int refinedCount = 0;
     int failedCount = 0;
+    int cudaDirectCount = 0;
+    int cudaPointToPlaneCount = 0;
+    int cudaFineFailedCount = 0;
+    std::size_t cudaPhotoCount = 0;
     int lastIterationCount = 0;
     int lastCorrespondenceCount = 0;
     double lastResidual = 0.0;
@@ -301,6 +310,8 @@ class PriorPoseFineAligner final : public FineAligner {
 public:
     PriorPoseFineAligner();
     explicit PriorPoseFineAligner(PriorPoseFineAlignerOptions options);
+    PriorPoseFineAligner(PriorPoseFineAlignerOptions options,
+                        const CudaTsdfSurfaceState* cudaState);
     ~PriorPoseFineAligner() override;
 
     TrackingResult<AlignmentResult> align(const AlignmentRequest& request) override;
@@ -322,6 +333,7 @@ private:
     std::unique_ptr<LegacyIcpReferenceAligner> legacyIcpReferenceAligner_{};
     std::unique_ptr<LegacyIcpReferenceResultCache> legacyIcpReferenceResultCache_{};
     std::unique_ptr<OrderedReferencePixelCache> orderedReferencePixelCache_{};
+    std::unique_ptr<CudaColoredFineAligner> cudaColoredAligner_{};
 };
 
 } // namespace aidite::slam::tracking_v3

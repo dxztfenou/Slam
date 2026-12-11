@@ -120,6 +120,21 @@ CudaResidentTrackingMapBackend::acquireReference(
     if (!residentReference ||
         residentReference.value.orderedReferenceFrame == nullptr ||
         !residentReference.value.orderedReferencePoseValid) {
+        if (state_->options().useColoredDirectReference &&
+            request.lastAcceptedFrame && request.lastAcceptedPoseValid &&
+            !request.forceUnguidedRaycast) {
+            // The coarse seed can use the measured last frame if the map
+            // has no renderable view. Fine coverage is measured in CUDA.
+            ReferenceResult fallback;
+            fallback.frameId = request.frameId;
+            fallback.source = ReferenceSource::TsdfRaycast;
+            fallback.provenance.requestedSource = request.referenceSource;
+            fallback.provenance.selectionKind = ReferenceSelectionKind::Fallback;
+            fallback.orderedReferenceFrame = request.lastAcceptedFrame;
+            fallback.orderedReferencePose = request.lastAcceptedPose;
+            fallback.orderedReferencePoseValid = true;
+            return TrackingResult<ReferenceResult>::success(std::move(fallback));
+        }
         auto failure = TrackingResult<ReferenceResult>::failure(
             residentReference.code,
             name(),

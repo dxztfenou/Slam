@@ -604,6 +604,16 @@ void checkTriggerPolicy()
     trigger.retain(window, options, now + 450ms);
     assert(trigger.reason(options, true) == Reason::PostRelocStitch);
     assert(trigger.due(Reason::PostRelocStitch, options) == now + 750ms); // urgent, still coalesces
+    trigger.attempted(now + 750ms);
+    window.postRelocBeforeSource = -1;
+    window.sealFrame = 160;
+    trigger.retain(window, options, now + 760ms);
+    assert(trigger.seal.frame == 160);
+    window.sealFrame = 168;
+    window.corroboratedUrgentCorrection = true;
+    trigger.retain(window, options, now + 780ms);
+    assert(trigger.due(Reason::LoopClosureAuto, options) == now + 760ms);
+    assert(trigger.seal.frame == 168);
 }
 
 void checkOnlineTriggerPublication(const std::vector<RevisitFrame>& frames, OnlineTriggerReason reason)

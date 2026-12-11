@@ -1,6 +1,8 @@
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 
 #include "TrackingV3/Commit/AcceptedFrameProjections.h"
+#include "TrackingV3/Runtime/OnlineLoopPoseOverlay.h"
+#include "Log.h"
 
 #include <chrono>
 #include <optional>
@@ -240,6 +242,15 @@ BasicTrackingPipeline::runtimeSummary() const noexcept
     return runtimeSummary_;
 }
 
+void BasicTrackingPipeline::updateMatureSurfacePoses(
+    uint64_t version, const Eigen::Matrix4f& worldToTracking,
+    const MatureSurfaceAnchorIndex::PoseTable& published)
+{
+    if (options_.useCudaMatureSurfaceTracking) {
+        matureSurface_.updatePoses(version, worldToTracking, published);
+    }
+}
+
 TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const TrackingPipelineInput& input)
 {
     ScopedPipelineSeconds totalTimer(runtimeSummary_.totalProcessSeconds);
@@ -377,6 +388,29 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         lastCommittedAcceptedRecord.has_value()
             ? &lastCommittedAcceptedRecord.value()
             : nullptr;
+    AnchorSurfaceSamples anchorSamples;
+    KinematicPrediction prediction;
+    MatureSurfaceAnchorIndex::Matches matureMatches;
+    if (options_.useCudaMatureSurfaceTracking) {
+        anchorSamples = sampleAnchorSurface(*input.frame);
+        if (committedAccepted.poseValid && anchorSamples.size() > 0) {
+            if (kinematic_.lastFrameId() != committedAccepted.frameId) {
+                kinematic_.reset();
+                const auto previous = committedAccepted.frame
+                    ? sampleAnchorSurface(*committedAccepted.frame).center : anchorSamples.center;
+                kinematic_.observe(committedAccepted.frameId, committedAccepted.pose, previous, 0.20, 0.35);
+            } else if (kinematic_.lastPose() != committedAccepted.pose) {
+                kinematic_.applyWorldCorrection(
+                    onlineLoopTailCorrection(kinematic_.lastPose(), committedAccepted.pose));
+            }
+            prediction = kinematic_.predict(input.frame->frameId(), anchorSamples.center);
+            if (prediction.continuous() && input.frame->frameId() - lastAnchorQueryFrame_ >= 2) {
+                matureMatches = matureSurface_.query(input.frame->frameId(), prediction.pose, anchorSamples);
+                if (!matureMatches.empty()) lastAnchorQueryFrame_ = input.frame->frameId();
+            }
+        }
+    }
+    const MatureSurfaceQuery matureQuery{anchorSamples, matureMatches, prediction.pose};
     TrackingAttemptOrchestrationOutcome orchestrationOutcome =
         attemptOrchestrationWorkflow_.execute({
         input.frame->frameId(),
@@ -390,7 +424,9 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         options_,
         runtimeSummary_,
         result,
-        firstFailure});
+        firstFailure,
+        prediction.continuous() ? &prediction : nullptr,
+        matureMatches.empty() ? nullptr : &matureQuery});
     TrackingPoseAttempt finalAttempt =
         std::move(orchestrationOutcome.selectedAttempt);
     TrackingFinalFramePrimaryAttemptPublicationTrace primaryAttemptTrace =
@@ -587,6 +623,24 @@ TrackingResult<TrackingPipelineResult> BasicTrackingPipeline::process(const Trac
         commitResult = transaction.commitResult;
         if (committed && transaction.commit && !currentFrameStartsPendingRecovery) {
             relocAdapter_.onFrameCommitted(transaction.commit.value);
+            if (options_.useCudaMatureSurfaceTracking && anchorSamples.size() > 0) {
+                const auto& record = transaction.commit.value;
+                const auto& fit = alignmentResult.value;
+                if (fit.matureAnchorFrameId >= 0 && prediction.continuous() && !relocSummary.nativeAlignment) {
+                    kinematic_.adoptAnchoredPose(record.frameId, record.pose, prediction);
+                    if (fit.poseUpdateTranslationMm >= 0.4) {
+                        LogInfo("TRACKING_V3_MATURE_ANCHOR frame={} anchor={} correctionMm={:.4f} overlap={:.4f} rmsMm={:.4f} rankRatio={:.6f}",
+                            record.frameId, fit.matureAnchorFrameId, fit.poseUpdateTranslationMm,
+                            fit.overlap, fit.residual, fit.matureAnchorRankRatio);
+                    }
+                } else {
+                    if (relocAccepted) kinematic_.reset();
+                    kinematic_.observe(record.frameId, record.pose, anchorSamples.center, fit.residual, fit.overlap);
+                }
+                if (transaction.acceptedTrackingMapIntegrated) {
+                    matureSurface_.insert(record.frameId, record.commitOrdinal, record.pose, std::move(anchorSamples));
+                }
+            }
         }
 
         for (std::size_t i = 0; i < transaction.stageStatusCount; ++i) {

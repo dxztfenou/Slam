@@ -7,7 +7,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <new>
-#include <type_traits>
 
 namespace aidite::slam::tracking_v3::cuda_ndt_detail {
 namespace {
@@ -513,8 +512,7 @@ CudaNdtWorkspaceState* createWorkspace(
     }
 
     const auto allocCount = [](auto** ptr, std::size_t count) noexcept {
-        using T = std::remove_pointer_t<decltype(*ptr)>;
-        return cudaMalloc(reinterpret_cast<void**>(ptr), count * sizeof(T)) == cudaSuccess;
+        return cudaMalloc(reinterpret_cast<void**>(ptr), count * sizeof(**ptr)) == cudaSuccess;
     };
     const bool ok =
         allocCount(&ws->d_targetXyz, static_cast<std::size_t>(ws->maxTargetCap) * 3U) &&

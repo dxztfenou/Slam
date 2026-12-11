@@ -55,7 +55,7 @@ TrackingV3ComponentGraph::TrackingV3ComponentGraph(
     , diagnosticLkMotionPrior_(options_.diagnosticLkMotionPriorOptions)
     , diagnosticMotionPrior_(motionPrior_, diagnosticLkMotionPrior_)
     , coarseAligner_(options_.coarseAlignerOptions)
-    , fineAligner_(options_.fineAlignerOptions)
+    , fineAligner_(options_.fineAlignerOptions, &cudaResidentMapBackend_.cudaState())
     , poseValidator_(options_.poseValidatorOptions)
     , relocAdapterOptions_([&] {
           auto reloc = makeLegacyFeatureReLOCAdapterOptions(
@@ -113,7 +113,11 @@ TrackingV3ComponentGraphOptions TrackingV3ComponentGraph::makeOptions(
     options.gpuCoarseAlignerOptions = config.gpuCoarseAlignerOptions();
     options.poseValidatorOptions = config.poseValidatorOptions();
     options.pipelineOptions = config.pipelineOptions();
+    options.pipelineOptions.useCudaMatureSurfaceTracking =
+        options.fineAlignerOptions.useCudaColoredDirectTsdf;
     options.cudaTsdfSurfaceStateOptions = config.cudaTsdfSurfaceStateOptions();
+    options.cudaTsdfSurfaceStateOptions.useColoredDirectReference =
+        options.fineAlignerOptions.useCudaColoredDirectTsdf;
     options.fcgfRelocOptions = config.fcgfRelocOptions();
     if (const auto* v3 = config.trackingV3()) {
         const auto reloc = v3->find("reloc");

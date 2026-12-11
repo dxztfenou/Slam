@@ -352,6 +352,7 @@ TrackingV3Runtime::TrackingV3Runtime(const CommonParameter& common,
     onlineBatchOptions.submapVoxelMm = onlineLoopOptions.submapVoxelMm;
     onlineBatchOptions.fcgfOptions = fcgfRevisitOptions;
     onlineBatchOptions.enableRefusion = false;
+    onlineBatchOptions.fastOnlineGeometry = config.fineAlignerOptions().useCudaColoredDirectTsdf;
     onlineLoop = std::make_unique<TrackingV3OnlineLoop>(onlineLoopOptions, std::move(onlineBatchOptions));
     const auto& graphOptions = componentGraph.options();
     const auto& cudaTsdfState = componentGraph.cudaTsdfState();
@@ -584,6 +585,10 @@ TrackingV3Runtime::FinishResult TrackingV3Runtime::finish(int timeoutMs)
         stages.stateCommitSeconds * 1000.0, stages.mapUpdateSeconds * 1000.0, stages.schedulerSeconds * 1000.0);
     const auto& reference = service.stats();
     const auto& cuda = componentGraph.cudaTsdfState().stats();
+    const auto& fine = componentGraph.fineAligner().summary();
+    LogInfo("TRACKING_V3_CUDA_FINE direct={} pointToPlane={} failed={} photoCorrespondences={} volumeMiB={:.1f}",
+        fine.cudaDirectCount, fine.cudaPointToPlaneCount, fine.cudaFineFailedCount,
+        fine.cudaPhotoCount, cuda.allocatedBytes / (1024.0 * 1024.0));
     LogInfo("TRACKING_V3_FRONTEND_HOTSPOTS islandMs={:.3f} referenceCalls={} residentCalls={} residentMs={:.3f} "
             "octreeReferenceMs={:.3f} pointReferenceMs={:.3f} raycastPackMs={:.3f} raycastKernelMs={:.3f} "
             "raycastTransferMs={:.3f} pointMapMs={:.3f} trackingMapMs={:.3f} residentUpdateMs={:.3f}",
@@ -950,6 +955,9 @@ TrackingV3Runtime::processInterfaceFrame(const SurfaceFrame& surfaceFrame)
 
     const auto& store = facade.acceptedFrames();
     const auto previousOrdinal = store.summary().committedOrdinal;
+    if (onlineLoop && onlineLoopOptions.enabled) {
+        if (auto* pipeline = componentGraph.pipeline()) onlineLoop->refreshTrackingAnchors(*pipeline);
+    }
     const auto frameResult = facade.processFrame(surfaceFrame, context);
     result.accepted =
         frameResult.value.decision.type == TrackingDecisionType::Accepted &&

@@ -233,8 +233,32 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
     const int frameGapFromLastAccepted =
         input.lastAcceptedFrameId >= 0 ? input.frameId - input.lastAcceptedFrameId : 0;
 
+    const bool matureAnchor =
+        input.alignment.candidateSource == AlignmentCandidateSource::CudaMatureSurfaceAnchor &&
+        input.alignment.matureAnchorFrameId >= 0 &&
+        input.frameId - input.alignment.matureAnchorFrameId >= 60 &&
+        input.alignment.matureAnchorRankRatio >= 0.004 &&
+        input.alignment.overlap >= 0.45 && input.alignment.residual <= 0.15;
+    if (input.alignment.candidateSource == AlignmentCandidateSource::CudaMatureSurfaceAnchor &&
+        !matureAnchor) {
+        ++summary_.rejectedCount;
+        summary_.lastDecisionType = TrackingDecisionType::RejectedRecoverable;
+        summary_.lastReason = TrackingRiskReason::ReferenceInsufficient;
+        return makeRejectedResult(decision, TrackingRiskReason::ReferenceInsufficient,
+                                  "mature surface candidate lacks independent geometric support");
+    }
+    const auto acceptedStepMm = [&]() {
+        if (!isCudaColoredCandidate(input.alignment.candidateSource)) {
+            return poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        }
+        const Eigen::Vector3f displacement =
+            (input.alignment.pose.topLeftCorner<3, 3>() - input.lastAcceptedPose.topLeftCorner<3, 3>()) *
+                input.alignment.cudaWorkCenter +
+            input.alignment.pose.topRightCorner<3, 1>() - input.lastAcceptedPose.topRightCorner<3, 1>();
+        return static_cast<double>(displacement.norm());
+    };
     const bool largeStepLowCorrespondenceGateEnabled =
-        !hasUsableRelocPrior(input) &&
+        !matureAnchor && !hasUsableRelocPrior(input) &&
         options_.minLargeStepCorrespondenceCount > 0 &&
         input.alignment.correspondenceCount <
             options_.minLargeStepCorrespondenceCount &&
@@ -243,8 +267,7 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
         (options_.largeStepLowCorrespondenceTranslationMm > 0.0 ||
          options_.largeStepLowCorrespondenceRotationRad > 0.0);
     if (!bootstrap && largeStepLowCorrespondenceGateEnabled) {
-        const double stepTranslationMm =
-            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        const double stepTranslationMm = acceptedStepMm();
         const double stepRotationRad =
             poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
         const bool translationTooLarge =
@@ -272,8 +295,9 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
     const bool largeInitialPoseUpdate =
         input.alignment.poseUpdateTranslationMm > options_.maxPoseUpdateTranslationMm ||
         input.alignment.poseUpdateRotationRad > options_.maxPoseUpdateRotationRad;
-    const bool groundedAlignment =
-        input.reference.supportsLargeUpdateRecovery ||
+    const bool groundedAlignment = matureAnchor ||
+        (input.reference.supportsLargeUpdateRecovery && !isCudaColoredCandidate(input.alignment.candidateSource) &&
+         input.alignment.candidateSource != AlignmentCandidateSource::CudaMatureSurfaceAnchor) ||
         input.alignment.legacyProjectiveUsed;
     bool groundedLargeUpdateRecovery = false;
     bool pclGicpLargeUpdateRecovery = false;
@@ -311,7 +335,7 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
                 options_.maxPclGicpRecoveryPoseUpdateRotationRad;
     }
 
-    if (!bootstrap && largeInitialPoseUpdate &&
+    if (!bootstrap && !matureAnchor && largeInitialPoseUpdate &&
         !groundedLargeUpdateRecovery &&
         !pclGicpLargeUpdateRecovery) {
         ++summary_.rejectedCount;
@@ -364,8 +388,7 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
         (ungroundedStepTranslationGateEnabled ||
          ungroundedStepRotationGateEnabled)) {
         summary_.lastUngroundedReferenceFrameGap = frameGapFromLastAccepted;
-        summary_.lastUngroundedReferenceStepFromLastAcceptedTranslationMm =
-            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        summary_.lastUngroundedReferenceStepFromLastAcceptedTranslationMm = acceptedStepMm();
         summary_.lastUngroundedReferenceStepFromLastAcceptedRotationRad =
             poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
         if ((ungroundedStepTranslationGateEnabled &&
@@ -395,14 +418,13 @@ TrackingResult<TrackingDecision> SurfacePoseValidator::decide(const ValidationIn
         !staleStepFrameGapGateEnabled ||
         frameGapFromLastAccepted >=
             options_.minStaleAcceptedPoseStepFromLastAcceptedFrameGap;
-    if (!bootstrap &&
+    if (!bootstrap && !matureAnchor &&
         input.lastAcceptedPoseValid &&
         input.alignment.poseValid &&
         staleStepFrameGapReached &&
         (staleStepTranslationGateEnabled || staleStepRotationGateEnabled)) {
         summary_.lastStaleAcceptedPoseFrameGap = frameGapFromLastAccepted;
-        summary_.lastStaleAcceptedPoseStepFromLastAcceptedTranslationMm =
-            poseStepTranslationMm(input.lastAcceptedPose, input.alignment.pose);
+        summary_.lastStaleAcceptedPoseStepFromLastAcceptedTranslationMm = acceptedStepMm();
         summary_.lastStaleAcceptedPoseStepFromLastAcceptedRotationRad =
             poseStepRotationRad(input.lastAcceptedPose, input.alignment.pose);
         if ((staleStepTranslationGateEnabled &&

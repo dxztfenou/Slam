@@ -31,8 +31,10 @@ bool TrackingAttemptOrchestrationWorkflow::attemptUsesGroundedReference(
     const TrackingPoseAttempt& attempt) noexcept
 {
     const ReferenceResult& reference = attempt.referenceResult.value;
-    return reference.supportsLargeUpdateRecovery ||
-           reference.selectedFromGuideFrame;
+    const auto source = attempt.alignmentResult.value.candidateSource;
+    return source == AlignmentCandidateSource::CudaMatureSurfaceAnchor ||
+           (!isCudaColoredCandidate(source) &&
+            (reference.supportsLargeUpdateRecovery || reference.selectedFromGuideFrame));
 }
 
 bool TrackingAttemptOrchestrationWorkflow::hasRaycastOrderedReference(
@@ -53,6 +55,7 @@ bool TrackingAttemptOrchestrationWorkflow::needsAlternativeHypothesis(
     return attempt.validationReachedRecoverableDecision ||
            (options.arbitrateAcceptedUngroundedReference &&
             attemptAccepted(attempt) &&
+            !attempt.alignmentResult.value.cudaKinematicVerified &&
             !attemptUsesGroundedReference(attempt));
 }
 
@@ -63,6 +66,7 @@ bool TrackingAttemptOrchestrationWorkflow::
 {
     if (!options.arbitrateAcceptedUngroundedReference ||
         !attemptAccepted(attempt) ||
+        attempt.alignmentResult.value.cudaKinematicVerified ||
         attempt.attemptKind < attempt_kind::kPriorHypothesisOffset ||
         attemptUsesGroundedReference(attempt)) {
         return false;
@@ -220,7 +224,11 @@ TrackingAttemptOrchestrationWorkflow::execute(
             input.options,
             input.runtimeSummary,
             input.pipelineResult,
-            input.firstFailure};
+            input.firstFailure,
+            accepted.frameId == input.accepted.frameId && !pendingRecoveryActive
+                ? input.kinematic : nullptr,
+            attemptKind == attempt_kind::kPrimaryReference && !pendingRecoveryActive
+                ? input.matureSurface : nullptr};
         TrackingPoseAttempt selectedAttempt =
             attemptExecutor_.execute(std::move(attempt), executionContext);
         std::optional<TrackingPoseAttempt> priorAttempt =
@@ -293,7 +301,8 @@ TrackingAttemptOrchestrationWorkflow::execute(
             input.options,
             input.runtimeSummary,
             input.pipelineResult,
-            input.firstFailure};
+            input.firstFailure,
+            input.kinematic};
     };
 
     const auto runRecoveryEscalationPlan = [&]() {

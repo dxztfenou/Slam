@@ -7,9 +7,11 @@
 #include "TrackingV3/Map/PointCloudSurfaceMap.h"
 #include "TrackingV3/Pose/SequentialSurfacePoseProvider.h"
 #include "TrackingV3/Prior/DiagnosticMotionPriorEstimator.h"
+#include "TrackingV3/Prior/KinematicTrajectoryFilter.h"
 #include "TrackingV3/Prior/LkMotionPriorEstimator.h"
 #include "TrackingV3/Prior/MotionPriorEstimator.h"
 #include "TrackingV3/Prior/SequentialMotionPriorEstimator.h"
+#include "TrackingV3/Reference/MatureSurfaceAnchorIndex.h"
 #include "TrackingV3/Surface/SurfaceFrame.h"
 #include "TrackingV3/Surface/SurfaceTensor.h"
 
@@ -17,6 +19,7 @@
 #undef NDEBUG
 #endif
 #include <algorithm>
+#include <Eigen/Geometry>
 #include <cassert>
 #include <cmath>
 #include <cstddef>
@@ -561,10 +564,70 @@ void assertLegacyRaycastReferenceEquivalent(
 }
 
 
+void checkWorkCenterPredictionAndMatureAnchors()
+{
+    const Eigen::Vector3f center(0.0F, 0.0F, 120.0F);
+    KinematicTrajectoryFilter filter;
+    KinematicTrajectoryFilter repeated;
+    Eigen::Matrix4f pose = Eigen::Matrix4f::Identity();
+    for (int id = 0; id < 8; ++id) {
+        // Rotate about the tooth rather than translating the work center with the camera.
+        const auto r = Eigen::AngleAxisf(0.04F * id, Eigen::Vector3f::UnitY()).toRotationMatrix();
+        pose.topLeftCorner<3, 3>() = r;
+        pose.topRightCorner<3, 1>() = center - r * center + Eigen::Vector3f(0.6F * id, 0.F, 0.F);
+        filter.observe(id, pose, center, 0.1, 0.8);
+        repeated.observe(id, pose, center, 0.1, 0.8);
+    }
+    const auto prediction = filter.predict(8, center);
+    assert(prediction.continuous());
+    assert(prediction.pose == repeated.predict(8, center).pose);
+    assert(prediction.innovationSquared(prediction.pose) < 1e-8);
+    assert(prediction.withinMotionEnvelope(prediction.pose));
+    assert((prediction.pose.topRightCorner<3, 1>() - pose.topRightCorner<3, 1>()).norm() > 3.0F);
+    auto jump = prediction.pose;
+    jump(0, 3) += 10.0F;
+    assert(!prediction.withinMotionEnvelope(jump));
+    assert(prediction.needsCompetingSeed(jump));
+    assert(filter.predict(12, center).pose == pose);
+    Eigen::Matrix4f correction = Eigen::Matrix4f::Identity();
+    correction.topLeftCorner<3, 3>() = Eigen::AngleAxisf(0.2F, Eigen::Vector3f::UnitX()).toRotationMatrix();
+    correction(0, 3) = 5.F;
+    filter.applyWorldCorrection(correction);
+    assert(filter.predict(8, center).pose.isApprox(correction * prediction.pose, 1e-5F));
+    filter.observe(20, jump, center, 0.10, 0.7);
+    assert(filter.predict(21, center).pose.isApprox(jump, 1e-5F));
+
+    AnchorSurfaceSamples surface;
+    surface.xyz.resize(3 * 140);
+    surface.normals.resize(3 * 140);
+    surface.center = center;
+    surface.normal = -Eigen::Vector3f::UnitZ();
+    MatureSurfaceAnchorIndex index;
+    const Eigen::Matrix4f identity = Eigen::Matrix4f::Identity();
+    auto nearby = identity;
+    nearby(0, 3) = 3.0F;
+    index.insert(10, 1, nearby, surface);
+    index.insert(50, 2, identity, surface);
+    assert(index.size() == 2U);
+    assert(index.query(69, identity, surface).empty());
+    const auto eligible = index.query(70, identity, surface);
+    assert(eligible.size() == 1U && eligible.front()->frameId == 10);
+    const auto both = index.query(110, identity, surface);
+    assert(both.size() == 2U && both.front()->frameId == 50);
+    auto moved = identity;
+    moved(0, 3) = 20.F;
+    index.updatePoses(2, identity, {{1, moved}});
+    index.updatePoses(1, identity, {{1, identity}});
+    assert(index.query(70, identity, surface).empty());
+    const auto corrected = index.query(70, moved, surface);
+    assert(corrected.size() == 1U && corrected.front()->frameId == 10);
+}
+
 } // namespace
 
 void runTrackingV3PoseAlignContract()
 {
+    checkWorkCenterPredictionAndMatureAnchors();
     TestOrderedSurfaceFrame lkPreviousFrame;
     TestOrderedSurfaceFrame lkCurrentFrame;
     const Eigen::Vector3f currentToPreviousTranslation(2.0F, 0.0F, 0.0F);

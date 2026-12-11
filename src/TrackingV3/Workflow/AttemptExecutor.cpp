@@ -1,4 +1,5 @@
 #include "TrackingV3/Workflow/AttemptExecutor.h"
+#include "TrackingV3/Prior/KinematicTrajectoryFilter.h"
 
 #include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 
@@ -72,6 +73,9 @@ void markSelectedAlignmentCandidateUsed(AlignmentResult& candidate) noexcept
         candidate.internalIcpValid = true;
         break;
     case AlignmentCandidateSource::InitialPose:
+    case AlignmentCandidateSource::CudaColoredDirectTsdf:
+    case AlignmentCandidateSource::CudaColoredPointToPlane:
+    case AlignmentCandidateSource::CudaMatureSurfaceAnchor:
     case AlignmentCandidateSource::None:
         break;
     }
@@ -195,7 +199,10 @@ bool attemptAccepted(const TrackingPoseAttempt& attempt) noexcept
 bool attemptUsesGroundedReference(const TrackingPoseAttempt& attempt) noexcept
 {
     const ReferenceResult& reference = attempt.referenceResult.value;
-    return reference.supportsLargeUpdateRecovery || reference.selectedFromGuideFrame;
+    const auto source = attempt.alignmentResult.value.candidateSource;
+    return source == AlignmentCandidateSource::CudaMatureSurfaceAnchor ||
+           (!isCudaColoredCandidate(source) &&
+            (reference.supportsLargeUpdateRecovery || reference.selectedFromGuideFrame));
 }
 
 bool attemptUsesOrderedReferenceFineIcp(const TrackingPoseAttempt& attempt) noexcept
@@ -774,6 +781,11 @@ TrackingPoseAttempt AttemptExecutor::execute(
             coarseRequest.predictedPoseValid = predicted->poseValid;
             coarseRequest.predictedPoseSource = predicted->source;
         }
+        if (isPrimaryAttempt && context.kinematic != nullptr && context.kinematic->continuous()) {
+            coarseRequest.predictedPose = context.kinematic->pose;
+            coarseRequest.predictedPoseValid = true;
+            coarseRequest.predictedPoseSource = MotionPriorSource::Kinematic;
+        }
         coarseRequest.lastAcceptedPose = context.accepted.pose;
         coarseRequest.lastAcceptedPoseValid = context.accepted.poseValid;
         coarseRequest.lastAcceptedFrameId = context.accepted.frameId;
@@ -824,6 +836,14 @@ TrackingPoseAttempt AttemptExecutor::execute(
         ScopedPipelineSeconds timer(context.runtimeSummary.initializerSeconds);
         return poseInitializer_.select(initializerInput);
     }();
+    if (!initializerResult.value.poseValid && isPrimaryAttempt && context.kinematic &&
+        context.kinematic->continuous()) {
+        MotionPriorCandidate seed;
+        seed.pose = context.kinematic->pose;
+        seed.poseValid = true;
+        seed.source = MotionPriorSource::Kinematic;
+        initializerResult = makePriorInitializerResult(context.frameId, attempt.referenceResult.value, seed);
+    }
     return executeWithInitializer(std::move(attempt),
                                   std::move(initializerResult),
                                   context.parentAttemptKind,
@@ -835,6 +855,11 @@ AttemptExecutor::executeAlternatePriorHypothesis(
     const TrackingPoseAttempt& selectedAttempt,
     const AttemptExecutionContext& context)
 {
+    if (attemptAccepted(selectedAttempt) &&
+        (selectedAttempt.alignmentResult.value.cudaKinematicVerified ||
+         selectedAttempt.alignmentResult.value.candidateSource == AlignmentCandidateSource::CudaMatureSurfaceAnchor)) {
+        return std::nullopt;
+    }
     const bool selectedAttemptUsedCoarseAlignment =
         selectedAttempt.initializerResult &&
         selectedAttempt.initializerResult.value.coarseAlignmentUsed;
@@ -950,6 +975,14 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
     attempt.alignmentRequest.reference = attempt.referenceResult.value;
     attempt.alignmentRequest.initialPose = attempt.initializerResult.value.pose;
     attempt.alignmentRequest.initialPoseValid = attempt.initializerResult.value.poseValid;
+    attempt.alignmentRequest.kinematic = context.kinematic;
+    attempt.alignmentRequest.matureSurface = concreteAttemptKind == attempt_kind::kPrimaryReference
+        ? context.matureSurface : nullptr;
+    if (concreteAttemptKind == attempt_kind::kPrimaryReference && context.kinematic &&
+        attempt.coarseResult && attempt.coarseResult.value.poseValid &&
+        context.kinematic->needsCompetingSeed(attempt.coarseResult.value.pose)) {
+        attempt.alignmentRequest.competingCoarseSeed = &attempt.coarseResult.value;
+    }
     attempt.alignmentRequest.lastAcceptedPose = context.accepted.pose;
     attempt.alignmentRequest.lastAcceptedPoseValid = context.accepted.poseValid;
     attempt.alignmentRequest.lastAcceptedFrameId = context.accepted.frameId;
@@ -1033,6 +1066,9 @@ TrackingPoseAttempt AttemptExecutor::executeWithInitializer(
         ScopedPipelineSeconds timer(context.runtimeSummary.fineAlignSeconds);
         return fineAligner_.alignCandidates(attempt.alignmentRequest);
     }();
+    // The coarse result belongs to this local attempt; it cannot travel with the result.
+    attempt.alignmentRequest.competingCoarseSeed = nullptr;
+    attempt.alignmentRequest.matureSurface = nullptr;
     attempt.alignmentCandidates = alignmentCandidatesResult.value;
     const std::optional<std::size_t> selectedAlignmentCandidate =
         context.chooseAlignmentCandidate != nullptr

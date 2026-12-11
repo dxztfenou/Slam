@@ -25,6 +25,7 @@ struct BatchEndLoopClosureOptions {
     std::optional<FcgfOptions> fcgfOptions;
     LegacyOctreeTsdfBackendOptions refusionOctreeOptions{};
     bool enableRefusion = true;
+    bool fastOnlineGeometry = false;
 };
 
 // 单条通过独立验边准入的子图回环边摘要
@@ -113,6 +114,7 @@ struct OnlineRevisitWindow {
     bool driftProbe = false;
     std::size_t skippedWindows = 0;
     std::vector<BatchEndLoopEdgeSummary> edges;
+    bool corroboratedUrgentCorrection = false;
 };
 
 struct OnlineRevisitIngest {

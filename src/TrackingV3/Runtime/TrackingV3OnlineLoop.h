@@ -10,6 +10,7 @@ struct AcceptedFrameRecord;
 struct BatchEndLoopClosureOptions;
 struct BatchEndLoopClosureResult;
 struct OnlineLoopOptions;
+class BasicTrackingPipeline;
 
 // Keeps asynchronous global publication out of the native tracking map.
 class TrackingV3OnlineLoop final {
@@ -30,6 +31,7 @@ public:
     void enqueue(AcceptedFrameRecord record);
     void publishFinal(BatchEndLoopClosureResult result, const Eigen::Matrix4f& cursorLocal);
     bool drainFinal(int timeoutMs = -1);
+    void refreshTrackingAnchors(BasicTrackingPipeline& pipeline) const;
     void copyLastOnlinePoses(const std::vector<AcceptedFrameRecord>& records,
                              BatchEndLoopClosureResult& result) const;
 

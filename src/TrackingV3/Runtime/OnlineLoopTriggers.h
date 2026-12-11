@@ -132,6 +132,7 @@ struct OnlineLoopTrigger final {
     bool postReloc = false;
     bool drift = false;
     bool emergency = false;
+    bool corroboratedUrgent = false;
 
     void retain(const OnlineRevisitWindow& window, const OnlineLoopOptions& options, Time now)
     {
@@ -140,7 +141,11 @@ struct OnlineLoopTrigger final {
             first = now;
             seal = {window.submitted, window.sealOrdinal, window.sealFrame};
         }
+        if (window.corroboratedUrgentCorrection && !corroboratedUrgent) {
+            seal = {window.submitted, window.sealOrdinal, window.sealFrame};
+        }
         pending += window.edges.size();
+        corroboratedUrgent |= window.corroboratedUrgentCorrection;
         for (const auto& edge : window.edges) {
             const auto gap = static_cast<int64_t>(edge.currentFrameId) - edge.anchorFrameId;
             const bool stitch = options.enablePostRelocTrigger && window.postRelocBeforeSource >= 0 &&
@@ -169,6 +174,7 @@ struct OnlineLoopTrigger final {
     Time due(OnlineTriggerReason reason, const OnlineLoopOptions& options) const noexcept
     {
         if (reason == OnlineTriggerReason::None) return Time::max();
+        if (corroboratedUrgent) return first;
         const auto coalesced = first + std::chrono::milliseconds(options.coalesceWindowMs);
         if (emergency || lastSolve == Time::min()) return coalesced;
         return std::max(coalesced, lastSolve + std::chrono::milliseconds(options.cooldownMs));

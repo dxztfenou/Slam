@@ -2,6 +2,7 @@
 
 #include "Log.h"
 #include "TrackingV3/Optimization/BatchEndLoopClosure.h"
+#include "TrackingV3/Pipeline/BasicTrackingPipeline.h"
 #include "TrackingV3/Runtime/OnlineLoopPoseOverlay.h"
 #include "TrackingV3/Runtime/OnlineLoopTriggers.h"
 #include "TrackingV3/Runtime/TrackingV3Config.h"
@@ -154,6 +155,7 @@ Eigen::Vector3f transformPoint(const Eigen::Matrix4f& pose, const Eigen::Vector3
 struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
     explicit State(const OnlineLoopOptions& online, BatchEndLoopClosureOptions batch)
         : options(online)
+        , fastOnlineGeometry(batch.fastOnlineGeometry)
     {
         if (!options.enabled || !(options.enableLoopClosureTrigger || options.enablePostRelocTrigger ||
                                    options.enableDriftBudgetTrigger || options.enableIdleOpportunisticTrigger)) return;
@@ -265,8 +267,11 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
                 : OnlineTriggerReason::None;
             const auto due = trigger.due(reason, options);
             const auto now = Clock::now();
-            // Do not start a full verification window ahead of a pending online solve.
             const bool solvePending = due != Clock::time_point::max();
+            // Use slack during a routine cooldown. Otherwise the most recent
+            // return can wait behind a small already-admitted correction.
+            const bool hasVerifySlack = !solvePending ||
+                (fastOnlineGeometry && due - now >= std::chrono::milliseconds(300));
             if (due <= now) {
                 auto frozen = stamp;
                 frozen.snapshotCommitOrdinal = detectionCursor;
@@ -298,7 +303,7 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
                 lock.lock();
                 computing = false;
                 cv.notify_all();
-            } else if (detect && !solvePending && solver->hasPendingVerification() &&
+            } else if (detect && hasVerifySlack && solver->hasPendingVerification() &&
                        undetected.size() <= options.framesPerSubmap / 4U) {
                 // Catch up to the committed tail before starting a costly window.
                 // A small allowance lets us verify while new frames keep arriving.
@@ -594,6 +599,7 @@ struct TrackingV3OnlineLoop::State : std::enable_shared_from_this<State> {
     }
 
     const OnlineLoopOptions options;
+    const bool fastOnlineGeometry;
     mutable std::mutex mutex;
     std::condition_variable cv;
     OnlineLoopSolveStamp stamp{nextSessionEpoch.fetch_add(1), 0, 0, 0};
@@ -749,6 +755,25 @@ bool TrackingV3OnlineLoop::drainFinal(int timeoutMs)
         state->cv.wait(lock, done);
     }
     return state->handedOffFinal >= target;
+}
+
+void TrackingV3OnlineLoop::refreshTrackingAnchors(BasicTrackingPipeline& pipeline) const
+{
+    if (!pipeline.options().useCudaMatureSurfaceTracking) return;
+    std::shared_ptr<const PublishedPoses> table;
+    uint64_t version = 0;
+    {
+        const std::lock_guard<std::mutex> lock(state_->mutex);
+        table = state_->published;
+        version = state_->stamp.globalVersion;
+    }
+    if (table) {
+        // A published pose version changes the display frame only. Convert the
+        // corrected history back to the unchanged tracking/TSDF coordinates.
+        pipeline.updateMatureSurfacePoses(version,
+            onlineLoopTailCorrection(table->localToWorld, Eigen::Matrix4f::Identity()),
+            table->optimized);
+    }
 }
 
 void TrackingV3OnlineLoop::copyLastOnlinePoses(const std::vector<AcceptedFrameRecord>& records,
